@@ -96,7 +96,7 @@ let field_mem (f : field) =
   else
     (* Optional: accept both an absent member and null. *)
     Printf.sprintf
-      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:None ~enc_omit:Option.is_none\n\
+      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:None ~enc_omit:Stdlib.Option.is_none\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
       f.json_name (codec f.ty) f.name
 
@@ -195,9 +195,9 @@ let emit_entry ~fallback mli ml (e : entry) =
       Printf.bprintf ml "    let known = [ %s ] in\n"
         (String.concat "; " (List.map (fun c -> Printf.sprintf "%S" c.tag_value) cases));
       Buffer.add_string ml
-        "    let norm s = if List.mem s known then s else \"\" in\n\
+        "    let norm s = if Stdlib.List.mem s known then s else \"\" in\n\
         \    (* All unknown tags compare equal, so that [case_other] catches them. *)\n\
-        \    let tag_compare a b = String.compare (norm a) (norm b) in\n";
+        \    let tag_compare a b = Stdlib.String.compare (norm a) (norm b) in\n";
       List.iter
         (fun c ->
           match c.case_module with
@@ -216,7 +216,7 @@ let emit_entry ~fallback mli ml (e : entry) =
       Buffer.add_string ml
         "    let case_other =\n\
         \      Jsont.Object.Case.map \"\"\n\
-        \        (Jsont.Object.map Fun.id |> Jsont.Object.keep_unknown Jsont.json_mems ~enc:Fun.id\n\
+        \        (Jsont.Object.map Stdlib.Fun.id |> Jsont.Object.keep_unknown Jsont.json_mems ~enc:Stdlib.Fun.id\n\
         \         |> Jsont.Object.finish)\n\
         \        ~dec:(fun j -> Other j)\n\
         \    in\n";
@@ -247,7 +247,7 @@ let is_enum entries m =
 
 (* How to turn a parameter value into a query string value. *)
 let to_string_fn entries = function
-  | Prim String -> "Fun.id"
+  | Prim String -> "Stdlib.Fun.id"
   | Prim Int -> "string_of_int"
   | Prim Float -> rt ^ ".Query.float"
   | Prim Bool -> "string_of_bool"
@@ -277,7 +277,7 @@ let path_code entries (op : op) =
             | None -> failwith ("path parameter not declared: " ^ name))
       parts
   in
-  "String.concat \"\" [ " ^ String.concat "; " pieces ^ " ]"
+  "Stdlib.String.concat \"\" [ " ^ String.concat "; " pieces ^ " ]"
 
 let response_ty = function
   | Json_response t | Result_response (t, false) -> ty_s t
@@ -343,10 +343,10 @@ let emit_op entries mli ml (op : op) =
   Printf.bprintf ml "  %s.make ~meth:`%s\n" rt (String.uppercase_ascii op.meth);
   Printf.bprintf ml "    ~path:(%s)\n" (path_code entries op);
   if query_params <> [] then
-    Printf.bprintf ml "    ~query:(List.concat [\n%s    ])\n"
+    Printf.bprintf ml "    ~query:(Stdlib.List.concat [\n%s    ])\n"
       (String.concat "" (List.map (fun p -> "      " ^ param_code entries p ^ ";\n") query_params));
   if header_params <> [] then
-    Printf.bprintf ml "    ~headers:(List.concat [\n%s    ])\n"
+    Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
       (String.concat "" (List.map (fun p -> "      " ^ param_code entries p ^ ";\n") header_params));
   (match op.body with
   | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" rt (codec t)

@@ -2,6 +2,6 @@
 ; OpenSSL 4 (ssl 0.8.0 fails at startup; see ../unix/cloudflare_http.ml).
 (library
  (name cloudflare_lwt_cohttp)
- (public_name cfgen.lwt.cohttp)
+ (public_name cloudflare-api-lwt-cohttp)
  (implements cloudflare_lwt)
  (libraries cohttp-lwt-unix))

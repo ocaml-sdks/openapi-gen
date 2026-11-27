@@ -1,5 +1,5 @@
 (library
  (name cloudflare_lwt_unix)
- (public_name cfgen.lwt.unix)
+ (public_name cloudflare-api-lwt-curl)
  (implements cloudflare_lwt)
  (libraries ezcurl lwt.unix threads.posix))
