@@ -280,7 +280,8 @@ let path_code entries (op : op) =
   "String.concat \"\" [ " ^ String.concat "; " pieces ^ " ]"
 
 let response_ty = function
-  | Json_response t | Result_response t -> ty_s t
+  | Json_response t | Result_response (t, false) -> ty_s t
+  | Result_response (t, true) -> ty_atom t ^ " option"
   | Page_response t -> ty_atom t ^ " " ^ rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
   | Text_response -> "string"
@@ -353,7 +354,9 @@ let emit_op entries mli ml (op : op) =
   | None -> ());
   (match op.response with
   | Json_response t -> Printf.bprintf ml "    ~response:(%s.Json %s)\n" rt (codec t)
-  | Result_response t ->
+  | Result_response (t, true) ->
+      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont ~zero:None (Jsont.option %s)))\n" rt rt (codec t)
+  | Result_response (t, false) ->
       Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont%s %s))\n" rt rt
         (match zero t with Some z -> " ~zero:" ^ z | None -> "")
         (codec t)
@@ -374,7 +377,7 @@ let fallback_docs entries ops =
         (fun m -> add m (Printf.sprintf "Request body of {!val-%s}." op.fn))
         (match op.body with Some (Json_body t) -> named t | _ -> None);
       (match op.response with
-      | Json_response t | Result_response t | Page_response t ->
+      | Json_response t | Result_response (t, _) | Page_response t ->
           Option.iter (fun m -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)) (named t)
       | Text_response | Empty_response | Unit_envelope -> ());
       List.iter

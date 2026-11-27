@@ -62,7 +62,7 @@ type body = Json_body of ty | Raw_body of string  (** content type *)
 
 type response =
   | Json_response of ty  (** a JSON body that is not an envelope *)
-  | Result_response of ty  (** the [result] of an envelope *)
+  | Result_response of ty * bool  (** the [result] of an envelope; nullable *)
   | Page_response of ty  (** a paginated list: [result] items and [result_info] *)
   | Unit_envelope  (** an envelope without [result] *)
   | Text_response
@@ -482,7 +482,7 @@ let response_of st ~hint s =
         match (str "type" rd, member "items" rd) with
         | Some "array", Some items when has "result_info" ->
             Page_response (ty_of st ~hint:(hint ^ "_item") items)
-        | _ -> Result_response (ty_of st ~hint:(hint ^ "_result") r))
+        | _ -> Result_response (ty_of st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r))
   else Json_response (ty_of st ~hint:(hint ^ "_response") s)
 
 let operations st ~group =
