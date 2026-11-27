@@ -32,3 +32,5 @@ let send (r : Cloudflare_runtime.http_request) =
           | Ok resp -> Ok { status = resp.code; headers = resp.headers; body = resp.body }
           | Error (_, msg) -> Error msg))
     ()
+
+let sleep = Lwt_unix.sleep

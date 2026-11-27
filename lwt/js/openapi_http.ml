@@ -28,4 +28,11 @@ let send (r : Cloudflare_runtime.http_request) =
             (fun buf ->
               Ok { status = resp##.status; headers = headers_of resp##.headers; body = Typed_array.String.of_arrayBuffer buf })
             (Promise.to_lwt resp##arrayBuffer)))
-    (fun e -> Lwt.return (Error (Printexc.to_string e)))
+    (function
+      | Promise.Rejected err ->
+          (* The JS error's message, e.g. "Network connection lost." *)
+          let m = Js.Unsafe.get (Promise.error_to_any err) "message" in
+          Lwt.return (Error (if Js.Unsafe.equals m Js.null then "fetch failed" else Js.to_string m))
+      | e -> Lwt.return (Error (Printexc.to_string e)))
+
+let sleep = Js_of_ocaml_lwt.Lwt_js.sleep

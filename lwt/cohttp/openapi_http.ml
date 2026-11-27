@@ -21,3 +21,5 @@ let send (r : Cloudflare_runtime.http_request) =
                 })
             (Cohttp_lwt.Body.to_string body)))
     (fun e -> Lwt.return (Error (Printexc.to_string e)))
+
+let sleep = Lwt_unix.sleep
