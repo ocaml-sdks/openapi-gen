@@ -1,0 +1,651 @@
+(* Turn the OpenAPI schemas used by a group of operations into a small IR of
+   named type definitions (records, enums, tagged unions) and operations.
+
+   Passes, in order, for each schema:
+   - [allOf] is flattened: properties are merged (recursively for object
+     properties defined in several branches) and [required] lists are
+     unioned.
+   - Nested [oneOf]/[anyOf] are flattened into a single list of cases.
+   - A tag is inferred: a property that every case defines as a one-value
+     string enum, with distinct values ([type: "A"], [type: "MX"], ...).
+   - Properties common to all cases (same schema) are hoisted into the
+     union, as are properties defined next to the union in an [allOf].
+   Schemas that are just a primitive (possibly with a description) are
+   inlined at use sites. *)
+
+type json = Yojson.Safe.t
+type prim = String | Int | Float | Bool | Json
+
+type ty =
+  | Prim of prim
+  | Named of string  (** a generated module, whose type is [t] *)
+  | List of ty
+  | Map of ty  (** [additionalProperties] *)
+
+type field = {
+  json_name : string;
+  name : string;
+  ty : ty;
+  required : bool;
+  nullable : bool;
+  doc : string option;  (** Markdown *)
+  example : json option;
+  deprecated : bool;
+}
+
+type case = {
+  tag_value : string;
+  constr : string;
+  case_module : string option;  (** [None] when the case has no own fields *)
+}
+
+type def =
+  | Record of field list
+  | Enum of (string * string) list  (** JSON value, OCaml constructor *)
+  | Union of { tag : string; tag_field : string; common : field list; cases : case list }
+  | Opaque of string list  (** untagged union: alternatives, for the docs *)
+
+type entry = { mname : string; def : def; doc : string option }
+
+type param_loc = Path | Query | Header
+
+type param = {
+  wire_name : string;
+  label : string;
+  loc : param_loc;
+  pty : ty;
+  prequired : bool;
+  pdoc : string option;
+}
+
+type body = Json_body of ty | Raw_body of string  (** content type *)
+
+type response =
+  | Json_response of ty  (** a JSON body that is not an envelope *)
+  | Result_response of ty  (** the [result] of an envelope *)
+  | Page_response of ty  (** a paginated list: [result] items and [result_info] *)
+  | Unit_envelope  (** an envelope without [result] *)
+  | Text_response
+  | Empty_response
+
+type op = {
+  fn : string;
+  meth : string;
+  path : string;
+  params : param list;
+  body : body option;
+  body_doc : string option;
+  response : response;
+  summary : string option;
+  description : string option;
+  deprecated : bool;
+  token_groups : string list;
+  plans : string list;
+}
+
+type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
+
+(* ---------------------------------------------------------------------- *)
+(* JSON helpers *)
+
+let member k (j : json) = match j with `Assoc l -> List.assoc_opt k l | _ -> None
+let str k j = match member k j with Some (`String s) -> Some s | _ -> None
+let bool k j = match member k j with Some (`Bool b) -> b | _ -> false
+let strings k j =
+  match member k j with
+  | Some (`List l) -> List.filter_map (function `String s -> Some s | _ -> None) l
+  | _ -> []
+
+let ref_target (j : json) =
+  match str "$ref" j with
+  | Some r -> (
+      match String.split_on_char '/' r with
+      | [ "#"; "components"; kind; name ] -> Some (kind, name)
+      | _ -> failwith ("unsupported $ref " ^ r))
+  | None -> None
+
+(* ---------------------------------------------------------------------- *)
+(* Identifiers *)
+
+let keywords =
+  [ "and"; "as"; "assert"; "begin"; "class"; "constraint"; "do"; "done"; "downto";
+    "else"; "end"; "exception"; "external"; "false"; "for"; "fun"; "function";
+    "functor"; "if"; "in"; "include"; "inherit"; "initializer"; "lazy"; "let";
+    "match"; "method"; "module"; "mutable"; "new"; "nonrec"; "object"; "of";
+    "open"; "or"; "private"; "rec"; "sig"; "struct"; "then"; "to"; "true"; "try";
+    "type"; "val"; "virtual"; "when"; "while"; "with"; "effect" ]
+
+(* "dns-record-response" -> "dns_record_response", "AAAARecord" -> "aaaa_record",
+   "name.exact" -> "name_exact" *)
+let snake s =
+  let b = Buffer.create (String.length s + 4) in
+  let n = String.length s in
+  let is_up c = c >= 'A' && c <= 'Z' and is_low c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
+  String.iteri
+    (fun i c ->
+      if is_up c then (
+        let prev_low = i > 0 && is_low s.[i - 1] in
+        let next_low = i + 1 < n && s.[i + 1] >= 'a' && s.[i + 1] <= 'z' in
+        let prev_up = i > 0 && is_up s.[i - 1] in
+        if prev_low || (prev_up && next_low) then Buffer.add_char b '_';
+        Buffer.add_char b (Char.lowercase_ascii c))
+      else if is_low c then Buffer.add_char b c
+      else Buffer.add_char b '_')
+    s;
+  let s = Buffer.contents b in
+  (* collapse repeated / trailing underscores *)
+  let parts = List.filter (( <> ) "") (String.split_on_char '_' s) in
+  String.concat "_" parts
+
+let value_name s =
+  let s = snake s in
+  let s = if s = "" then "x" else s in
+  let s = if s.[0] >= '0' && s.[0] <= '9' then "v" ^ s else s in
+  if List.mem s keywords then s ^ "_" else s
+
+let module_name s =
+  let s = snake s in
+  let s = if s = "" || (s.[0] >= '0' && s.[0] <= '9') then "M" ^ s else s in
+  String.capitalize_ascii s
+
+(* Enum values and tags: keep upper-case values as they are ("AAAA"). *)
+let constr_name s =
+  let ok = String.for_all (fun c -> (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_') s in
+  if ok && s <> "" && s.[0] >= 'A' && s.[0] <= 'Z' then s else module_name s
+
+let uniq used base =
+  let rec go i =
+    let n = if i = 1 then base else Printf.sprintf "%s_%d" base i in
+    if List.mem n used then go (i + 1) else n
+  in
+  go 1
+
+(* ---------------------------------------------------------------------- *)
+(* State *)
+
+type state = {
+  spec : json;
+  prefix : string;  (** stripped from component names *)
+  mutable order : entry list;  (** reverse dependency order *)
+  mutable used : string list;  (** module names *)
+  keys : (string, string) Hashtbl.t;  (** schema key -> module name *)
+  in_progress : (string, unit) Hashtbl.t;
+}
+
+let component st kind name =
+  match member "components" st.spec with
+  | Some c -> (
+      match Option.bind (member kind c) (member name) with
+      | Some j -> j
+      | None -> failwith ("missing component " ^ kind ^ "/" ^ name))
+  | None -> failwith "no components"
+
+(* Follow $ref, and unwrap single-branch [allOf] wrappers, which the spec
+   uses to attach extra keys (description, x-...) to a $ref. *)
+let rec deref st j =
+  match ref_target j with
+  | Some (k, n) -> deref st (component st k n)
+  | None -> (
+      match member "allOf" j with
+      | Some (`List [ single ])
+        when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
+          deref st single
+      | _ -> j)
+
+let rec schema_ref_name j =
+  match ref_target j with
+  | Some ("schemas", n) -> Some n
+  | Some _ -> None
+  | None -> (
+      match member "allOf" j with
+      | Some (`List [ single ]) when member "properties" j = None -> schema_ref_name single
+      | _ -> None)
+
+(* With an empty [prefix], strip the area prefix of the component name
+   ("dns-records_dns-record-post" -> "dns-record-post"). *)
+let strip_prefix st n =
+  let p = String.length st.prefix in
+  if p > 0 then
+    if String.length n > p && String.sub n 0 p = st.prefix then String.sub n p (String.length n - p) else n
+  else
+    match String.index_opt n '_' with
+    | Some i when i > 0 && i < String.length n - 1 -> String.sub n (i + 1) (String.length n - i - 1)
+    | _ -> n
+
+(* ---------------------------------------------------------------------- *)
+(* Flattening *)
+
+type view = {
+  props : (string * json) list;
+  required : string list;
+  union : json list option;
+  descr : string option;
+}
+
+let has_props st j =
+  let j = deref st j in
+  member "properties" j <> None || member "allOf" j <> None
+
+let rec flatten st j =
+  let j = deref st j in
+  let props = match member "properties" j with Some (`Assoc l) -> l | _ -> [] in
+  let union =
+    match (member "oneOf" j, member "anyOf" j) with
+    | Some (`List l), _ | None, Some (`List l) -> Some l
+    | _ -> None
+  in
+  let base = { props; required = strings "required" j; union; descr = str "description" j } in
+  match member "allOf" j with
+  | Some (`List l) -> List.fold_left (fun acc b -> merge st acc (flatten st b)) base l
+  | _ -> base
+
+and merge st a b =
+  let props =
+    List.fold_left
+      (fun acc (k, s) ->
+        match List.assoc_opt k acc with
+        | None -> acc @ [ (k, s) ]
+        | Some s' when s' = s -> acc
+        | Some s' ->
+            (* the same property defined in two branches: merge objects,
+               otherwise the later, more specific, definition wins *)
+            let s'' = if has_props st s' && has_props st s then `Assoc [ ("allOf", `List [ s'; s ]) ] else s in
+            List.map (fun (k', v) -> if k' = k then (k, s'') else (k', v)) acc)
+      a.props b.props
+  in
+  {
+    props;
+    required = a.required @ List.filter (fun r -> not (List.mem r a.required)) b.required;
+    union = (match a.union with Some _ -> a.union | None -> b.union);
+    descr = (match a.descr with Some _ -> a.descr | None -> b.descr);
+  }
+
+(* Is this schema a primitive, array, or map, as opposed to something that
+   needs a named definition (object with properties, union, enum)? *)
+(* A [oneOf]/[anyOf] whose alternatives are all scalars of one kind (e.g.
+   a TTL that is "a number in 30..86400, or 1") is just that scalar. *)
+let scalar_union st j =
+  match (member "oneOf" j, member "anyOf" j) with
+  | Some (`List l), _ | None, Some (`List l) when member "properties" j = None ->
+      let kinds =
+        List.map
+          (fun b ->
+            let b = deref st b in
+            if member "properties" b <> None || member "oneOf" b <> None || member "anyOf" b <> None
+            then None
+            else str "type" b)
+          l
+      in
+      if List.for_all (fun k -> k = Some "integer") kinds then Some "integer"
+      else if List.for_all (fun k -> k = Some "integer" || k = Some "number") kinds then Some "number"
+      else if List.for_all (fun k -> k = Some "string") kinds then Some "string"
+      else if List.for_all (fun k -> k = Some "boolean") kinds then Some "boolean"
+      else None
+  | _ -> None
+
+let rec is_simple st j =
+  let j = deref st j in
+  if scalar_union st j <> None then true
+  else if member "properties" j <> None || member "allOf" j <> None || member "oneOf" j <> None
+     || member "anyOf" j <> None
+  then false
+  else
+    match str "type" j with
+    | Some "string" -> List.length (strings "enum" j) < 2
+    | Some "array" -> ( match member "items" j with Some i -> is_simple st i || true | None -> true)
+    | _ -> true
+
+(* ---------------------------------------------------------------------- *)
+(* Definitions *)
+
+let define st ~key ~mname (f : string -> def * string option) =
+  match Hashtbl.find_opt st.keys key with
+  | Some m when Hashtbl.mem st.in_progress key -> `Cycle m
+  | Some m -> `Ok m
+  | None ->
+      let mname = uniq st.used mname in
+      st.used <- mname :: st.used;
+      Hashtbl.add st.keys key mname;
+      Hashtbl.add st.in_progress key ();
+      let def, doc = f mname in
+      Hashtbl.remove st.in_progress key;
+      st.order <- { mname; def; doc } :: st.order;
+      `Ok mname
+
+let named = function `Ok m -> Named m | `Cycle _ -> Prim Json
+
+let rec ty_of st ~hint j : ty =
+  match schema_ref_name j with
+  | Some cname when not (is_simple st j) ->
+      named
+        (define st ~key:("c:" ^ cname) ~mname:(module_name (strip_prefix st cname)) (fun mname ->
+             def_of st ~mname (deref st j)))
+  | Some cname -> simple st ~hint:(module_name (strip_prefix st cname)) (deref st j)
+  | None ->
+      let j = deref st j in
+      if is_simple st j then simple st ~hint j
+      else named (define st ~key:("i:" ^ Yojson.Safe.to_string j) ~mname:hint (fun mname -> def_of st ~mname j))
+
+and simple st ~hint j =
+  match match scalar_union st j with Some k -> Some k | None -> str "type" j with
+  | Some "string" -> (
+      match strings "enum" j with
+      | _ :: _ :: _ as values ->
+          named
+            (define st ~key:("e:" ^ hint ^ String.concat "|" values) ~mname:hint (fun _ ->
+                 (Enum (enum_constrs values), str "description" j)))
+      | _ -> Prim String)
+  | Some "integer" -> Prim Int
+  | Some "number" -> Prim Float
+  | Some "boolean" -> Prim Bool
+  | Some "array" -> (
+      match member "items" j with
+      | Some items -> List (ty_of st ~hint:(hint ^ "_item") items)
+      | None -> List (Prim Json))
+  | _ -> (
+      match member "additionalProperties" j with
+      | Some (`Assoc _ as s) -> Map (ty_of st ~hint:(hint ^ "_value") s)
+      | _ -> Prim Json)
+
+and enum_constrs values =
+  List.fold_left
+    (fun acc v ->
+      let used = List.map snd acc @ [ "Other" ] in
+      acc @ [ (v, uniq used (constr_name v)) ])
+    [] values
+
+and def_of st ~mname j =
+  let v = flatten st j in
+  match (str "type" j, strings "enum" j) with
+  | Some "string", (_ :: _ :: _ as values) when v.union = None -> (Enum (enum_constrs values), v.descr)
+  | _ ->
+  match v.union with
+  | Some branches -> union_def st ~mname v branches
+  | None ->
+      if v.props = [] then (Opaque [], v.descr)
+      else (Record (fields_of st ~parent:mname ~required:v.required v.props), v.descr)
+
+and fields_of st ~parent ~required props =
+  List.fold_left
+    (fun acc (k, s) ->
+      let name = uniq (List.map (fun f -> f.name) acc) (value_name k) in
+      let target = deref st s in
+      let doc = match str "description" s with Some d -> Some d | None -> str "description" target in
+      let example = match member "example" s with Some e -> Some e | None -> member "example" target in
+      acc
+      @ [ {
+            json_name = k;
+            name;
+            ty = ty_of st ~hint:(parent ^ "_" ^ snake k) s;
+            required = List.mem k required;
+            nullable = bool "nullable" target || bool "nullable" s;
+            doc;
+            example;
+            deprecated = bool "deprecated" s || bool "deprecated" target;
+          } ])
+    [] props
+
+and union_def st ~mname v branches =
+  let rec expand bs =
+    List.concat_map
+      (fun b ->
+        let vb = flatten st b in
+        match vb.union with Some sub when vb.props = [] -> expand sub | _ -> [ (b, vb) ])
+      bs
+  in
+  let cases = expand branches in
+  let single_enum s = match strings "enum" (deref st s) with [ x ] -> Some x | _ -> None in
+  let tag =
+    match cases with
+    | [] -> None
+    | (_, first) :: _ ->
+        List.find_opt
+          (fun p ->
+            let values =
+              List.map (fun (_, vb) -> Option.bind (List.assoc_opt p vb.props) single_enum) cases
+            in
+            List.for_all Option.is_some values
+            && List.length (List.sort_uniq compare values) = List.length values)
+          (List.filter_map (fun (p, s) -> if single_enum s <> None then Some p else None) first.props)
+  in
+  match tag with
+  | None ->
+      let alt (b, _) =
+        match schema_ref_name b with Some n -> strip_prefix st n | None -> Yojson.Safe.to_string b
+      in
+      (Opaque (List.map alt cases), v.descr)
+  | Some tag ->
+      let in_all p s = List.for_all (fun (_, vb) -> List.assoc_opt p vb.props = Some s) cases in
+      let hoisted =
+        match cases with
+        | (_, first) :: _ ->
+            List.filter (fun (p, s) -> p <> tag && (not (List.mem_assoc p v.props)) && in_all p s) first.props
+        | [] -> []
+      in
+      let common_props = List.filter (fun (p, _) -> p <> tag) v.props @ hoisted in
+      let required_in_all p = List.for_all (fun (_, vb) -> List.mem p vb.required) cases in
+      let required =
+        v.required @ List.filter_map (fun (p, _) -> if required_in_all p then Some p else None) hoisted
+      in
+      let common = fields_of st ~parent:mname ~required common_props in
+      let used = ref [ "Other" ] in
+      let cases =
+        List.map
+          (fun (b, vb) ->
+            let tag_value = Option.get (single_enum (List.assoc tag vb.props)) in
+            let constr = uniq !used (constr_name tag_value) in
+            used := constr :: !used;
+            let own = List.filter (fun (p, _) -> p <> tag && not (List.mem_assoc p common_props)) vb.props in
+            let case_module =
+              if own = [] then None
+              else
+                let base =
+                  match schema_ref_name b with
+                  | Some n -> module_name (strip_prefix st n)
+                  | None -> mname ^ "_" ^ constr
+                in
+                let key = "case:" ^ base ^ ":" ^ String.concat "," (List.map fst own) in
+                match
+                  define st ~key ~mname:base (fun cm ->
+                      ( (* Only the case's own [required]: case modules are shared between
+                           unions (request and response bodies) whose union-level
+                           [required] lists differ. *)
+                        Record (fields_of st ~parent:cm ~required:vb.required own),
+                        match vb.descr with Some d -> Some d | None -> str "title" (deref st b) ))
+                with
+                | `Ok m -> Some m
+                | `Cycle _ -> None
+            in
+            { tag_value; constr; case_module })
+          cases
+      in
+      (Union { tag; tag_field = value_name tag; common; cases }, v.descr)
+
+(* ---------------------------------------------------------------------- *)
+(* Operations *)
+
+let methods = [ "get"; "post"; "put"; "patch"; "delete" ]
+
+let is_json ct =
+  let ct = String.lowercase_ascii (List.hd (String.split_on_char ';' ct)) in
+  ct = "application/json" || String.ends_with ~suffix:"+json" ct
+
+(* Cloudflare's envelope: {success, errors, messages, result, result_info}. *)
+let response_of st ~hint s =
+  let v = flatten st s in
+  let has p = List.mem_assoc p v.props in
+  if has "success" || (has "errors" && has "messages") then
+    match List.assoc_opt "result" v.props with
+    | None -> Unit_envelope
+    | Some r -> (
+        let rd = deref st r in
+        match (str "type" rd, member "items" rd) with
+        | Some "array", Some items when has "result_info" ->
+            Page_response (ty_of st ~hint:(hint ^ "_item") items)
+        | _ -> Result_response (ty_of st ~hint:(hint ^ "_result") r))
+  else Json_response (ty_of st ~hint:(hint ^ "_response") s)
+
+let operations st ~group =
+  let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
+  let ops = ref [] and skipped = ref [] in
+  List.iter
+    (fun (path, item) ->
+      List.iter
+        (fun meth ->
+          match member meth item with
+          | Some o when str "x-fern-sdk-group-name" o = Some group ->
+              let fn = value_name (Option.value ~default:"op" (str "x-fern-sdk-method-name" o)) in
+              let hint = module_name fn in
+              let skip reason =
+                skipped := { sk_fn = fn; sk_meth = meth; sk_path = path; reason } :: !skipped
+              in
+              let body_content =
+                Option.bind (member "requestBody" o) (fun rb -> member "content" (deref st rb))
+              in
+              let body =
+                match body_content with
+                | None -> Ok None
+                | Some (`Assoc l) -> (
+                    match List.find_opt (fun (ct, _) -> is_json ct) l with
+                    | Some (_, c) -> (
+                        match member "schema" c with
+                        | Some s -> Ok (Some (Json_body (ty_of st ~hint:(hint ^ "_body") s)))
+                        | None -> Error "request body without schema")
+                    | None -> (
+                        (* Bytes or text: the caller provides the encoded body. *)
+                        match
+                          List.find_opt
+                            (fun (ct, _) -> not (String.starts_with ~prefix:"multipart/" ct || ct = "application/x-www-form-urlencoded"))
+                            l
+                        with
+                        | Some (ct, _) -> Ok (Some (Raw_body ct))
+                        | None -> Error ("request body is " ^ String.concat ", " (List.map fst l))))
+                | Some _ -> Error "unexpected request body"
+              in
+              let response =
+                let responses = Option.value ~default:(`Assoc []) (member "responses" o) in
+                match List.find_map (fun code -> member code responses) [ "200"; "201"; "202"; "2XX"; "204" ] with
+                | Some r -> (
+                    match member "content" (deref st r) with
+                    | None | Some (`Assoc []) -> Ok Empty_response
+                    | Some (`Assoc l) -> (
+                        match List.find_opt (fun (ct, _) -> is_json ct) l with
+                        | Some (_, c) -> (
+                            match member "schema" c with
+                            | Some s -> Ok (response_of st ~hint s)
+                            | None -> Ok (Json_response (Prim Json)))
+                        | None -> Ok Text_response)
+                    | Some _ -> Error "unexpected response content")
+                | None -> Ok Empty_response
+              in
+              (match (body, response) with
+              | Ok body, Ok response ->
+                  let params =
+                    (* Parameters may be declared on the path item and
+                       refined by the operation. *)
+                    let key p = let p = deref st p in (str "name" p, str "in" p) in
+                    let op_params = match member "parameters" o with Some (`List l) -> l | _ -> [] in
+                    let path_params = match member "parameters" item with Some (`List l) -> l | _ -> [] in
+                    let all =
+                      List.filter (fun p -> not (List.exists (fun q -> key q = key p) op_params)) path_params
+                      @ op_params
+                    in
+                    match Some (`List all) with
+                    | Some (`List l) ->
+                        List.filter_map
+                          (fun p ->
+                            let p = deref st p in
+                            let loc =
+                              match str "in" p with
+                              | Some "path" -> Some Path
+                              | Some "query" -> Some Query
+                              (* Content-Length is computed by the transport *)
+                              | Some "header" when String.lowercase_ascii (Option.value ~default:"" (str "name" p)) <> "content-length" -> Some Header
+                              | _ -> None
+                            in
+                            match (loc, str "name" p) with
+                            | Some loc, Some wire_name ->
+                                let s = Option.value ~default:(`Assoc []) (member "schema" p) in
+                                Some
+                                  {
+                                    wire_name;
+                                    label = value_name wire_name;
+                                    loc;
+                                    pty = ty_of st ~hint:(hint ^ "_" ^ snake wire_name) s;
+                                    prequired = bool "required" p || loc = Path;
+                                    pdoc =
+                                      (match str "description" p with
+                                      | Some d -> Some d
+                                      | None -> str "description" (deref st s));
+                                  }
+                            | _ -> None)
+                          l
+                    | _ -> []
+                  in
+                  let body_doc =
+                    Option.bind (member "requestBody" o) (fun rb -> str "description" (deref st rb))
+                  in
+                  let plans =
+                    match member "x-cfPlanAvailability" o with
+                    | Some (`Assoc l) -> List.filter_map (fun (k, v) -> if v = `Bool true then Some k else None) l
+                    | _ -> []
+                  in
+                  ops :=
+                    {
+                      fn; meth; path; params; body; body_doc; response;
+                      summary = str "summary" o;
+                      description = str "description" o;
+                      deprecated = bool "deprecated" o;
+                      token_groups = strings "x-api-token-group" o;
+                      plans;
+                    }
+                    :: !ops
+              | Error e, _ | _, Error e -> skip e)
+          | _ -> ())
+        methods)
+    paths;
+  (* Labels must be distinct: a query parameter may share its name with a
+     path parameter. *)
+  let dedupe_labels op =
+    let used = ref [ "body" ] in
+    let params =
+      List.map
+        (fun p ->
+          let base =
+            if List.mem p.label !used && p.loc <> Path then p.label ^ (if p.loc = Query then "_query" else "_header")
+            else p.label
+          in
+          let label = uniq !used base in
+          used := label :: !used;
+          { p with label })
+        op.params
+    in
+    { op with params }
+  in
+  (* Function names must be distinct within a group: the same method name is
+     often used for the account- and zone-scoped variants of an endpoint. *)
+  let ops = List.map dedupe_labels (List.rev !ops) in
+  let scope op =
+    match String.split_on_char '/' op.path with
+    | _ :: "accounts" :: _ -> "account"
+    | _ :: "zones" :: _ -> "zone"
+    | _ :: "user" :: _ -> "user"
+    | _ -> "other"
+  in
+  let count fn = List.length (List.filter (fun o -> o.fn = fn) ops) in
+  let used = ref [] in
+  let ops =
+    List.map
+      (fun op ->
+        let base = if count op.fn > 1 then op.fn ^ "_" ^ scope op else op.fn in
+        let fn = uniq !used base in
+        used := fn :: !used;
+        { op with fn })
+      ops
+  in
+  (ops, List.rev !skipped)
+
+let run ~spec ~group ~prefix =
+  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8 } in
+  let ops, skipped = operations st ~group in
+  (List.rev st.order, ops, skipped)

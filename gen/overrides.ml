@@ -1,0 +1,35 @@
+(* Corrections to the specification, from observed API behaviour. They live
+   in overrides.json at the root of the project: a map from a JSON pointer
+   to an object whose members are merged into the object found there. *)
+
+let file = Option.value ~default:"overrides.json" (Sys.getenv_opt "CFGEN_OVERRIDES")
+
+let rec merge (target : Yojson.Safe.t) (patch : Yojson.Safe.t) =
+  match (target, patch) with
+  | `Assoc t, `Assoc p ->
+      `Assoc
+        (List.map (fun (k, v) -> match List.assoc_opt k p with Some v' -> (k, merge v v') | None -> (k, v)) t
+        @ List.filter (fun (k, _) -> not (List.mem_assoc k t)) p)
+  | _, p -> p
+
+let rec update (j : Yojson.Safe.t) path f =
+  match (path, j) with
+  | [], _ -> f j
+  | k :: rest, `Assoc l ->
+      if not (List.mem_assoc k l) then failwith ("override: no member " ^ k);
+      `Assoc (List.map (fun (k', v) -> if k' = k then (k', update v rest f) else (k', v)) l)
+  | k :: _, _ -> failwith ("override: cannot index with " ^ k)
+
+let apply ?(file = file) spec =
+  if not (Sys.file_exists file) then spec
+  else
+    match Yojson.Safe.from_file file with
+    | `Assoc overrides ->
+        List.fold_left
+          (fun spec (pointer, patch) ->
+            if String.length pointer > 0 && pointer.[0] = '_' then spec (* comments *)
+            else
+              let path = List.tl (String.split_on_char '/' pointer) in
+              update spec path (fun j -> merge j patch))
+          spec overrides
+    | _ -> failwith "overrides.json: expected an object"

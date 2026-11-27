@@ -1,0 +1,8 @@
+; One Lwt API for the generated bindings, natively and in Workers.
+; Virtual library: link with cfgen.lwt.unix (cohttp-lwt-unix) or
+; cfgen.lwt.js (fetch, for js_of_ocaml / wasm_of_ocaml).
+(library
+ (name cloudflare_lwt)
+ (public_name cfgen.lwt)
+ (virtual_modules cloudflare_http)
+ (libraries cloudflare_runtime lwt))

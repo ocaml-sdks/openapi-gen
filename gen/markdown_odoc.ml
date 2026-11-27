@@ -1,0 +1,201 @@
+(* Convert the CommonMark found in OpenAPI descriptions to odoc markup.
+
+   Design notes:
+   - Raw HTML is printed as literal text: in the Cloudflare spec it is almost
+     always a placeholder such as [<zone_id>] or [<n>], not markup.
+   - Soft line breaks become spaces, so that no line of the output starts
+     with odoc's lightweight list markers ([-], [+]).
+   - Headings become bold paragraphs: odoc headings make no sense inside
+     the doc comment of a value or type. *)
+
+open Cmarkit
+
+let buf_add_escaped b s =
+  String.iter
+    (fun c ->
+      match c with
+      | '{' | '}' | '[' | ']' | '@' | '\\' ->
+          Buffer.add_char b '\\';
+          Buffer.add_char b c
+      | '\n' | '\r' | '\t' -> Buffer.add_char b ' '
+      | c -> Buffer.add_char b c)
+    s
+
+(* Code spans: [...]. Brackets must be balanced; escape the unbalanced ones.
+   A trailing backslash would escape the closing bracket. *)
+let code_span s =
+  let s = String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c) s in
+  let b = Buffer.create (String.length s + 2) in
+  let depth = ref 0 in
+  (* closing brackets with no opening one before them *)
+  let unbalanced_close = Array.make (String.length s) false in
+  String.iteri
+    (fun i c ->
+      match c with
+      | '[' -> incr depth
+      | ']' -> if !depth = 0 then unbalanced_close.(i) <- true else decr depth
+      | _ -> ())
+    s;
+  (* opening brackets never closed: scan from the right *)
+  let unbalanced_open = Array.make (String.length s) false in
+  let depth = ref 0 in
+  for i = String.length s - 1 downto 0 do
+    match s.[i] with
+    | ']' when not unbalanced_close.(i) -> incr depth
+    | '[' -> if !depth = 0 then unbalanced_open.(i) <- true else decr depth
+    | _ -> ()
+  done;
+  Buffer.add_char b '[';
+  String.iteri
+    (fun i c ->
+      if unbalanced_close.(i) || unbalanced_open.(i) || c = '\\' then
+        Buffer.add_char b '\\';
+      Buffer.add_char b c)
+    s;
+  Buffer.add_char b ']';
+  Buffer.contents b
+
+let is_blank s = String.for_all (function ' ' | '\n' | '\t' | '\r' -> true | _ -> false) s
+
+(* Verbatim block: pick a delimiter not occurring in the text. *)
+let code_block lines =
+  let s = String.concat "\n" lines in
+  let contains sub =
+    let n = String.length sub and m = String.length s in
+    let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+    go 0
+  in
+  if not (contains "]}") then "{[\n" ^ s ^ "\n]}"
+  else if not (contains "v}") then "{v\n" ^ s ^ "\nv}"
+  else
+    (* give up on layout rather than produce broken markup *)
+    let b = Buffer.create 80 in
+    buf_add_escaped b s;
+    Buffer.contents b
+
+type ctx = { defs : Label.defs; in_link : bool }
+
+let rec inline ctx b (i : Inline.t) =
+  match i with
+  | Inline.Text (t, _) -> buf_add_escaped b t
+  | Inline.Inlines (l, _) -> List.iter (inline ctx b) l
+  | Inline.Break (br, _) -> (
+      match Inline.Break.type' br with `Soft | `Hard -> Buffer.add_char b ' ')
+  | Inline.Code_span (c, _) -> Buffer.add_string b (code_span (Inline.Code_span.code c))
+  | Inline.Emphasis (e, _) -> wrap ctx b "{e " (Inline.Emphasis.inline e)
+  | Inline.Strong_emphasis (e, _) -> wrap ctx b "{b " (Inline.Emphasis.inline e)
+  | Inline.Link (l, _) | Inline.Image (l, _) -> link ctx b l
+  | Inline.Autolink (a, _) ->
+      let url, _ = Inline.Autolink.link a in
+      let url = if Inline.Autolink.is_email a then "mailto:" ^ url else url in
+      if ctx.in_link then buf_add_escaped b url
+      else (
+        Buffer.add_string b ("{{:" ^ url ^ "} ");
+        buf_add_escaped b url;
+        Buffer.add_char b '}')
+  | Inline.Raw_html (lines, _) ->
+      List.iter (fun l -> buf_add_escaped b (Block_line.tight_to_string l)) lines
+  | Inline.Ext_strikethrough (s, _) -> inline ctx b (Inline.Strikethrough.inline s)
+  | Inline.Ext_math_span (m, _) -> Buffer.add_string b (code_span (Inline.Math_span.tex m))
+  | _ -> ()
+
+and wrap ctx b opening i =
+  let inner = Buffer.create 16 in
+  inline ctx inner i;
+  let s = Buffer.contents inner in
+  if is_blank s then Buffer.add_string b s
+  else (
+    Buffer.add_string b opening;
+    Buffer.add_string b s;
+    Buffer.add_char b '}')
+
+and link ctx b l =
+  let dest =
+    match Inline.Link.reference l with
+    | `Inline (ld, _) -> Option.map fst (Link_definition.dest ld)
+    | `Ref _ -> (
+        match Inline.Link.reference_definition ctx.defs l with
+        | Some (Link_definition.Def (ld, _)) -> Option.map fst (Link_definition.dest ld)
+        | _ -> None)
+  in
+  match dest with
+  | Some url when (not ctx.in_link) && url <> "" && not (String.contains url '}') ->
+      Buffer.add_string b ("{{:" ^ url ^ "} ");
+      inline { ctx with in_link = true } b (Inline.Link.text l);
+      Buffer.add_char b '}'
+  | _ -> inline ctx b (Inline.Link.text l)
+
+let inline_to_string ctx i =
+  let b = Buffer.create 64 in
+  inline ctx b i;
+  String.trim (Buffer.contents b)
+
+let rec block ctx (bl : Block.t) : string list =
+  match bl with
+  | Block.Blank_line _ | Block.Link_reference_definition _
+  | Block.Ext_footnote_definition _ ->
+      []
+  | Block.Blocks (l, _) -> List.concat_map (block ctx) l
+  | Block.Paragraph (p, _) ->
+      let s = inline_to_string ctx (Block.Paragraph.inline p) in
+      if s = "" then [] else [ s ]
+  | Block.Heading (h, _) ->
+      let s = inline_to_string ctx (Block.Heading.inline h) in
+      if s = "" then [] else [ "{b " ^ s ^ "}" ]
+  | Block.Thematic_break _ -> []
+  | Block.Code_block (c, _) | Block.Ext_math_block (c, _) ->
+      [ code_block (List.map Block_line.to_string (Block.Code_block.code c)) ]
+  | Block.Html_block (lines, _) ->
+      let b = Buffer.create 64 in
+      buf_add_escaped b (String.concat " " (List.map Block_line.to_string lines));
+      let s = String.trim (Buffer.contents b) in
+      if s = "" then [] else [ s ]
+  | Block.Block_quote (q, _) -> block ctx (Block.Block_quote.block q)
+  | Block.List (l, _) ->
+      let tag =
+        match Block.List'.type' l with `Unordered _ -> "{ul" | `Ordered _ -> "{ol"
+      in
+      let items =
+        List.map
+          (fun (it, _) ->
+            "{- " ^ String.concat "\n\n" (block ctx (Block.List_item.block it)) ^ "}")
+          (Block.List'.items l)
+      in
+      [ tag ^ "\n" ^ String.concat "\n" items ^ "}" ]
+  | Block.Ext_table (t, _) ->
+      (* Rare in the spec: flatten each row to a paragraph. *)
+      List.filter_map
+        (fun (((row, _) : Block.Table.row node), _) ->
+          match row with
+          | `Data cells | `Header cells ->
+              Some
+                (String.concat " | "
+                   (List.map (fun (i, _) -> inline_to_string ctx i) cells))
+          | `Sep _ -> None)
+        (Block.Table.rows t)
+  | _ -> []
+
+(** [convert md] is the odoc markup for the CommonMark text [md], or [None]
+    if it is empty. *)
+let convert md =
+  let doc = Doc.of_string ~strict:false md in
+  let ctx = { defs = Doc.defs doc; in_link = false } in
+  match block ctx (Doc.block doc) with
+  | [] -> None
+  | paragraphs -> Some (String.concat "\n\n" paragraphs)
+
+(* Doc comments vs attributes. A doc comment is lexed by OCaml: "(*" opens
+   a nested comment and string literals are lexed too. When the text
+   contains such tokens we use an attribute instead; odoc renders both the
+   same way. *)
+let comment_safe s =
+  let n = String.length s in
+  let rec go i =
+    i >= n - 1
+    || (match s.[i], s.[i + 1] with
+        | '(', '*' | '*', ')' | '{', '|' -> false
+        | _ -> true)
+       && go (i + 1)
+  in
+  (not (String.contains s '"')) && go 0
+  && not (String.length s > 0 && s.[n - 1] = '*')
