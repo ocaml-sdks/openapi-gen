@@ -43,7 +43,21 @@ type def =
   | Record of field list
   | Enum of (string * string) list  (** JSON value, OCaml constructor *)
   | Union of { tag : string; tag_field : string; common : field list; cases : case list }
-  | Opaque of string list  (** untagged union: alternatives, for the docs *)
+  | Opaque of string list  (** free-form object, or a union that could not be typed *)
+  | Untagged of ucase list  (** union without a tag: tried by kind and member names *)
+
+and ukind =
+  | UObject of string list * string list  (** known, required member names *)
+  | UAny_object
+  | UString
+  | UEnum of string list
+  | UNumber
+  | UInteger
+  | UBool
+  | UArray
+  | UAny
+
+and ucase = { ucons : string; uty : ty; ukind : ukind; udoc : string option }
 
 type entry = { mname : string; def : def; doc : string option }
 
@@ -410,10 +424,56 @@ and union_def st ~mname v branches =
   in
   match tag with
   | None ->
-      let alt (b, _) =
-        match schema_ref_name b with Some n -> strip_prefix st n | None -> Yojson.Safe.to_string b
+      (* No tag: one constructor per alternative, chosen at decoding time by
+         the value's kind and, for objects, member names. *)
+      let used = ref [ "Other" ] in
+      let ucases =
+        List.mapi
+          (fun i (b, vb) ->
+            let target = deref st b in
+            let hint =
+              match str "title" target with
+              | Some t -> mname ^ "_" ^ snake t
+              | None -> Printf.sprintf "%s_%d" mname (i + 1)
+            in
+            let uty = ty_of st ~hint b in
+            let ukind =
+              if vb.props <> [] then
+                UObject (List.map fst vb.props, List.filter (fun r -> List.mem_assoc r vb.props) vb.required)
+              else
+                match match scalar_union st target with Some k -> Some k | None -> str "type" target with
+                | Some "string" -> (match strings "enum" target with [] -> UString | values -> UEnum values)
+                | Some "integer" -> UInteger
+                | Some "number" -> UNumber
+                | Some "boolean" -> UBool
+                | Some "array" -> UArray
+                | Some "object" -> UAny_object
+                | _ -> if vb.union <> None then UAny_object else UAny
+            in
+            let base =
+              match uty with
+              | Named m -> m
+              | Prim String -> "String"
+              | Prim Int -> "Int"
+              | Prim Float -> "Number"
+              | Prim Bool -> "Bool"
+              | Prim Json -> "Json"
+              | List _ -> "List"
+              | Map _ -> "Map"
+            in
+            let ucons = uniq !used base in
+            used := ucons :: !used;
+            let udoc = match str "description" target with Some d -> Some d | None -> str "title" target in
+            { ucons; uty; ukind; udoc })
+          cases
       in
-      (Opaque (List.map alt cases), v.descr)
+      (* A union covering every kind of JSON value is just "any value". *)
+      let covers k = List.exists (fun c -> List.mem c.ukind k) ucases in
+      let object_kind = List.exists (fun c -> match c.ukind with UObject _ | UAny_object | UAny -> true | _ -> false) ucases in
+      let string_kind = covers [ UString ] || List.exists (fun c -> match c.ukind with UEnum _ -> true | _ -> false) ucases in
+      if object_kind && string_kind && covers [ UNumber; UInteger ] && covers [ UBool ] && covers [ UArray ] then
+        (Opaque [ "any JSON value" ], v.descr)
+      else (Untagged ucases, v.descr)
   | Some tag ->
       let in_all p s = List.for_all (fun (_, vb) -> List.assoc_opt p vb.props = Some s) cases in
       let hoisted =

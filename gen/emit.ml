@@ -157,6 +157,48 @@ let emit_entry ~fallback mli ml (e : entry) =
       Printf.bprintf ml "  let to_string = function\n%s    | Other s -> s\n\n"
         (String.concat "" (List.map (fun (v, c) -> Printf.sprintf "    | %s -> %S\n" c v) values));
       Printf.bprintf ml "  let jsont = Jsont.map ~kind:%S ~dec:of_string ~enc:to_string Jsont.string\n" e.mname
+  | Untagged cases ->
+      let decl doc =
+        String.concat ""
+          (List.map
+             (fun c ->
+               let attr, comment = if doc then field_doc (md c.udoc) else ("", "") in
+               Printf.sprintf "    | %s of %s%s%s\n" c.ucons (ty_atom c.uty) attr comment)
+             cases)
+        ^
+        if doc then "    | Other of Jsont.json  (** A value that matches none of the alternatives. *)\n"
+        else "    | Other of Jsont.json\n"
+      in
+      Printf.bprintf mli "  type t =\n%s\n%s" (decl true) jsont_doc;
+      Printf.bprintf ml "  type t =\n%s\n" (decl false);
+      let u = rt ^ ".Untagged" in
+      let kind = function
+        | UObject (known, required) ->
+            let l xs = "[" ^ String.concat "; " (List.map (Printf.sprintf "%S") xs) ^ "]" in
+            Printf.sprintf "(%s.Object (%s, %s))" u (l known) (l required)
+        | UAny_object -> u ^ ".Any_object"
+        | UString -> u ^ ".String"
+        | UEnum values -> Printf.sprintf "(%s.Enum [%s])" u (String.concat "; " (List.map (Printf.sprintf "%S") values))
+        | UNumber -> u ^ ".Number"
+        | UInteger -> u ^ ".Integer"
+        | UBool -> u ^ ".Bool"
+        | UArray -> u ^ ".Array"
+        | UAny -> u ^ ".Any"
+      in
+      Printf.bprintf ml
+        "  let jsont =\n\
+        \    let dec =\n\
+        \      %s.decode ~other:(fun j -> Other j)\n\
+        \        [ %s ]\n\
+        \    in\n\
+        \    let enc = function\n%s      | Other j -> j\n\
+        \    in\n\
+        \    Jsont.map ~kind:%S ~dec ~enc Jsont.json\n"
+        u
+        (String.concat ";\n          "
+           (List.map (fun c -> Printf.sprintf "%s.case %s %s (fun x -> %s x)" u (kind c.ukind) (codec c.uty) c.ucons) cases))
+        (String.concat "" (List.map (fun c -> Printf.sprintf "      | %s x -> %s.encode %s x\n" c.ucons u (codec c.uty)) cases))
+        e.mname
   | Opaque alternatives ->
       let alt_doc =
         match alternatives with
@@ -396,6 +438,12 @@ let fallback_docs entries ops =
             (fun m -> add m (Printf.sprintf "Type of the [%s] member of {!%s.t}." f.json_name e.mname))
             (named f.ty))
         fields;
+      (match e.def with
+      | Untagged cs ->
+          List.iter
+            (fun c -> Option.iter (fun m -> add m (Printf.sprintf "An alternative of {!%s.t}." e.mname)) (named c.uty))
+            cs
+      | _ -> ());
       match e.def with
       | Union u ->
           List.iter

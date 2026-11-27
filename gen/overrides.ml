@@ -1,6 +1,7 @@
 (* Corrections to the specification, from observed API behaviour. They live
    in overrides.json at the root of the project: a map from a JSON pointer
-   to an object whose members are merged into the object found there. *)
+   to a JSON Merge Patch (RFC 7386) applied to the object found there: its
+   members are merged recursively, and a null member deletes the key. *)
 
 let file = Option.value ~default:"overrides.json" (Sys.getenv_opt "CFGEN_OVERRIDES")
 
@@ -8,8 +9,17 @@ let rec merge (target : Yojson.Safe.t) (patch : Yojson.Safe.t) =
   match (target, patch) with
   | `Assoc t, `Assoc p ->
       `Assoc
-        (List.map (fun (k, v) -> match List.assoc_opt k p with Some v' -> (k, merge v v') | None -> (k, v)) t
-        @ List.filter (fun (k, _) -> not (List.mem_assoc k t)) p)
+        (List.filter_map
+           (fun (k, v) ->
+             match List.assoc_opt k p with
+             | Some `Null -> None
+             | Some v' -> Some (k, merge v v')
+             | None -> Some (k, v))
+           t
+        @ List.filter_map
+            (fun (k, v) -> if List.mem_assoc k t || v = `Null then None else Some (k, merge (`Assoc []) v))
+            p)
+  | _, `Assoc _ -> merge (`Assoc []) patch
   | _, p -> p
 
 let rec update (j : Yojson.Safe.t) path f =
