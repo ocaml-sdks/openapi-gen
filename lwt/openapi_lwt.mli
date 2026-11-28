@@ -11,9 +11,10 @@
 
 exception Error of Cloudflare_runtime.error
 (** An API error, an undecodable response, a transport failure (including a
-    timeout), or a failed Worker binding call. *)
+    timeout), or a failed Worker binding call. The same exception as
+    {!Cloudflare_runtime.Error}. *)
 
-type retry = {
+type retry = Cloudflare_runtime.Retry.t = {
   max_retries : int;  (** Retries after the first attempt. *)
   initial_delay : float;  (** Seconds before the first retry. *)
   max_delay : float;  (** Cap on the delay between attempts, and on [Retry-After]. *)
@@ -99,3 +100,12 @@ val upload :
     raw body, else [application/octet-stream]. With [length], it is sent as
     [Content-Length] (some endpoints need it); otherwise the body is sent
     chunked. Not retried: the stream is consumed. *)
+
+(** {1 Code written once for every runner}
+
+    E.g. the REST implementations of the services, see
+    {!Cloudflare_runtime.RUNNER}. *)
+
+module Io : Cloudflare_runtime.IO with type 'a t = 'a Lwt.t
+
+module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = unit

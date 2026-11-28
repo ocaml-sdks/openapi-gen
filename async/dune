@@ -1,0 +1,8 @@
+; Run Cloudflare API operations with Async: libcurl in Async's thread pool.
+; (cohttp-async is not used: its TLS goes through async_ssl, which does not
+; build with OpenSSL 4.)
+(library
+ (name cloudflare_async)
+ (public_name cloudflare-api-async)
+ (optional)
+ (libraries cloudflare_runtime async_kernel async_unix core curl threads.posix))
