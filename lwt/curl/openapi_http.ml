@@ -75,9 +75,16 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
             Curl.set_upload c true;
             Option.iter (Curl.set_infilesize c) length;
             let pending = ref "" in
+            (* The next chunk, [""] at the end: curl takes [""] as the end
+               of the body, so empty chunks are skipped. *)
+            let rec next () =
+              Lwt.bind (Lwt_stream.get chunks) (function
+                | Some "" -> next ()
+                | Some s -> Lwt.return s
+                | None -> Lwt.return "")
+            in
             Curl.set_readfunction c (fun n ->
-                if !pending = "" then
-                  pending := Option.value ~default:"" (Lwt_preemptive.run_in_main (fun () -> Lwt_stream.get chunks));
+                if !pending = "" then pending := Lwt_preemptive.run_in_main next;
                 let k = min n (String.length !pending) in
                 let out = String.sub !pending 0 k in
                 pending := String.sub !pending k (String.length !pending - k);
