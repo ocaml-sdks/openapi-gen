@@ -220,8 +220,8 @@ let emit_entry ~fallback mli ml (e : entry) =
         if doc then
           Printf.sprintf
             "    | Other of Jsont.json\n\
-            \        (** A [%s] that was not known when these bindings were generated. Holds\n\
-            \            the object's other members; the [%s] value itself is not kept. *)\n"
+            \        (** A [%s] that was not known when these bindings were generated: the\n\
+            \            object's members other than the common ones, [%s] included. *)\n"
             tag tag
         else "    | Other of Jsont.json\n"
       in
@@ -234,6 +234,7 @@ let emit_entry ~fallback mli ml (e : entry) =
       record_type_ml ml common (Printf.sprintf "    %s : case;\n" tag_field);
       Buffer.add_string mli jsont_doc;
       Buffer.add_string ml "  let jsont =\n";
+      Printf.bprintf ml "    let tagged = %s.Tagged.create ~name:%S in\n" rt tag;
       Printf.bprintf ml "    let known = [ %s ] in\n"
         (String.concat "; " (List.map (fun c -> Printf.sprintf "%S" c.tag_value) cases));
       Buffer.add_string ml
@@ -244,32 +245,34 @@ let emit_entry ~fallback mli ml (e : entry) =
         (fun c ->
           match c.case_module with
           | Some m ->
-              Printf.bprintf ml "    let case_%s = Jsont.Object.Case.map %S %s.jsont ~dec:(fun x -> %s x) in\n"
-                c.constr c.tag_value m c.constr
+              Printf.bprintf ml
+                "    let case_%s =\n      Jsont.Object.Case.map %S %s.jsont ~dec:(fun x -> %s.Tagged.known tagged; %s x)\n    in\n"
+                c.constr c.tag_value m rt c.constr
           | None ->
               Printf.bprintf ml
                 "    let case_%s =\n\
                 \      Jsont.Object.Case.map %S\n\
                 \        (Jsont.Object.map ~kind:%S () |> Jsont.Object.skip_unknown |> Jsont.Object.finish)\n\
-                \        ~dec:(fun () -> %s)\n\
+                \        ~dec:(fun () -> %s.Tagged.known tagged; %s)\n\
                 \    in\n"
-                c.constr c.tag_value c.tag_value c.constr)
+                c.constr c.tag_value c.tag_value rt c.constr)
         cases;
-      Buffer.add_string ml
+      Printf.bprintf ml
         "    let case_other =\n\
         \      Jsont.Object.Case.map \"\"\n\
         \        (Jsont.Object.map Stdlib.Fun.id |> Jsont.Object.keep_unknown Jsont.json_mems ~enc:Stdlib.Fun.id\n\
         \         |> Jsont.Object.finish)\n\
-        \        ~dec:(fun j -> Other j)\n\
-        \    in\n";
+        \        ~dec:(fun j -> Other (%s.Tagged.other tagged j))\n\
+        \    in\n"
+        rt;
       Printf.bprintf ml "    Jsont.Object.map ~kind:%S %s\n" e.mname (constructor_fun common [ tag_field ]);
       List.iter (fun f -> Buffer.add_string ml (field_mem f)) common;
       Printf.bprintf ml
-        "    |> Jsont.Object.case_mem %S Jsont.string ~tag_compare ~enc:(fun (r : t) -> r.%s)\n\
-        \         ~enc_case:(function\n%s           | Other j -> Jsont.Object.Case.value case_other j)\n\
+        "    |> Jsont.Object.case_mem %S (%s.Tagged.tag_jsont tagged) ~tag_compare ~enc:(fun (r : t) -> r.%s)\n\
+        \         ~enc_case:(function\n%s           | Other j -> Jsont.Object.Case.value case_other (%s.Tagged.encode_other tagged j))\n\
         \         Jsont.Object.Case.[ %s; make case_other ]\n\
         \    |> Jsont.Object.finish\n"
-        tag tag_field
+        tag rt tag_field
         (String.concat ""
            (List.map
               (fun c ->
@@ -277,6 +280,7 @@ let emit_entry ~fallback mli ml (e : entry) =
                 | Some _ -> Printf.sprintf "           | %s x -> Jsont.Object.Case.value case_%s x\n" c.constr c.constr
                 | None -> Printf.sprintf "           | %s -> Jsont.Object.Case.value case_%s ()\n" c.constr c.constr)
               cases))
+        rt
         (String.concat "; " (List.map (fun c -> "make case_" ^ c.constr) cases)));
   Printf.bprintf mli "end%s\n\n" after;
   Buffer.add_string ml "end\n\n"
