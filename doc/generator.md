@@ -3,12 +3,12 @@
 How the REST API bindings are generated from Cloudflare's OpenAPI specification.
 
 
-`gen-api.sh` regenerates `api/` from `spec/openapi.json` (pinned, see
-`spec/VERSION`) and `overrides.json`. The output is committed, so building
+`gen/gen-api.sh` regenerates `api/` from `gen/spec/openapi.json` (pinned, see
+`gen/spec/VERSION`) and `gen/overrides.json`. The output is committed, so building
 the packages needs neither. CI checks that regenerating changes nothing.
 
 - **Docs:** descriptions are Markdown, converted to odoc. All 49,865
-  descriptions and summaries convert with no odoc warning (`doccheck/`).
+  descriptions and summaries convert with no odoc warning (`dev/doccheck/`).
   Operation docs include the request line, accepted token permissions,
   plan availability and `@param` for each parameter. Field docs include
   the spec's example value.
@@ -51,7 +51,7 @@ the packages needs neither. CI checks that regenerating changes nothing.
       `Cloudflare_runtime.Multipart.file`: bytes, with an optional
       filename and content type;
     - an array of binary is a list of files, in parts with the same name;
-      with `"x-cfgen-part-name": "filename"` (set in `overrides.json` for
+      with `"x-cfgen-part-name": "filename"` (set in `gen/overrides.json` for
       Worker script uploads, as wrangler does), each part is named by its
       file's filename instead;
     - anything else (objects, arrays) is a JSON part (`application/json`),
@@ -75,7 +75,7 @@ the packages needs neither. CI checks that regenerating changes nothing.
   A required scalar or list member decodes `null` or absence to its zero
   value, optional members accept both absent and `null`, enums have an
   `Other` case, and unknown members are ignored.
-- **`overrides.json`:** corrections to the spec, found against the live
+- **`gen/overrides.json`:** corrections to the spec, found against the live
   API. Each is a JSON Merge Patch (RFC 7386) at a JSON pointer (with
   RFC 6901 escapes: `~1` for `/` in a path). For example:
   - a DNS record's `comment` is nullable;
@@ -90,7 +90,7 @@ the packages needs neither. CI checks that regenerating changes nothing.
     form is grouped and generated, with an `account_or_zone` argument
     (e.g. `Cloudflare_api_rulesets.list ~account_or_zone
     ~account_or_zone_id`), so the copies are left out.
-  - The other 2 (NEL settings) get a group from `groups.json`, by tag.
+  - The other 2 (NEL settings) get a group from `gen/groups.json`, by tag.
     Their method names are derived from the HTTP method and the path, in
     the style of Cloudflare's SDKs (`list`, `get`, `create`, `update`,
     `edit`, `delete`, or an action's name). A name already taken in the

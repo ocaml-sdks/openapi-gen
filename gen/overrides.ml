@@ -1,9 +1,9 @@
 (* Corrections to the specification, from observed API behaviour. They live
-   in overrides.json at the root of the project: a map from a JSON pointer
+   in gen/overrides.json: a map from a JSON pointer
    to a JSON Merge Patch (RFC 7386) applied to the object found there: its
    members are merged recursively, and a null member deletes the key. *)
 
-let file = Option.value ~default:"overrides.json" (Sys.getenv_opt "CFGEN_OVERRIDES")
+let file = Option.value ~default:"gen/overrides.json" (Sys.getenv_opt "CFGEN_OVERRIDES")
 
 let rec merge (target : Yojson.Safe.t) (patch : Yojson.Safe.t) =
   match (target, patch) with
