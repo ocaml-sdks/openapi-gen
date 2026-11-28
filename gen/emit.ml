@@ -127,8 +127,116 @@ let constructor_fun fields extra =
 
 let jsont_doc = "  val jsont : t Jsont.t\n  (** JSON codec. *)\n"
 
+(* Form bodies: one record field per part (or per name/value pair). *)
+
+let mp = rt ^ ".Multipart"
+
+let part_ty ~urlencoded ((f : field), kind) =
+  match kind with
+  | Text | Json_part -> field_ty f
+  | File ->
+      let t = if urlencoded then "string" else mp ^ ".file" in
+      if f.required && not f.nullable then t else t ^ " option"
+  | Files | Files_by_filename -> (if urlencoded then "string" else mp ^ ".file") ^ " list"
+
+let named_ty ~urlencoded = if urlencoded then "(string * string) list" else mp ^ ".part list"
+
+let part_doc ~urlencoded ((f : field), kind) =
+  let n = Markdown_odoc.code_span f.json_name in
+  let what =
+    match (kind, urlencoded) with
+    | Text, false -> Printf.sprintf "Text part %s." n
+    | Json_part, false -> Printf.sprintf "JSON part %s ([application/json])." n
+    | File, false -> Printf.sprintf "File part %s." n
+    | Files, false -> Printf.sprintf "File parts, one per file, all named %s." n
+    | Files_by_filename, false ->
+        Printf.sprintf
+          "File parts, one per file, each named by its filename (or %s if it has none). Give each file the \
+           filename that references it."
+          n
+    | (Text | File), true -> Printf.sprintf "Field %s." n
+    | Json_part, true -> Printf.sprintf "Field %s, as JSON text." n
+    | (Files | Files_by_filename), true -> Printf.sprintf "Field %s, repeated." n
+  in
+  (* Examples of files are curl syntax ("@document.pdf"): leave them out. *)
+  let f = match kind with File | Files | Files_by_filename -> { f with example = None } | _ -> f in
+  join_paragraphs (what :: Option.to_list (field_docs f))
+
+let named_doc ~urlencoded (f : field) =
+  join_paragraphs
+    ((if urlencoded then "Fields with any names: (name, value)."
+      else "Parts with any names: (part name, contents).")
+    :: Option.to_list (md f.doc))
+
+let text_conv ty v =
+  match ty with
+  | Prim Int -> Printf.sprintf "(string_of_int %s)" v
+  | Prim Float -> Printf.sprintf "(%s.Query.float %s)" rt v
+  | Prim Bool -> Printf.sprintf "(string_of_bool %s)" v
+  | Named m -> Printf.sprintf "(%s.to_string %s)" m v
+  | _ -> v
+
+(* The code of a field's parts, a list. *)
+let part_code ~urlencoded ((f : field), kind) =
+  let one v =
+    match (kind, urlencoded) with
+    | Text, false -> Printf.sprintf "%s.text %S %s" mp f.json_name (text_conv f.ty v)
+    | Text, true -> Printf.sprintf "(%S, %s)" f.json_name (text_conv f.ty v)
+    | Json_part, false -> Printf.sprintf "%s.json %S %s %s" mp f.json_name (codec f.ty) v
+    | Json_part, true -> Printf.sprintf "(%S, %s.Query.json %s %s)" f.json_name rt (codec f.ty) v
+    | _ -> Printf.sprintf "(%S, %s)" f.json_name v
+  in
+  let r = "r." ^ f.name in
+  match kind with
+  | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" mp f.json_name r
+  | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
+  | Text | Json_part | File ->
+      if not (f.required && not f.nullable) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
+      else Printf.sprintf "[ %s ]" (one r)
+
+let emit_parts mli ml ~urlencoded parts named =
+  Buffer.add_string mli "  type t = {\n";
+  Buffer.add_string ml "  type t = {\n";
+  List.iter
+    (fun ((f : field), _ as p) ->
+      let attr, comment = field_doc (part_doc ~urlencoded p) in
+      Printf.bprintf mli "    %s : %s%s;%s\n" f.name (part_ty ~urlencoded p) attr comment;
+      Printf.bprintf ml "    %s : %s;\n" f.name (part_ty ~urlencoded p))
+    parts;
+  Option.iter
+    (fun (f : field) ->
+      let attr, comment = field_doc (named_doc ~urlencoded f) in
+      Printf.bprintf mli "    %s : %s;%s%s\n" f.name (named_ty ~urlencoded) attr comment;
+      Printf.bprintf ml "    %s : %s;\n" f.name (named_ty ~urlencoded))
+    named;
+  Buffer.add_string mli "  }\n";
+  Buffer.add_string ml "  }\n";
+  let fn, ty = if urlencoded then ("to_form", "(string * string) list") else ("to_parts", mp ^ ".part list") in
+  Printf.bprintf mli "\n  val %s : t -> %s\n  (** The %s. *)\n" fn ty
+    (if urlencoded then "name/value pairs, in the order of the fields" else "parts: text and JSON parts first, then files");
+  (* Fields before files, as some servers require (and as wrangler and
+     browsers do with forms whose file inputs come last). *)
+  let fields, files = List.partition (fun (_, k) -> k = Text || k = Json_part) parts in
+  Printf.bprintf ml "\n  let %s (r : t) =\n    Stdlib.List.concat\n      [\n%s      ]\n" fn
+    (String.concat ""
+       (List.map (fun p -> "        " ^ part_code ~urlencoded p ^ ";\n") (if urlencoded then parts else fields @ files)
+       @ Option.to_list (Option.map (fun (f : field) -> "        r." ^ f.name ^ ";\n") named)))
+
+let parts_intro ~urlencoded =
+  if urlencoded then
+    "Sent as [application/x-www-form-urlencoded]: one name/value pair per field; an absent optional field is \
+     left out."
+  else
+    "Sent as [multipart/form-data]: one part per field, named after it (unless stated otherwise), text and \
+     JSON parts before files; an absent optional field sends no part, an empty list none."
+
 let emit_entry ~fallback mli ml (e : entry) =
   let doc = match md e.doc with Some d -> Some d | None -> fallback e.mname in
+  let doc =
+    match e.def with
+    | Parts { urlencoded; _ } -> join_paragraphs (Option.to_list doc @ [ parts_intro ~urlencoded ])
+    | _ -> doc
+  in
   let before, after = item_doc ~indent:"" doc in
   Buffer.add_string mli before;
   Printf.bprintf mli "module %s : sig\n" e.mname;
@@ -202,6 +310,7 @@ let emit_entry ~fallback mli ml (e : entry) =
            (List.map (fun c -> Printf.sprintf "%s.case %s %s (fun x -> %s x)" u (kind c.ukind) (codec c.uty) c.ucons) cases))
         (String.concat "" (List.map (fun c -> Printf.sprintf "      | %s x -> %s.encode %s x\n" c.ucons u (codec c.uty)) cases))
         e.mname
+  | Parts { urlencoded; parts; named } -> emit_parts mli ml ~urlencoded parts named
   | Opaque alternatives ->
       let alt_doc =
         match alternatives with
@@ -373,7 +482,11 @@ let emit_op entries mli ml (op : op) =
   in
   let args =
     List.map arg_ty ordered
-    @ (match op.body with Some (Json_body t) -> [ "body:" ^ ty_s t ] | Some (Raw_body _) -> [ "body:string" ] | None -> [])
+    @ (match op.body with
+      | Some (Json_body t) -> [ "body:" ^ ty_s t ]
+      | Some (Raw_body _) -> [ "body:string" ]
+      | Some (Multipart_body m | Form_body m) -> [ "body:" ^ m ^ ".t" ]
+      | None -> [])
     @ [ "unit" ]
   in
   let before, after = item_doc ~indent:"" (op_doc op) in
@@ -400,6 +513,8 @@ let emit_op entries mli ml (op : op) =
   (match op.body with
   | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" rt (codec t)
   | Some (Raw_body ct) -> Printf.bprintf ml "    ~body:(%s.Raw_body { content_type = %S; data = body })\n" rt ct
+  | Some (Multipart_body m) -> Printf.bprintf ml "    ~body:(%s.Multipart_body (%s.to_parts body))\n" rt m
+  | Some (Form_body m) -> Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" rt m
   | None -> ());
   (match op.response with
   | Json_response t -> Printf.bprintf ml "    ~response:(%s.Json %s)\n" rt (codec t)
@@ -424,7 +539,7 @@ let fallback_docs entries ops =
     (fun op ->
       Option.iter
         (fun m -> add m (Printf.sprintf "Request body of {!val-%s}." op.fn))
-        (match op.body with Some (Json_body t) -> named t | _ -> None);
+        (match op.body with Some (Json_body t) -> named t | Some (Multipart_body m | Form_body m) -> Some m | _ -> None);
       (match op.response with
       | Json_response t | Result_response (t, _) | Page_response t ->
           Option.iter (fun m -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)) (named t)
@@ -438,11 +553,12 @@ let fallback_docs entries ops =
     ops;
   List.iter
     (fun (e : entry) ->
-      let fields = match e.def with Record f -> f | Union u -> u.common | _ -> [] in
+      let fields = match e.def with Record f -> f | Union u -> u.common | Parts p -> List.map fst p.parts | _ -> [] in
+      let what = match e.def with Parts _ -> "part" | _ -> "member" in
       List.iter
         (fun (f : field) ->
           Option.iter
-            (fun m -> add m (Printf.sprintf "Type of the [%s] member of {!%s.t}." f.json_name e.mname))
+            (fun m -> add m (Printf.sprintf "Type of the [%s] %s of {!%s.t}." f.json_name what e.mname))
             (named f.ty))
         fields;
       (match e.def with

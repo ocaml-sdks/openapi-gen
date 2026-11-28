@@ -45,6 +45,17 @@ type def =
   | Union of { tag : string; tag_field : string; common : field list; cases : case list }
   | Opaque of string list  (** free-form object, or a union that could not be typed *)
   | Untagged of ucase list  (** union without a tag: tried by kind and member names *)
+  | Parts of { urlencoded : bool; parts : (field * part_kind) list; named : field option }
+      (** The fields of a [multipart/form-data] (or, with [urlencoded],
+          [application/x-www-form-urlencoded]) body, and the field holding
+          parts with arbitrary names ([additionalProperties]), if any. *)
+
+and part_kind =
+  | Text  (** a scalar, as text *)
+  | Json_part  (** any other value, as JSON *)
+  | File  (** bytes, with an optional filename and content type *)
+  | Files  (** several files, in parts with the field's name *)
+  | Files_by_filename  (** several files, each in a part named by its filename *)
 
 and ukind =
   | UObject of string list * string list  (** known, required member names *)
@@ -72,7 +83,11 @@ type param = {
   pdoc : string option;
 }
 
-type body = Json_body of ty | Raw_body of string  (** content type *)
+type body =
+  | Json_body of ty
+  | Raw_body of string  (** content type *)
+  | Multipart_body of string  (** the module of a [Parts] definition *)
+  | Form_body of string  (** the module of a [Parts] definition, urlencoded *)
 
 type response =
   | Json_response of ty  (** a JSON body that is not an envelope *)
@@ -524,6 +539,91 @@ and union_def st ~mname v branches =
       (Union { tag; tag_field = value_name tag; common; cases }, v.descr)
 
 (* ---------------------------------------------------------------------- *)
+(* Form bodies ([multipart/form-data], [application/x-www-form-urlencoded]) *)
+
+(* [format: binary], possibly as one alternative of an [anyOf]. *)
+let is_binary st s =
+  let bin b = str "format" (deref st b) = Some "binary" in
+  let s = deref st s in
+  bin s
+  ||
+  match (member "oneOf" s, member "anyOf" s) with
+  | Some (`List l), _ | None, Some (`List l) -> List.exists bin l
+  | _ -> false
+
+(* A string the spec shows uploaded with curl's [@file] syntax: an example
+   such as "@document.pdf", or [--form 'file=@...'] in its description. *)
+let curl_file st s =
+  let d = deref st s in
+  let first k = match member k s with Some v -> Some v | None -> member k d in
+  str "type" d = Some "string"
+  && ((match first "example" with Some (`String e) -> String.starts_with ~prefix:"@" e | _ -> false)
+     ||
+     match first "description" with
+     | Some (`String t) -> ( try ignore (Str.search_forward (Str.regexp_string "=@") t 0); true with Not_found -> false)
+     | _ -> false)
+
+let is_enum_ty st = function
+  | Named m -> List.exists (fun e -> e.mname = m && match e.def with Enum _ -> true | _ -> false) st.order
+  | _ -> false
+
+let parts_def st ~mname ~urlencoded j =
+  let v = flatten st j in
+  let fields = fields_of st ~parent:mname ~required:v.required v.props in
+  let parts =
+    List.map2
+      (fun (f : field) (_, s) ->
+        let d = deref st s in
+        let kind =
+          if is_binary st s || curl_file st s then File
+          else
+            match (str "type" d, member "items" d) with
+            | Some "array", Some items when is_binary st items ->
+                if str "x-cfgen-part-name" s = Some "filename" || str "x-cfgen-part-name" d = Some "filename" then
+                  Files_by_filename
+                else Files
+            | _ -> (
+                match f.ty with
+                | Prim (String | Int | Float | Bool) -> Text
+                | t when is_enum_ty st t -> Text
+                | _ -> Json_part)
+        in
+        (f, kind))
+      fields v.props
+  in
+  (* Parts with arbitrary names (e.g. a snippet's files, named by the user). *)
+  let named =
+    match member "additionalProperties" (deref st j) with
+    | Some (`Assoc _ as s) ->
+        Some
+          {
+            json_name = "";
+            name = uniq (List.map (fun (f : field) -> f.name) fields) "files";
+            ty = Prim String;
+            required = false;
+            nullable = false;
+            doc = str "description" (deref st s);
+            example = None;
+            deprecated = false;
+          }
+    | _ -> None
+  in
+  (Parts { urlencoded; parts; named }, v.descr)
+
+let form_body st ~hint ~urlencoded = function
+  | None -> Error "request body without schema"
+  | Some s -> (
+      let v = flatten st s in
+      let additional = match member "additionalProperties" (deref st s) with Some (`Assoc _) -> true | _ -> false in
+      if v.union <> None then Error "form request body is a union"
+      else if v.props = [] && not additional then Error "form request body without properties"
+      else
+        let key = Printf.sprintf "parts:%b:%s" urlencoded (Yojson.Safe.to_string s) in
+        match define st ~key ~mname:hint (fun mname -> parts_def st ~mname ~urlencoded s) with
+        | `Ok m -> Ok (if urlencoded then Form_body m else Multipart_body m)
+        | `Cycle _ -> Error "recursive form request body")
+
+(* ---------------------------------------------------------------------- *)
 (* Operations *)
 
 let methods = [ "get"; "post"; "put"; "patch"; "delete" ]
@@ -564,15 +664,29 @@ let operations st ~group =
               let body_content =
                 Option.bind (member "requestBody" o) (fun rb -> member "content" (deref st rb))
               in
-              let body =
+              (* Form bodies are typed after all the other types of the
+                 group (see [resolve] below), so that adding them does not
+                 move existing definitions. *)
+              let body, deferred =
                 match body_content with
-                | None -> Ok None
+                | None -> (Ok None, None)
                 | Some (`Assoc l) -> (
+                    let media ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
+                    let schema_of ct = Option.map (fun (_, c) -> member "schema" c) (List.find_opt (fun (c, _) -> media c = ct) l) in
+                    let form =
+                      match schema_of "multipart/form-data" with
+                      | Some s -> Some (false, s)
+                      | None -> Option.map (fun s -> (true, s)) (schema_of "application/x-www-form-urlencoded")
+                    in
+                    (* An operation that also takes JSON or raw bytes keeps
+                       that body, and gets a second function for the
+                       multipart one. *)
+                    let variant = match form with Some (false, s) -> Some (`Variant s) | _ -> None in
                     match List.find_opt (fun (ct, _) -> is_json ct) l with
                     | Some (_, c) -> (
                         match member "schema" c with
-                        | Some s -> Ok (Some (Json_body (ty_of st ~hint:(hint ^ "_body") s)))
-                        | None -> Error "request body without schema")
+                        | Some s -> (Ok (Some (Json_body (ty_of st ~hint:(hint ^ "_body") s))), variant)
+                        | None -> (Error "request body without schema", None))
                     | None -> (
                         (* Bytes or text: the caller provides the encoded body. *)
                         match
@@ -580,9 +694,12 @@ let operations st ~group =
                             (fun (ct, _) -> not (String.starts_with ~prefix:"multipart/" ct || ct = "application/x-www-form-urlencoded"))
                             l
                         with
-                        | Some (ct, _) -> Ok (Some (Raw_body ct))
-                        | None -> Error ("request body is " ^ String.concat ", " (List.map fst l))))
-                | Some _ -> Error "unexpected request body"
+                        | Some (ct, _) -> (Ok (Some (Raw_body ct)), variant)
+                        | None -> (
+                            match form with
+                            | Some (urlencoded, s) -> (Ok None, Some (`Form (urlencoded, s)))
+                            | None -> (Error ("request body is " ^ String.concat ", " (List.map fst l)), None))))
+                | Some _ -> (Error "unexpected request body", None)
               in
               let response =
                 let responses = Option.value ~default:(`Assoc []) (member "responses" o) in
@@ -653,19 +770,45 @@ let operations st ~group =
                     | _ -> []
                   in
                   ops :=
-                    {
-                      fn; meth; path; params; body; body_doc; response;
-                      summary = str "summary" o;
-                      description = str "description" o;
-                      deprecated = bool "deprecated" o;
-                      token_groups = strings "x-api-token-group" o;
-                      plans;
-                    }
+                    ( {
+                        fn; meth; path; params; body; body_doc; response;
+                        summary = str "summary" o;
+                        description = str "description" o;
+                        deprecated = bool "deprecated" o;
+                        token_groups = strings "x-api-token-group" o;
+                        plans;
+                      },
+                      deferred )
                     :: !ops
               | Error e, _ | _, Error e -> skip e)
           | _ -> ())
         methods)
     paths;
+  let resolve ((op : op), deferred) =
+    let skip fn reason = skipped := { sk_fn = fn; sk_meth = op.meth; sk_path = op.path; reason } :: !skipped in
+    match deferred with
+    | None -> [ op ]
+    | Some (`Form (urlencoded, s)) -> (
+        match form_body st ~hint:(module_name op.fn ^ "_body") ~urlencoded s with
+        | Ok b -> [ { op with body = Some b } ]
+        | Error e ->
+            skip op.fn e;
+            [])
+    | Some (`Variant s) -> (
+        let fn = op.fn ^ "_multipart" in
+        match form_body st ~hint:(module_name fn ^ "_body") ~urlencoded:false s with
+        | Ok b ->
+            let note = "Sends the request body as `multipart/form-data`." in
+            [ op;
+              { op with
+                fn;
+                body = Some b;
+                description = Some (match op.description with Some d -> note ^ "\n\n" ^ d | None -> note) } ]
+        | Error e ->
+            skip fn e;
+            [ op ])
+  in
+  let ops = List.concat_map resolve (List.rev !ops) in
   (* Labels must be distinct: a query parameter may share its name with a
      path parameter. *)
   let dedupe_labels op =
@@ -686,7 +829,7 @@ let operations st ~group =
   in
   (* Function names must be distinct within a group: the same method name is
      often used for the account- and zone-scoped variants of an endpoint. *)
-  let ops = List.map dedupe_labels (List.rev !ops) in
+  let ops = List.map dedupe_labels ops in
   let scope op =
     match String.split_on_char '/' op.path with
     | _ :: "accounts" :: _ -> "account"

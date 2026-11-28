@@ -39,7 +39,11 @@ let apply ?(file = file) spec =
           (fun spec (pointer, patch) ->
             if String.length pointer > 0 && pointer.[0] = '_' then spec (* comments *)
             else
-              let path = List.tl (String.split_on_char '/' pointer) in
+              (* RFC 6901 escapes: "~1" is "/", "~0" is "~" *)
+              let unescape s =
+                Str.global_replace (Str.regexp_string "~0") "~" (Str.global_replace (Str.regexp_string "~1") "/" s)
+              in
+              let path = List.map unescape (List.tl (String.split_on_char '/' pointer)) in
               update spec path (fun j -> merge j patch))
           spec overrides
     | _ -> failwith "overrides.json: expected an object"
