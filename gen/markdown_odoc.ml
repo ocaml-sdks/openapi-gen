@@ -73,7 +73,13 @@ let code_block lines =
     buf_add_escaped b s;
     Buffer.contents b
 
-type ctx = { defs : Label.defs; in_link : bool }
+type ctx = {
+  defs : Label.defs;
+  in_link : bool;
+  page : (string -> string option) option;
+      (** for whole pages ({!page}): maps links to other pages (".md") to
+          odoc references *)
+}
 
 let rec inline ctx b (i : Inline.t) =
   match i with
@@ -118,7 +124,16 @@ and link ctx b l =
         | Some (Link_definition.Def (ld, _)) -> Option.map fst (Link_definition.dest ld)
         | _ -> None)
   in
+  let page_ref =
+    match (ctx.page, dest) with
+    | Some f, Some url when not (String.contains url ':') -> f url
+    | _ -> None
+  in
   match dest with
+  | _ when page_ref <> None && not ctx.in_link ->
+      Buffer.add_string b ("{{!" ^ Option.get page_ref ^ "} ");
+      inline { ctx with in_link = true } b (Inline.Link.text l);
+      Buffer.add_char b '}'
   | Some url when (not ctx.in_link) && url <> "" && not (String.contains url '}') ->
       Buffer.add_string b ("{{:" ^ url ^ "} ");
       inline { ctx with in_link = true } b (Inline.Link.text l);
@@ -139,10 +154,17 @@ let rec block ctx (bl : Block.t) : string list =
   | Block.Paragraph (p, _) ->
       let s = inline_to_string ctx (Block.Paragraph.inline p) in
       if s = "" then [] else [ s ]
-  | Block.Heading (h, _) ->
+  | Block.Heading (h, _) -> (
       let s = inline_to_string ctx (Block.Heading.inline h) in
-      if s = "" then [] else [ "{b " ^ s ^ "}" ]
+      if s = "" then []
+      else
+        match ctx.page with
+        | Some _ -> [ Printf.sprintf "{%d %s}" (min 5 (Block.Heading.level h - 1)) s ]
+        | None -> [ "{b " ^ s ^ "}" ])
   | Block.Thematic_break _ -> []
+  | Block.Code_block (c, _) when ctx.page <> None && Block.Code_block.language_of_info_string (Option.value ~default:("", Meta.none) (Block.Code_block.info_string c) |> fst) |> Option.map fst = Some "ocaml" ->
+      let lines = List.map Block_line.to_string (Block.Code_block.code c) in
+      [ "{@ocaml[\n" ^ String.concat "\n" lines ^ "\n]}" ]
   | Block.Code_block (c, _) | Block.Ext_math_block (c, _) ->
       [ code_block (List.map Block_line.to_string (Block.Code_block.code c)) ]
   | Block.Html_block (lines, _) ->
@@ -162,6 +184,17 @@ let rec block ctx (bl : Block.t) : string list =
           (Block.List'.items l)
       in
       [ tag ^ "\n" ^ String.concat "\n" items ^ "}" ]
+  | Block.Ext_table (t, _) when ctx.page <> None ->
+      let cells cs = "| " ^ String.concat " | " (List.map (fun (i, _) -> inline_to_string ctx i) cs) ^ " |" in
+      let rows =
+        List.map
+          (fun (((row, _) : Block.Table.row node), _) ->
+            match row with
+            | `Data cs | `Header cs -> cells cs
+            | `Sep seps -> "|" ^ String.concat "|" (List.map (fun _ -> "---") seps) ^ "|")
+          (Block.Table.rows t)
+      in
+      [ "{t\n" ^ String.concat "\n" rows ^ "\n}" ]
   | Block.Ext_table (t, _) ->
       (* Rare in the spec: flatten each row to a paragraph. *)
       List.filter_map
@@ -179,10 +212,19 @@ let rec block ctx (bl : Block.t) : string list =
     if it is empty. *)
 let convert md =
   let doc = Doc.of_string ~strict:false md in
-  let ctx = { defs = Doc.defs doc; in_link = false } in
+  let ctx = { defs = Doc.defs doc; in_link = false; page = None } in
   match block ctx (Doc.block doc) with
   | [] -> None
   | paragraphs -> Some (String.concat "\n\n" paragraphs)
+
+(** [page ~link md] is an odoc page ([.mld]) for the Markdown document
+    [md]: headings become sections ([#] is the title), tables tables, OCaml
+    code blocks highlighted, and [link] maps links to other pages (their
+    destinations) to odoc references. *)
+let page ~link md =
+  let doc = Doc.of_string ~strict:false md in
+  let ctx = { defs = Doc.defs doc; in_link = false; page = Some link } in
+  String.concat "\n\n" (block ctx (Doc.block doc)) ^ "\n"
 
 (* Doc comments vs attributes. A doc comment is lexed by OCaml: "(*" opens
    a nested comment and string literals are lexed too. When the text
