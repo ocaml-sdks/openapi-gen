@@ -47,6 +47,7 @@ let rec ty_s = function
   | Prim Float -> "float"
   | Prim Bool -> "bool"
   | Prim Json -> "Jsont.json"
+  | Prim Bytes -> "string"
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
   | Map t -> ty_atom t ^ " " ^ rt ^ ".String_map.t"
@@ -59,6 +60,7 @@ let rec codec = function
   | Prim Float -> "Jsont.number"
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"
+  | Prim Bytes -> "Cloudflare_js.bytes_jsont"
   | Named m -> m ^ ".jsont"
   | List t -> "(Jsont.list " ^ codec t ^ ")"
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
@@ -73,6 +75,7 @@ let zero = function
   | Prim Int -> Some "0"
   | Prim Float -> Some "0."
   | Prim Bool -> Some "false"
+  | Prim Bytes -> Some "\"\""
   | List _ -> Some "[]"
   | Map _ -> Some (rt ^ ".String_map.empty")
   | Prim Json | Named _ -> None
@@ -298,7 +301,7 @@ let to_string_fn entries = function
   | Prim Float -> rt ^ ".Query.float"
   | Prim Bool -> "string_of_bool"
   | Named m when is_enum entries m -> m ^ ".to_string"
-  | (Named _ | Prim Json | Map _ | List _) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
+  | (Named _ | Prim Json | Prim Bytes | Map _ | List _) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
 
 let param_code entries (p : param) =
   (* A list parameter is repeated; its elements are encoded one by one. *)

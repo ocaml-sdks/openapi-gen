@@ -14,7 +14,7 @@
    inlined at use sites. *)
 
 type json = Yojson.Safe.t
-type prim = String | Int | Float | Bool | Json
+type prim = String | Int | Float | Bool | Json | Bytes  (** bytes: only from cfgen-workers ("x-bytes") *)
 
 type ty =
   | Prim of prim
@@ -352,6 +352,7 @@ and simple st ~hint j =
   | Some "integer" -> Prim Int
   | Some "number" -> Prim Float
   | Some "boolean" -> Prim Bool
+  | Some "array" when bool "x-bytes" j -> Prim Bytes
   | Some "array" -> (
       match member "items" j with
       | Some items -> List (ty_of st ~hint:(hint ^ "_item") items)
@@ -458,6 +459,7 @@ and union_def st ~mname v branches =
               | Prim Float -> "Number"
               | Prim Bool -> "Bool"
               | Prim Json -> "Json"
+              | Prim Bytes -> "Bytes"
               | List _ -> "List"
               | Map _ -> "Map"
             in
