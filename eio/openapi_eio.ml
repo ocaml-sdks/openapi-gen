@@ -330,7 +330,7 @@ end
 module Runner = struct
   module Io = Io
 
-  type client = t
+  type client = Client.t
 
-  let run ?base_url ~auth t op = try Ok (run ?base_url ~auth t op) with R.Error e -> Error e
+  let run client op = try Ok (Client.run client op) with R.Error e -> Error e
 end

@@ -141,8 +141,6 @@ val upload :
 module Io : Cloudflare_runtime.IO with type 'a t = 'a
 (** Direct style. [catch] does not catch [Eio.Cancel.Cancelled]. *)
 
-module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = t
-
 (** {1 Clients}
 
     The credentials and settings of several calls, with a connection
@@ -221,3 +219,5 @@ module Client : sig
   val upload :
     ?timeout:float -> ?content_type:string -> ?length:int -> t -> _ Eio.Flow.source -> 'a Cloudflare_runtime.op -> 'a
 end
+
+module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = Client.t

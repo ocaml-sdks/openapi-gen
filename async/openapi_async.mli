@@ -202,4 +202,4 @@ module Io : Cloudflare_runtime.IO with type 'a t = 'a Deferred.t
 (** [fail e] raises [e] (to the current monitor); [catch] uses
     [Monitor.try_with ~extract_exn:true]. *)
 
-module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = unit
+module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = Client.t

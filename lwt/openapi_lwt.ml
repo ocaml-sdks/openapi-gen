@@ -196,10 +196,10 @@ end
 module Runner = struct
   module Io = Io
 
-  type client = unit
+  type client = Client.t
 
-  let run ?base_url ~auth () op =
+  let run client op =
     Lwt.catch
-      (fun () -> Lwt.map Result.ok (run ?base_url ~auth op))
+      (fun () -> Lwt.map Result.ok (Client.run client op))
       (function Error e -> Lwt.return (Stdlib.Error e) | e -> Lwt.fail e)
 end

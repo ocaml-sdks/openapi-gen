@@ -125,8 +125,6 @@ val upload :
 
 module Io : Cloudflare_runtime.IO with type 'a t = 'a Lwt.t
 
-module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = unit
-
 (** {1 Clients}
 
     The credentials and settings of several calls, e.g.
@@ -203,3 +201,5 @@ module Client : sig
   val upload :
     ?timeout:float -> ?content_type:string -> ?length:int -> t -> string Lwt_stream.t -> 'a Cloudflare_runtime.op -> 'a Lwt.t
 end
+
+module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = Client.t

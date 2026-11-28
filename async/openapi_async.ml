@@ -297,10 +297,10 @@ end
 module Runner = struct
   module Io = Io
 
-  type client = unit
+  type client = Client.t
 
-  let run ?base_url ~auth () op =
-    Deferred.map (Monitor.try_with ~extract_exn:true (fun () -> run ?base_url ~auth op)) ~f:(function
+  let run client op =
+    Deferred.map (Monitor.try_with ~extract_exn:true (fun () -> Client.run client op)) ~f:(function
       | Ok v -> Ok v
       | Error (R.Error e) -> Error e
       | Error e -> raise e)
