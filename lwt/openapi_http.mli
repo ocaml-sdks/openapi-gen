@@ -9,3 +9,19 @@ val send : Cloudflare_runtime.http_request -> (response, string) result Lwt.t
 
 val sleep : float -> unit Lwt.t
 (** [sleep s] waits for [s] seconds. *)
+
+(** {1 Streaming} *)
+
+type stream_response = {
+  s_status : int;
+  s_headers : (string * string) list;
+  chunks : string Lwt_stream.t;  (** The body, as it arrives. *)
+}
+
+val send_stream :
+  ?body:int option * string Lwt_stream.t ->
+  Cloudflare_runtime.http_request ->
+  (stream_response, string) result Lwt.t
+(** Like {!send}, but returns as soon as the status and headers are known,
+    with the body as a stream. With [body] (an optional length and chunks),
+    the request body is streamed instead of [r.body]. *)

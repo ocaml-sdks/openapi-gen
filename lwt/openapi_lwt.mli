@@ -58,3 +58,44 @@ val all :
   'a Cloudflare_runtime.page Cloudflare_runtime.op ->
   'a list Lwt.t
 (** All the items of a paginated list. *)
+
+(** {1 Streaming}
+
+    For large bodies: neither function holds the whole body in memory. *)
+
+type download = {
+  status : int;
+  headers : (string * string) list;  (** Names as sent by the server. *)
+  body : string Lwt_stream.t;
+      (** The body, as it arrives. Reading it fails with {!Error}
+          ([Transport]) if the transfer breaks off. Read it to the end: an
+          abandoned stream can hold the connection. *)
+}
+
+val download :
+  ?base_url:string ->
+  ?timeout:float ->
+  ?retry:retry ->
+  ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  auth:Cloudflare_runtime.auth ->
+  'a Cloudflare_runtime.op ->
+  download Lwt.t
+(** Send the request of an operation and stream its response body (meant for
+    operations with raw bodies, e.g. R2 object or KV value reads). Retries
+    and the timeout apply until the response headers arrive. Non-2xx
+    responses fail with {!Error}. *)
+
+val upload :
+  ?base_url:string ->
+  ?timeout:float ->
+  ?content_type:string ->
+  ?length:int ->
+  auth:Cloudflare_runtime.auth ->
+  string Lwt_stream.t ->
+  'a Cloudflare_runtime.op ->
+  'a Lwt.t
+(** [upload ~auth chunks op] sends [op] with its body streamed from [chunks]
+    and decodes the response. [content_type] defaults to the one of [op]'s
+    raw body, else [application/octet-stream]. With [length], it is sent as
+    [Content-Length] (some endpoints need it); otherwise the body is sent
+    chunked. Not retried: the stream is consumed. *)

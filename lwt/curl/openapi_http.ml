@@ -34,3 +34,95 @@ let send (r : Cloudflare_runtime.http_request) =
     ()
 
 let sleep = Lwt_unix.sleep
+
+(* Streaming, with ocurl directly: ezcurl's http_stream only gives the
+   status and headers after the body. *)
+
+type stream_response = { s_status : int; s_headers : (string * string) list; chunks : string Lwt_stream.t }
+
+let parse_header line =
+  match String.index_opt line ':' with
+  | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
+  | None -> None
+
+let send_stream ?body (r : Cloudflare_runtime.http_request) =
+  let head, head_w = Lwt.wait () in
+  let head_sent = ref false in
+  (* Resolve [head] once, from any thread. *)
+  let resolve v =
+    Lwt_preemptive.run_in_main_dont_wait
+      (fun () ->
+        if not !head_sent then begin
+          head_sent := true;
+          Lwt.wakeup_later head_w v
+        end;
+        Lwt.return ())
+      (fun _ -> ())
+  in
+  (* Chunks, or the error that ended the transfer. Bounded: a slow consumer
+     slows the transfer down. *)
+  let items, push = Lwt_stream.create_bounded 16 in
+  let worker () =
+    let c = Curl.init () in
+    Fun.protect
+      ~finally:(fun () -> Curl.cleanup c)
+      (fun () ->
+        Curl.set_url c r.url;
+        (match r.meth with "GET" -> () | m -> Curl.set_customrequest c m);
+        let headers = List.map (fun (k, v) -> k ^ ": " ^ v) r.headers in
+        (match (body, r.body) with
+        | Some (length, chunks), _ ->
+            Curl.set_upload c true;
+            Option.iter (Curl.set_infilesize c) length;
+            let pending = ref "" in
+            Curl.set_readfunction c (fun n ->
+                if !pending = "" then
+                  pending := Option.value ~default:"" (Lwt_preemptive.run_in_main (fun () -> Lwt_stream.get chunks));
+                let k = min n (String.length !pending) in
+                let out = String.sub !pending 0 k in
+                pending := String.sub !pending k (String.length !pending - k);
+                out);
+            Curl.set_httpheader c (if length = None then "Transfer-Encoding: chunked" :: headers else headers)
+        | None, Some b ->
+            Curl.set_postfields c b;
+            Curl.set_postfieldsize c (String.length b);
+            Curl.set_httpheader c headers
+        | None, None -> Curl.set_httpheader c headers);
+        (* Headers: a status line starts a new response (100 Continue,
+           redirects); the blank line ends it. *)
+        let status = ref 0 and hs = ref [] in
+        Curl.set_headerfunction c (fun line ->
+            let l = String.trim line in
+            if String.length l >= 5 && String.sub l 0 5 = "HTTP/" then begin
+              hs := [];
+              status := (match String.split_on_char ' ' l with _ :: code :: _ -> int_of_string code | _ -> 0)
+            end
+            else if l = "" then (if !status >= 200 then resolve (Ok (!status, List.rev !hs)))
+            else Option.iter (fun h -> hs := h :: !hs) (parse_header l);
+            String.length line);
+        Curl.set_writefunction c (fun data ->
+            Lwt_preemptive.run_in_main (fun () -> push#push (Ok data));
+            String.length data);
+        Curl.perform c;
+        resolve (Ok (Curl.get_responsecode c, List.rev !hs)))
+  in
+  Lwt.async (fun () ->
+      Lwt.finalize
+        (fun () ->
+          Lwt.catch
+            (fun () -> Lwt_preemptive.detach worker ())
+            (fun e ->
+              let msg = match e with Curl.CurlException (_, _, m) -> m | e -> Printexc.to_string e in
+              if !head_sent then push#push (Error msg) else Lwt.return (resolve (Error msg))))
+        (fun () ->
+          push#close;
+          Lwt.return ()));
+  Lwt.map
+    (function
+      | Error msg -> Error msg
+      | Ok (s_status, s_headers) ->
+          let chunks =
+            Lwt_stream.map_s (function Ok d -> Lwt.return d | Error m -> Lwt.fail (Failure m)) items
+          in
+          Ok { s_status; s_headers; chunks })
+    head
