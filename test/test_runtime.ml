@@ -1,0 +1,197 @@
+(* The runtime's client conveniences: User-Agent, credentials from the
+   environment, Retry-After, retry predicates, settings and log events. *)
+
+module R = Cloudflare_runtime
+
+let op ?headers () =
+  R.make ~meth:`GET ~path:"/zones" ?headers ~response:R.Empty ()
+
+let header name (r : R.http_request) = List.assoc_opt name r.headers
+let show = function Some s -> s | None -> "-"
+
+(* [default_user_agent] holds versions: replace it with a placeholder. *)
+let ua s =
+  let d = R.default_user_agent in
+  let n = String.length d and m = String.length s in
+  if m >= n && String.sub s (m - n) n = d then
+    String.sub s 0 (m - n) ^ "<default>"
+  else s
+
+let user_agent () =
+  print_endline "== User-Agent";
+  Printf.printf "default_user_agent prefix: %b\n"
+    (String.starts_with ~prefix:"cloudflare-ocaml/" R.default_user_agent);
+  let auth = R.Token "t" in
+  Printf.printf "default: %s\n"
+    (ua (show (header "User-Agent" (R.to_http ~auth (op ())))));
+  Printf.printf "app: %s\n"
+    (ua
+       (show
+          (header "User-Agent"
+             (R.to_http ~user_agent:"my-app/1.2" ~auth (op ())))));
+  let r =
+    R.to_http ~user_agent:"my-app/1.2" ~auth
+      (op ~headers:[ ("User-Agent", "mine") ] ())
+  in
+  Printf.printf "set by the op: %s (%d)\n"
+    (show (header "User-Agent" r))
+    (List.length
+       (List.filter
+          (fun (k, _) -> String.lowercase_ascii k = "user-agent")
+          r.headers))
+
+let auth_headers () =
+  print_endline "== Auth headers";
+  List.iter
+    (fun (name, auth) ->
+      let r = R.to_http ~auth (op ()) in
+      let hs = List.filter (fun (k, _) -> k <> "User-Agent") r.headers in
+      Printf.printf "%s: %s\n" name
+        (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) hs)))
+    [
+      ("token", R.Token "tok");
+      ("key", R.Key { email = "a@example.com"; key = "k" });
+      ("service key", R.Service_key "v1.0-sk");
+    ]
+
+let getenv vars name = List.assoc_opt name vars
+
+let pp_auth = function
+  | None -> "none"
+  | Some (R.Token t) -> "Token " ^ t
+  | Some (R.Key { email; key }) -> Printf.sprintf "Key %s %s" email key
+  | Some (R.Service_key k) -> "Service_key " ^ k
+
+let auth_from_env () =
+  print_endline "== Auth.from_env";
+  List.iter
+    (fun vars ->
+      Printf.printf "%s\n" (pp_auth (R.Auth.from_env ~getenv:(getenv vars) ())))
+    [
+      [];
+      [ ("CLOUDFLARE_API_TOKEN", "tok") ];
+      [ ("CLOUDFLARE_API_KEY", "k"); ("CLOUDFLARE_EMAIL", "a@example.com") ];
+      [ ("CLOUDFLARE_API_KEY", "k") ];
+      [ ("CLOUDFLARE_API_USER_SERVICE_KEY", "sk") ];
+      [
+        ("CLOUDFLARE_API_TOKEN", "tok");
+        ("CLOUDFLARE_API_KEY", "k");
+        ("CLOUDFLARE_EMAIL", "a@example.com");
+      ];
+      [ ("CLOUDFLARE_API_TOKEN", "") ];
+    ]
+
+let pp_delay = function None -> "none" | Some d -> Printf.sprintf "%.3f" d
+
+let retry_after () =
+  print_endline "== Retry-After";
+  let now = 784111777. (* Sun, 06 Nov 1994 08:49:37 GMT *) in
+  List.iter
+    (fun hs ->
+      Printf.printf "%s -> %s\n"
+        (String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) hs))
+        (pp_delay (R.Retry.retry_after ~now hs)))
+    [
+      [];
+      [ ("Retry-After", "3") ];
+      [ ("retry-after", "1.5") ];
+      [ ("retry-after-ms", "250") ];
+      [ ("retry-after-ms", "250"); ("Retry-After", "3") ];
+      [ ("Retry-After", "Sun, 06 Nov 1994 08:49:47 GMT") ];
+      [ ("Retry-After", "Sun, 06 Nov 1994 08:49:30 GMT") ];
+      [ ("Retry-After", "soon") ];
+    ];
+  Printf.printf "date without now -> %s\n"
+    (pp_delay
+       (R.Retry.retry_after
+          [ ("Retry-After", "Sun, 06 Nov 1994 08:49:47 GMT") ]));
+  List.iter
+    (fun d ->
+      Printf.printf "http_date %S -> %s\n" d
+        (match R.Retry.http_date d with
+        | None -> "none"
+        | Some t -> Printf.sprintf "%.0f" t))
+    [
+      "Sun, 06 Nov 1994 08:49:37 GMT";
+      "Thu, 01 Jan 1970 00:00:00 GMT";
+      "Tue, 29 Feb 2028 23:59:59 GMT";
+      "06 Nov 1994";
+    ]
+
+let retryable () =
+  print_endline "== Retry predicates";
+  let body =
+    {|{"success":false,"errors":[{"code":1,"message":"no"}],"messages":[],"result":null}|}
+  in
+  let decode ?retryable status =
+    match
+      R.Retry.decode ?retryable
+        ~headers:[ ("Retry-After", "2") ]
+        (op ()) ~status body
+    with
+    | `Ok () -> "ok"
+    | `Retry (_, d) -> "retry " ^ pp_delay d
+    | `Fail _ -> "fail"
+  in
+  List.iter
+    (fun status ->
+      Printf.printf "%d: default %s; only 503 %s\n" status (decode status)
+        (decode ~retryable:(( = ) 503) status))
+    [ 400; 409; 429; 500; 503 ];
+  let r = R.Retry.make ~max_retries:5 ~retryable:(fun s -> s = 429) () in
+  Printf.printf "make: %d retries, %.1fs, %.1fs, 429 %b, 500 %b\n" r.max_retries
+    r.initial_delay r.max_delay (r.retryable 429) (r.retryable 500)
+
+let config () =
+  print_endline "== Config.from_env";
+  let c =
+    R.Config.from_env
+      ~getenv:
+        (getenv
+           [
+             ("CLOUDFLARE_API_TOKEN", "tok");
+             ("CLOUDFLARE_BASE_URL", "http://localhost:8787");
+           ])
+      ~timeout:5. ~user_agent:"app/1" ~log:ignore ()
+  in
+  Printf.printf "%s, %s, %.0fs, %s, log %b\n" (pp_auth (Some c.auth))
+    (show c.base_url) c.timeout (show c.user_agent) (c.log <> None);
+  let r =
+    R.to_http ?base_url:c.base_url ?user_agent:c.user_agent ~auth:c.auth (op ())
+  in
+  Printf.printf "%s %s\n" r.meth r.url;
+  match R.Config.from_env ~getenv:(getenv []) () with
+  | _ -> print_endline "no credentials: accepted?"
+  | exception Failure _ -> print_endline "no credentials: Failure"
+
+let log () =
+  print_endline "== Log";
+  let levels = [ None; Some "debug"; Some "info"; Some "DEBUG"; Some "off" ] in
+  List.iter
+    (fun level ->
+      let vars =
+        match level with None -> [] | Some l -> [ ("CLOUDFLARE_LOG", l) ]
+      in
+      Printf.printf "CLOUDFLARE_LOG=%s: %b\n" (show level)
+        (R.Log.from_env ~getenv:(getenv vars) () <> None))
+    levels;
+  let error = R.Retry.timed_out 2. in
+  let meth = "GET" and url = "https://api.cloudflare.com/client/v4/zones" in
+  List.iter
+    (fun e -> Format.printf "%a@." R.Log.pp e)
+    [
+      R.Log.Request { meth; url; attempt = 1 };
+      R.Log.Request { meth; url; attempt = 2 };
+      R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234 };
+      R.Log.Retry { meth; url; attempt = 1; delay = 0.5; error };
+      R.Log.Failure { meth; url; attempt = 3; error };
+    ]
+
+let () =
+  user_agent ();
+  auth_headers ();
+  auth_from_env ();
+  retry_after ();
+  retryable ();
+  config ();
+  log ()

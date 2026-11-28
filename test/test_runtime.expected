@@ -1,0 +1,53 @@
+== User-Agent
+default_user_agent prefix: true
+default: <default>
+app: my-app/1.2 <default>
+set by the op: mine (1)
+== Auth headers
+token: Authorization=Bearer tok
+key: X-Auth-Email=a@example.com, X-Auth-Key=k
+service key: X-Auth-User-Service-Key=v1.0-sk
+== Auth.from_env
+none
+Token tok
+Key a@example.com k
+none
+Service_key sk
+Token tok
+none
+== Retry-After
+ -> none
+Retry-After: 3 -> 3.000
+retry-after: 1.5 -> 1.500
+retry-after-ms: 250 -> 0.250
+retry-after-ms: 250; Retry-After: 3 -> 0.250
+Retry-After: Sun, 06 Nov 1994 08:49:47 GMT -> 10.000
+Retry-After: Sun, 06 Nov 1994 08:49:30 GMT -> 0.000
+Retry-After: soon -> none
+date without now -> none
+http_date "Sun, 06 Nov 1994 08:49:37 GMT" -> 784111777
+http_date "Thu, 01 Jan 1970 00:00:00 GMT" -> 0
+http_date "Tue, 29 Feb 2028 23:59:59 GMT" -> 1835481599
+http_date "06 Nov 1994" -> none
+== Retry predicates
+400: default fail; only 503 fail
+409: default retry 2.000; only 503 fail
+429: default retry 2.000; only 503 fail
+500: default retry 2.000; only 503 fail
+503: default retry 2.000; only 503 retry 2.000
+make: 5 retries, 0.5s, 8.0s, 429 true, 500 false
+== Config.from_env
+Token tok, http://localhost:8787, 5s, app/1, log true
+GET http://localhost:8787/zones
+no credentials: Failure
+== Log
+CLOUDFLARE_LOG=-: false
+CLOUDFLARE_LOG=debug: true
+CLOUDFLARE_LOG=info: true
+CLOUDFLARE_LOG=DEBUG: true
+CLOUDFLARE_LOG=off: false
+GET https://api.cloudflare.com/client/v4/zones
+GET https://api.cloudflare.com/client/v4/zones (attempt 2)
+GET https://api.cloudflare.com/client/v4/zones: 200 in 0.123s
+GET https://api.cloudflare.com/client/v4/zones: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
+GET https://api.cloudflare.com/client/v4/zones: failed after 3 attempts: transport error: timed out after 2s

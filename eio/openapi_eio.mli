@@ -29,6 +29,7 @@ type retry = Cloudflare_runtime.Retry.t = {
   max_retries : int;  (** Retries after the first attempt. *)
   initial_delay : float;  (** Seconds before the first retry. *)
   max_delay : float;  (** Cap on the delay between attempts, and on [Retry-After]. *)
+  retryable : int -> bool;  (** Which HTTP statuses are retried. *)
 }
 
 val default_retry : retry
@@ -41,6 +42,8 @@ val run :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   t ->
   'a Cloudflare_runtime.op ->
@@ -55,6 +58,8 @@ val fold_pages :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   t ->
   ('acc -> 'a Cloudflare_runtime.page -> 'acc) ->
@@ -68,6 +73,8 @@ val all :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   t ->
   'a Cloudflare_runtime.page Cloudflare_runtime.op ->
@@ -92,6 +99,8 @@ val download :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   t ->
   'a Cloudflare_runtime.op ->
@@ -109,6 +118,8 @@ val upload :
   ?timeout:float ->
   ?content_type:string ->
   ?length:int ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   t ->
   _ Eio.Flow.source ->
@@ -131,3 +142,82 @@ module Io : Cloudflare_runtime.IO with type 'a t = 'a
 (** Direct style. [catch] does not catch [Eio.Cancel.Cancelled]. *)
 
 module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = t
+
+(** {1 Clients}
+
+    The credentials and settings of several calls, with a connection
+    context ({!t}): e.g. [Cloudflare_eio.Client.from_env (Cloudflare_eio.make
+    ~net ~clock ())]. [?log] receives {!Cloudflare_runtime.Log.event}s
+    (default: from [CLOUDFLARE_LOG]); [?user_agent] is prepended to the
+    [User-Agent]. *)
+
+type conn = t
+
+module Client : sig
+  type t
+
+  val make :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    Cloudflare_runtime.auth ->
+    conn ->
+    t
+
+  val from_env :
+    ?getenv:(string -> string option) ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    conn ->
+    t
+  (** Credentials from [CLOUDFLARE_API_TOKEN] (or [CLOUDFLARE_API_KEY] and
+      [CLOUDFLARE_EMAIL], or [CLOUDFLARE_API_USER_SERVICE_KEY]), and
+      [CLOUDFLARE_BASE_URL] and [CLOUDFLARE_LOG]; see
+      {!Cloudflare_runtime.Config.from_env}. Raises [Failure] without
+      credentials. *)
+
+  val of_config : Cloudflare_runtime.Config.t -> conn -> t
+  val config : t -> Cloudflare_runtime.Config.t
+
+  val run :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    'a
+
+  val fold_pages :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    ('acc -> 'a Cloudflare_runtime.page -> 'acc) ->
+    'acc ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'acc
+
+  val all :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'a list
+
+  val download :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    (download -> 'b) ->
+    'b
+
+  val upload :
+    ?timeout:float -> ?content_type:string -> ?length:int -> t -> _ Eio.Flow.source -> 'a Cloudflare_runtime.op -> 'a
+end

@@ -47,3 +47,5 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
             })
         (Cohttp_lwt_unix.Client.call ~headers ?body (Cohttp.Code.method_of_string r.meth) (Uri.of_string r.url)))
     (fun e -> Lwt.return (Error (Printexc.to_string e)))
+
+let now = Unix.gettimeofday

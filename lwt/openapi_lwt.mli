@@ -7,7 +7,13 @@
 
     Requests are retried on transport errors (including timeouts) and on
     HTTP statuses 408, 409, 429 and 5xx, with exponential backoff and
-    jitter, honouring [Retry-After] (as Cloudflare's official SDKs do). *)
+    jitter, honouring [Retry-After] (as Cloudflare's official SDKs do).
+
+    Every function takes [?log], which receives
+    {!Cloudflare_runtime.Log.event}s (default: from [CLOUDFLARE_LOG]), and
+    [?user_agent] (an application's name, prepended to the
+    [User-Agent]). A {!Client} bundles these settings with the
+    credentials. *)
 
 exception Error of Cloudflare_runtime.error
 (** An API error, an undecodable response, a transport failure (including a
@@ -18,6 +24,7 @@ type retry = Cloudflare_runtime.Retry.t = {
   max_retries : int;  (** Retries after the first attempt. *)
   initial_delay : float;  (** Seconds before the first retry. *)
   max_delay : float;  (** Cap on the delay between attempts, and on [Retry-After]. *)
+  retryable : int -> bool;  (** Which HTTP statuses are retried. *)
 }
 
 val default_retry : retry
@@ -30,6 +37,8 @@ val run :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.op ->
   'a Lwt.t
@@ -43,6 +52,8 @@ val fold_pages :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   ('acc -> 'a Cloudflare_runtime.page -> 'acc Lwt.t) ->
   'acc ->
@@ -55,6 +66,8 @@ val all :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.page Cloudflare_runtime.op ->
   'a list Lwt.t
@@ -78,6 +91,8 @@ val download :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.op ->
   download Lwt.t
@@ -91,6 +106,8 @@ val upload :
   ?timeout:float ->
   ?content_type:string ->
   ?length:int ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   string Lwt_stream.t ->
   'a Cloudflare_runtime.op ->
@@ -109,3 +126,80 @@ val upload :
 module Io : Cloudflare_runtime.IO with type 'a t = 'a Lwt.t
 
 module Runner : Cloudflare_runtime.RUNNER with module Io = Io and type client = unit
+
+(** {1 Clients}
+
+    The credentials and settings of several calls, e.g.
+    [let client = Cloudflare_lwt.Client.from_env ()] and
+    [Cloudflare_lwt.Client.all client (Cloudflare_api_zones.list ())]. *)
+
+module Client : sig
+  type t
+
+  val make :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    Cloudflare_runtime.auth ->
+    t
+  (** See {!Cloudflare_runtime.Config.make}. *)
+
+  val from_env :
+    ?getenv:(string -> string option) ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    unit ->
+    t
+  (** Credentials from [CLOUDFLARE_API_TOKEN] (or [CLOUDFLARE_API_KEY] and
+      [CLOUDFLARE_EMAIL], or [CLOUDFLARE_API_USER_SERVICE_KEY]), and
+      [CLOUDFLARE_BASE_URL] and [CLOUDFLARE_LOG]; see
+      {!Cloudflare_runtime.Config.from_env}. Raises [Failure] without
+      credentials. In a Worker, pass [~getenv:(Cloudflare_worker.var env)]. *)
+
+  val of_config : Cloudflare_runtime.Config.t -> t
+  val config : t -> Cloudflare_runtime.Config.t
+
+  (** As the functions above, with the client's settings ([timeout] and
+      [retry] can be overridden per call). *)
+
+  val run :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    'a Lwt.t
+
+  val fold_pages :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    ('acc -> 'a Cloudflare_runtime.page -> 'acc Lwt.t) ->
+    'acc ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'acc Lwt.t
+
+  val all :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'a list Lwt.t
+
+  val download :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    download Lwt.t
+
+  val upload :
+    ?timeout:float -> ?content_type:string -> ?length:int -> t -> string Lwt_stream.t -> 'a Cloudflare_runtime.op -> 'a Lwt.t
+end

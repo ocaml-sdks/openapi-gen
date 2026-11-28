@@ -133,3 +133,5 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
           in
           Ok { s_status; s_headers; chunks })
     head
+
+let now = Unix.gettimeofday

@@ -101,3 +101,5 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
           let m = Js.Unsafe.get (Promise.error_to_any err) "message" in
           Lwt.return (Error (if Js.Unsafe.equals m Js.null then "fetch failed" else Js.to_string m))
       | e -> Lwt.return (Error (Printexc.to_string e)))
+
+let now () = Js_of_ocaml.Js.to_float (Js_of_ocaml.Js.Unsafe.meth_call (Js_of_ocaml.Js.Unsafe.get Js_of_ocaml.Js.Unsafe.global "Date") "now" [||]) /. 1000.

@@ -16,6 +16,7 @@ type retry = Cloudflare_runtime.Retry.t = {
   max_retries : int;  (** Retries after the first attempt. *)
   initial_delay : float;  (** Seconds before the first retry. *)
   max_delay : float;  (** Cap on the delay between attempts, and on [Retry-After]. *)
+  retryable : int -> bool;  (** Which HTTP statuses are retried. *)
 }
 
 val default_retry : retry
@@ -28,6 +29,8 @@ val run :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.op ->
   'a Deferred.t
@@ -42,6 +45,8 @@ val fold_pages :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   ('acc -> 'a Cloudflare_runtime.page -> 'acc Deferred.t) ->
   'acc ->
@@ -54,6 +59,8 @@ val all :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.page Cloudflare_runtime.op ->
   'a list Deferred.t
@@ -80,6 +87,8 @@ val download :
   ?timeout:float ->
   ?retry:retry ->
   ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   'a Cloudflare_runtime.op ->
   download Deferred.t
@@ -93,6 +102,8 @@ val upload :
   ?timeout:float ->
   ?content_type:string ->
   ?length:int ->
+  ?log:(Cloudflare_runtime.Log.event -> unit) ->
+  ?user_agent:string ->
   auth:Cloudflare_runtime.auth ->
   string Pipe.Reader.t ->
   'a Cloudflare_runtime.op ->
@@ -103,6 +114,84 @@ val upload :
     [Content-Length] (some endpoints need it); otherwise the body is sent
     chunked. The timeout covers the whole exchange. Not retried: the pipe
     is consumed. *)
+
+(** {1 Clients}
+
+    A client carries the settings shared by requests: credentials, base URL,
+    timeout, retry policy, logging and User-Agent. *)
+
+module Client : sig
+  type t
+
+  val make :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    Cloudflare_runtime.auth ->
+    t
+
+  val from_env :
+    ?getenv:(string -> string option) ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?log:(Cloudflare_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    unit ->
+    t
+  (** Credentials from [CLOUDFLARE_API_TOKEN] (or [CLOUDFLARE_API_KEY] and
+      [CLOUDFLARE_EMAIL], or [CLOUDFLARE_API_USER_SERVICE_KEY]), and
+      [CLOUDFLARE_BASE_URL] and [CLOUDFLARE_LOG]; see
+      {!Cloudflare_runtime.Config.from_env}. Raises [Failure] without
+      credentials. *)
+
+  val of_config : Cloudflare_runtime.Config.t -> t
+  val config : t -> Cloudflare_runtime.Config.t
+
+  val run :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    'a Deferred.t
+
+  val fold_pages :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    ('acc -> 'a Cloudflare_runtime.page -> 'acc Deferred.t) ->
+    'acc ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'acc Deferred.t
+
+  val all :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.page Cloudflare_runtime.op ->
+    'a list Deferred.t
+
+  val download :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> Cloudflare_runtime.error -> unit) ->
+    t ->
+    'a Cloudflare_runtime.op ->
+    download Deferred.t
+
+  val upload :
+    ?timeout:float ->
+    ?content_type:string ->
+    ?length:int ->
+    t ->
+    string Pipe.Reader.t ->
+    'a Cloudflare_runtime.op ->
+    'a Deferred.t
+end
 
 (** {1 Code written once for every runner}
 

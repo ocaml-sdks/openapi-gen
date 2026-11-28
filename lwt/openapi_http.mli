@@ -10,6 +10,9 @@ val send : Cloudflare_runtime.http_request -> (response, string) result Lwt.t
 val sleep : float -> unit Lwt.t
 (** [sleep s] waits for [s] seconds. *)
 
+val now : unit -> float
+(** The current time, in seconds since the epoch. *)
+
 (** {1 Streaming} *)
 
 type stream_response = {
