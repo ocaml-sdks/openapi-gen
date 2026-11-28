@@ -709,3 +709,8 @@ let run ~spec ~group ~prefix =
   let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8 } in
   let ops, skipped = operations st ~group in
   (List.rev st.order, ops, skipped)
+
+(* For other front ends (cfgen-workers): a state over a spec holding only
+   components, the types of schemas, and the definitions they needed. *)
+let make_state ~spec ~prefix = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8 }
+let entries st = List.rev st.order
