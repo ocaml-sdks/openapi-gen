@@ -3,7 +3,12 @@
 
    Each request has a connection of its own, as with cohttp's default
    client (Cohttp_lwt_unix.Client), but held here, so that a request can be
-   aborted (a timeout, a body left unread) by closing it. *)
+   aborted (a timeout, a body left unread) by closing it.
+
+   Limitation: when a server answers before reading the request body and
+   closes the connection (e.g. a 401 to a large upload), cohttp-lwt fails
+   the request with the write error (EPIPE), and the answer is lost; the
+   curl backend reports it. *)
 
 module C = Cohttp_lwt_unix.Connection
 

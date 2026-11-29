@@ -140,14 +140,162 @@ let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_ret
   in
   loop 1
 
+(* A source calling [touch] when a read starts and when it ends: progress,
+   for the idle timeout. *)
+module Touching_source = struct
+  type t = { src : Eio.Flow.source_ty Eio.Resource.t; touch : unit -> unit }
+
+  let read_methods = []
+
+  let single_read t buf =
+    t.touch ();
+    Fun.protect ~finally:t.touch (fun () -> Eio.Flow.single_read t.src buf)
+end
+
+let touching_source =
+  let ops = Eio.Flow.Pi.source (module Touching_source) in
+  fun ~touch src -> (Eio.Resource.T ({ Touching_source.src; touch }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
+
+(* [with_idle t ~idle f]: [f touch], cancelled with a timeout error once
+   [touch] has not been called for [idle] seconds (an idle timeout). *)
+let with_idle t ~idle f =
+  let last = ref (Eio.Time.now t.clock) in
+  let touch () = last := Eio.Time.now t.clock in
+  Eio.Fiber.first
+    (fun () -> f touch)
+    (fun () ->
+      let rec loop () =
+        let remaining = idle -. (Eio.Time.now t.clock -. !last) in
+        if remaining <= 0. then raise (R.Error (R.Retry.timed_out idle))
+        else (
+          Eio.Time.sleep t.clock remaining;
+          loop ())
+      in
+      loop ())
+
+(* Uploads write the request themselves: cohttp-eio's client only sends a
+   Content-Length for string bodies. *)
+module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
+module Response_io = Cohttp.Response.Private.Make (Cohttp_eio.Private.IO)
+
+let connect t ~sw uri =
+  let scheme = String.lowercase_ascii (Option.value ~default:"http" (Uri.scheme uri)) in
+  if scheme <> "http" && scheme <> "https" then failwith ("unsupported URI scheme: " ^ scheme);
+  let service = match Uri.port uri with Some p -> string_of_int p | None -> scheme in
+  let host = Uri.host_with_default ~default:"localhost" uri in
+  let rec try_addrs = function
+    | [] -> failwith ("cannot resolve " ^ host)
+    | [ addr ] -> Eio.Net.connect ~sw t.net addr
+    | addr :: rest -> (
+        try Eio.Net.connect ~sw t.net addr with
+        | Eio.Cancel.Cancelled _ as e -> raise e
+        | _ -> try_addrs rest)
+  in
+  let socket = try_addrs (Eio.Net.getaddrinfo_stream ~service t.net host) in
+  match scheme with
+  | "https" -> (tls_wrap t.tls uri socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+  | _ -> (socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+
+let with_upload_headers headers content_type =
+  let filtered =
+    List.filter
+      (fun (k, _) ->
+        let k = String.lowercase_ascii k in
+        k <> "content-type" && k <> "connection")
+      headers
+  in
+  filtered @ [ ("Content-Type", content_type); ("Connection", "close") ]
+
+(* One exchange on a connection of its own: [req] with its body from
+   [source], then the response, read whole. The response head is read while
+   the body is written: a server may answer early (an error, typically) and
+   stop reading; the body then stops, and the answer is what counts, also
+   when writing failed (the server closed the connection). [touch] is
+   called on progress (see [with_idle]). *)
+let exchange t ~sw ~touch req source =
+  (* A switch of the exchange's own, so that cancelling it (the idle
+     timeout) also cancels the fiber reading the response. *)
+  Eio.Switch.run @@ fun xsw ->
+  let source = touching_source ~touch source in
+  let conn = connect t ~sw (Cohttp.Request.uri req) in
+  let input = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)) in
+  (* The response head is read while the body is written: a server
+     may answer early (an error, typically) and stop reading. The
+     body then stops, and the answer is what counts, also when
+     writing failed (the server closed the connection). *)
+  let head, set_head = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw:xsw (fun () ->
+      Eio.Promise.resolve set_head
+        (try Ok (Response_io.read input) with
+        | Eio.Cancel.Cancelled _ as e -> raise e
+        | e -> Error e));
+  let written =
+    try
+      Eio.Buf_write.with_flow conn (fun out ->
+          Request_io.write ~flush:true
+            (fun writer ->
+              let buf = Cstruct.create 65536 in
+              let rec loop () =
+                if not (Eio.Promise.is_resolved head) then
+                  match Eio.Flow.single_read source buf with
+                  | n ->
+                      Request_io.write_body writer (Cstruct.to_string ~len:n buf);
+                      loop ()
+                  | exception End_of_file -> ()
+              in
+              loop ())
+            req out);
+      Ok ()
+    with
+    | Eio.Cancel.Cancelled _ as e -> raise e
+    | e -> Error e
+  in
+  match (Eio.Promise.await head, written) with
+  | (Error _ | Ok (`Eof | `Invalid _)), Error e -> raise e
+  | Error e, Ok () -> raise e
+  | Ok `Eof, Ok () -> failwith "connection closed by peer"
+  | Ok (`Invalid reason), Ok () -> failwith reason
+  | Ok (`Ok resp), _ ->
+      let body = Buffer.create 1024 in
+      (match Cohttp.Response.has_body resp with
+      | `No -> ()
+      | `Yes | `Unknown ->
+          let reader = Response_io.make_body_reader resp input in
+          let rec loop () =
+            match Response_io.read_body_chunk reader with
+            | Cohttp.Transfer.Chunk s ->
+                Buffer.add_string body s;
+                loop ()
+            | Final_chunk s -> Buffer.add_string body s
+            | Done -> ()
+          in
+          loop ());
+      (resp_status resp, resp_headers resp, Buffer.contents body)
+
 let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log
     ?user_agent ~auth t op =
   let request = R.to_http ?base_url ?user_agent ~auth op in
   with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry (fun ~started:_ ~response sw ->
       match
         attempt t ~timeout (fun () ->
-            let resp, body = call t ~sw request in
-            (resp_status resp, resp_headers resp, read_all body))
+            match request.body with
+            | Some b ->
+                (* Through [exchange], which reads the response while it
+                   sends the body: an early answer (e.g. 401, 413) is the
+                   result, not a broken pipe. *)
+                let headers =
+                  List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") request.headers
+                  @ [ ("Connection", "close") ]
+                in
+                let req =
+                  Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
+                    ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
+                    (Uri.of_string request.url)
+                in
+                exchange t ~sw ~touch:ignore req (Eio.Flow.string_source b)
+            | None ->
+                let resp, body = call t ~sw request in
+                (resp_status resp, resp_headers resp, read_all body))
       with
       | Error e -> `Retry (e, None)
       | Ok (status, headers, body) -> (
@@ -200,38 +348,6 @@ let checked_source =
   let ops = Eio.Flow.Pi.source (module Checked_source) in
   fun s -> (Eio.Resource.T (s, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
-(* A source calling [touch] when a read starts and when it ends: progress,
-   for the idle timeout. *)
-module Touching_source = struct
-  type t = { src : Eio.Flow.source_ty Eio.Resource.t; touch : unit -> unit }
-
-  let read_methods = []
-
-  let single_read t buf =
-    t.touch ();
-    Fun.protect ~finally:t.touch (fun () -> Eio.Flow.single_read t.src buf)
-end
-
-let touching_source =
-  let ops = Eio.Flow.Pi.source (module Touching_source) in
-  fun ~touch src -> (Eio.Resource.T ({ Touching_source.src; touch }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
-
-(* [with_idle t ~idle f]: [f touch], cancelled with a timeout error once
-   [touch] has not been called for [idle] seconds (an idle timeout). *)
-let with_idle t ~idle f =
-  let last = ref (Eio.Time.now t.clock) in
-  let touch () = last := Eio.Time.now t.clock in
-  Eio.Fiber.first
-    (fun () -> f touch)
-    (fun () ->
-      let rec loop () =
-        let remaining = idle -. (Eio.Time.now t.clock -. !last) in
-        if remaining <= 0. then raise (R.Error (R.Retry.timed_out idle))
-        else (
-          Eio.Time.sleep t.clock remaining;
-          loop ())
-      in
-      loop ())
 
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
     ~log ?user_agent ~auth t op f =
@@ -270,39 +386,6 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
 let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
   download_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op f
 
-(* Uploads write the request themselves: cohttp-eio's client only sends a
-   Content-Length for string bodies. *)
-module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
-module Response_io = Cohttp.Response.Private.Make (Cohttp_eio.Private.IO)
-
-let connect t ~sw uri =
-  let scheme = String.lowercase_ascii (Option.value ~default:"http" (Uri.scheme uri)) in
-  if scheme <> "http" && scheme <> "https" then failwith ("unsupported URI scheme: " ^ scheme);
-  let service = match Uri.port uri with Some p -> string_of_int p | None -> scheme in
-  let host = Uri.host_with_default ~default:"localhost" uri in
-  let rec try_addrs = function
-    | [] -> failwith ("cannot resolve " ^ host)
-    | [ addr ] -> Eio.Net.connect ~sw t.net addr
-    | addr :: rest -> (
-        try Eio.Net.connect ~sw t.net addr with
-        | Eio.Cancel.Cancelled _ as e -> raise e
-        | _ -> try_addrs rest)
-  in
-  let socket = try_addrs (Eio.Net.getaddrinfo_stream ~service t.net host) in
-  match scheme with
-  | "https" -> (tls_wrap t.tls uri socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
-  | _ -> (socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
-
-let with_upload_headers headers content_type =
-  let filtered =
-    List.filter
-      (fun (k, _) ->
-        let k = String.lowercase_ascii k in
-        k <> "content-type" && k <> "connection")
-      headers
-  in
-  filtered @ [ ("Content-Type", content_type); ("Connection", "close") ]
-
 let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_agent ~auth t source op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
@@ -332,42 +415,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
     try
       Eio.Switch.run @@ fun sw ->
       guarded (fun () ->
-          with_idle t ~idle:timeout @@ fun touch ->
-          let source = touching_source ~touch (source :> Eio.Flow.source_ty Eio.Resource.t) in
-          let conn = connect t ~sw uri in
-          Eio.Buf_write.with_flow conn (fun out ->
-              Request_io.write ~flush:true
-                (fun writer ->
-                  let buf = Cstruct.create 65536 in
-                  let rec loop () =
-                    match Eio.Flow.single_read source buf with
-                    | n ->
-                        Request_io.write_body writer (Cstruct.to_string ~len:n buf);
-                        loop ()
-                    | exception End_of_file -> ()
-                  in
-                  loop ())
-                req out);
-          let input = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)) in
-          match Response_io.read input with
-          | `Eof -> failwith "connection closed by peer"
-          | `Invalid reason -> failwith reason
-          | `Ok resp ->
-              let body = Buffer.create 1024 in
-              (match Cohttp.Response.has_body resp with
-              | `No -> ()
-              | `Yes | `Unknown ->
-                  let reader = Response_io.make_body_reader resp input in
-                  let rec loop () =
-                    match Response_io.read_body_chunk reader with
-                    | Cohttp.Transfer.Chunk s ->
-                        Buffer.add_string body s;
-                        loop ()
-                    | Final_chunk s -> Buffer.add_string body s
-                    | Done -> ()
-                  in
-                  loop ());
-              (resp_status resp, resp_headers resp, Buffer.contents body))
+          with_idle t ~idle:timeout (fun touch -> exchange t ~sw ~touch req (source :> Eio.Flow.source_ty Eio.Resource.t)))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | R.Error e -> Error e
