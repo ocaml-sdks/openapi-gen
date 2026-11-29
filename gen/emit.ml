@@ -41,6 +41,10 @@ let field_docs (f : field) =
 (* ---------------------------------------------------------------------- *)
 (* Types and codecs *)
 
+(* While emitting the implementation of a group of mutually recursive
+   definitions [M], which are [M_rec] modules whose codec is [self], lazy. *)
+let in_group : string list ref = ref []
+
 let rec ty_s = function
   | Prim String -> "string"
   | Prim Int -> "int"
@@ -49,9 +53,11 @@ let rec ty_s = function
   | Prim Bool -> "bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "string"
+  | Named m when List.mem m !in_group -> m ^ "_rec.t"
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
   | Map t -> ty_atom t ^ " " ^ rt ^ ".String_map.t"
+  | Self -> "t"
 
 and ty_atom t = match t with List _ | Map _ -> "(" ^ ty_s t ^ ")" | _ -> ty_s t
 
@@ -63,9 +69,11 @@ let rec codec = function
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "Cloudflare_js.bytes_jsont"
+  | Named m when List.mem m !in_group -> "(Jsont.rec' " ^ m ^ "_rec.self)"
   | Named m -> m ^ ".jsont"
   | List t -> "(Jsont.list " ^ codec t ^ ")"
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
+  | Self -> "(Jsont.rec' self)"
 
 let field_ty (f : field) = if f.required && not f.nullable then ty_s f.ty else ty_atom f.ty ^ " option"
 
@@ -81,7 +89,7 @@ let zero = function
   | Prim Bytes -> Some "\"\""
   | List _ -> Some "[]"
   | Map _ -> Some (rt ^ ".String_map.empty")
-  | Prim Json | Named _ -> None
+  | Prim Json | Named _ | Self -> None
 
 let field_mem (f : field) =
   if f.required && not f.nullable then
@@ -234,7 +242,20 @@ let parts_intro ~urlencoded =
     "Sent as [multipart/form-data]: one part per field, named after it (unless stated otherwise), text and \
      JSON parts before files; an absent optional field sends no part, an empty list none."
 
-let emit_entry ~fallback mli ml (e : entry) =
+(* Does a definition refer to itself? *)
+let recursive (e : entry) =
+  let rec self = function Self -> true | List t | Map t -> self t | Prim _ | Named _ -> false in
+  let fields = List.exists (fun (f : field) -> self f.ty) in
+  match e.def with
+  | Record fs -> fields fs
+  | Union { common; _ } -> fields common
+  | Untagged cases -> List.exists (fun c -> self c.uty) cases
+  | Enum _ | Opaque _ | Parts _ -> false
+
+let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
+  (* The codec of a recursive type is [jsont = Lazy.force self], [self]
+     being the codec built lazily, which can refer to itself. *)
+  let ml = Buffer.create 4096 in
   let doc = match md e.doc with Some d -> Some d | None -> fallback e.mname in
   let doc =
     match e.def with
@@ -243,7 +264,9 @@ let emit_entry ~fallback mli ml (e : entry) =
   in
   let before, after = item_doc ~indent:"" doc in
   Buffer.add_string mli before;
-  Printf.bprintf mli "module %s : sig\n" e.mname;
+  Printf.bprintf mli "%s %s : sig\n"
+    (if e.recursive = [] then "module" else if first_in_group then "module rec" else "and")
+    e.mname;
   Printf.bprintf ml "module %s = struct\n" e.mname;
   (match e.def with
   | Record fields ->
@@ -330,7 +353,7 @@ let emit_entry ~fallback mli ml (e : entry) =
           (List.map
              (fun c ->
                match c.case_module with
-               | Some m -> Printf.sprintf "    | %s of %s.t\n" c.constr m
+               | Some m -> Printf.sprintf "    | %s of %s\n" c.constr (ty_s (Named m))
                | None -> Printf.sprintf "    | %s\n" c.constr)
              cases)
         ^
@@ -361,8 +384,11 @@ let emit_entry ~fallback mli ml (e : entry) =
           match c.case_module with
           | Some m ->
               Printf.bprintf ml
-                "    let case_%s =\n      Jsont.Object.Case.map (Stdlib.Option.Some %S) %s.jsont ~dec:(fun x -> %s x)\n    in\n"
-                c.constr c.tag_value m c.constr
+                "    let case_%s =\n      Jsont.Object.Case.map (Stdlib.Option.Some %S) %s ~dec:(fun x -> %s x)\n    in\n"
+                c.constr c.tag_value
+                (* [Case.map] needs the object codec itself, not [Jsont.rec']. *)
+                (if List.mem m !in_group then "(Lazy.force " ^ m ^ "_rec.self)" else codec (Named m))
+                c.constr
           | None ->
               Printf.bprintf ml
                 "    let case_%s =\n\
@@ -398,7 +424,52 @@ let emit_entry ~fallback mli ml (e : entry) =
         rt
         (String.concat "; " (List.map (fun c -> "make case_" ^ c.constr) cases)));
   Printf.bprintf mli "end%s\n\n" after;
-  Buffer.add_string ml "end\n\n"
+  let body = Buffer.contents ml in
+  if e.recursive <> [] then (
+    (* [module rec M_rec : sig TYPES val self end = struct TYPES let self end] *)
+    let header = Printf.sprintf "module %s = struct\n" e.mname in
+    let body = String.sub body (String.length header) (String.length body - String.length header) in
+    let marker = "  let jsont =\n" in
+    let i = Str.search_forward (Str.regexp_string marker) body 0 in
+    let types = String.sub body 0 i in
+    let codec = String.sub body (i + String.length marker) (String.length body - i - String.length marker) in
+    Printf.bprintf module_ml "%s %s_rec : sig\n%s  val self : t Jsont.t Lazy.t\nend = struct\n%s  let %sself =\n    lazy (\n%s  )\nend\n\n"
+      (if first_in_group then "module rec" else "and")
+      e.mname types types
+      (if recursive e then "rec " else "")
+      codec)
+  else (
+  (if recursive e then (
+     let marker = "  let jsont =\n" in
+     let i = Str.search_forward (Str.regexp_string marker) body 0 in
+     Buffer.add_string module_ml (String.sub body 0 i);
+     Buffer.add_string module_ml "  let rec self =\n    lazy (\n";
+     Buffer.add_string module_ml (String.sub body (i + String.length marker) (String.length body - i - String.length marker));
+     Buffer.add_string module_ml "  )\n\n  let jsont = Lazy.force self\n")
+   else Buffer.add_string module_ml body);
+  Buffer.add_string module_ml "end\n\n")
+
+(* The definitions, a group of mutually recursive ones followed by their
+   modules proper: [module M = struct include M_rec let jsont = ... end]. *)
+let emit_entries ~fallback mli ml entries =
+  List.iter
+    (fun (e : entry) ->
+      match e.recursive with
+      | [] -> emit_entry ~fallback mli ml e
+      | first :: _ when first = e.mname ->
+          let members = List.filter (fun (e' : entry) -> List.mem e'.mname e.recursive) entries in
+          (* The interface names the modules proper, the implementation
+             the [_rec] ones. *)
+          List.iteri (fun i e -> emit_entry ~first_in_group:(i = 0) ~fallback mli (Buffer.create 0) e) members;
+          in_group := e.recursive;
+          List.iteri (fun i e -> emit_entry ~first_in_group:(i = 0) ~fallback (Buffer.create 0) ml e) members;
+          in_group := [];
+          List.iter
+            (fun (e : entry) ->
+              Printf.bprintf ml "module %s = struct\n  include %s_rec\n\n  let jsont = Lazy.force self\nend\n\n" e.mname e.mname)
+            members
+      | _ -> ())
+    entries
 
 (* ---------------------------------------------------------------------- *)
 (* Operations *)
@@ -414,7 +485,7 @@ let to_string_fn entries = function
   | Prim Float -> rt ^ ".Query.float"
   | Prim Bool -> "Stdlib.string_of_bool"
   | Named m when is_enum entries m -> m ^ ".to_string"
-  | (Named _ | Prim Json | Prim Bytes | Map _ | List _) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
+  | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
 
 let param_code entries (p : param) =
   (* A list parameter is repeated (explode: true) or comma-joined (explode: false). *)
@@ -549,7 +620,7 @@ let emit_op entries mli ml (op : op) =
 let fallback_docs entries ops =
   let tbl = Hashtbl.create 64 in
   let add m d = if not (Hashtbl.mem tbl m) then Hashtbl.add tbl m d in
-  let rec named = function Named m -> Some m | List t | Map t -> named t | Prim _ -> None in
+  let rec named = function Named m -> Some m | List t | Map t -> named t | Prim _ | Self -> None in
   List.iter
     (fun op ->
       Option.iter
@@ -622,7 +693,7 @@ let generate ~title ~group (entries, ops, skipped) =
         ^ "    }");
   Buffer.add_string ml "(* Generated by cfgen; do not edit. *)\n\n[@@@warning \"-30\"]\n\n";
   Buffer.add_string mli "(** {1 Types} *)\n\n";
-  List.iter (emit_entry ~fallback mli ml) entries;
+  emit_entries ~fallback mli ml entries;
   Buffer.add_string mli "(** {1 Operations}\n\n    Each function describes a request; run it with a transport. *)\n\n";
   List.iter (emit_op entries mli ml) ops;
   (Buffer.contents mli, Buffer.contents ml)

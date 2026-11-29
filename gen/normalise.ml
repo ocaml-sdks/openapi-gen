@@ -21,6 +21,7 @@ type ty =
   | Named of string  (** a generated module, whose type is [t] *)
   | List of ty
   | Map of ty  (** [additionalProperties] *)
+  | Self  (** the type being defined, which refers to itself *)
 
 type field = {
   json_name : string;
@@ -70,7 +71,14 @@ and ukind =
 
 and ucase = { ucons : string; uty : ty; ukind : ukind; udoc : string option }
 
-type entry = { mname : string; def : def; doc : string option }
+type entry = {
+  mname : string;
+  def : def;
+  doc : string option;
+  recursive : string list;
+      (** The modules of a group of mutually recursive definitions this
+          one belongs to, in order (empty if none). *)
+}
 
 type param_loc = Path | Query | Header
 
@@ -203,6 +211,7 @@ type state = {
   mutable used : string list;  (** module names *)
   keys : (string, string) Hashtbl.t;  (** schema key -> module name *)
   in_progress : (string, unit) Hashtbl.t;
+  mutable defining : string list;  (** the modules being defined, innermost first *)
 }
 
 let component st kind name =
@@ -251,6 +260,32 @@ let strip_prefix st n =
 (* ---------------------------------------------------------------------- *)
 (* Flattening *)
 
+(* The [type] of a schema, or the one its constraints imply when the spec
+   leaves it out: an enum of strings, a length or a pattern, or (failing
+   anything else) a string example. *)
+let schema_type j =
+  match str "type" j with
+  | Some _ as t -> t
+  | None -> (
+      let has k = member k j <> None in
+      if List.exists has [ "properties"; "items"; "additionalProperties"; "oneOf"; "anyOf"; "allOf"; "$ref" ] then None
+      else
+        match member "enum" j with
+        | Some (`List (_ :: _ as l)) -> if List.for_all (function `String _ -> true | _ -> false) l then Some "string" else None
+        | _ -> (
+            if List.exists has [ "minLength"; "maxLength"; "pattern" ] then Some "string"
+            else match member "example" j with Some (`String _) -> Some "string" | _ -> None))
+
+(* A [oneOf]/[anyOf] whose alternatives only list required members (e.g.
+   "either [a] or [b] is needed") constrains values without describing
+   them. *)
+let constraint_only l =
+  List.for_all
+    (function
+      | `Assoc kv -> List.for_all (fun (k, _) -> List.mem k [ "required"; "not"; "description"; "title" ]) kv
+      | _ -> false)
+    l
+
 let num_member k j =
   match member k j with Some (`Float f) -> Some f | Some (`Int i) -> Some (float i) | _ -> None
 
@@ -260,6 +295,7 @@ type view = {
   union : json list option;
   descr : string option;
   prim_type : string option;
+  items : json option;
   format : string option;
   maximum : float option;
   enum : string list;
@@ -275,14 +311,14 @@ let rec flatten ?(seen = []) st j =
   | Some (k, n) ->
       let key = k ^ "/" ^ n in
       if List.mem key seen then
-        { props = []; required = []; union = None; descr = None; prim_type = None; format = None; maximum = None; enum = []; nullable = false }
+        { props = []; required = []; union = None; descr = None; prim_type = None; items = None; format = None; maximum = None; enum = []; nullable = false }
       else flatten ~seen:(key :: seen) st (component st k n)
   | None ->
       let j = deref ~seen st j in
       let props = match member "properties" j with Some (`Assoc l) -> l | _ -> [] in
       let union =
         match (member "oneOf" j, member "anyOf" j) with
-        | Some (`List l), _ | None, Some (`List l) -> Some l
+        | Some (`List l), _ | None, Some (`List l) when not (constraint_only l) -> Some l
         | _ -> None
       in
       let base =
@@ -291,7 +327,8 @@ let rec flatten ?(seen = []) st j =
           required = strings "required" j;
           union;
           descr = str "description" j;
-          prim_type = str "type" j;
+          prim_type = schema_type j;
+          items = member "items" j;
           format = str "format" j;
           maximum = num_member "maximum" j;
           enum = strings "enum" j;
@@ -323,6 +360,7 @@ and merge ~seen st a b =
     union = (match a.union with Some _ -> a.union | None -> b.union);
     descr = (match a.descr with Some _ -> a.descr | None -> b.descr);
     prim_type = (match a.prim_type with Some _ -> a.prim_type | None -> b.prim_type);
+    items = (match a.items with Some _ -> a.items | None -> b.items);
     format = (match a.format with Some _ -> a.format | None -> b.format);
     maximum = (match (a.maximum, b.maximum) with Some x, Some y -> Some (Float.min x y) | Some x, None | None, Some x -> Some x | None, None -> None);
     enum = (if a.enum <> [] then a.enum else b.enum);
@@ -335,14 +373,14 @@ and merge ~seen st a b =
    a TTL that is "a number in 30..86400, or 1") is just that scalar. *)
 let scalar_union st j =
   match (member "oneOf" j, member "anyOf" j) with
-  | Some (`List l), _ | None, Some (`List l) when member "properties" j = None ->
+  | Some (`List l), _ | None, Some (`List l) when member "properties" j = None && not (constraint_only l) ->
       let kinds =
         List.map
           (fun b ->
             let b = deref st b in
             if member "properties" b <> None || member "oneOf" b <> None || member "anyOf" b <> None
             then None
-            else str "type" b)
+            else schema_type b)
           l
       in
       if List.for_all (fun k -> k = Some "integer") kinds then Some "integer"
@@ -363,16 +401,16 @@ let int_prim ~format ~maximum =
 let is_simple st j =
   let j = deref st j in
   if scalar_union st j <> None then true
-  else if member "properties" j <> None || member "oneOf" j <> None || member "anyOf" j <> None then false
+  else if member "properties" j <> None || (flatten st j).union <> None then false
   else if member "allOf" j <> None then
     let v = flatten st j in
     v.props = [] && v.union = None
     && (match v.prim_type with
         | Some "string" -> List.length v.enum < 2
-        | Some ("integer" | "number" | "boolean") -> true
+        | Some ("integer" | "number" | "boolean" | "array") -> true
         | _ -> false)
   else
-    match str "type" j with
+    match schema_type j with
     | Some "string" -> List.length (strings "enum" j) < 2
     | Some "array" -> true
     | _ -> true
@@ -389,37 +427,45 @@ let define st ~key ~mname (f : string -> def * string option) =
       st.used <- mname :: st.used;
       Hashtbl.add st.keys key mname;
       Hashtbl.add st.in_progress key ();
+      let outer = st.defining in
+      st.defining <- mname :: outer;
       let def, doc = f mname in
+      st.defining <- outer;
       Hashtbl.remove st.in_progress key;
-      st.order <- { mname; def; doc } :: st.order;
+      st.order <- { mname; def; doc; recursive = [] } :: st.order;
       `Ok mname
 
-let named = function `Ok m -> Named m | `Cycle _ -> Prim Json
+(* A type that refers to itself directly is [Self]; one that refers to itself
+   through other definitions belongs to a group of mutually recursive ones
+   (see [entries]). *)
+let named st = function
+  | `Ok m -> Named m
+  | `Cycle m -> ( match st.defining with m' :: _ when m' = m -> Self | _ -> Named m)
 
 let rec ty_of st ~hint j : ty =
   match schema_ref_name j with
   | Some cname when not (is_simple st j) ->
-      named
+      named st
         (define st ~key:("c:" ^ cname) ~mname:(module_name (strip_prefix st cname)) (fun mname ->
              def_of st ~mname (deref st j)))
   | Some cname -> simple st ~hint:(module_name (strip_prefix st cname)) (deref st j)
   | None ->
       let j = deref st j in
       if is_simple st j then simple st ~hint j
-      else named (define st ~key:("i:" ^ Yojson.Safe.to_string j) ~mname:hint (fun mname -> def_of st ~mname j))
+      else named st (define st ~key:("i:" ^ Yojson.Safe.to_string j) ~mname:hint (fun mname -> def_of st ~mname j))
 
 and simple st ~hint j =
-  let prim_type, format, maximum, enum_vals =
+  let prim_type, items, format, maximum, enum_vals =
     if member "allOf" j <> None then
       let v = flatten st j in
-      (v.prim_type, v.format, v.maximum, v.enum)
-    else (str "type" j, str "format" j, num_member "maximum" j, strings "enum" j)
+      (v.prim_type, v.items, v.format, v.maximum, v.enum)
+    else (schema_type j, member "items" j, str "format" j, num_member "maximum" j, strings "enum" j)
   in
   match match scalar_union st j with Some k -> Some k | None -> prim_type with
   | Some "string" -> (
       match enum_vals with
       | _ :: _ :: _ as values ->
-          named
+          named st
             (define st ~key:("e:" ^ hint ^ String.concat "|" values) ~mname:hint (fun _ ->
                  (Enum (enum_constrs values), str "description" j)))
       | _ -> Prim String)
@@ -428,7 +474,7 @@ and simple st ~hint j =
   | Some "boolean" -> Prim Bool
   | Some "array" when bool "x-bytes" j -> Prim Bytes
   | Some "array" -> (
-      match member "items" j with
+      match items with
       | Some items -> List (ty_of st ~hint:(hint ^ "_item") items)
       | None -> List (Prim Json))
   | _ -> (
@@ -516,7 +562,7 @@ and union_def st ~mname v branches =
               if vb.props <> [] then
                 UObject (List.map fst vb.props, List.filter (fun r -> List.mem_assoc r vb.props) vb.required)
               else
-                match match scalar_union st target with Some k -> Some k | None -> str "type" target with
+                match match scalar_union st target with Some k -> Some k | None -> schema_type target with
                 | Some "string" -> (match strings "enum" target with [] -> UString | values -> UEnum values)
                 | Some "integer" -> UInteger
                 | Some "number" -> UNumber
@@ -536,6 +582,7 @@ and union_def st ~mname v branches =
               | Prim Bytes -> "Bytes"
               | List _ -> "List"
               | Map _ -> "Map"
+              | Self -> mname
             in
             let ucons = uniq !used base in
             used := ucons :: !used;
@@ -916,12 +963,92 @@ let operations st ~group =
   in
   (ops, List.rev !skipped)
 
+(* The definitions, dependencies first: the order in which they were
+   defined, except for mutually recursive definitions (strongly connected
+   components of the references), which go together, at the first place
+   where all they depend on is defined. *)
+let entries st =
+  let order = Array.of_list (List.rev st.order) in
+  let n = Array.length order in
+  let index = Hashtbl.create n in
+  Array.iteri (fun i e -> Hashtbl.replace index e.mname i) order;
+  let rec refs acc = function
+    | Named m -> ( match Hashtbl.find_opt index m with Some i -> i :: acc | None -> acc)
+    | List t | Map t -> refs acc t
+    | Prim _ | Self -> acc
+  in
+  let fields acc = List.fold_left (fun acc (f : field) -> refs acc f.ty) acc in
+  let deps =
+    Array.map
+      (fun e ->
+        match e.def with
+        | Record fs -> fields [] fs
+        | Union { common; cases; _ } ->
+            List.fold_left
+              (fun acc c -> match c.case_module with Some m -> refs acc (Named m) | None -> acc)
+              (fields [] common) cases
+        | Untagged cases -> List.fold_left (fun acc c -> refs acc c.uty) [] cases
+        | Parts { parts; named; _ } -> fields [] (List.map fst parts @ Option.to_list named)
+        | Enum _ | Opaque _ -> [])
+      order
+  in
+  (* Tarjan's algorithm *)
+  let comp = Array.make n (-1) and low = Array.make n 0 and num = Array.make n (-1) in
+  let stack = ref [] and on_stack = Array.make n false and counter = ref 0 and ncomps = ref 0 in
+  let rec visit v =
+    num.(v) <- !counter;
+    low.(v) <- !counter;
+    incr counter;
+    stack := v :: !stack;
+    on_stack.(v) <- true;
+    List.iter
+      (fun w ->
+        if num.(w) < 0 then (
+          visit w;
+          low.(v) <- min low.(v) low.(w))
+        else if on_stack.(w) then low.(v) <- min low.(v) num.(w))
+      deps.(v);
+    if low.(v) = num.(v) then (
+      let rec pop () =
+        match !stack with
+        | w :: rest ->
+            stack := rest;
+            on_stack.(w) <- false;
+            comp.(w) <- !ncomps;
+            if w <> v then pop ()
+        | [] -> ()
+      in
+      pop ();
+      incr ncomps)
+  in
+  for v = 0 to n - 1 do
+    if num.(v) < 0 then visit v
+  done;
+  let members = Array.make !ncomps [] in
+  for v = n - 1 downto 0 do
+    members.(comp.(v)) <- v :: members.(comp.(v))
+  done;
+  (* Stable topological sort of the components, by their first member. *)
+  let emitted = Array.make !ncomps false in
+  let ready c = List.for_all (fun v -> List.for_all (fun w -> comp.(w) = c || emitted.(comp.(w))) deps.(v)) members.(c) in
+  let pending = ref (List.sort_uniq compare (List.init n (fun v -> (List.hd members.(comp.(v)), comp.(v))))) in
+  let out = ref [] in
+  while !pending <> [] do
+    let (_, c) as next = match List.find_opt (fun (_, c) -> ready c) !pending with Some x -> x | None -> List.hd !pending in
+    pending := List.filter (fun x -> x <> next) !pending;
+    emitted.(c) <- true;
+    let group = members.(c) in
+    let recursive = match group with [ v ] when not (List.mem v deps.(v)) -> [] | _ -> List.map (fun v -> order.(v).mname) group in
+    List.iter (fun v -> out := { (order.(v)) with recursive } :: !out) group
+  done;
+  List.rev !out
+
 let run ~spec ~group ~prefix =
-  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8 } in
+  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = [] } in
   let ops, skipped = operations st ~group in
-  (List.rev st.order, ops, skipped)
+  (entries st, ops, skipped)
 
 (* For other front ends (cfgen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
-let make_state ~spec ~prefix = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8 }
-let entries st = List.rev st.order
+let make_state ~spec ~prefix = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = [] }
+
