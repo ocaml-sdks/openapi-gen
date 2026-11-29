@@ -72,7 +72,9 @@ val all :
 
 type download = {
   status : int;
-  headers : (string * string) list;  (** Names as sent by the server. *)
+  headers : (string * string) list;
+      (** Response headers (names as sent by the server; compare
+          case-insensitively). *)
   body : string Pipe.Reader.t;
       (** The body, as it arrives. Closing it early aborts the transfer.
           The pipe has a size budget: a slow reader slows the transfer

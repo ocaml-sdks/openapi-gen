@@ -1,6 +1,10 @@
 module R = Cloudflare_runtime
 open Async_kernel
 
+let () = Curl.global_init Curl.CURLINIT_GLOBALALL
+
+exception Aborted
+
 let ( let* ) d f = Deferred.bind d ~f
 let return = Deferred.return
 
@@ -20,6 +24,14 @@ let parse_header line =
   | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
   | None -> None
 
+let parse_status_code line =
+  match List.filter (( <> ) "") (String.split_on_char ' ' line) with
+  | _ :: code :: _ -> Option.value ~default:0 (int_of_string_opt code)
+  | _ -> 0
+
+let format_header (k, v) = if v = "" then k ^ ";" else k ^ ": " ^ v
+let has_header name headers = List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
+
 (* [perform r] runs the transfer. [on_head] gets the final status and
    headers; [on_data] each chunk of the body, and returns [false] to abort.
    [upload]: the optional length of the request body, and a function giving
@@ -31,14 +43,16 @@ let perform ?upload ~abort ~on_head ~on_data (r : R.http_request) =
     (fun () ->
       Curl.set_url c r.url;
       Curl.set_nosignal c true;
+      Curl.set_followlocation c false;
       (match r.meth with "GET" -> () | m -> Curl.set_customrequest c m);
-      let headers = List.map (fun (k, v) -> k ^ ": " ^ v) r.headers in
+      let headers = List.map format_header r.headers in
       (match (upload, r.body) with
       | Some (length, next), _ ->
           Curl.set_upload c true;
-          Option.iter (Curl.set_infilesize c) length;
+          Option.iter (fun n -> Curl.set_infilesizelarge c (Int64.of_int n)) length;
           let pending = ref "" in
           Curl.set_readfunction c (fun n ->
+              if Atomic.get abort then raise Aborted;
               if !pending = "" then pending := next ();
               let k = min n (String.length !pending) in
               let out = String.sub !pending 0 k in
@@ -49,17 +63,25 @@ let perform ?upload ~abort ~on_head ~on_data (r : R.http_request) =
           Curl.set_postfields c b;
           Curl.set_postfieldsize c (String.length b);
           Curl.set_httpheader c headers
-      | None, None -> Curl.set_httpheader c headers);
-      (* A status line starts a new response (100 Continue, redirects); the
-         blank line ends it. *)
+      | None, None ->
+          let headers =
+            if (r.meth = "POST" || r.meth = "PUT" || r.meth = "PATCH") && not (has_header "content-length" r.headers)
+            then "Content-Length: 0" :: headers
+            else headers
+          in
+          Curl.set_httpheader c headers);
+      (* A status line starts a new response (100 Continue, proxy CONNECT);
+         the blank line ends it. Checking [get_responsecode] skips proxy
+         [200 Connection established] headers where only
+         [get_httpconnectcode] is set. *)
       let status = ref 0 and hs = ref [] in
       Curl.set_headerfunction c (fun line ->
           let l = String.trim line in
           if String.length l >= 5 && String.sub l 0 5 = "HTTP/" then begin
             hs := [];
-            status := match String.split_on_char ' ' l with _ :: code :: _ -> int_of_string code | _ -> 0
+            status := parse_status_code l
           end
-          else if l = "" then (if !status >= 200 then on_head (!status, List.rev !hs))
+          else if l = "" then (if !status >= 200 && Curl.get_responsecode c >= 200 then on_head (!status, List.rev !hs))
           else Option.iter (fun h -> hs := h :: !hs) (parse_header l);
           String.length line);
       Curl.set_writefunction c (fun data -> if on_data data then String.length data else 0);
@@ -75,6 +97,7 @@ type transfer = {
   chunks : string Pipe.Reader.t;
   finished : (unit, string) result Deferred.t;
   abort : bool Atomic.t;
+  aborted : unit Ivar.t;
 }
 
 let start ?upload (r : R.http_request) =
@@ -82,6 +105,7 @@ let start ?upload (r : R.http_request) =
   let chunks, writer = Pipe.create () in
   Pipe.set_size_budget writer 16;
   let abort = Atomic.make false in
+  let aborted = Ivar.create () in
   let on_head h = in_async (fun () -> return (Ivar.fill_if_empty head (Ok h))) in
   let on_data d =
     (not (Atomic.get abort))
@@ -93,11 +117,23 @@ let start ?upload (r : R.http_request) =
       (fun (length, body) ->
         ( length,
           fun () ->
-            (* [""] ends the body for curl: skip empty chunks. *)
+            if Atomic.get abort then raise Aborted;
+            (* [""] ends the body for curl: skip empty chunks; wake up if
+               cancelled while waiting on a stalled pipe. *)
             let rec next () =
-              Deferred.bind (Pipe.read body) ~f:(function `Eof -> return "" | `Ok "" -> next () | `Ok s -> return s)
+              Deferred.bind
+                (Deferred.choose
+                   [
+                     Deferred.choice (Pipe.read body) (fun x -> `Read x);
+                     Deferred.choice (Ivar.read aborted) (fun () -> `Aborted);
+                   ])
+                ~f:(function
+                  | `Aborted -> return `Aborted
+                  | `Read `Eof -> return `Eof
+                  | `Read (`Ok "") -> next ()
+                  | `Read (`Ok s) -> return (`Chunk s))
             in
-            in_async next ))
+            match in_async next with `Aborted -> raise Aborted | `Eof -> "" | `Chunk s -> s ))
       upload
   in
   let finished =
@@ -113,15 +149,16 @@ let start ?upload (r : R.http_request) =
         Pipe.close writer;
         res)
   in
-  { head; chunks; finished; abort }
+  { head; chunks; finished; abort; aborted }
 
 let cancel t =
   Atomic.set t.abort true;
+  Ivar.fill_if_empty t.aborted ();
   Pipe.close_read t.chunks
 
 (* [d] within [timeout] seconds, else abort [t]. *)
 let with_timeout t timeout d =
-  Deferred.map (Clock_ns.with_timeout (Core.Time_ns.Span.of_sec timeout) d) ~f:(function
+  Deferred.map (Clock_ns.with_timeout (Core.Time_ns.Span.of_sec (Float.max 0. timeout)) d) ~f:(function
     | `Result r -> r
     | `Timeout ->
         cancel t;
@@ -144,7 +181,7 @@ let send ?upload ~timeout r =
 let now = Unix.gettimeofday
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
-let with_retries ?log ~meth ~url ~retry ~on_retry once =
+let with_retries ~log ~meth ~url ~retry ~on_retry once =
   let rec loop attempt =
     report log (fun () -> R.Log.Request { meth; url; attempt });
     let started = now () in
@@ -152,7 +189,7 @@ let with_retries ?log ~meth ~url ~retry ~on_retry once =
     let response status =
       report log (fun () -> R.Log.Response { meth; url; attempt; status; duration = now () -. started })
     in
-    let* r = once ~response () in
+    let* r = once ~started ~response () in
     match r with
     | `Done v -> return v
     | `Fail error ->
@@ -171,11 +208,10 @@ let with_retries ?log ~meth ~url ~retry ~on_retry once =
   in
   loop 1
 
-let run ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ?log ?user_agent
-    ~auth op =
-  let log = R.Log.resolve log in
+let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log
+    ?user_agent ~auth op =
   let request = R.to_http ?base_url ?user_agent ~auth op in
-  with_retries ?log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~response () ->
+  with_retries ~log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~started:_ ~response () ->
       Deferred.map (send ~timeout request) ~f:(function
         | Error e -> `Retry (e, None)
         | Ok (status, headers, body) -> (
@@ -184,20 +220,29 @@ let run ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~at
             | `Ok v -> `Done v
             | (`Retry _ | `Fail _) as r -> r)))
 
-let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth f acc op =
+let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+  run_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
+
+let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth f acc op =
   let rec loop acc op =
-    let* page = run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op in
+    let* page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth op in
     let* acc = f acc page in
     match R.next_page op page with Some op -> loop acc op | None -> return acc
   in
   loop acc op
 
-let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth f acc op =
+  fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth f acc op
+
+let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth op =
   Deferred.map
-    (fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth
+    (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth
        (fun acc (p : _ R.page) -> return (p.items :: acc))
        [] op)
     ~f:(fun l -> List.concat (List.rev l))
+
+let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+  all_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
 
 (* Streaming *)
 
@@ -208,11 +253,10 @@ type download = {
   transfer : (unit, R.error) result Deferred.t;
 }
 
-let download ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ?log
-    ?user_agent ~auth op =
-  let log = R.Log.resolve log in
+let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
+    ~log ?user_agent ~auth op =
   let request = R.to_http ?base_url ?user_agent ~auth op in
-  with_retries ?log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~response () ->
+  with_retries ~log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~started ~response () ->
       let t = start request in
       let* h = with_timeout t timeout (Deferred.map (Ivar.read t.head) ~f:(Result.map_error (fun m -> R.Transport m))) in
       match h with
@@ -221,14 +265,28 @@ let download ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fu
           response status;
           let transfer = Deferred.map t.finished ~f:(Result.map_error (fun m -> R.Transport m)) in
           return (`Done { status; headers; body = t.chunks; transfer })
-      | Ok (status, headers) ->
-          let* body = Pipe.to_list t.chunks in
-          response status;
-          let e = R.Retry.failure ~headers ~status (String.concat "" body) in
-          return (if retry.retryable status then `Retry (e, R.Retry.retry_after ~now:(now ()) headers) else `Fail e))
+      | Ok (status, headers) -> (
+          let remaining = timeout -. (now () -. started) in
+          let* body_res =
+            with_timeout t remaining
+              (let* chunks = Pipe.to_list t.chunks in
+               let* f = t.finished in
+               match f with Ok () -> return (Ok (String.concat "" chunks)) | Error m -> return (Error (R.Transport m)))
+          in
+          match body_res with
+          | Error e -> return (`Retry (e, None))
+          | Ok body ->
+              response status;
+              let e = R.Retry.failure ~headers ~status body in
+              return (if retry.retryable status then `Retry (e, R.Retry.retry_after ~now:(now ()) headers) else `Fail e)))
 
-let upload ?base_url ?(timeout = 60.) ?content_type ?length ?log ?user_agent ~auth chunks op =
-  let log = R.Log.resolve log in
+let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+  download_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
+
+let with_content_type headers content_type =
+  List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers @ [ ("Content-Type", content_type) ]
+
+let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_agent ~auth chunks op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
     | Some ct, _ -> ct
@@ -236,7 +294,7 @@ let upload ?base_url ?(timeout = 60.) ?content_type ?length ?log ?user_agent ~au
     | None, _ -> "application/octet-stream"
   in
   let request = R.to_http ?base_url ?user_agent ~auth { (op : _ R.op) with body = None } in
-  let request = { request with headers = request.headers @ [ ("Content-Type", content_type) ] } in
+  let request = { request with headers = with_content_type request.headers content_type } in
   let meth = request.meth and url = request.url in
   report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
   let started = now () in
@@ -251,6 +309,9 @@ let upload ?base_url ?(timeout = 60.) ?content_type ?length ?log ?user_agent ~au
       report log (fun () -> R.Log.Response { meth; url; attempt = 1; status; duration = now () -. started });
       match R.of_http ~headers op ~status body with Ok v -> return v | Error e -> fail e)
 
+let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth chunks op =
+  upload_with_log ?base_url ?timeout ?content_type ?length ~log:(R.Log.resolve log) ?user_agent ~auth chunks op
+
 module Client = struct
   type t = R.Config.t
 
@@ -260,24 +321,24 @@ module Client = struct
   let config c = c
 
   let run ?timeout ?retry ?on_retry (c : t) op =
-    run ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ?log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+    run_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
+      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
 
   let fold_pages ?timeout ?retry ?on_retry (c : t) f acc op =
-    fold_pages ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ?log:c.log ?user_agent:c.user_agent ~auth:c.auth f acc op
+    fold_pages_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
+      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth f acc op
 
   let all ?timeout ?retry ?on_retry (c : t) op =
-    all ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ?log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+    all_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
+      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
 
   let download ?timeout ?retry ?on_retry (c : t) op =
-    download ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ?log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+    download_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
+      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
 
   let upload ?timeout ?content_type ?length (c : t) chunks op =
-    upload ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout) ?content_type ?length ?log:c.log
-      ?user_agent:c.user_agent ~auth:c.auth chunks op
+    upload_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout) ?content_type ?length
+      ~log:c.log ?user_agent:c.user_agent ~auth:c.auth chunks op
 end
 
 (* For code written once for every runner. *)

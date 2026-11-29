@@ -7,11 +7,17 @@ type t = {
   client : Cohttp_eio.Client.t;
 }
 
+let rng_mutex = Mutex.create ()
+
 let seed_rng () =
-  (* Mirage_crypto_rng.generate raises when no generator is set. *)
-  match Mirage_crypto_rng.generate 1 with
-  | _ -> ()
-  | exception _ -> Mirage_crypto_rng_unix.use_default ()
+  Mutex.lock rng_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock rng_mutex)
+    (fun () ->
+      (* Mirage_crypto_rng.generate raises when no generator is set. *)
+      match Mirage_crypto_rng.generate 1 with
+      | _ -> ()
+      | exception _ -> Mirage_crypto_rng_unix.use_default ())
 
 (* The host name is required: without it, TLS would not check the name in
    the certificate. *)
@@ -58,7 +64,7 @@ let message e =
 (* [f ()] within [timeout] seconds; failures as [R.error]. *)
 let attempt t ~timeout f =
   match
-    Eio.Time.with_timeout t.clock timeout (fun () ->
+    Eio.Time.with_timeout t.clock (Float.max 0. timeout) (fun () ->
         try Ok (f ()) with
         | Eio.Cancel.Cancelled _ as e -> raise e
         | R.Error e -> Error (`Error e)
@@ -84,7 +90,7 @@ let call t ~sw (r : R.http_request) =
    the response). [`Raise] re-raises an exception of the caller's code. *)
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
-let with_retries ?(committed = fun () -> false) ?log ~meth ~url t ~retry ~on_retry once =
+let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_retry once =
   let rec loop attempt =
     report log (fun () -> R.Log.Request { meth; url; attempt });
     let started = Eio.Time.now t.clock in
@@ -93,10 +99,13 @@ let with_retries ?(committed = fun () -> false) ?log ~meth ~url t ~retry ~on_ret
       report log (fun () -> R.Log.Response { meth; url; attempt; status; duration = Eio.Time.now t.clock -. started })
     in
     let r =
-      try Eio.Switch.run (once ~response) with
+      try Eio.Switch.run (once ~started ~response) with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | R.Error _ as e -> raise e
-      | e when committed () -> raise (R.Error (R.Transport (message e)))
+      | e when committed () ->
+          let error = R.Transport (message e) in
+          report log (fun () -> R.Log.Failure { meth; url; attempt; error });
+          raise (R.Error error)
       | e -> `Retry (R.Transport (message e), None)
     in
     match r with
@@ -118,11 +127,10 @@ let with_retries ?(committed = fun () -> false) ?log ~meth ~url t ~retry ~on_ret
   in
   loop 1
 
-let run ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ?log
+let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log
     ?user_agent ~auth t op =
-  let log = R.Log.resolve log in
   let request = R.to_http ?base_url ?user_agent ~auth op in
-  with_retries ?log ~meth:request.meth ~url:request.url t ~retry ~on_retry (fun ~response sw ->
+  with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry (fun ~started:_ ~response sw ->
       match
         attempt t ~timeout (fun () ->
             let resp, body = call t ~sw request in
@@ -135,20 +143,29 @@ let run ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~at
           | `Ok v -> `Done v
           | (`Retry _ | `Fail _) as r -> r))
 
-let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
+let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
+  run_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op
+
+let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t f acc op =
   let rec loop acc op =
-    let page = run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op in
+    let page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t op in
     let acc = f acc page in
     match R.next_page op page with Some op -> loop acc op | None -> acc
   in
   loop acc op
 
-let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
+let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
+  fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t f acc op
+
+let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t op =
   List.concat
     (List.rev
-       (fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t
+       (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t
           (fun acc (p : _ R.page) -> p.items :: acc)
           [] op))
+
+let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
+  all_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op
 
 (* Streaming *)
 
@@ -170,27 +187,34 @@ let checked_source =
   let ops = Eio.Flow.Pi.source (module Checked_source) in
   fun s -> (Eio.Resource.T (s, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
-let download ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ?log
-    ?user_agent ~auth t op f =
-  let log = R.Log.resolve log in
+let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
+    ~log ?user_agent ~auth t op f =
   let request = R.to_http ?base_url ?user_agent ~auth op in
   let committed = ref false in
-  with_retries ~committed:(fun () -> !committed) ?log ~meth:request.meth ~url:request.url t ~retry ~on_retry
-    (fun ~response sw ->
+  with_retries ~committed:(fun () -> !committed) ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry
+    (fun ~started ~response sw ->
       match attempt t ~timeout (fun () -> call t ~sw request) with
       | Error e -> `Retry (e, None)
       | Ok (resp, body) ->
           let s = resp_status resp and hs = resp_headers resp in
-          response s;
           if s >= 200 && s < 300 then (
+            response s;
             committed := true;
             match f { status = s; headers = hs; body = checked_source body } with
             | v -> `Done v
+            | exception (Eio.Cancel.Cancelled _ as e) -> raise e
             | exception e -> `Raise (e, Printexc.get_raw_backtrace ()))
           else
-            let body = try read_all body with Eio.Cancel.Cancelled _ as e -> raise e | _ -> "" in
-            let e = R.Retry.failure ~headers:hs ~status:s body in
-            if retry.retryable s then `Retry (e, R.Retry.retry_after ~now:(Eio.Time.now t.clock) hs) else `Fail e)
+            let remaining = timeout -. (Eio.Time.now t.clock -. started) in
+            match attempt t ~timeout:remaining (fun () -> read_all body) with
+            | Error e -> `Retry (e, None)
+            | Ok body ->
+                response s;
+                let e = R.Retry.failure ~headers:hs ~status:s body in
+                if retry.retryable s then `Retry (e, R.Retry.retry_after ~now:(Eio.Time.now t.clock) hs) else `Fail e)
+
+let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
+  download_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op f
 
 (* Uploads write the request themselves: cohttp-eio's client only sends a
    Content-Length for string bodies. *)
@@ -198,19 +222,34 @@ module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
 module Response_io = Cohttp.Response.Private.Make (Cohttp_eio.Private.IO)
 
 let connect t ~sw uri =
-  let scheme = Option.value ~default:"http" (Uri.scheme uri) in
+  let scheme = String.lowercase_ascii (Option.value ~default:"http" (Uri.scheme uri)) in
+  if scheme <> "http" && scheme <> "https" then failwith ("unsupported URI scheme: " ^ scheme);
   let service = match Uri.port uri with Some p -> string_of_int p | None -> scheme in
   let host = Uri.host_with_default ~default:"localhost" uri in
-  match Eio.Net.getaddrinfo_stream ~service t.net host with
-  | [] -> failwith ("cannot resolve " ^ host)
-  | addr :: _ -> (
-      let socket = Eio.Net.connect ~sw t.net addr in
-      match scheme with
-      | "https" -> (tls_wrap t.tls uri socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
-      | _ -> (socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t))
+  let rec try_addrs = function
+    | [] -> failwith ("cannot resolve " ^ host)
+    | [ addr ] -> Eio.Net.connect ~sw t.net addr
+    | addr :: rest -> (
+        try Eio.Net.connect ~sw t.net addr with
+        | Eio.Cancel.Cancelled _ as e -> raise e
+        | _ -> try_addrs rest)
+  in
+  let socket = try_addrs (Eio.Net.getaddrinfo_stream ~service t.net host) in
+  match scheme with
+  | "https" -> (tls_wrap t.tls uri socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+  | _ -> (socket :> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t)
 
-let upload ?base_url ?(timeout = 60.) ?content_type ?length ?log ?user_agent ~auth t source op =
-  let log = R.Log.resolve log in
+let with_upload_headers headers content_type =
+  let filtered =
+    List.filter
+      (fun (k, _) ->
+        let k = String.lowercase_ascii k in
+        k <> "content-type" && k <> "connection")
+      headers
+  in
+  filtered @ [ ("Content-Type", content_type); ("Connection", "close") ]
+
+let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_agent ~auth t source op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
     | Some ct, _ -> ct
@@ -226,55 +265,63 @@ let upload ?base_url ?(timeout = 60.) ?content_type ?length ?log ?user_agent ~au
     raise (R.Error error)
   in
   let uri = Uri.of_string request.url in
-  let headers = Http.Header.of_list (request.headers @ [ ("Content-Type", content_type) ]) in
+  let headers = Http.Header.of_list (with_upload_headers request.headers content_type) in
   let req =
     match length with
     | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) (Http.Method.of_string request.meth) uri
     | None -> Cohttp.Request.make_for_client ~headers ~chunked:true (Http.Method.of_string request.meth) uri
   in
   let result =
-    Eio.Switch.run @@ fun sw ->
-    attempt t ~timeout (fun () ->
-        let conn = connect t ~sw uri in
-        Eio.Buf_write.with_flow conn (fun out ->
-            Request_io.write ~flush:true
-              (fun writer ->
-                let buf = Cstruct.create 65536 in
-                let rec loop () =
-                  match Eio.Flow.single_read source buf with
-                  | n ->
-                      Request_io.write_body writer (Cstruct.to_string ~len:n buf);
-                      loop ()
-                  | exception End_of_file -> ()
-                in
-                loop ())
-              req out);
-        let input = Eio.Buf_read.of_flow ~max_size:max_int conn in
-        match Response_io.read input with
-        | `Eof -> failwith "connection closed by peer"
-        | `Invalid reason -> failwith reason
-        | `Ok resp ->
-            let body = Buffer.create 1024 in
-            (match Cohttp.Response.has_body resp with
-            | `No -> ()
-            | `Yes | `Unknown ->
-                let reader = Response_io.make_body_reader resp input in
-                let rec loop () =
-                  match Response_io.read_body_chunk reader with
-                  | Cohttp.Transfer.Chunk s ->
-                      Buffer.add_string body s;
-                      loop ()
-                  | Final_chunk s -> Buffer.add_string body s
-                  | Done -> ()
-                in
-                loop ());
-            (resp_status resp, resp_headers resp, Buffer.contents body))
+    try
+      Eio.Switch.run @@ fun sw ->
+      attempt t ~timeout (fun () ->
+          let conn = connect t ~sw uri in
+          Eio.Buf_write.with_flow conn (fun out ->
+              Request_io.write ~flush:true
+                (fun writer ->
+                  let buf = Cstruct.create 65536 in
+                  let rec loop () =
+                    match Eio.Flow.single_read source buf with
+                    | n ->
+                        Request_io.write_body writer (Cstruct.to_string ~len:n buf);
+                        loop ()
+                    | exception End_of_file -> ()
+                  in
+                  loop ())
+                req out);
+          let input = Eio.Buf_read.of_flow ~max_size:max_int conn in
+          match Response_io.read input with
+          | `Eof -> failwith "connection closed by peer"
+          | `Invalid reason -> failwith reason
+          | `Ok resp ->
+              let body = Buffer.create 1024 in
+              (match Cohttp.Response.has_body resp with
+              | `No -> ()
+              | `Yes | `Unknown ->
+                  let reader = Response_io.make_body_reader resp input in
+                  let rec loop () =
+                    match Response_io.read_body_chunk reader with
+                    | Cohttp.Transfer.Chunk s ->
+                        Buffer.add_string body s;
+                        loop ()
+                    | Final_chunk s -> Buffer.add_string body s
+                    | Done -> ()
+                  in
+                  loop ());
+              (resp_status resp, resp_headers resp, Buffer.contents body))
+    with
+    | Eio.Cancel.Cancelled _ as e -> raise e
+    | R.Error e -> Error e
+    | e -> Error (R.Transport (message e))
   in
   match result with
   | Error e -> fail e
   | Ok (status, headers, body) -> (
       report log (fun () -> R.Log.Response { meth; url; attempt = 1; status; duration = Eio.Time.now t.clock -. started });
       match R.of_http ~headers op ~status body with Ok v -> v | Error e -> fail e)
+
+let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
+  upload_with_log ?base_url ?timeout ?content_type ?length ~log:(R.Log.resolve log) ?user_agent ~auth t source op
 
 type conn = t
 
@@ -293,23 +340,23 @@ module Client = struct
   let retry c r = Option.value r ~default:c.config.retry
 
   let run ?timeout:t ?retry:r ?on_retry c op =
-    run ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ?log:c.config.log
+    run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
       ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
 
   let fold_pages ?timeout:t ?retry:r ?on_retry c f acc op =
-    fold_pages ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ?log:c.config.log
-      ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn f acc op
+    fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry
+      ~log:c.config.log ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn f acc op
 
   let all ?timeout:t ?retry:r ?on_retry c op =
-    all ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ?log:c.config.log
+    all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
       ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
 
   let download ?timeout:t ?retry:r ?on_retry c op f =
-    download ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ?log:c.config.log
+    download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
       ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op f
 
   let upload ?timeout:t ?content_type ?length c source op =
-    upload ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?log:c.config.log
+    upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ~log:c.config.log
       ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn source op
 end
 

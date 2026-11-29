@@ -11,29 +11,60 @@ let headers_of (h : Fetch.headers Js.t) =
   h##forEach (Js.wrap_callback (fun v k _ -> l := (Js.to_string k, Js.to_string v) :: !l));
   List.rev !l
 
+let js_error_message err =
+  let a = Promise.error_to_any err in
+  if Js.Unsafe.equals a Js.null || Js.Unsafe.equals a Js.undefined then "fetch failed"
+  else if Js.to_string (Js.typeof a) = "string" then Js.to_string (Js.Unsafe.coerce a)
+  else
+    let m = Js.Unsafe.get a "message" in
+    if Js.to_string (Js.typeof m) = "string" then Js.to_string (Js.Unsafe.coerce m) else "fetch failed"
+
+let make_abort_controller () =
+  let ctor = Js.Unsafe.get Js.Unsafe.global "AbortController" in
+  if Js.Unsafe.equals ctor Js.undefined then None
+  else Some (Js.Unsafe.new_obj ctor [||])
+
+let abort_controller = function
+  | None -> ()
+  | Some c -> (try ignore (Js.Unsafe.meth_call c "abort" [||]) with _ -> ())
+
+let with_abort init f =
+  let ctrl = make_abort_controller () in
+  Option.iter (fun c -> Js.Unsafe.set init "signal" (Js.Unsafe.get c "signal")) ctrl;
+  let p, w = Lwt.task () in
+  Lwt.on_cancel p (fun () -> abort_controller ctrl);
+  Lwt.async (fun () ->
+      Lwt.bind
+        (Lwt.catch
+           (fun () -> Lwt.map (fun v -> `Ok v) (f ()))
+           (function
+             | Lwt.Canceled -> Lwt.return `Canceled
+             | Promise.Rejected err -> Lwt.return (`Ok (Error (js_error_message err)))
+             | e -> Lwt.return (`Ok (Error (Printexc.to_string e)))))
+        (fun r ->
+          (if Lwt.state p = Lwt.Sleep then
+             match r with
+             | `Ok v -> Lwt.wakeup_later w v
+             | `Canceled -> Lwt.wakeup_later_exn w Lwt.Canceled);
+          Lwt.return ()));
+  p
+
 let send (r : Cloudflare_runtime.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   init##.headers := Fetch.headers_of_list r.headers;
+  Js.Unsafe.set init "redirect" (Js.string "manual");
   (* Bodies are bytes: going through JS strings (Js.string, .text()) would
      decode them as UTF-8 and corrupt binary data. *)
   Option.iter
     (fun b -> init##.body := Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
     r.body;
-  let response = Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init) in
-  Lwt.catch
-    (fun () ->
-      Lwt.bind response (fun resp ->
+  with_abort init (fun () ->
+      Lwt.bind (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)) (fun resp ->
           Lwt.map
             (fun buf ->
               Ok { status = resp##.status; headers = headers_of resp##.headers; body = Typed_array.String.of_arrayBuffer buf })
             (Promise.to_lwt resp##arrayBuffer)))
-    (function
-      | Promise.Rejected err ->
-          (* The JS error's message, e.g. "Network connection lost." *)
-          let m = Js.Unsafe.get (Promise.error_to_any err) "message" in
-          Lwt.return (Error (if Js.Unsafe.equals m Js.null then "fetch failed" else Js.to_string m))
-      | e -> Lwt.return (Error (Printexc.to_string e)))
 
 let sleep = Js_of_ocaml_lwt.Lwt_js.sleep
 
@@ -41,11 +72,13 @@ type stream_response = { s_status : int; s_headers : (string * string) list; chu
 
 (* A JS ReadableStream (bytes) from an Lwt stream, pulled on demand. *)
 let readable_of_lwt_stream (s : string Lwt_stream.t) =
+  let cancelled = ref false in
   let pull controller =
     Promise.to_any
       (Promise.of_lwt
          (Lwt.map
             (function
+              | _ when !cancelled -> ()
               | Some c ->
                   ignore
                     (Js.Unsafe.meth_call controller "enqueue"
@@ -53,28 +86,56 @@ let readable_of_lwt_stream (s : string Lwt_stream.t) =
               | None -> ignore (Js.Unsafe.meth_call controller "close" [||]))
             (Lwt_stream.get s)))
   in
+  let cancel _reason = cancelled := true in
   Js.Unsafe.new_obj (Js.Unsafe.get Js.Unsafe.global "ReadableStream")
-    [| Js.Unsafe.inject (Js.Unsafe.obj [| ("pull", Js.Unsafe.inject (Js.wrap_callback pull)) |]) |]
+    [|
+      Js.Unsafe.inject
+        (Js.Unsafe.obj
+           [|
+             ("pull", Js.Unsafe.inject (Js.wrap_callback pull));
+             ("cancel", Js.Unsafe.inject (Js.wrap_callback cancel));
+           |]);
+    |]
 
 (* An Lwt stream from a JS ReadableStream, read on demand. *)
 let lwt_stream_of_readable rs =
-  if Js.Unsafe.equals rs Js.null then Lwt_stream.of_list []
+  if Js.Unsafe.equals rs Js.null || Js.Unsafe.equals rs Js.undefined then Lwt_stream.of_list []
   else
     let reader = Js.Unsafe.meth_call rs "getReader" [||] in
+    let release () = try ignore (Js.Unsafe.meth_call reader "releaseLock" [||]) with _ -> () in
     Lwt_stream.from (fun () ->
-        Lwt.map
-          (fun r ->
-            if Js.to_bool (Js.Unsafe.get r "done") then None
-            else Some (Typed_array.String.of_uint8Array (Js.Unsafe.coerce (Js.Unsafe.get r "value"))))
-          (Promise.to_lwt (Promise.of_any (Js.Unsafe.meth_call reader "read" [||]))))
+        Lwt.catch
+          (fun () ->
+            Lwt.map
+              (fun r ->
+                if Js.to_bool (Js.Unsafe.get r "done") then (
+                  release ();
+                  None)
+                else Some (Typed_array.String.of_uint8Array (Js.Unsafe.coerce (Js.Unsafe.get r "value"))))
+              (Promise.to_lwt (Promise.of_any (Js.Unsafe.meth_call reader "read" [||]))))
+          (function
+            | Lwt.Canceled ->
+                release ();
+                Lwt.fail Lwt.Canceled
+            | Promise.Rejected err ->
+                release ();
+                Lwt.fail (Failure (js_error_message err))
+            | e ->
+                release ();
+                Lwt.fail e))
 
 let send_stream ?body (r : Cloudflare_runtime.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
+  Js.Unsafe.set init "redirect" (Js.string "manual");
   (match body with
   | Some (length, chunks) ->
       let headers =
-        match length with Some n -> ("Content-Length", string_of_int n) :: r.headers | None -> r.headers
+        match length with
+        | Some n ->
+            ("Content-Length", string_of_int n)
+            :: List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-length") r.headers
+        | None -> r.headers
       in
       init##.headers := Fetch.headers_of_list headers;
       init##.body := Js.Unsafe.inject (readable_of_lwt_stream chunks);
@@ -85,8 +146,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
       Option.iter
         (fun b -> init##.body := Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
         r.body);
-  Lwt.catch
-    (fun () ->
+  with_abort init (fun () ->
       Lwt.map
         (fun resp ->
           Ok
@@ -96,10 +156,6 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
               chunks = lwt_stream_of_readable (Js.Unsafe.get resp "body");
             })
         (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)))
-    (function
-      | Promise.Rejected err ->
-          let m = Js.Unsafe.get (Promise.error_to_any err) "message" in
-          Lwt.return (Error (if Js.Unsafe.equals m Js.null then "fetch failed" else Js.to_string m))
-      | e -> Lwt.return (Error (Printexc.to_string e)))
 
-let now () = Js_of_ocaml.Js.to_float (Js_of_ocaml.Js.Unsafe.meth_call (Js_of_ocaml.Js.Unsafe.get Js_of_ocaml.Js.Unsafe.global "Date") "now" [||]) /. 1000.
+let now () =
+  Js.to_float (Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global "Date") "now" [||]) /. 1000.

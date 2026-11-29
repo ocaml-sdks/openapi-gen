@@ -1,43 +1,17 @@
-(* libcurl (through ezcurl), run in Lwt's thread pool. libcurl verifies the
+(* libcurl (through ocurl), run in Lwt's thread pool. libcurl verifies the
    certificate chain and the host name by default.
 
-   An alternative is cfgen.lwt.cohttp (cohttp-lwt-unix). With OpenSSL 4 it
-   needs ssl >= 0.8.1: ssl 0.8.0 asks OpenSSL for SSLv3 as the minimum
-   protocol of [SSLv23] contexts, which OpenSSL 4 rejects, so conduit fails
-   at startup with [Invalid_argument "Failed to set protocol version"]
-   (savonet/ocaml-ssl#188, fixed by #189). *)
+   An alternative is cloudflare-api-lwt-cohttp (cohttp-lwt-unix). With
+   OpenSSL 4 it needs ssl >= 0.8.1: ssl 0.8.0 asks OpenSSL for SSLv3 as the
+   minimum protocol of [SSLv23] contexts, which OpenSSL 4 rejects, so
+   conduit fails at startup with [Invalid_argument "Failed to set protocol
+   version"] (savonet/ocaml-ssl#188, fixed by #189). *)
+
+let () = Curl.global_init Curl.CURLINIT_GLOBALALL
+
+exception Aborted
 
 type response = { status : int; headers : (string * string) list; body : string }
-
-let send (r : Cloudflare_runtime.http_request) =
-  let meth : Ezcurl.meth =
-    match r.meth with
-    | "GET" -> GET
-    | "POST" -> POST []
-    | "PUT" -> PUT
-    | "PATCH" -> PATCH
-    | "DELETE" -> DELETE
-    | m -> HTTP_CUSTOM m
-  in
-  let content = Option.map (fun b -> `String b) r.body in
-  Lwt_preemptive.detach
-    (fun () ->
-      (* One curl handle per request: handles must not be shared between
-         threads. *)
-      let client = Ezcurl.make () in
-      Fun.protect
-        ~finally:(fun () -> Ezcurl.delete client)
-        (fun () ->
-          match Ezcurl.http ~client ?content ~headers:r.headers ~url:r.url ~meth () with
-          | Ok resp -> Ok { status = resp.code; headers = resp.headers; body = resp.body }
-          | Error (_, msg) -> Error msg))
-    ()
-
-let sleep = Lwt_unix.sleep
-
-(* Streaming, with ocurl directly: ezcurl's http_stream only gives the
-   status and headers after the body. *)
-
 type stream_response = { s_status : int; s_headers : (string * string) list; chunks : string Lwt_stream.t }
 
 let parse_header line =
@@ -45,82 +19,173 @@ let parse_header line =
   | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
   | None -> None
 
+let parse_status_code line =
+  match List.filter (( <> ) "") (String.split_on_char ' ' line) with
+  | _ :: code :: _ -> Option.value ~default:0 (int_of_string_opt code)
+  | _ -> 0
+
+let format_header (k, v) = if v = "" then k ^ ";" else k ^ ": " ^ v
+
+let has_header name headers =
+  List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
+
+let perform ?upload ~abort ~on_head ~on_data (r : Cloudflare_runtime.http_request) =
+  let c = Curl.init () in
+  Fun.protect
+    ~finally:(fun () -> Curl.cleanup c)
+    (fun () ->
+      Curl.set_url c r.url;
+      Curl.set_nosignal c true;
+      Curl.set_followlocation c false;
+      (match r.meth with "GET" -> () | m -> Curl.set_customrequest c m);
+      let headers = List.map format_header r.headers in
+      (match (upload, r.body) with
+      | Some (length, next), _ ->
+          Curl.set_upload c true;
+          Option.iter (fun n -> Curl.set_infilesizelarge c (Int64.of_int n)) length;
+          let pending = ref "" in
+          Curl.set_readfunction c (fun n ->
+              if Atomic.get abort then raise Aborted;
+              if !pending = "" then pending := next ();
+              let k = min n (String.length !pending) in
+              let out = String.sub !pending 0 k in
+              pending := String.sub !pending k (String.length !pending - k);
+              out);
+          Curl.set_httpheader c (if length = None then "Transfer-Encoding: chunked" :: headers else headers)
+      | None, Some b ->
+          Curl.set_postfields c b;
+          Curl.set_postfieldsize c (String.length b);
+          Curl.set_httpheader c headers
+      | None, None ->
+          let headers =
+            if (r.meth = "POST" || r.meth = "PUT" || r.meth = "PATCH") && not (has_header "content-length" r.headers)
+            then "Content-Length: 0" :: headers
+            else headers
+          in
+          Curl.set_httpheader c headers);
+      (* Headers: a status line starts a new response (100 Continue, proxy
+         CONNECT); the blank line ends it. Checking [get_responsecode] skips
+         proxy [200 Connection established] headers where only
+         [get_httpconnectcode] is set. *)
+      let status = ref 0 and hs = ref [] in
+      Curl.set_headerfunction c (fun line ->
+          let l = String.trim line in
+          if String.length l >= 5 && String.sub l 0 5 = "HTTP/" then begin
+            hs := [];
+            status := parse_status_code l
+          end
+          else if l = "" then (if !status >= 200 && Curl.get_responsecode c >= 200 then on_head (!status, List.rev !hs))
+          else Option.iter (fun h -> hs := h :: !hs) (parse_header l);
+          String.length line);
+      Curl.set_writefunction c (fun data -> if on_data data then String.length data else 0);
+      Curl.set_noprogress c false;
+      Curl.set_xferinfofunction c (fun _ _ _ _ -> Atomic.get abort);
+      Curl.perform c;
+      on_head (Curl.get_responsecode c, List.rev !hs))
+
+let send (r : Cloudflare_runtime.http_request) =
+  let p, w = Lwt.task () in
+  let abort = Atomic.make false in
+  Lwt.on_cancel p (fun () -> Atomic.set abort true);
+  Lwt.async (fun () ->
+      Lwt.bind
+        (Lwt_preemptive.detach
+           (fun () ->
+             let head = ref None in
+             let buf = Buffer.create 1024 in
+             let on_head h = if !head = None then head := Some h in
+             let on_data d =
+               if Atomic.get abort then false
+               else (
+                 Buffer.add_string buf d;
+                 true)
+             in
+             match perform ~abort ~on_head ~on_data r with
+             | () ->
+                 let status, headers = Option.value ~default:(0, []) !head in
+                 Ok { status; headers; body = Buffer.contents buf }
+             | exception Curl.CurlException (code, _, _) -> Error (Curl.strerror code)
+             | exception e -> Error (Printexc.to_string e))
+           ())
+        (fun res ->
+          if Lwt.state p = Lwt.Sleep then Lwt.wakeup_later w res;
+          Lwt.return ()));
+  p
+
+let sleep = Lwt_unix.sleep
+
 let send_stream ?body (r : Cloudflare_runtime.http_request) =
-  let head, head_w = Lwt.wait () in
+  let head, head_w = Lwt.task () in
+  let abort = Atomic.make false in
+  let aborted, abort_w = Lwt.wait () in
+  let cancel () = if not (Atomic.exchange abort true) then Lwt.wakeup_later abort_w () in
+  Lwt.on_cancel head cancel;
   let head_sent = ref false in
-  (* Resolve [head] once, from any thread. *)
   let resolve v =
-    Lwt_preemptive.run_in_main_dont_wait
-      (fun () ->
-        if not !head_sent then begin
+    Lwt_preemptive.run_in_main (fun () ->
+        if (not !head_sent) && Lwt.state head = Lwt.Sleep then begin
           head_sent := true;
           Lwt.wakeup_later head_w v
         end;
         Lwt.return ())
-      (fun _ -> ())
   in
   (* Chunks, or the error that ended the transfer. Bounded: a slow consumer
      slows the transfer down. *)
   let items, push = Lwt_stream.create_bounded 16 in
-  let worker () =
-    let c = Curl.init () in
-    Fun.protect
-      ~finally:(fun () -> Curl.cleanup c)
-      (fun () ->
-        Curl.set_url c r.url;
-        (match r.meth with "GET" -> () | m -> Curl.set_customrequest c m);
-        let headers = List.map (fun (k, v) -> k ^ ": " ^ v) r.headers in
-        (match (body, r.body) with
-        | Some (length, chunks), _ ->
-            Curl.set_upload c true;
-            Option.iter (Curl.set_infilesize c) length;
-            let pending = ref "" in
-            (* The next chunk, [""] at the end: curl takes [""] as the end
-               of the body, so empty chunks are skipped. *)
-            let rec next () =
-              Lwt.bind (Lwt_stream.get chunks) (function
-                | Some "" -> next ()
-                | Some s -> Lwt.return s
-                | None -> Lwt.return "")
-            in
-            Curl.set_readfunction c (fun n ->
-                if !pending = "" then pending := Lwt_preemptive.run_in_main next;
-                let k = min n (String.length !pending) in
-                let out = String.sub !pending 0 k in
-                pending := String.sub !pending k (String.length !pending - k);
-                out);
-            Curl.set_httpheader c (if length = None then "Transfer-Encoding: chunked" :: headers else headers)
-        | None, Some b ->
-            Curl.set_postfields c b;
-            Curl.set_postfieldsize c (String.length b);
-            Curl.set_httpheader c headers
-        | None, None -> Curl.set_httpheader c headers);
-        (* Headers: a status line starts a new response (100 Continue,
-           redirects); the blank line ends it. *)
-        let status = ref 0 and hs = ref [] in
-        Curl.set_headerfunction c (fun line ->
-            let l = String.trim line in
-            if String.length l >= 5 && String.sub l 0 5 = "HTTP/" then begin
-              hs := [];
-              status := (match String.split_on_char ' ' l with _ :: code :: _ -> int_of_string code | _ -> 0)
-            end
-            else if l = "" then (if !status >= 200 then resolve (Ok (!status, List.rev !hs)))
-            else Option.iter (fun h -> hs := h :: !hs) (parse_header l);
-            String.length line);
-        Curl.set_writefunction c (fun data ->
-            Lwt_preemptive.run_in_main (fun () -> push#push (Ok data));
-            String.length data);
-        Curl.perform c;
-        resolve (Ok (Curl.get_responsecode c, List.rev !hs)))
+  let upload =
+    Option.map
+      (fun (length, chunks) ->
+        ( length,
+          fun () ->
+            if Atomic.get abort then raise Aborted;
+            match
+              Lwt_preemptive.run_in_main (fun () ->
+                  if Atomic.get abort then Lwt.return `Aborted
+                  else
+                    let rec next () =
+                      Lwt.bind
+                        (Lwt.pick
+                           [
+                             Lwt.map (fun x -> `Item x) (Lwt_stream.get chunks);
+                             Lwt.map (fun () -> `Aborted) aborted;
+                           ])
+                        (function
+                          | `Aborted -> Lwt.return `Aborted
+                          | `Item (Some "") -> next ()
+                          | `Item (Some s) -> Lwt.return (`Chunk s)
+                          | `Item None -> Lwt.return `Eof)
+                    in
+                    next ())
+            with
+            | `Aborted -> raise Aborted
+            | `Eof -> ""
+            | `Chunk s -> s ))
+      body
   in
+  let on_data data =
+    if Atomic.get abort then false
+    else
+      Lwt_preemptive.run_in_main (fun () ->
+          if Atomic.get abort then Lwt.return false
+          else Lwt.pick [ Lwt.map (fun () -> true) (push#push (Ok data)); Lwt.map (fun () -> false) aborted ])
+  in
+  let worker () = perform ?upload ~abort ~on_head:(fun h -> resolve (Ok h)) ~on_data r in
   Lwt.async (fun () ->
       Lwt.finalize
         (fun () ->
           Lwt.catch
             (fun () -> Lwt_preemptive.detach worker ())
             (fun e ->
-              let msg = match e with Curl.CurlException (_, _, m) -> m | e -> Printexc.to_string e in
-              if !head_sent then push#push (Error msg) else Lwt.return (resolve (Error msg))))
+              let msg = match e with Curl.CurlException (code, _, _) -> Curl.strerror code | e -> Printexc.to_string e in
+              if !head_sent then
+                if Atomic.get abort then Lwt.return ()
+                else Lwt.pick [ push#push (Error msg); aborted ]
+              else (
+                if Lwt.state head = Lwt.Sleep then begin
+                  head_sent := true;
+                  Lwt.wakeup_later head_w (Error msg)
+                end;
+                Lwt.return ())))
         (fun () ->
           push#close;
           Lwt.return ()));

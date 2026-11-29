@@ -44,6 +44,7 @@ let field_docs (f : field) =
 let rec ty_s = function
   | Prim String -> "string"
   | Prim Int -> "int"
+  | Prim Int64 -> "int64"
   | Prim Float -> "float"
   | Prim Bool -> "bool"
   | Prim Json -> "Jsont.json"
@@ -57,6 +58,7 @@ and ty_atom t = match t with List _ | Map _ -> "(" ^ ty_s t ^ ")" | _ -> ty_s t
 let rec codec = function
   | Prim String -> "Jsont.string"
   | Prim Int -> "Jsont.int"
+  | Prim Int64 -> "Jsont.int64"
   | Prim Float -> "Jsont.number"
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"
@@ -73,6 +75,7 @@ let field_ty (f : field) = if f.required && not f.nullable then ty_s f.ty else t
 let zero = function
   | Prim String -> Some "\"\""
   | Prim Int -> Some "0"
+  | Prim Int64 -> Some "0L"
   | Prim Float -> Some "0."
   | Prim Bool -> Some "false"
   | Prim Bytes -> Some "\"\""
@@ -93,13 +96,13 @@ let field_mem (f : field) =
           f.name
   else if f.required then
     Printf.sprintf
-      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:None\n\
+      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:Stdlib.Option.None\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
       f.json_name (codec f.ty) f.name
   else
     (* Optional: accept both an absent member and null. *)
     Printf.sprintf
-      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:None ~enc_omit:Stdlib.Option.is_none\n\
+      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
       f.json_name (codec f.ty) f.name
 
@@ -170,9 +173,10 @@ let named_doc ~urlencoded (f : field) =
 
 let text_conv ty v =
   match ty with
-  | Prim Int -> Printf.sprintf "(string_of_int %s)" v
+  | Prim Int -> Printf.sprintf "(Stdlib.string_of_int %s)" v
+  | Prim Int64 -> Printf.sprintf "(Stdlib.Int64.to_string %s)" v
   | Prim Float -> Printf.sprintf "(%s.Query.float %s)" rt v
-  | Prim Bool -> Printf.sprintf "(string_of_bool %s)" v
+  | Prim Bool -> Printf.sprintf "(Stdlib.string_of_bool %s)" v
   | Named m -> Printf.sprintf "(%s.to_string %s)" m v
   | _ -> v
 
@@ -320,6 +324,7 @@ let emit_entry ~fallback mli ml (e : entry) =
       Printf.bprintf mli "  type t = Jsont.json\n  (** %s *)\n\n%s" alt_doc jsont_doc;
       Buffer.add_string ml "  type t = Jsont.json\n\n  let jsont = Jsont.json\n"
   | Union { tag; tag_field; common; cases } ->
+      let tag_code = Markdown_odoc.code_span tag in
       let case_decl doc =
         String.concat ""
           (List.map
@@ -332,15 +337,15 @@ let emit_entry ~fallback mli ml (e : entry) =
         if doc then
           Printf.sprintf
             "    | Other of Jsont.json\n\
-            \        (** A [%s] that was not known when these bindings were generated: the\n\
-            \            object's members other than the common ones, [%s] included. *)\n"
-            tag tag
+            \        (** A %s that was not known when these bindings were generated: the\n\
+            \            object's members other than the common ones, %s included. *)\n"
+            tag_code tag_code
         else "    | Other of Jsont.json\n"
       in
       Printf.bprintf mli "  type case =\n%s\n" (case_decl true);
       Printf.bprintf ml "  type case =\n%s\n" (case_decl false);
       let tag_line_mli =
-        Printf.sprintf "    %s : case;  (** The member [%s] selects the case. *)\n" tag_field tag
+        Printf.sprintf "    %s : case;  (** The member %s selects the case. *)\n" tag_field tag_code
       in
       record_type_mli mli common tag_line_mli;
       record_type_ml ml common (Printf.sprintf "    %s : case;\n" tag_field);
@@ -350,28 +355,26 @@ let emit_entry ~fallback mli ml (e : entry) =
       Printf.bprintf ml "    let known = [ %s ] in\n"
         (String.concat "; " (List.map (fun c -> Printf.sprintf "%S" c.tag_value) cases));
       Buffer.add_string ml
-        "    let norm s = if Stdlib.List.mem s known then s else \"\" in\n\
-        \    (* All unknown tags compare equal, so that [case_other] catches them. *)\n\
-        \    let tag_compare a b = Stdlib.String.compare (norm a) (norm b) in\n";
+        "    let tag_compare = Stdlib.Option.compare Stdlib.String.compare in\n";
       List.iter
         (fun c ->
           match c.case_module with
           | Some m ->
               Printf.bprintf ml
-                "    let case_%s =\n      Jsont.Object.Case.map %S %s.jsont ~dec:(fun x -> %s.Tagged.known tagged; %s x)\n    in\n"
-                c.constr c.tag_value m rt c.constr
+                "    let case_%s =\n      Jsont.Object.Case.map (Stdlib.Option.Some %S) %s.jsont ~dec:(fun x -> %s x)\n    in\n"
+                c.constr c.tag_value m c.constr
           | None ->
               Printf.bprintf ml
                 "    let case_%s =\n\
-                \      Jsont.Object.Case.map %S\n\
+                \      Jsont.Object.Case.map (Stdlib.Option.Some %S)\n\
                 \        (Jsont.Object.map ~kind:%S () |> Jsont.Object.skip_unknown |> Jsont.Object.finish)\n\
-                \        ~dec:(fun () -> %s.Tagged.known tagged; %s)\n\
+                \        ~dec:(fun () -> %s)\n\
                 \    in\n"
-                c.constr c.tag_value c.tag_value rt c.constr)
+                c.constr c.tag_value c.tag_value c.constr)
         cases;
       Printf.bprintf ml
         "    let case_other =\n\
-        \      Jsont.Object.Case.map \"\"\n\
+        \      Jsont.Object.Case.map Stdlib.Option.None\n\
         \        (Jsont.Object.map Stdlib.Fun.id |> Jsont.Object.keep_unknown Jsont.json_mems ~enc:Stdlib.Fun.id\n\
         \         |> Jsont.Object.finish)\n\
         \        ~dec:(fun j -> Other (%s.Tagged.other tagged j))\n\
@@ -380,7 +383,7 @@ let emit_entry ~fallback mli ml (e : entry) =
       Printf.bprintf ml "    Jsont.Object.map ~kind:%S %s\n" e.mname (constructor_fun common [ tag_field ]);
       List.iter (fun f -> Buffer.add_string ml (field_mem f)) common;
       Printf.bprintf ml
-        "    |> Jsont.Object.case_mem %S (%s.Tagged.tag_jsont tagged) ~tag_compare ~enc:(fun (r : t) -> r.%s)\n\
+        "    |> Jsont.Object.case_mem %S (%s.Tagged.opt_tag_jsont tagged ~known) ~tag_compare ~enc:(fun (r : t) -> r.%s)\n\
         \         ~enc_case:(function\n%s           | Other j -> Jsont.Object.Case.value case_other (%s.Tagged.encode_other tagged j))\n\
         \         Jsont.Object.Case.[ %s; make case_other ]\n\
         \    |> Jsont.Object.finish\n"
@@ -406,20 +409,23 @@ let is_enum entries m =
 (* How to turn a parameter value into a query string value. *)
 let to_string_fn entries = function
   | Prim String -> "Stdlib.Fun.id"
-  | Prim Int -> "string_of_int"
+  | Prim Int -> "Stdlib.string_of_int"
+  | Prim Int64 -> "Stdlib.Int64.to_string"
   | Prim Float -> rt ^ ".Query.float"
-  | Prim Bool -> "string_of_bool"
+  | Prim Bool -> "Stdlib.string_of_bool"
   | Named m when is_enum entries m -> m ^ ".to_string"
   | (Named _ | Prim Json | Prim Bytes | Map _ | List _) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
 
 let param_code entries (p : param) =
-  (* A list parameter is repeated; its elements are encoded one by one. *)
+  (* A list parameter is repeated (explode: true) or comma-joined (explode: false). *)
   let f = match p.pty with List t -> to_string_fn entries t | t -> to_string_fn entries t in
-  match (p.pty, p.prequired) with
-  | List _, true -> Printf.sprintf "%s.Query.list %S %s %s" rt p.wire_name f p.label
-  | List _, false -> Printf.sprintf "%s.Query.opt_list %S %s %s" rt p.wire_name f p.label
-  | _, true -> Printf.sprintf "[ (%S, %s %s) ]" p.wire_name f p.label
-  | _, false -> Printf.sprintf "%s.Query.opt %S %s %s" rt p.wire_name f p.label
+  match (p.pty, p.prequired, p.pexplode) with
+  | List _, true, true -> Printf.sprintf "%s.Query.list %S %s %s" rt p.wire_name f p.label
+  | List _, false, true -> Printf.sprintf "%s.Query.opt_list %S %s %s" rt p.wire_name f p.label
+  | List _, true, false -> Printf.sprintf "%s.Query.csv %S %s %s" rt p.wire_name f p.label
+  | List _, false, false -> Printf.sprintf "%s.Query.opt_csv %S %s %s" rt p.wire_name f p.label
+  | _, true, _ -> Printf.sprintf "[ (%S, %s %s) ]" p.wire_name f p.label
+  | _, false, _ -> Printf.sprintf "%s.Query.opt %S %s %s" rt p.wire_name f p.label
 
 (* "/zones/{zone_id}/dns_records" -> code building the path *)
 let path_code entries (op : op) =
@@ -519,7 +525,7 @@ let emit_op entries mli ml (op : op) =
   (match op.response with
   | Json_response t -> Printf.bprintf ml "    ~response:(%s.Json %s)\n" rt (codec t)
   | Result_response (t, true) ->
-      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont ~zero:None (Jsont.option %s)))\n" rt rt (codec t)
+      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont ~zero:Stdlib.Option.None (Jsont.option %s)))\n" rt rt (codec t)
   | Result_response (t, false) ->
       Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont%s %s))\n" rt rt
         (match zero t with Some z -> " ~zero:" ^ z | None -> "")
@@ -547,7 +553,7 @@ let fallback_docs entries ops =
       List.iter
         (fun p ->
           Option.iter
-            (fun m -> add m (Printf.sprintf "Type of the [%s] parameter of {!val-%s}." p.wire_name op.fn))
+            (fun m -> add m (Printf.sprintf "Type of the %s parameter of {!val-%s}." (Markdown_odoc.code_span p.wire_name) op.fn))
             (named p.pty))
         op.params)
     ops;
@@ -558,7 +564,7 @@ let fallback_docs entries ops =
       List.iter
         (fun (f : field) ->
           Option.iter
-            (fun m -> add m (Printf.sprintf "Type of the [%s] %s of {!%s.t}." f.json_name what e.mname))
+            (fun m -> add m (Printf.sprintf "Type of the %s %s of {!%s.t}." (Markdown_odoc.code_span f.json_name) what e.mname))
             (named f.ty))
         fields;
       (match e.def with
@@ -572,7 +578,11 @@ let fallback_docs entries ops =
           List.iter
             (fun c ->
               Option.iter
-                (fun m -> add m (Printf.sprintf "Members specific to [%s = %S] in {!%s.t}." u.tag c.tag_value e.mname))
+                (fun m ->
+                  add m
+                    (Printf.sprintf "Members specific to %s in {!%s.t}."
+                       (Markdown_odoc.code_span (Printf.sprintf "%s = %S" u.tag c.tag_value))
+                       e.mname))
                 c.case_module)
             u.cases
       | _ -> ())

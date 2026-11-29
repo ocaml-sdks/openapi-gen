@@ -14,7 +14,7 @@
    inlined at use sites. *)
 
 type json = Yojson.Safe.t
-type prim = String | Int | Float | Bool | Json | Bytes  (** bytes: only from cfgen-workers ("x-bytes") *)
+type prim = String | Int | Int64 | Float | Bool | Json | Bytes  (** bytes: only from cfgen-workers ("x-bytes") *)
 
 type ty =
   | Prim of prim
@@ -80,6 +80,7 @@ type param = {
   loc : param_loc;
   pty : ty;
   prequired : bool;
+  pexplode : bool;
   pdoc : string option;
 }
 
@@ -137,12 +138,12 @@ let ref_target (j : json) =
 (* Identifiers *)
 
 let keywords =
-  [ "and"; "as"; "assert"; "begin"; "class"; "constraint"; "do"; "done"; "downto";
+  [ "and"; "as"; "asr"; "assert"; "begin"; "class"; "constraint"; "do"; "done"; "downto";
     "else"; "end"; "exception"; "external"; "false"; "for"; "fun"; "function";
-    "functor"; "if"; "in"; "include"; "inherit"; "initializer"; "lazy"; "let";
-    "match"; "method"; "module"; "mutable"; "new"; "nonrec"; "object"; "of";
-    "open"; "or"; "private"; "rec"; "sig"; "struct"; "then"; "to"; "true"; "try";
-    "type"; "val"; "virtual"; "when"; "while"; "with"; "effect" ]
+    "functor"; "if"; "in"; "include"; "inherit"; "initializer"; "land"; "lazy"; "let";
+    "lor"; "lsl"; "lsr"; "lxor"; "match"; "method"; "mod"; "module"; "mutable"; "new";
+    "nonrec"; "object"; "of"; "open"; "or"; "private"; "rec"; "sig"; "struct"; "then";
+    "to"; "true"; "try"; "type"; "val"; "virtual"; "when"; "while"; "with"; "effect" ]
 
 (* "dns-record-response" -> "dns_record_response", "AAAARecord" -> "aaaa_record",
    "name.exact" -> "name_exact" *)
@@ -172,10 +173,13 @@ let value_name s =
   let s = if s.[0] >= '0' && s.[0] <= '9' then "v" ^ s else s in
   if List.mem s keywords then s ^ "_" else s
 
+let reserved_modules = [ "Jsont"; "Stdlib"; "Cloudflare_runtime"; "Cloudflare_js"; "Lwt"; "Js_of_ocaml" ]
+
 let module_name s =
   let s = snake s in
   let s = if s = "" || (s.[0] >= '0' && s.[0] <= '9') then "M" ^ s else s in
-  String.capitalize_ascii s
+  let m = String.capitalize_ascii s in
+  if List.mem m reserved_modules then m ^ "_" else m
 
 (* Enum values and tags: keep upper-case values as they are ("AAAA"). *)
 let constr_name s =
@@ -211,23 +215,26 @@ let component st kind name =
 
 (* Follow $ref, and unwrap single-branch [allOf] wrappers, which the spec
    uses to attach extra keys (description, x-...) to a $ref. *)
-let rec deref st j =
+let rec deref ?(seen = []) st j =
   match ref_target j with
-  | Some (k, n) -> deref st (component st k n)
+  | Some (k, n) ->
+      let key = k ^ "/" ^ n in
+      if List.mem key seen then `Assoc [] else deref ~seen:(key :: seen) st (component st k n)
   | None -> (
       match member "allOf" j with
       | Some (`List [ single ])
         when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
-          deref st single
+          deref ~seen st single
       | _ -> j)
 
-let rec schema_ref_name j =
+let rec schema_ref_name ?(seen = []) j =
   match ref_target j with
   | Some ("schemas", n) -> Some n
   | Some _ -> None
   | None -> (
       match member "allOf" j with
-      | Some (`List [ single ]) when member "properties" j = None -> schema_ref_name single
+      | Some (`List [ single ]) when member "properties" j = None && List.length seen < 32 ->
+          schema_ref_name ~seen:(() :: seen) single
       | _ -> None)
 
 (* With an empty [prefix], strip the area prefix of the component name
@@ -244,31 +251,58 @@ let strip_prefix st n =
 (* ---------------------------------------------------------------------- *)
 (* Flattening *)
 
+let num_member k j =
+  match member k j with Some (`Float f) -> Some f | Some (`Int i) -> Some (float i) | _ -> None
+
 type view = {
   props : (string * json) list;
   required : string list;
   union : json list option;
   descr : string option;
+  prim_type : string option;
+  format : string option;
+  maximum : float option;
+  enum : string list;
+  nullable : bool;
 }
 
 let has_props st j =
   let j = deref st j in
   member "properties" j <> None || member "allOf" j <> None
 
-let rec flatten st j =
-  let j = deref st j in
-  let props = match member "properties" j with Some (`Assoc l) -> l | _ -> [] in
-  let union =
-    match (member "oneOf" j, member "anyOf" j) with
-    | Some (`List l), _ | None, Some (`List l) -> Some l
-    | _ -> None
-  in
-  let base = { props; required = strings "required" j; union; descr = str "description" j } in
-  match member "allOf" j with
-  | Some (`List l) -> List.fold_left (fun acc b -> merge st acc (flatten st b)) base l
-  | _ -> base
+let rec flatten ?(seen = []) st j =
+  match ref_target j with
+  | Some (k, n) ->
+      let key = k ^ "/" ^ n in
+      if List.mem key seen then
+        { props = []; required = []; union = None; descr = None; prim_type = None; format = None; maximum = None; enum = []; nullable = false }
+      else flatten ~seen:(key :: seen) st (component st k n)
+  | None ->
+      let j = deref ~seen st j in
+      let props = match member "properties" j with Some (`Assoc l) -> l | _ -> [] in
+      let union =
+        match (member "oneOf" j, member "anyOf" j) with
+        | Some (`List l), _ | None, Some (`List l) -> Some l
+        | _ -> None
+      in
+      let base =
+        {
+          props;
+          required = strings "required" j;
+          union;
+          descr = str "description" j;
+          prim_type = str "type" j;
+          format = str "format" j;
+          maximum = num_member "maximum" j;
+          enum = strings "enum" j;
+          nullable = bool "nullable" j;
+        }
+      in
+      (match member "allOf" j with
+      | Some (`List l) -> List.fold_left (fun acc b -> merge ~seen st acc (flatten ~seen st b)) base l
+      | _ -> base)
 
-and merge st a b =
+and merge ~seen st a b =
   let props =
     List.fold_left
       (fun acc (k, s) ->
@@ -282,11 +316,17 @@ and merge st a b =
             List.map (fun (k', v) -> if k' = k then (k, s'') else (k', v)) acc)
       a.props b.props
   in
+  ignore seen;
   {
     props;
     required = a.required @ List.filter (fun r -> not (List.mem r a.required)) b.required;
     union = (match a.union with Some _ -> a.union | None -> b.union);
     descr = (match a.descr with Some _ -> a.descr | None -> b.descr);
+    prim_type = (match a.prim_type with Some _ -> a.prim_type | None -> b.prim_type);
+    format = (match a.format with Some _ -> a.format | None -> b.format);
+    maximum = (match (a.maximum, b.maximum) with Some x, Some y -> Some (Float.min x y) | Some x, None | None, Some x -> Some x | None, None -> None);
+    enum = (if a.enum <> [] then a.enum else b.enum);
+    nullable = a.nullable || b.nullable;
   }
 
 (* Is this schema a primitive, array, or map, as opposed to something that
@@ -312,16 +352,29 @@ let scalar_union st j =
       else None
   | _ -> None
 
-let rec is_simple st j =
+let int_prim ~format ~maximum =
+  match format with
+  | Some ("int64" | "uint64") -> Prim Int64
+  | _ -> (
+      match maximum with
+      | Some m when m > 1073741823. -> Prim Int64
+      | _ -> Prim Int)
+
+let is_simple st j =
   let j = deref st j in
   if scalar_union st j <> None then true
-  else if member "properties" j <> None || member "allOf" j <> None || member "oneOf" j <> None
-     || member "anyOf" j <> None
-  then false
+  else if member "properties" j <> None || member "oneOf" j <> None || member "anyOf" j <> None then false
+  else if member "allOf" j <> None then
+    let v = flatten st j in
+    v.props = [] && v.union = None
+    && (match v.prim_type with
+        | Some "string" -> List.length v.enum < 2
+        | Some ("integer" | "number" | "boolean") -> true
+        | _ -> false)
   else
     match str "type" j with
     | Some "string" -> List.length (strings "enum" j) < 2
-    | Some "array" -> ( match member "items" j with Some i -> is_simple st i || true | None -> true)
+    | Some "array" -> true
     | _ -> true
 
 (* ---------------------------------------------------------------------- *)
@@ -356,15 +409,21 @@ let rec ty_of st ~hint j : ty =
       else named (define st ~key:("i:" ^ Yojson.Safe.to_string j) ~mname:hint (fun mname -> def_of st ~mname j))
 
 and simple st ~hint j =
-  match match scalar_union st j with Some k -> Some k | None -> str "type" j with
+  let prim_type, format, maximum, enum_vals =
+    if member "allOf" j <> None then
+      let v = flatten st j in
+      (v.prim_type, v.format, v.maximum, v.enum)
+    else (str "type" j, str "format" j, num_member "maximum" j, strings "enum" j)
+  in
+  match match scalar_union st j with Some k -> Some k | None -> prim_type with
   | Some "string" -> (
-      match strings "enum" j with
+      match enum_vals with
       | _ :: _ :: _ as values ->
           named
             (define st ~key:("e:" ^ hint ^ String.concat "|" values) ~mname:hint (fun _ ->
                  (Enum (enum_constrs values), str "description" j)))
       | _ -> Prim String)
-  | Some "integer" -> Prim Int
+  | Some "integer" -> int_prim ~format ~maximum
   | Some "number" -> Prim Float
   | Some "boolean" -> Prim Bool
   | Some "array" when bool "x-bytes" j -> Prim Bytes
@@ -386,8 +445,8 @@ and enum_constrs values =
 
 and def_of st ~mname j =
   let v = flatten st j in
-  match (str "type" j, strings "enum" j) with
-  | Some "string", (_ :: _ :: _ as values) when v.union = None -> (Enum (enum_constrs values), v.descr)
+  match (v.prim_type, v.enum) with
+  | Some "string", (_ :: _ :: _ as values) when v.union = None && v.props = [] -> (Enum (enum_constrs values), v.descr)
   | _ ->
   match v.union with
   | Some branches -> union_def st ~mname v branches
@@ -470,7 +529,7 @@ and union_def st ~mname v branches =
               match uty with
               | Named m -> m
               | Prim String -> "String"
-              | Prim Int -> "Int"
+              | Prim Int | Prim Int64 -> "Int"
               | Prim Float -> "Number"
               | Prim Bool -> "Bool"
               | Prim Json -> "Json"
@@ -521,7 +580,11 @@ and union_def st ~mname v branches =
                   | Some n -> module_name (strip_prefix st n)
                   | None -> mname ^ "_" ^ constr
                 in
-                let key = "case:" ^ base ^ ":" ^ String.concat "," (List.map fst own) in
+                let key =
+                  "case:" ^ base ^ ":"
+                  ^ String.concat "," (List.map (fun (k, s) -> k ^ "=" ^ Yojson.Safe.to_string s) own)
+                  ^ "|req:" ^ String.concat "," (List.sort compare vb.required)
+                in
                 match
                   define st ~key ~mname:base (fun cm ->
                       ( (* Only the case's own [required]: case modules are shared between
@@ -584,7 +647,7 @@ let parts_def st ~mname ~urlencoded j =
                 else Files
             | _ -> (
                 match f.ty with
-                | Prim (String | Int | Float | Bool) -> Text
+                | Prim (String | Int | Int64 | Float | Bool) -> Text
                 | t when is_enum_ty st t -> Text
                 | _ -> Json_part)
         in
@@ -629,7 +692,7 @@ let form_body st ~hint ~urlencoded = function
 let methods = [ "get"; "post"; "put"; "patch"; "delete" ]
 
 let is_json ct =
-  let ct = String.lowercase_ascii (List.hd (String.split_on_char ';' ct)) in
+  let ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
   ct = "application/json" || String.ends_with ~suffix:"+json" ct
 
 (* Cloudflare's envelope: {success, errors, messages, result, result_info}. *)
@@ -691,7 +754,9 @@ let operations st ~group =
                         (* Bytes or text: the caller provides the encoded body. *)
                         match
                           List.find_opt
-                            (fun (ct, _) -> not (String.starts_with ~prefix:"multipart/" ct || ct = "application/x-www-form-urlencoded"))
+                            (fun (ct, _) ->
+                              let m = media ct in
+                              not (String.starts_with ~prefix:"multipart/" m || m = "application/x-www-form-urlencoded"))
                             l
                         with
                         | Some (ct, _) -> (Ok (Some (Raw_body ct)), variant)
@@ -752,6 +817,7 @@ let operations st ~group =
                                     loc;
                                     pty = ty_of st ~hint:(hint ^ "_" ^ snake wire_name) s;
                                     prequired = bool "required" p || loc = Path;
+                                    pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdoc =
                                       (match str "description" p with
                                       | Some d -> Some d

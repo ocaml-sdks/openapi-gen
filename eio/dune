@@ -3,6 +3,5 @@
 (library
  (name cloudflare_eio)
  (public_name cloudflare-api-eio)
- (optional)
- (libraries cloudflare_runtime eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
+ (libraries cloudflare_runtime cstruct eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
   mirage-crypto-rng mirage-crypto-rng.unix))

@@ -79,7 +79,9 @@ val all :
 
 type download = {
   status : int;
-  headers : (string * string) list;  (** Names as sent by the server. *)
+  headers : (string * string) list;
+      (** Response headers (header name casing depends on the backend;
+          compare case-insensitively). *)
   body : string Lwt_stream.t;
       (** The body, as it arrives. Reading it fails with {!Error}
           ([Transport]) if the transfer breaks off. Read it to the end: an

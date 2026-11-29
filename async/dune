@@ -4,5 +4,4 @@
 (library
  (name cloudflare_async)
  (public_name cloudflare-api-async)
- (optional)
- (libraries cloudflare_runtime async_kernel async_unix core curl threads.posix))
+ (libraries cloudflare_runtime async_kernel async_unix core curl threads.posix unix))

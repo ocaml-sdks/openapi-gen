@@ -87,7 +87,8 @@ val all :
 
 type download = {
   status : int;
-  headers : (string * string) list;  (** Names as sent by the server. *)
+  headers : (string * string) list;
+      (** Response headers (header names are lowercased by cohttp-eio). *)
   body : Eio.Flow.source_ty Eio.Resource.t;
       (** The body, as it arrives. Reading it raises
           {!Cloudflare_runtime.Error} ([Transport]) if the transfer breaks

@@ -81,6 +81,10 @@ type ctx = {
           odoc references *)
 }
 
+let url_safe url =
+  url <> ""
+  && not (String.exists (function '}' | ' ' | '\t' | '\n' | '\r' -> true | _ -> false) url)
+
 let rec inline ctx b (i : Inline.t) =
   match i with
   | Inline.Text (t, _) -> buf_add_escaped b t
@@ -94,7 +98,7 @@ let rec inline ctx b (i : Inline.t) =
   | Inline.Autolink (a, _) ->
       let url, _ = Inline.Autolink.link a in
       let url = if Inline.Autolink.is_email a then "mailto:" ^ url else url in
-      if ctx.in_link then buf_add_escaped b url
+      if ctx.in_link || not (url_safe url) then buf_add_escaped b url
       else (
         Buffer.add_string b ("{{:" ^ url ^ "} ");
         buf_add_escaped b url;
@@ -129,16 +133,15 @@ and link ctx b l =
     | Some f, Some url when not (String.contains url ':') -> f url
     | _ -> None
   in
+  let text_buf = Buffer.create 32 in
+  inline { ctx with in_link = true } text_buf (Inline.Link.text l);
+  let text = Buffer.contents text_buf in
   match dest with
-  | _ when page_ref <> None && not ctx.in_link ->
-      Buffer.add_string b ("{{!" ^ Option.get page_ref ^ "} ");
-      inline { ctx with in_link = true } b (Inline.Link.text l);
-      Buffer.add_char b '}'
-  | Some url when (not ctx.in_link) && url <> "" && not (String.contains url '}') ->
-      Buffer.add_string b ("{{:" ^ url ^ "} ");
-      inline { ctx with in_link = true } b (Inline.Link.text l);
-      Buffer.add_char b '}'
-  | _ -> inline ctx b (Inline.Link.text l)
+  | _ when page_ref <> None && (not ctx.in_link) && not (is_blank text) ->
+      Buffer.add_string b ("{{!" ^ Option.get page_ref ^ "} " ^ text ^ "}")
+  | Some url when (not ctx.in_link) && url_safe url && not (is_blank text) ->
+      Buffer.add_string b ("{{:" ^ url ^ "} " ^ text ^ "}")
+  | _ -> Buffer.add_string b text
 
 let inline_to_string ctx i =
   let b = Buffer.create 64 in
@@ -153,7 +156,13 @@ let rec block ctx (bl : Block.t) : string list =
   | Block.Blocks (l, _) -> List.concat_map (block ctx) l
   | Block.Paragraph (p, _) ->
       let s = inline_to_string ctx (Block.Paragraph.inline p) in
-      if s = "" then [] else [ s ]
+      if s = "" then []
+      else
+        (* Avoid odoc shorthand list markers at the start of a paragraph. *)
+        let s =
+          if String.length s >= 2 && (s.[0] = '-' || s.[0] = '+') && s.[1] = ' ' then "\\" ^ s else s
+        in
+        [ s ]
   | Block.Heading (h, _) -> (
       let s = inline_to_string ctx (Block.Heading.inline h) in
       if s = "" then []
@@ -164,7 +173,13 @@ let rec block ctx (bl : Block.t) : string list =
   | Block.Thematic_break _ -> []
   | Block.Code_block (c, _) when ctx.page <> None && Block.Code_block.language_of_info_string (Option.value ~default:("", Meta.none) (Block.Code_block.info_string c) |> fst) |> Option.map fst = Some "ocaml" ->
       let lines = List.map Block_line.to_string (Block.Code_block.code c) in
-      [ "{@ocaml[\n" ^ String.concat "\n" lines ^ "\n]}" ]
+      let body = String.concat "\n" lines in
+      let has_close =
+        let m = String.length body in
+        let rec go i = i + 2 <= m && ((body.[i] = ']' && body.[i + 1] = '}') || go (i + 1)) in
+        go 0
+      in
+      if has_close then [ code_block lines ] else [ "{@ocaml[\n" ^ body ^ "\n]}" ]
   | Block.Code_block (c, _) | Block.Ext_math_block (c, _) ->
       [ code_block (List.map Block_line.to_string (Block.Code_block.code c)) ]
   | Block.Html_block (lines, _) ->
@@ -232,10 +247,18 @@ let page ~link md =
    same way. *)
 let comment_safe s =
   let n = String.length s in
+  let is_quoted_open i =
+    let rec skip_id j =
+      if j < n && ((s.[j] >= 'a' && s.[j] <= 'z') || s.[j] = '_') then skip_id (j + 1) else j
+    in
+    let j = skip_id (i + 1) in
+    j < n && s.[j] = '|'
+  in
   let rec go i =
     i >= n - 1
-    || (match s.[i], s.[i + 1] with
-        | '(', '*' | '*', ')' | '{', '|' -> false
+    || (match (s.[i], s.[i + 1]) with
+        | '(', '*' | '*', ')' -> false
+        | '{', _ when is_quoted_open i -> false
         | _ -> true)
        && go (i + 1)
   in
