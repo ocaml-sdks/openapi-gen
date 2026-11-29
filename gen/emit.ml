@@ -530,7 +530,16 @@ let emit_op entries mli ml (op : op) =
       Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont%s %s))\n" rt rt
         (match zero t with Some z -> " ~zero:" ^ z | None -> "")
         (codec t)
-  | Page_response t -> Printf.bprintf ml "    ~response:(%s.Json (%s.page_jsont %s))\n" rt rt (codec t)
+  | Page_response t ->
+      (* Which query parameters select pages (see Cloudflare_runtime.paging). *)
+      let accepts name = List.exists (fun p -> p.loc = Query && p.wire_name = name) op.params in
+      let first names = List.find_opt accepts names in
+      let opt = function Some n -> Printf.sprintf "(Stdlib.Option.Some %S)" n | None -> "Stdlib.Option.None" in
+      Printf.bprintf ml "    ~paging:{ %s.cursor_param = %s; page_param = %s; offset_param = %s }\n" rt
+        (opt (first [ "cursor"; "page_token" ]))
+        (opt (first [ "page" ]))
+        (opt (first [ "offset" ]));
+      Printf.bprintf ml "    ~response:(%s.Json (%s.page_jsont %s))\n" rt rt (codec t)
   | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" rt rt
   | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" rt
   | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" rt);
