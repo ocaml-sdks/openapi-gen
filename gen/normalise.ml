@@ -594,8 +594,22 @@ and union_def st ~mname v branches =
       let covers k = List.exists (fun c -> List.mem c.ukind k) ucases in
       let object_kind = List.exists (fun c -> match c.ukind with UObject _ | UAny_object | UAny -> true | _ -> false) ucases in
       let string_kind = covers [ UString ] || List.exists (fun c -> match c.ukind with UEnum _ -> true | _ -> false) ucases in
+      let rec untyped = function Prim Json -> true | List t | Map t -> untyped t | _ -> false in
       if object_kind && string_kind && covers [ UNumber; UInteger ] && covers [ UBool ] && covers [ UArray ] then
         (Opaque [ "any JSON value" ], v.descr)
+      else if List.for_all (fun c -> untyped c.uty) ucases then
+        (* Alternatives that are all untyped (e.g. two free-form objects)
+           tell nothing more than a JSON value. *)
+        ( Opaque
+            (List.sort_uniq compare
+               (List.map
+                  (fun c ->
+                    match c.ukind with
+                    | UArray -> "array"
+                    | UObject _ | UAny_object -> "object"
+                    | _ -> "any JSON value")
+                  ucases)),
+          v.descr )
       else (Untagged ucases, v.descr)
   | Some tag ->
       let in_all p s = List.for_all (fun (_, vb) -> List.assoc_opt p vb.props = Some s) cases in
