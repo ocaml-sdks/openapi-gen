@@ -36,6 +36,7 @@ let field_docs (f : field) =
   join_paragraphs
     (Option.to_list (md f.doc)
     @ Option.to_list (example_doc f.example)
+    @ (if f.keeps_null then [ "[Some None] is [null] (e.g. to clear it), [None] leaves it out." ] else [])
     @ if f.deprecated then [ "{b Deprecated.}" ] else [])
 
 (* ---------------------------------------------------------------------- *)
@@ -75,7 +76,10 @@ let rec codec = function
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
   | Self -> "(Jsont.rec' self)"
 
-let field_ty (f : field) = if f.required && not f.nullable then ty_s f.ty else ty_atom f.ty ^ " option"
+let field_ty (f : field) =
+  if f.required && not f.nullable then ty_s f.ty
+  else if f.keeps_null then ty_atom f.ty ^ " option option"
+  else ty_atom f.ty ^ " option"
 
 (* The value a required member decodes to when it is null or absent
    (Go SDK behaviour). Named types (records, unions, enums) have none: they
@@ -107,6 +111,13 @@ let field_mem (f : field) =
       "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:Stdlib.Option.None\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
       f.json_name (codec f.ty) f.name
+  else if f.keeps_null then
+    (* Optional and nullable, in a type sent in requests: absent is None,
+       null is Some None. *)
+    Printf.sprintf
+      "    |> Jsont.Object.mem %S (%s.nullable %s) ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
+      \         ~enc:(fun (r : t) -> r.%s)\n"
+      f.json_name rt (codec f.ty) f.name
   else
     (* Optional: accept both an absent member and null. *)
     Printf.sprintf
@@ -253,6 +264,7 @@ let make_args (e : entry) =
       match (f.read_only, zero f.ty) with
       | true, Some z -> (f.name, Defaulted (ty_s f.ty, z))
       | _ -> (f.name, Required (ty_s f.ty))
+    else if f.keeps_null then (f.name, Optional (ty_atom f.ty ^ " option"))
     else (f.name, Optional (ty_s f.ty))
   in
   match e.def with

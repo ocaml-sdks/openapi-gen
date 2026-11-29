@@ -33,6 +33,9 @@ type field = {
   example : json option;
   deprecated : bool;
   read_only : bool;  (** set by the server ([readOnly]) *)
+  keeps_null : bool;
+      (** optional and nullable, not set by the server, in a type sent in
+          requests: [option option], [Some None] being [null] *)
 }
 
 type case = {
@@ -522,6 +525,7 @@ and fields_of st ~parent ~required props =
             example;
             deprecated = bool "deprecated" s || bool "deprecated" target;
             read_only = bool "readOnly" s || bool "readOnly" target;
+            keeps_null = false;
           } ])
     [] props
 
@@ -773,6 +777,7 @@ let parts_def st ~mname ~urlencoded j =
             example = None;
             deprecated = false;
             read_only = false;
+            keeps_null = false;
           }
     | _ -> None
   in
@@ -1122,10 +1127,52 @@ let entries st =
   done;
   List.rev !out
 
+(* In the types reachable from a request body, the members that are
+   optional, nullable and not set by the server keep [null] apart from
+   absent ([keeps_null]), so that a request can send [null] (to clear a
+   setting) and a value read can be sent back as it was. *)
+let mark_nulls entries ops =
+  let tbl = Hashtbl.create 64 in
+  List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
+  let rec names acc = function Named m -> m :: acc | List t | Map t -> names acc t | Prim _ | Self -> acc in
+  let fields acc = List.fold_left (fun acc (f : field) -> names acc f.ty) acc in
+  let deps e =
+    match e.def with
+    | Record fs -> fields [] fs
+    | Union u -> fields (List.filter_map (fun c -> c.case_module) u.cases) u.common
+    | Untagged cs -> List.fold_left (fun acc c -> names acc c.uty) [] cs
+    | Alias m -> [ m ]
+    | Parts p -> fields [] (List.map fst p.parts)
+    | Enum _ | Opaque _ -> []
+  in
+  let sent = Hashtbl.create 64 in
+  let rec visit m =
+    if not (Hashtbl.mem sent m) then (
+      Hashtbl.add sent m ();
+      Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt tbl m))
+  in
+  List.iter
+    (fun op ->
+      match op.body with
+      | Some (Json_body t) -> List.iter visit (names [] t)
+      | Some (Multipart_body m | Form_body m) -> visit m
+      | Some (Raw_body _) | None -> ())
+    ops;
+  let mark (f : field) = { f with keeps_null = (not f.required) && f.nullable && not f.read_only } in
+  List.map
+    (fun e ->
+      if not (Hashtbl.mem sent e.mname) then e
+      else
+        match e.def with
+        | Record fs -> { e with def = Record (List.map mark fs) }
+        | Union u -> { e with def = Union { u with common = List.map mark u.common } }
+        | _ -> e)
+    entries
+
 let run ~spec ~group ~prefix =
   let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = [] } in
   let ops, skipped = operations st ~group in
-  (entries st, ops, skipped)
+  (mark_nulls (entries st) ops, ops, skipped)
 
 (* For other front ends (cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
