@@ -757,12 +757,22 @@ let is_json ct =
   ct = "application/json" || String.ends_with ~suffix:"+json" ct
 
 (* Cloudflare's envelope: {success, errors, messages, result, result_info}. *)
-let response_of st ~hint s =
+let response_of st ~meth ~hint s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
+  (* A DELETE whose result is an object without members: checked live
+     (KV, D1, Queues, R2), the result is [null] or [{}]. Other methods keep
+     it, as a JSON value: setting an R2 bucket lock returns the rules, for
+     instance. *)
+  let empty_object r =
+    let vr = flatten st r in
+    vr.props = [] && vr.union = None && vr.prim_type = Some "object"
+    && member "additionalProperties" (deref st r) = None
+  in
   if has "success" || (has "errors" && has "messages") then
     match List.assoc_opt "result" v.props with
     | None -> Unit_envelope
+    | Some r when meth = "delete" && empty_object r -> Unit_envelope
     | Some r -> (
         let rd = deref st r in
         match (str "type" rd, member "items" rd) with
@@ -837,7 +847,7 @@ let operations st ~group =
                         match List.find_opt (fun (ct, _) -> is_json ct) l with
                         | Some (_, c) -> (
                             match member "schema" c with
-                            | Some s -> Ok (response_of st ~hint s)
+                            | Some s -> Ok (response_of st ~meth ~hint s)
                             | None -> Ok (Json_response (Prim Json)))
                         | None -> Ok Text_response)
                     | Some _ -> Error "unexpected response content")
