@@ -83,9 +83,15 @@ type download = {
       (** Response headers (header name casing depends on the backend;
           compare case-insensitively). *)
   body : string Lwt_stream.t;
-      (** The body, as it arrives. Reading it fails with {!Error}
-          ([Transport]) if the transfer breaks off. Read it to the end: an
-          abandoned stream can hold the connection. *)
+      (** The body, as it arrives. Reading it fails with {!Error}: with
+          [Transport] if the transfer breaks off, or a timeout if nothing
+          happens for the timeout's duration (no data arrives while a read
+          waits, or no read is made). It never ends early. *)
+  close : unit -> unit;
+      (** Stop the transfer now, e.g. to give up on a body: the connection
+          (and, with the curl backend, its thread) is released at once,
+          instead of when the timeout expires. Reads then fail. Idempotent;
+          not needed once the body has been read to the end. *)
 }
 
 val download :
@@ -100,8 +106,12 @@ val download :
   download Lwt.t
 (** Send the request of an operation and stream its response body (meant for
     operations with raw bodies, e.g. R2 object or KV value reads). Retries
-    and the timeout apply until the response headers arrive. Non-2xx
-    responses fail with {!Error}. *)
+    apply until the response headers arrive, within [timeout] (default
+    60 s) for each attempt. For the body, [timeout] is an idle timeout: a
+    body may take any time as long as it keeps moving, but one that stalls,
+    or is left unread, for [timeout] seconds is aborted (a reader that
+    pauses for longer than [timeout] between reads gets a timeout).
+    Non-2xx responses fail with {!Error}. *)
 
 val upload :
   ?base_url:string ->
@@ -118,7 +128,10 @@ val upload :
     and decodes the response. [content_type] defaults to the one of [op]'s
     raw body, else [application/octet-stream]. With [length], it is sent as
     [Content-Length] (some endpoints need it); otherwise the body is sent
-    chunked. Not retried: the stream is consumed. *)
+    chunked. [timeout] (default 60 s) is an idle timeout: the upload may
+    take any time as long as it progresses (the body is taken from
+    [chunks]), and fails if [chunks] stalls, or the response does not come,
+    for [timeout] seconds. Not retried: the stream is consumed. *)
 
 (** {1 Code written once for every runner}
 

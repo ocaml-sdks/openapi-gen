@@ -74,6 +74,13 @@ let attempt t ~timeout f =
   | Error `Timeout -> Error (R.Retry.timed_out timeout)
   | Error (`Error e) -> Error e
 
+(* [f ()], failures as [R.error] (no timeout of its own). *)
+let guarded f =
+  try Ok (f ()) with
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | R.Error e -> Error e
+  | e -> Error (R.Transport (message e))
+
 let resp_status resp = Cohttp.Code.code_of_status (Http.Response.status resp)
 let resp_headers resp = Http.Header.to_list (Http.Response.headers resp)
 let read_all body = Eio.Buf_read.(parse_exn take_all) body ~max_size:max_int
@@ -187,12 +194,45 @@ let checked_source =
   let ops = Eio.Flow.Pi.source (module Checked_source) in
   fun s -> (Eio.Resource.T (s, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
+(* A source calling [touch] when a read starts and when it ends: progress,
+   for the idle timeout. *)
+module Touching_source = struct
+  type t = { src : Eio.Flow.source_ty Eio.Resource.t; touch : unit -> unit }
+
+  let read_methods = []
+
+  let single_read t buf =
+    t.touch ();
+    Fun.protect ~finally:t.touch (fun () -> Eio.Flow.single_read t.src buf)
+end
+
+let touching_source =
+  let ops = Eio.Flow.Pi.source (module Touching_source) in
+  fun ~touch src -> (Eio.Resource.T ({ Touching_source.src; touch }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
+
+(* [with_idle t ~idle f]: [f touch], cancelled with a timeout error once
+   [touch] has not been called for [idle] seconds (an idle timeout). *)
+let with_idle t ~idle f =
+  let last = ref (Eio.Time.now t.clock) in
+  let touch () = last := Eio.Time.now t.clock in
+  Eio.Fiber.first
+    (fun () -> f touch)
+    (fun () ->
+      let rec loop () =
+        let remaining = idle -. (Eio.Time.now t.clock -. !last) in
+        if remaining <= 0. then raise (R.Error (R.Retry.timed_out idle))
+        else (
+          Eio.Time.sleep t.clock remaining;
+          loop ())
+      in
+      loop ())
+
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
     ~log ?user_agent ~auth t op f =
   let request = R.to_http ?base_url ?user_agent ~auth op in
   let committed = ref false in
   with_retries ~committed:(fun () -> !committed) ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry
-    (fun ~started ~response sw ->
+    (fun ~started:_ ~response sw ->
       match attempt t ~timeout (fun () -> call t ~sw request) with
       | Error e -> `Retry (e, None)
       | Ok (resp, body) ->
@@ -200,13 +240,21 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
           if s >= 200 && s < 300 then (
             response s;
             committed := true;
-            match f { status = s; headers = hs; body = checked_source body } with
+            (* The body under the idle timeout: [f] is cancelled, with a
+               timeout error, if nothing moves for [timeout] seconds. *)
+            match
+              with_idle t ~idle:timeout (fun touch ->
+                  f { status = s; headers = hs; body = checked_source (touching_source ~touch body) })
+            with
             | v -> `Done v
             | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+            | exception (R.Error _ as e) -> raise e
             | exception e -> `Raise (e, Printexc.get_raw_backtrace ()))
           else
-            let remaining = timeout -. (Eio.Time.now t.clock -. started) in
-            match attempt t ~timeout:remaining (fun () -> read_all body) with
+            match
+              guarded (fun () ->
+                  with_idle t ~idle:timeout (fun touch -> read_all (touching_source ~touch body)))
+            with
             | Error e -> `Retry (e, None)
             | Ok body ->
                 response s;
@@ -271,10 +319,15 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
     | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) (Http.Method.of_string request.meth) uri
     | None -> Cohttp.Request.make_for_client ~headers ~chunked:true (Http.Method.of_string request.meth) uri
   in
+  (* The timeout is an idle timeout: the body is sent for as long as it
+     progresses (reads from [source]), then the response must come, and
+     keep coming, within [timeout]. *)
   let result =
     try
       Eio.Switch.run @@ fun sw ->
-      attempt t ~timeout (fun () ->
+      guarded (fun () ->
+          with_idle t ~idle:timeout @@ fun touch ->
+          let source = touching_source ~touch (source :> Eio.Flow.source_ty Eio.Resource.t) in
           let conn = connect t ~sw uri in
           Eio.Buf_write.with_flow conn (fun out ->
               Request_io.write ~flush:true
@@ -289,7 +342,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
                   in
                   loop ())
                 req out);
-          let input = Eio.Buf_read.of_flow ~max_size:max_int conn in
+          let input = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)) in
           match Response_io.read input with
           | `Eof -> failwith "connection closed by peer"
           | `Invalid reason -> failwith reason

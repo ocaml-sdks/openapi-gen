@@ -110,9 +110,13 @@ val download :
 (** [download ~auth client op f] sends the request of an operation and calls
     [f] with the response, whose body is streamed (meant for operations with
     raw bodies, e.g. R2 object or KV value reads). The connection is closed
-    when [f] returns: read the body within [f]. Retries and the timeout
-    apply until the response headers arrive, not to [f]. Non-2xx responses
-    raise {!Cloudflare_runtime.Error}. *)
+    when [f] returns: read the body within [f]. Retries apply until the
+    response headers arrive, within [timeout] (default 60 s) for each
+    attempt. For the body, [timeout] is an idle timeout: [f] may take any
+    time as long as the body keeps moving, but if nothing is read for
+    [timeout] seconds (the body stalls, or [f] stops reading), [f] is
+    cancelled and {!Cloudflare_runtime.Error} (a timeout) is raised.
+    Non-2xx responses raise {!Cloudflare_runtime.Error}. *)
 
 val upload :
   ?base_url:string ->
@@ -131,8 +135,10 @@ val upload :
     [op]'s raw body, else [application/octet-stream]. With [length] (which
     must be the number of bytes [source] gives), it is sent as
     [Content-Length] (some endpoints need it); otherwise the body is sent
-    chunked. The timeout covers the whole exchange. Not retried: the source
-    is consumed. *)
+    chunked. [timeout] (default 60 s) is an idle timeout: the upload may
+    take any time as long as it progresses (the body is read from
+    [source]), and fails if [source] stalls, or the response does not
+    come, for [timeout] seconds. Not retried: the source is consumed. *)
 
 (** {1 Code written once for every runner}
 

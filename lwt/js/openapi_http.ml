@@ -28,8 +28,7 @@ let abort_controller = function
   | None -> ()
   | Some c -> (try ignore (Js.Unsafe.meth_call c "abort" [||]) with _ -> ())
 
-let with_abort init f =
-  let ctrl = make_abort_controller () in
+let with_abort ?(ctrl = make_abort_controller ()) init f =
   Option.iter (fun c -> Js.Unsafe.set init "signal" (Js.Unsafe.get c "signal")) ctrl;
   let p, w = Lwt.task () in
   Lwt.on_cancel p (fun () -> abort_controller ctrl);
@@ -68,7 +67,12 @@ let send (r : Cloudflare_runtime.http_request) =
 
 let sleep = Js_of_ocaml_lwt.Lwt_js.sleep
 
-type stream_response = { s_status : int; s_headers : (string * string) list; chunks : string Lwt_stream.t }
+type stream_response = {
+  s_status : int;
+  s_headers : (string * string) list;
+  chunks : string Lwt_stream.t;
+  abort : unit -> unit;
+}
 
 (* A JS ReadableStream (bytes) from an Lwt stream, pulled on demand. *)
 let readable_of_lwt_stream (s : string Lwt_stream.t) =
@@ -146,7 +150,9 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
       Option.iter
         (fun b -> init##.body := Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
         r.body);
-  with_abort init (fun () ->
+  (* The controller also aborts the response body: its reads then fail. *)
+  let ctrl = make_abort_controller () in
+  with_abort ~ctrl init (fun () ->
       Lwt.map
         (fun resp ->
           Ok
@@ -154,6 +160,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
               s_status = resp##.status;
               s_headers = headers_of resp##.headers;
               chunks = lwt_stream_of_readable (Js.Unsafe.get resp "body");
+              abort = (fun () -> abort_controller ctrl);
             })
         (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)))
 

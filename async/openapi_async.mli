@@ -76,12 +76,14 @@ type download = {
       (** Response headers (names as sent by the server; compare
           case-insensitively). *)
   body : string Pipe.Reader.t;
-      (** The body, as it arrives. Closing it early aborts the transfer.
-          The pipe has a size budget: a slow reader slows the transfer
-          down. *)
+      (** The body, as it arrives. Closing it aborts the transfer at once
+          (and releases its thread). The pipe has a size budget: a slow
+          reader slows the transfer down. *)
   transfer : (unit, Cloudflare_runtime.error) result Deferred.t;
-      (** Determined when the transfer is over: [Error] ([Transport]) if it
-          broke off (the body is then incomplete). *)
+      (** Determined when the transfer is over: [Error] if it did not
+          complete, whatever was read ([Transport] if it broke off or the
+          pipe was closed, a timeout if it stalled). The pipe also ends
+          then: check [transfer] to know whether the body is whole. *)
 }
 
 val download :
@@ -96,8 +98,11 @@ val download :
   download Deferred.t
 (** Send the request of an operation and stream its response body (meant for
     operations with raw bodies, e.g. R2 object or KV value reads). Retries
-    and the timeout apply until the response headers arrive. Non-2xx
-    responses raise {!Cloudflare_runtime.Error}. *)
+    apply until the response headers arrive, within [timeout] (default
+    60 s) for each attempt. For the body, [timeout] is an idle timeout: a
+    body may take any time as long as it keeps moving, but one that stalls,
+    or is left unread, for [timeout] seconds is aborted. Non-2xx responses
+    raise {!Cloudflare_runtime.Error}. *)
 
 val upload :
   ?base_url:string ->
@@ -114,8 +119,10 @@ val upload :
     decodes the response. [content_type] defaults to the one of [op]'s raw
     body, else [application/octet-stream]. With [length], it is sent as
     [Content-Length] (some endpoints need it); otherwise the body is sent
-    chunked. The timeout covers the whole exchange. Not retried: the pipe
-    is consumed. *)
+    chunked. [timeout] (default 60 s) is an idle timeout: the upload may
+    take any time as long as it progresses (the body is taken from
+    [chunks]), and fails if [chunks] stalls, or the response does not come,
+    for [timeout] seconds. Not retried: the pipe is consumed. *)
 
 (** {1 Clients}
 

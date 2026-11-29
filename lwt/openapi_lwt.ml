@@ -79,7 +79,12 @@ let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
 
 (* Streaming *)
 
-type download = { status : int; headers : (string * string) list; body : string Lwt_stream.t }
+type download = {
+  status : int;
+  headers : (string * string) list;
+  body : string Lwt_stream.t;
+  close : unit -> unit;
+}
 
 let transport_errors s =
   Lwt_stream.from (fun () ->
@@ -90,16 +95,99 @@ let transport_errors s =
           | Error _ as e -> Lwt.fail e
           | e -> Lwt.fail (Error (R.Transport (error_msg e)))))
 
+(* A watchdog: [fired] is resolved, and [on_fire] called, once [touch] has
+   not been called for [idle] seconds; [stop] disarms it. *)
+type watchdog = { touch : unit -> unit; stop : unit -> unit; fired : unit Lwt.t }
+
+let watchdog ~idle ~on_fire =
+  let last = ref (Cloudflare_http.now ()) and stopped = ref false in
+  let fired, fire = Lwt.wait () and stop_p, stop_w = Lwt.wait () in
+  let stop () =
+    if not !stopped then begin
+      stopped := true;
+      Lwt.wakeup_later stop_w ()
+    end
+  in
+  let rec loop () =
+    if !stopped then Lwt.return ()
+    else
+      let remaining = idle -. (Cloudflare_http.now () -. !last) in
+      if remaining <= 0. then begin
+        stop ();
+        on_fire ();
+        Lwt.wakeup_later fire ();
+        Lwt.return ()
+      end
+      else Lwt.bind (Lwt.pick [ Cloudflare_http.sleep remaining; stop_p ]) loop
+  in
+  Lwt.async loop;
+  { touch = (fun () -> last := Cloudflare_http.now ()); stop; fired }
+
+(* [chunks], read under a watchdog: when nothing happens for [idle] seconds
+   (no data arrives while a read waits, or no read is made), the transfer is
+   aborted and reads fail with a timeout, never end. [close] aborts it at
+   once; reads then fail. *)
+let watched ~idle ~abort chunks =
+  let failure = ref None in
+  let fail_with e =
+    if !failure = None then failure := Some e;
+    abort ()
+  in
+  let w = watchdog ~idle ~on_fire:(fun () -> fail_with (Error (R.Retry.timed_out idle))) in
+  let closed, close_w = Lwt.wait () in
+  let close () =
+    if !failure = None then begin
+      fail_with (Error (R.Transport "download closed"));
+      Lwt.wakeup_later close_w ()
+    end;
+    w.stop ()
+  in
+  let fail () = match !failure with Some e -> Lwt.fail e | None -> assert false in
+  let body =
+    Lwt_stream.from (fun () ->
+        if !failure <> None then fail ()
+        else begin
+          w.touch ();
+          Lwt.bind
+            (Lwt.pick [ Lwt.map (fun c -> `Chunk c) (Lwt_stream.get chunks); Lwt.map (fun () -> `Stop) w.fired; Lwt.map (fun () -> `Stop) closed ])
+            (function
+              (* An abort can end or break the backend's stream before
+                 [fired] or [closed] is seen: what follows an abort is
+                 never data, nor the end. *)
+              | `Stop -> fail ()
+              | `Chunk _ when !failure <> None -> fail ()
+              | `Chunk None ->
+                  w.stop ();
+                  Lwt.return None
+              | `Chunk (Some c) ->
+                  w.touch ();
+                  Lwt.return (Some c))
+        end)
+  in
+  let body =
+    Lwt_stream.from (fun () ->
+        Lwt.catch
+          (fun () -> Lwt_stream.get body)
+          (fun e ->
+            w.stop ();
+            (* After an abort, the backend's own error (a closed
+               connection) gives way to the reason for the abort. *)
+            match !failure with Some f -> Lwt.fail f | None -> Lwt.fail e))
+  in
+  (body, close)
+
 let read_all s = Lwt.map (String.concat "") (Lwt_stream.to_list s)
 
-let read_all_timed ~timeout ~started chunks =
-  let remaining = timeout -. (Cloudflare_http.now () -. started) in
-  with_timeout remaining
-    (Lwt.catch
-       (fun () -> Lwt.map Result.ok (read_all chunks))
-       (function
-         | Lwt.Canceled -> Lwt.fail Lwt.Canceled
-         | e -> Lwt.return (Stdlib.Error (`Transport (error_msg e)))))
+(* The body of an error response, under the timeout as an idle timeout. *)
+let read_error_body ~timeout ~abort chunks =
+  let body, _ = watched ~idle:timeout ~abort (transport_errors chunks) in
+  Lwt.catch
+    (fun () -> Lwt.map Result.ok (read_all body))
+    (function
+      | Lwt.Canceled -> Lwt.fail Lwt.Canceled
+      | Error (R.Transport m) -> Lwt.return (Stdlib.Error (`Transport m))
+      | Error e -> Lwt.return (Stdlib.Error (`Error e))
+      | e -> Lwt.return (Stdlib.Error (`Transport (error_msg e))))
 
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
     ~log ?user_agent ~auth op =
@@ -115,15 +203,16 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
     match result with
     | Stdlib.Error `Timeout -> retry_or_fail attempt (R.Retry.timed_out timeout) None
     | Stdlib.Error (`Transport msg) -> retry_or_fail attempt (R.Transport msg) None
-    | Ok { Cloudflare_http.s_status; s_headers; chunks } when s_status >= 200 && s_status < 300 ->
+    | Ok { Cloudflare_http.s_status; s_headers; chunks; abort } when s_status >= 200 && s_status < 300 ->
         report log (fun () ->
             R.Log.Response { meth; url; attempt; status = s_status; duration = Cloudflare_http.now () -. started });
-        Lwt.return { status = s_status; headers = s_headers; body = transport_errors chunks }
-    | Ok { Cloudflare_http.s_status; s_headers; chunks } -> (
-        let* body_res = read_all_timed ~timeout ~started chunks in
+        let body, close = watched ~idle:timeout ~abort (transport_errors chunks) in
+        Lwt.return { status = s_status; headers = s_headers; body; close }
+    | Ok { Cloudflare_http.s_status; s_headers; chunks; abort } -> (
+        let* body_res = read_error_body ~timeout ~abort chunks in
         match body_res with
-        | Stdlib.Error `Timeout -> retry_or_fail attempt (R.Retry.timed_out timeout) None
         | Stdlib.Error (`Transport msg) -> retry_or_fail attempt (R.Transport msg) None
+        | Stdlib.Error (`Error e) -> retry_or_fail attempt e None
         | Ok body ->
             let now = Cloudflare_http.now () in
             report log (fun () -> R.Log.Response { meth; url; attempt; status = s_status; duration = now -. started });
@@ -170,18 +259,34 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
     report log (fun () -> R.Log.Failure { meth; url; attempt = 1; error });
     Lwt.fail (Error error)
   in
-  let* result =
-    with_timeout timeout
-      (Lwt.map (Result.map_error (fun m -> `Transport m)) (Cloudflare_http.send_stream ~body:(length, chunks) request))
+  (* The timeout is an idle timeout: the body is sent for as long as it
+     progresses (the backend takes chunks), then the response must come
+     within [timeout]. *)
+  let w = watchdog ~idle:timeout ~on_fire:ignore in
+  let chunks =
+    Lwt_stream.from (fun () ->
+        Lwt.map
+          (fun c ->
+            w.touch ();
+            c)
+          (Lwt_stream.get chunks))
   in
+  let* result =
+    Lwt.pick
+      [
+        Lwt.map (Result.map_error (fun m -> `Transport m)) (Cloudflare_http.send_stream ~body:(length, chunks) request);
+        Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
+      ]
+  in
+  w.stop ();
   match result with
   | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
   | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)
-  | Ok { Cloudflare_http.s_status; s_headers; chunks } -> (
-      let* body_res = read_all_timed ~timeout ~started chunks in
+  | Ok { Cloudflare_http.s_status; s_headers; chunks; abort } -> (
+      let* body_res = read_error_body ~timeout ~abort chunks in
       match body_res with
-      | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
       | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)
+      | Stdlib.Error (`Error e) -> fail e
       | Ok body -> (
           report log (fun () ->
               R.Log.Response { meth; url; attempt = 1; status = s_status; duration = Cloudflare_http.now () -. started });

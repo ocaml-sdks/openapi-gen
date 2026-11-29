@@ -12,7 +12,26 @@ let () = Curl.global_init Curl.CURLINIT_GLOBALALL
 exception Aborted
 
 type response = { status : int; headers : (string * string) list; body : string }
-type stream_response = { s_status : int; s_headers : (string * string) list; chunks : string Lwt_stream.t }
+type stream_response = {
+  s_status : int;
+  s_headers : (string * string) list;
+  chunks : string Lwt_stream.t;
+  abort : unit -> unit;
+}
+
+(* [in_thread f]: [f ()] in a thread of its own. Not Lwt's preemptive pool:
+   a transfer occupies its thread for as long as it lasts, and the pool's
+   few threads (4 by default) would make other requests wait, with their
+   timeouts running. Results come back through [Lwt_preemptive.run_in_main]. *)
+let in_thread f =
+  let p, w = Lwt.wait () in
+  let deliver r =
+    Lwt_preemptive.run_in_main (fun () ->
+        (match r with Ok v -> Lwt.wakeup_later w v | Stdlib.Error e -> Lwt.wakeup_later_exn w e);
+        Lwt.return ())
+  in
+  ignore (Thread.create (fun () -> deliver (match f () with v -> Ok v | exception e -> Stdlib.Error e)) ());
+  p
 
 let parse_header line =
   match String.index_opt line ':' with
@@ -89,7 +108,7 @@ let send (r : Cloudflare_runtime.http_request) =
   Lwt.on_cancel p (fun () -> Atomic.set abort true);
   Lwt.async (fun () ->
       Lwt.bind
-        (Lwt_preemptive.detach
+        (in_thread
            (fun () ->
              let head = ref None in
              let buf = Buffer.create 1024 in
@@ -105,8 +124,7 @@ let send (r : Cloudflare_runtime.http_request) =
                  let status, headers = Option.value ~default:(0, []) !head in
                  Ok { status; headers; body = Buffer.contents buf }
              | exception Curl.CurlException (code, _, _) -> Error (Curl.strerror code)
-             | exception e -> Error (Printexc.to_string e))
-           ())
+             | exception e -> Error (Printexc.to_string e)))
         (fun res ->
           if Lwt.state p = Lwt.Sleep then Lwt.wakeup_later w res;
           Lwt.return ()));
@@ -174,7 +192,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
       Lwt.finalize
         (fun () ->
           Lwt.catch
-            (fun () -> Lwt_preemptive.detach worker ())
+            (fun () -> in_thread worker)
             (fun e ->
               let msg = match e with Curl.CurlException (code, _, _) -> Curl.strerror code | e -> Printexc.to_string e in
               if !head_sent then
@@ -196,7 +214,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
           let chunks =
             Lwt_stream.map_s (function Ok d -> Lwt.return d | Error m -> Lwt.fail (Failure m)) items
           in
-          Ok { s_status; s_headers; chunks })
+          Ok { s_status; s_headers; chunks; abort = cancel })
     head
 
 let now = Unix.gettimeofday
