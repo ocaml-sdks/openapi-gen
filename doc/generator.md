@@ -7,6 +7,16 @@ How the REST API bindings are generated from Cloudflare's OpenAPI specification.
 `gen/spec/VERSION`) and `gen/overrides.json`. The output is committed, so building
 the packages needs neither. CI checks that regenerating changes nothing.
 
+`gen/update-spec.sh [REV]` updates the spec to `cloudflare/api-schemas` at
+`REV` (by default its latest commit), regenerates `api/`, and prints what
+changed in the interfaces: groups, operations and types removed or added
+(`dev/tools/api_diff`; with `-v`, their names). Names are stable across
+spec updates: regenerating from the spec of a week earlier renamed only
+types whose schemas Cloudflare had renamed or changed; from a month
+earlier, the only renames that did not follow a spec change were 4
+numbered alternatives (`Storage_config_4` and `_5`) of a union whose other
+alternatives changed.
+
 - **Docs:** descriptions are Markdown, converted to odoc. All 49,865
   descriptions and summaries convert with no odoc warning (`dev/doccheck/`).
   Operation docs include the request line, accepted token permissions,
