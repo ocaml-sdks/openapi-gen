@@ -149,13 +149,17 @@ let watched ~idle ~abort chunks =
     w.stop ()
   in
   let fail () = match !failure with Some e -> Lwt.fail e | None -> assert false in
+  (* Made once: an [Lwt.map] of [w.fired] or [closed] per read would add a
+     callback to them each time, never removed (they stay pending for the
+     whole transfer): memory growing with the number of chunks. *)
+  let stop = Lwt.map (fun () -> `Stop) (Lwt.choose [ w.fired; closed ]) in
   let body =
     Lwt_stream.from (fun () ->
         if !failure <> None then fail ()
         else begin
           w.touch ();
           Lwt.bind
-            (Lwt.pick [ Lwt.map (fun c -> `Chunk c) (Lwt_stream.get chunks); Lwt.map (fun () -> `Stop) w.fired; Lwt.map (fun () -> `Stop) closed ])
+            (Lwt.pick [ Lwt.map (fun c -> `Chunk c) (Lwt_stream.get chunks); stop ])
             (function
               (* An abort can end or break the backend's stream before
                  [fired] or [closed] is seen: what follows an abort is

@@ -147,6 +147,11 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
         end;
         Lwt.return ())
   in
+  (* Made once: an [Lwt.map] of [aborted] per chunk would add a callback to
+     it each time, never removed ([aborted] stays pending for the whole
+     transfer): memory growing with the number of chunks. *)
+  let aborted_item = Lwt.map (fun () -> `Aborted) aborted in
+  let aborted_false = Lwt.map (fun () -> false) aborted in
   (* Chunks, or the error that ended the transfer. Bounded: a slow consumer
      slows the transfer down. *)
   let items, push = Lwt_stream.create_bounded 16 in
@@ -165,7 +170,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
                         (Lwt.pick
                            [
                              Lwt.map (fun x -> `Item x) (Lwt_stream.get chunks);
-                             Lwt.map (fun () -> `Aborted) aborted;
+                             aborted_item;
                            ])
                         (function
                           | `Aborted -> Lwt.return `Aborted
@@ -185,7 +190,7 @@ let send_stream ?body (r : Cloudflare_runtime.http_request) =
     else
       Lwt_preemptive.run_in_main (fun () ->
           if Atomic.get abort then Lwt.return false
-          else Lwt.pick [ Lwt.map (fun () -> true) (push#push (Ok data)); Lwt.map (fun () -> false) aborted ])
+          else Lwt.pick [ Lwt.map (fun () -> true) (push#push (Ok data)); aborted_false ])
   in
   let worker () = perform ?upload ~abort ~on_head:(fun h -> resolve (Ok h)) ~on_data r in
   Lwt.async (fun () ->
