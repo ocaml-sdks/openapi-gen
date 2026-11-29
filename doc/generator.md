@@ -51,7 +51,7 @@ the packages needs neither. CI checks that regenerating changes nothing.
       `Cloudflare_runtime.Multipart.file`: bytes, with an optional
       filename and content type;
     - an array of binary is a list of files, in parts with the same name;
-      with `"x-cfgen-part-name": "filename"` (set in `gen/overrides.json` for
+      with `"x-cloudflare-gen-part-name": "filename"` (set in `gen/overrides.json` for
       Worker script uploads, as wrangler does), each part is named by its
       file's filename instead;
     - anything else (objects, arrays) is a JSON part (`application/json`),
