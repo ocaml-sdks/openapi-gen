@@ -97,6 +97,9 @@ let retry_after () =
       [ ("retry-after", "1.5") ];
       [ ("retry-after-ms", "250") ];
       [ ("retry-after-ms", "250"); ("Retry-After", "3") ];
+      [ ("Retry-After", "0x10") ];
+      [ ("Retry-After", "1e3") ];
+      [ ("retry-after-ms", "-5") ];
       [ ("Retry-After", "Sun, 06 Nov 1994 08:49:47 GMT") ];
       [ ("Retry-After", "Sun, 06 Nov 1994 08:49:30 GMT") ];
       [ ("Retry-After", "soon") ];
@@ -159,6 +162,18 @@ let retryable () =
       (R.Retry.make ~max_retry_after:300. (), "max_retry_after 300", Some 120.);
     ]
 
+(* Decoding errors: plain text (no ANSI escapes), and the start of a large
+   body only. *)
+let errors () =
+  print_endline "== Errors";
+  let op = R.make ~meth:`GET ~path:"/x" ~response:(R.Json (R.result_jsont Jsont.int)) () in
+  (match R.of_http op ~status:200 {|{"success":true,"errors":[],"messages":[],"result":"no"}|} with
+  | Error (R.Unexpected { reason; _ }) -> Printf.printf "reason has escapes: %b\n" (String.contains reason '\027')
+  | _ -> print_endline "decoded?!");
+  match R.of_http op ~status:503 (String.make 200_000 'x') with
+  | Error (R.Unexpected { body; _ }) -> Printf.printf "error body kept: %d of 200000 bytes\n" (String.length body)
+  | _ -> print_endline "no error?!"
+
 let config () =
   print_endline "== Config.from_env";
   let c =
@@ -210,5 +225,6 @@ let () =
   auth_from_env ();
   retry_after ();
   retryable ();
+  errors ();
   config ();
   log ()

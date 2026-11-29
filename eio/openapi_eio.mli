@@ -11,7 +11,9 @@
     closed when the request is over. *)
 
 type t
-(** A client: the network and clock to use, and the TLS configuration. *)
+(** A connection context: the network and clock to use, and the TLS
+    configuration ([conn] below). The functions below take it with the
+    credentials; a {!Client.t} holds it with the other settings. *)
 
 val make :
   ?authenticator:X509.Authenticator.t ->
