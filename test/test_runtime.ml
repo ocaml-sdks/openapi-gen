@@ -140,7 +140,24 @@ let retryable () =
     [ 400; 409; 429; 500; 503 ];
   let r = R.Retry.make ~max_retries:5 ~retryable:(fun s -> s = 429) () in
   Printf.printf "make: %d retries, %.1fs, %.1fs, 429 %b, 500 %b\n" r.max_retries
-    r.initial_delay r.max_delay (r.retryable 429) (r.retryable 500)
+    r.initial_delay r.max_delay (r.retryable 429) (r.retryable 500);
+  (* Retry-After: waited for exactly, up to max_retry_after (not capped by
+     max_delay); beyond it, give up rather than retry inside the window. *)
+  List.iter
+    (fun (policy, name, ra) ->
+      Printf.printf "%s, Retry-After %s: %s\n" name
+        (match ra with Some d -> Printf.sprintf "%.0fs" d | None -> "none")
+        (match R.Retry.delay policy ~attempt:1 ~retry_after:ra with
+        | Some d when ra <> None -> Printf.sprintf "retry after %.1fs" d
+        | Some d -> Printf.sprintf "retry after backoff (%b)" (d >= 0. && d <= policy.max_delay)
+        | None -> "give up"))
+    [
+      (R.Retry.default, "default", Some 2.);
+      (R.Retry.default, "default", Some 30.);
+      (R.Retry.default, "default", Some 120.);
+      (R.Retry.default, "default", None);
+      (R.Retry.make ~max_retry_after:300. (), "max_retry_after 300", Some 120.);
+    ]
 
 let config () =
   print_endline "== Config.from_env";

@@ -36,6 +36,11 @@ http_date "06 Nov 1994" -> none
 500: default retry 2.000; only 503 fail
 503: default retry 2.000; only 503 retry 2.000
 make: 5 retries, 0.5s, 8.0s, 429 true, 500 false
+default, Retry-After 2s: retry after 2.0s
+default, Retry-After 30s: retry after 30.0s
+default, Retry-After 120s: give up
+default, Retry-After none: retry after backoff (true)
+max_retry_after 300, Retry-After 120s: retry after 120.0s
 == Config.from_env
 Token tok, http://localhost:8787, 5s, app/1, log true
 GET http://localhost:8787/zones

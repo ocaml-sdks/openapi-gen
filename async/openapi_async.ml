@@ -8,7 +8,13 @@ exception Aborted
 let ( let* ) d f = Deferred.bind d ~f
 let return = Deferred.return
 
-type retry = R.Retry.t = { max_retries : int; initial_delay : float; max_delay : float; retryable : int -> bool }
+type retry = R.Retry.t = {
+  max_retries : int;
+  initial_delay : float;
+  max_delay : float;
+  max_retry_after : float;
+  retryable : int -> bool;
+}
 
 let default_retry = R.Retry.default
 let no_retry = R.Retry.none

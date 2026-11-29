@@ -28,7 +28,8 @@ val make :
 type retry = Cloudflare_runtime.Retry.t = {
   max_retries : int;  (** Retries after the first attempt. *)
   initial_delay : float;  (** Seconds before the first retry. *)
-  max_delay : float;  (** Cap on the delay between attempts, and on [Retry-After]. *)
+  max_delay : float;  (** Cap on the delay between attempts (backoff). *)
+  max_retry_after : float;  (** The longest [Retry-After] waited for; beyond it, the request fails. *)
   retryable : int -> bool;  (** Which HTTP statuses are retried. *)
 }
 
