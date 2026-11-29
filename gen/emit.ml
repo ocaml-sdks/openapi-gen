@@ -242,6 +242,63 @@ let parts_intro ~urlencoded =
     "Sent as [multipart/form-data]: one part per field, named after it (unless stated otherwise), text and \
      JSON parts before files; an absent optional field sends no part, an empty list none."
 
+(* [make]: a record from labelled arguments, optional ones for the members
+   that may be absent (and for required ones the server sets, [readOnly],
+   which default to their zero value). *)
+type make_arg = Required of string | Optional of string | Defaulted of string * string
+
+let make_args (e : entry) =
+  let field (f : field) =
+    if f.required && not f.nullable then
+      match (f.read_only, zero f.ty) with
+      | true, Some z -> (f.name, Defaulted (ty_s f.ty, z))
+      | _ -> (f.name, Required (ty_s f.ty))
+    else (f.name, Optional (ty_s f.ty))
+  in
+  match e.def with
+  | Record fields -> Some (List.map field fields)
+  | Union { common; tag_field; _ } -> Some (List.map field common @ [ (tag_field, Required "case") ])
+  | Parts { urlencoded; parts; named } ->
+      let file = if urlencoded then "string" else mp ^ ".file" in
+      Some
+        (List.map
+           (fun (((f : field), kind) as p) ->
+             match kind with
+             | Text | Json_part -> field f
+             | File -> if f.required && not f.nullable then (f.name, Required file) else (f.name, Optional file)
+             | Files | Files_by_filename -> (f.name, Defaulted (part_ty ~urlencoded p, "[]")))
+           parts
+        @ Option.to_list (Option.map (fun (f : field) -> (f.name, Defaulted (named_ty ~urlencoded, "[]"))) named))
+  | Enum _ | Opaque _ | Untagged _ | Alias _ -> None
+
+let make_mli (e : entry) =
+  match make_args e with
+  | None | Some [] -> ""
+  | Some args ->
+      Printf.sprintf "\n  val make :\n%s    unit ->\n    t\n  (** A {!type-t}, from its fields. *)\n"
+        (String.concat ""
+           (List.map
+              (fun (n, a) ->
+                match a with
+                | Required t -> Printf.sprintf "    %s:%s ->\n" n t
+                | Optional t | Defaulted (t, _) -> Printf.sprintf "    ?%s:%s ->\n" n t)
+              args))
+
+let make_ml (e : entry) =
+  match make_args e with
+  | None | Some [] -> ""
+  | Some args ->
+      Printf.sprintf "\n  let make %s () = { %s }\n"
+        (String.concat " "
+           (List.map
+              (fun (n, a) ->
+                match a with
+                | Required _ -> "~" ^ n
+                | Optional _ -> "?" ^ n
+                | Defaulted (_, z) -> Printf.sprintf "?(%s = %s)" n z)
+              args))
+        (String.concat "; " (List.map fst args))
+
 (* Does a definition refer to itself? *)
 let recursive (e : entry) =
   let rec self = function Self -> true | List t | Map t -> self t | Prim _ | Named _ -> false in
@@ -250,7 +307,7 @@ let recursive (e : entry) =
   | Record fs -> fields fs
   | Union { common; _ } -> fields common
   | Untagged cases -> List.exists (fun c -> self c.uty) cases
-  | Enum _ | Opaque _ | Parts _ -> false
+  | Enum _ | Opaque _ | Parts _ | Alias _ -> false
 
 let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
   (* The codec of a recursive type is [jsont = Lazy.force self], [self]
@@ -264,6 +321,11 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
   in
   let before, after = item_doc ~indent:"" doc in
   Buffer.add_string mli before;
+  match e.def with
+  | Alias target ->
+      Printf.bprintf mli "module %s = %s%s\n\n" e.mname target after;
+      Printf.bprintf module_ml "module %s = %s\n\n" e.mname target
+  | _ ->
   Printf.bprintf mli "%s %s : sig\n"
     (if e.recursive = [] then "module" else if first_in_group then "module rec" else "and")
     e.mname;
@@ -338,6 +400,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
         (String.concat "" (List.map (fun c -> Printf.sprintf "      | %s x -> %s.encode %s x\n" c.ucons u (codec c.uty)) cases))
         e.mname
   | Parts { urlencoded; parts; named } -> emit_parts mli ml ~urlencoded parts named
+  | Alias _ -> assert false
   | Opaque alternatives ->
       let alt_doc =
         match alternatives with
@@ -423,6 +486,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
               cases))
         rt
         (String.concat "; " (List.map (fun c -> "make case_" ^ c.constr) cases)));
+  Buffer.add_string mli (make_mli e);
   Printf.bprintf mli "end%s\n\n" after;
   let body = Buffer.contents ml in
   if e.recursive <> [] then (
@@ -447,6 +511,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
      Buffer.add_string module_ml (String.sub body (i + String.length marker) (String.length body - i - String.length marker));
      Buffer.add_string module_ml "  )\n\n  let jsont = Lazy.force self\n")
    else Buffer.add_string module_ml body);
+  Buffer.add_string module_ml (make_ml e);
   Buffer.add_string module_ml "end\n\n")
 
 (* The definitions, a group of mutually recursive ones followed by their
@@ -466,7 +531,8 @@ let emit_entries ~fallback mli ml entries =
           in_group := [];
           List.iter
             (fun (e : entry) ->
-              Printf.bprintf ml "module %s = struct\n  include %s_rec\n\n  let jsont = Lazy.force self\nend\n\n" e.mname e.mname)
+              Printf.bprintf ml "module %s = struct\n  include %s_rec\n\n  let jsont = Lazy.force self\n%send\n\n" e.mname e.mname
+                (make_ml e))
             members
       | _ -> ())
     entries

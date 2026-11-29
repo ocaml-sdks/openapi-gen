@@ -32,6 +32,7 @@ type field = {
   doc : string option;  (** Markdown *)
   example : json option;
   deprecated : bool;
+  read_only : bool;  (** set by the server ([readOnly]) *)
 }
 
 type case = {
@@ -46,6 +47,9 @@ type def =
   | Union of { tag : string; tag_field : string; common : field list; cases : case list }
   | Opaque of string list  (** free-form object, or a union that could not be typed *)
   | Untagged of ucase list  (** union without a tag: tried by kind and member names *)
+  | Alias of string
+      (** Another name for a definition: the body or response of an
+          operation that reuses one first named after another operation. *)
   | Parts of { urlencoded : bool; parts : (field * part_kind) list; named : field option }
       (** The fields of a [multipart/form-data] (or, with [urlencoded],
           [application/x-www-form-urlencoded]) body, and the field holding
@@ -517,6 +521,7 @@ and fields_of st ~parent ~required props =
             doc;
             example;
             deprecated = bool "deprecated" s || bool "deprecated" target;
+            read_only = bool "readOnly" s || bool "readOnly" target;
           } ])
     [] props
 
@@ -548,14 +553,29 @@ and union_def st ~mname v branches =
       (* No tag: one constructor per alternative, chosen at decoding time by
          the value's kind and, for objects, member names. *)
       let used = ref [ "Other" ] in
+      (* An object alternative without a title is named after a member only
+         it has (a required one if possible): With_prompt, With_messages. *)
+      let distinguishing i (vb : view) =
+        let others = List.concat (List.mapi (fun j (_, vb') -> if j = i then [] else List.map fst vb'.props) cases) in
+        let unique = List.filter (fun (p, _) -> not (List.mem p others)) vb.props in
+        match List.find_opt (fun (p, _) -> List.mem p vb.required) unique with
+        | Some (p, _) -> Some p
+        | None -> ( match unique with (p, _) :: _ -> Some p | [] -> None)
+      in
       let ucases =
         List.mapi
           (fun i (b, vb) ->
             let target = deref st b in
+            let with_member =
+              match (str "title" target, schema_ref_name b) with
+              | None, None -> distinguishing i vb
+              | _ -> None
+            in
             let hint =
-              match str "title" target with
-              | Some t -> mname ^ "_" ^ snake t
-              | None -> Printf.sprintf "%s_%d" mname (i + 1)
+              match (str "title" target, with_member) with
+              | Some t, _ -> mname ^ "_" ^ snake t
+              | None, Some p -> mname ^ "_with_" ^ snake p
+              | None, None -> Printf.sprintf "%s_%d" mname (i + 1)
             in
             let uty = ty_of st ~hint b in
             let ukind =
@@ -583,6 +603,12 @@ and union_def st ~mname v branches =
               | List _ -> "List"
               | Map _ -> "Map"
               | Self -> mname
+            in
+            let base =
+              match (with_member, str "title" target, schema_ref_name b) with
+              | Some p, _, _ -> module_name ("with_" ^ snake p)
+              | None, Some t, None when snake t <> "" -> module_name (snake t)
+              | _ -> base
             in
             let ucons = uniq !used base in
             used := ucons :: !used;
@@ -662,6 +688,23 @@ and union_def st ~mname v branches =
       in
       (Union { tag; tag_field = value_name tag; common; cases }, v.descr)
 
+(* The type of an operation's body or response. An inline schema that an
+   earlier operation defined (and named) gets an alias named after this
+   operation: [module Update_body = Get_result]. *)
+let role_ty st ~hint j =
+  let jd = deref st j in
+  if schema_ref_name j <> None || is_simple st jd then ty_of st ~hint j
+  else
+    let key = "i:" ^ Yojson.Safe.to_string jd in
+    let reused = Hashtbl.mem st.keys key && not (Hashtbl.mem st.in_progress key) in
+    match ty_of st ~hint j with
+    | Named m when reused && m <> hint ->
+        let mname = uniq st.used hint in
+        st.used <- mname :: st.used;
+        st.order <- { mname; def = Alias m; doc = None; recursive = [] } :: st.order;
+        Named mname
+    | t -> t
+
 (* ---------------------------------------------------------------------- *)
 (* Form bodies ([multipart/form-data], [application/x-www-form-urlencoded]) *)
 
@@ -729,6 +772,7 @@ let parts_def st ~mname ~urlencoded j =
             doc = str "description" (deref st s);
             example = None;
             deprecated = false;
+            read_only = false;
           }
     | _ -> None
   in
@@ -777,9 +821,9 @@ let response_of st ~meth ~hint s =
         let rd = deref st r in
         match (str "type" rd, member "items" rd) with
         | Some "array", Some items when has "result_info" ->
-            Page_response (ty_of st ~hint:(hint ^ "_item") items)
-        | _ -> Result_response (ty_of st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r))
-  else Json_response (ty_of st ~hint:(hint ^ "_response") s)
+            Page_response (role_ty st ~hint:(hint ^ "_item") items)
+        | _ -> Result_response (role_ty st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r))
+  else Json_response (role_ty st ~hint:(hint ^ "_response") s)
 
 let operations st ~group =
   let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
@@ -819,7 +863,7 @@ let operations st ~group =
                     match List.find_opt (fun (ct, _) -> is_json ct) l with
                     | Some (_, c) -> (
                         match member "schema" c with
-                        | Some s -> (Ok (Some (Json_body (ty_of st ~hint:(hint ^ "_body") s))), variant)
+                        | Some s -> (Ok (Some (Json_body (role_ty st ~hint:(hint ^ "_body") s))), variant)
                         | None -> (Error "request body without schema", None))
                     | None -> (
                         (* Bytes or text: the caller provides the encoded body. *)
@@ -966,7 +1010,17 @@ let operations st ~group =
   in
   (* Function names must be distinct within a group: the same method name is
      often used for the account- and zone-scoped variants of an endpoint. *)
-  let ops = List.map dedupe_labels ops in
+  (* Path parameters first, in the order of the path (/zones/{zone_id}/
+     dns_records/{dns_record_id}: zone_id, then dns_record_id), then the
+     others, in the spec's order. *)
+  let path_order op =
+    let pos p =
+      try Str.search_forward (Str.regexp_string ("{" ^ p.wire_name ^ "}")) op.path 0 with Not_found -> max_int
+    in
+    let path, others = List.partition (fun p -> p.loc = Path) op.params in
+    { op with params = List.stable_sort (fun a b -> compare (pos a) (pos b)) path @ others }
+  in
+  let ops = List.map (fun op -> dedupe_labels (path_order op)) ops in
   let scope op =
     match String.split_on_char '/' op.path with
     | _ :: "accounts" :: _ -> "account"
@@ -1013,6 +1067,7 @@ let entries st =
               (fields [] common) cases
         | Untagged cases -> List.fold_left (fun acc c -> refs acc c.uty) [] cases
         | Parts { parts; named; _ } -> fields [] (List.map fst parts @ Option.to_list named)
+        | Alias m -> refs [] (Named m)
         | Enum _ | Opaque _ -> [])
       order
   in
