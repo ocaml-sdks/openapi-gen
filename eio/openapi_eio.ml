@@ -212,12 +212,13 @@ let with_upload_headers headers content_type =
    stop reading; the body then stops, and the answer is what counts, also
    when writing failed (the server closed the connection). [touch] is
    called on progress (see [with_idle]). *)
-let exchange t ~sw ~touch req source =
+let exchange t ~sw ~touch ~uri req source =
   (* A switch of the exchange's own, so that cancelling it (the idle
      timeout) also cancels the fiber reading the response. *)
   Eio.Switch.run @@ fun xsw ->
   let source = touching_source ~touch source in
-  let conn = connect t ~sw (Cohttp.Request.uri req) in
+  (* [uri], not the request's: Cohttp.Request.uri loses the scheme. *)
+  let conn = connect t ~sw uri in
   let input = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)) in
   (* The response head is read while the body is written: a server
      may answer early (an error, typically) and stop reading. The
@@ -292,7 +293,7 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry 
                     ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
                     (Uri.of_string request.url)
                 in
-                exchange t ~sw ~touch:ignore req (Eio.Flow.string_source b)
+                exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
             | None ->
                 let resp, body = call t ~sw request in
                 (resp_status resp, resp_headers resp, read_all body))
@@ -415,7 +416,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
     try
       Eio.Switch.run @@ fun sw ->
       guarded (fun () ->
-          with_idle t ~idle:timeout (fun touch -> exchange t ~sw ~touch req (source :> Eio.Flow.source_ty Eio.Resource.t)))
+          with_idle t ~idle:timeout (fun touch -> exchange t ~sw ~touch ~uri req (source :> Eio.Flow.source_ty Eio.Resource.t)))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | R.Error e -> Error e
