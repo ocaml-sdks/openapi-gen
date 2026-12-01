@@ -62,9 +62,10 @@ let rec ty_s = function
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
   | Map t -> ty_atom t ^ " " ^ !rt ^ ".String_map.t"
+  | Nullable t -> ty_atom t ^ " option"
   | Self -> "t"
 
-and ty_atom t = match t with List _ | Map _ -> "(" ^ ty_s t ^ ")" | _ -> ty_s t
+and ty_atom t = match t with List _ | Map _ | Nullable _ -> "(" ^ ty_s t ^ ")" | _ -> ty_s t
 
 let rec codec = function
   | Prim String -> "Jsont.string"
@@ -78,6 +79,7 @@ let rec codec = function
   | Named m -> m ^ ".jsont"
   | List t -> "(Jsont.list " ^ codec t ^ ")"
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
+  | Nullable t -> "(Jsont.option " ^ codec t ^ ")"
   | Self -> "(Jsont.rec' self)"
 
 let field_ty (f : field) =
@@ -97,7 +99,7 @@ let zero = function
   | Prim Bytes -> Some "\"\""
   | List _ -> Some "[]"
   | Map _ -> Some (!rt ^ ".String_map.empty")
-  | Prim Json | Named _ | Self -> None
+  | Prim Json | Named _ | Self | Nullable _ -> None
 
 let field_mem (f : field) =
   if f.required && not f.nullable then
@@ -321,7 +323,7 @@ let make_ml (e : entry) =
 
 (* Does a definition refer to itself? *)
 let recursive (e : entry) =
-  let rec self = function Self -> true | List t | Map t -> self t | Prim _ | Named _ -> false in
+  let rec self = function Self -> true | List t | Map t | Nullable t -> self t | Prim _ | Named _ -> false in
   let fields = List.exists (fun (f : field) -> self f.ty) in
   match e.def with
   | Record fs -> fields fs
@@ -573,7 +575,7 @@ let to_string_fn entries = function
   | Prim Float -> !rt ^ ".Query.float"
   | Prim Bool -> "Stdlib.string_of_bool"
   | Named m when is_enum entries m -> m ^ ".to_string"
-  | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self) as t -> Printf.sprintf "(%s.Query.json %s)" !rt (codec t)
+  | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self | Nullable _) as t -> Printf.sprintf "(%s.Query.json %s)" !rt (codec t)
 
 let param_code entries (p : param) =
   (* A list parameter is repeated (explode: true) or comma-joined (explode: false). *)
@@ -605,7 +607,7 @@ let path_code entries (op : op) =
 let response_ty = function
   | Json_response t | Result_response (t, false) -> ty_s t
   | Result_response (t, true) -> ty_atom t ^ " option"
-  | Page_response t | List_page (t, _) -> ty_atom t ^ " " ^ !rt ^ ".page"
+  | Page_response t | List_page (t, _) | Link_list (t, _) -> ty_atom t ^ " " ^ !rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
   | Text_response -> "string"
 
@@ -700,16 +702,27 @@ let emit_op entries mli ml (op : op) =
       let accepts name = List.exists (fun p -> p.loc = Query && p.wire_name = name) op.params in
       let first names = List.find_opt accepts names in
       let opt = function Some n -> Printf.sprintf "(Stdlib.Option.Some %S)" n | None -> "Stdlib.Option.None" in
-      Printf.bprintf ml "    ~paging:{ %s.cursor_param = %s; page_param = %s; offset_param = %s }\n" !rt
+      Printf.bprintf ml "    ~paging:{ %s.default_paging with cursor_param = %s; page_param = %s; offset_param = %s }\n" !rt
         (opt (first [ "cursor"; "page_token" ]))
         (opt (first [ "page" ]))
         (opt (first [ "offset" ]));
       Printf.bprintf ml "    ~response:(%s.Json (%s.page_jsont %s))\n" !rt !rt (codec t)
   | List_page (t, p) ->
-      Printf.bprintf ml "    ~paging:{ %s.cursor_param = Stdlib.Option.Some %S; page_param = Stdlib.Option.None; offset_param = Stdlib.Option.None }\n" !rt p.param;
+      Printf.bprintf ml
+        "    ~paging:{ %s.default_paging with cursor_param = Stdlib.Option.Some %S; page_param = Stdlib.Option.None; offset_param = Stdlib.Option.None; backward = %s }\n"
+        !rt p.param
+        (match p.backward with
+        | Some (param, member) when List.exists (fun q -> q.loc = Query && q.wire_name = param) op.params ->
+            Printf.sprintf "Stdlib.Option.Some (%S, %S)" param member
+        | _ -> "Stdlib.Option.None");
       Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s %s))\n" !rt !rt p.items p.next
         (match p.more with Some m -> Printf.sprintf " ~more:%S" m | None -> "")
         (codec t)
+  | Link_list (t, param) ->
+      Printf.bprintf ml
+        "    ~paging:{ %s.default_paging with cursor_param = Stdlib.Option.Some %S; page_param = Stdlib.Option.None; offset_param = Stdlib.Option.None }\n"
+        !rt param;
+      Printf.bprintf ml "    ~response:(%s.Link_page %s)\n" !rt (codec t)
   | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" !rt !rt
   | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" !rt
   | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" !rt);
@@ -719,14 +732,14 @@ let emit_op entries mli ml (op : op) =
 let fallback_docs entries ops =
   let tbl = Hashtbl.create 64 in
   let add m d = if not (Hashtbl.mem tbl m) then Hashtbl.add tbl m d in
-  let rec named = function Named m -> Some m | List t | Map t -> named t | Prim _ | Self -> None in
+  let rec named = function Named m -> Some m | List t | Map t | Nullable t -> named t | Prim _ | Self -> None in
   List.iter
     (fun op ->
       Option.iter
         (fun m -> add m (Printf.sprintf "Request body of {!val-%s}." op.fn))
         (match op.body with Some (Json_body t) -> named t | Some (Multipart_body m | Form_body m) -> Some m | _ -> None);
       (match op.response with
-      | Json_response t | Result_response (t, _) | Page_response t | List_page (t, _) ->
+      | Json_response t | Result_response (t, _) | Page_response t | List_page (t, _) | Link_list (t, _) ->
           Option.iter (fun m -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)) (named t)
       | Text_response | Empty_response | Unit_envelope -> ());
       List.iter

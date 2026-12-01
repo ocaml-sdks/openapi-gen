@@ -95,7 +95,7 @@ module Multipart = struct
   let json name t v =
     match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
     | Ok data -> (name, { filename = None; content_type = Some "application/json"; data })
-    | Error e -> invalid_arg ("Cloudflare_runtime.Multipart.json: " ^ e)
+    | Error e -> invalid_arg ("Openapi_runtime.Multipart.json: " ^ e)
 
   let by_filename name f = ((match f.filename with Some n -> n | None -> name), f)
 
@@ -142,7 +142,7 @@ module Multipart = struct
   let encode parts =
     List.iter
       (fun (_, f) ->
-        Option.iter (check_header_value ~what:"Cloudflare_runtime.Multipart.encode") f.content_type)
+        Option.iter (check_header_value ~what:"Openapi_runtime.Multipart.encode") f.content_type)
       parts;
     let boundary = boundary parts in
     let b = Buffer.create 1024 in
@@ -167,15 +167,33 @@ type body =
   | Form_body of (string * string) list
 type raw = { status : int; headers : (string * string) list; body : string }
 
+type page_info = {
+  page : int option;
+  per_page : int option;
+  count : int option;
+  total_count : int option;
+  total_pages : int option;
+  cursor : string option;
+  raw : Jsont.json;
+}
+
+type 'a page = { items : 'a list; info : page_info option }
+
 type 'a response =
   | Json : 'a Jsont.t -> 'a response
   | Text : string response
   | Empty : unit response
   | Raw : raw response
+  | Link_page : 'a Jsont.t -> 'a page response
 
-type paging = { cursor_param : string option; page_param : string option; offset_param : string option }
+type paging = {
+  cursor_param : string option;
+  page_param : string option;
+  offset_param : string option;
+  backward : (string * string) option;
+}
 
-let default_paging = { cursor_param = Some "cursor"; page_param = Some "page"; offset_param = None }
+let default_paging = { cursor_param = Some "cursor"; page_param = Some "page"; offset_param = None; backward = None }
 
 type 'a op = {
   meth : meth;
@@ -259,17 +277,6 @@ let decode_json codec s =
 let nullable t =
   Jsont.map ~kind:"nullable" ~dec:Option.some ~enc:(function Some v -> v | None -> None) (Jsont.option t)
 
-type page_info = {
-  page : int option;
-  per_page : int option;
-  count : int option;
-  total_count : int option;
-  total_pages : int option;
-  cursor : string option;
-  raw : Jsont.json;
-}
-
-type 'a page = { items : 'a list; info : page_info option }
 
 let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 
@@ -286,7 +293,14 @@ let list_page_jsont ~items ~next ?more item =
       | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
     in
     let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
-    let cursor = match mem next with Some (Jsont.String (s, _)) when more && s <> "" -> Some s | _ -> None in
+    (match j with Jsont.Object _ -> () | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
+    (* A string or integer cursor (a page token or number). *)
+    let cursor =
+      match mem next with
+      | Some (Jsont.String (s, _)) when more && s <> "" -> Some s
+      | Some (Jsont.Number (f, _)) when more && Float.is_integer f -> Some (Printf.sprintf "%.0f" f)
+      | _ -> None
+    in
     {
       items = list;
       info =
@@ -307,6 +321,22 @@ let list_page_jsont ~items ~next ?more item =
 let next_page op p =
   match p.info with
   | None -> None
+  | Some info when (match op.paging.backward with Some (param, _) -> List.mem_assoc param op.query | None -> false) -> (
+      (* Backward: [info.cursor] says whether there are more pages; the next
+         one starts before this one's first item. *)
+      let param, member = Option.get op.paging.backward in
+      let first =
+        match info.raw with
+        | Jsont.Object (m, _) -> (
+            match List.find_map (fun ((n, _), v) -> if n = member then Some v else None) m with
+            | Some (Jsont.String (s, _)) when s <> "" -> Some s
+            | _ -> None)
+        | _ -> None
+      in
+      match (info.cursor, first) with
+      | Some _, Some first when List.assoc_opt param op.query <> Some first ->
+          Some { op with query = set_query param first op.query }
+      | _ -> None)
   | Some info -> (
       let n_items = List.length p.items in
       let next_cursor =
@@ -412,9 +442,10 @@ module Sse = struct
     mutable event : string option;
     mutable id : string option;
     mutable pending_cr : bool;
+    mutable started : bool;  (** past the stream's first bytes (and a BOM) *)
   }
 
-  let parser () = { line = Buffer.create 256; data = []; event = None; id = None; pending_cr = false }
+  let parser () = { line = Buffer.create 256; data = []; event = None; id = None; pending_cr = false; started = false }
 
   (* A blank line ends an event; one without data is dropped. *)
   let dispatch p out =
@@ -446,7 +477,24 @@ module Sse = struct
       out
 
   (* Incremental line scanner: LF, CRLF and CR, split anywhere. *)
-  let feed p bytes =
+  let rec feed p bytes =
+    if bytes = "" then []
+    else if not p.started then (
+      (* A byte order mark at the start of the stream is skipped (it may
+         arrive in pieces). *)
+      let bom = "\xEF\xBB\xBF" in
+      let n = min (String.length bytes) 3 in
+      if String.sub bytes 0 n = String.sub bom 0 n && String.length bytes < 3 then
+        (* Too short to tell: keep it for the next chunk. *)
+        (Buffer.add_string p.line bytes; [])
+      else (
+        p.started <- true;
+        let pending = Buffer.contents p.line in
+        Buffer.clear p.line;
+        let bytes = pending ^ bytes in
+        let bytes = if String.starts_with ~prefix:bom bytes then String.sub bytes 3 (String.length bytes - 3) else bytes in
+        feed p bytes))
+    else
     let len = String.length bytes in
     let take seg_start i = if i > seg_start then Buffer.add_substring p.line bytes seg_start (i - seg_start) in
     let line () =

@@ -118,7 +118,10 @@ let () =
   in
   let p = Openapi_runtime.Sse.parser () in
   let chunks = List.init ((String.length stream + 36) / 37) (fun i -> String.sub stream (i * 37) (min 37 (String.length stream - (i * 37)))) in
-  let events = List.concat_map (Openapi_runtime.Sse.feed p) chunks @ Openapi_runtime.Sse.finish p in
+  (* Fed in order, then finished (not [feed ... @ finish p], whose
+     arguments OCaml evaluates right to left). *)
+  let fed = List.concat_map (Openapi_runtime.Sse.feed p) chunks in
+  let events = fed @ Openapi_runtime.Sse.finish p in
   List.iter
     (fun (e : Openapi_runtime.Sse.event) ->
       let name = Option.value ~default:"-" e.event in

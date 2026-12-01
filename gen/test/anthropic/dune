@@ -18,7 +18,7 @@
  (modules messages models files)
  (flags (:standard -w -a))
  ; Only the general runtime: generated code needs nothing of Cloudflare's.
- (libraries openapi_runtime jsont))
+ (libraries cloudflare-api.openapi-runtime jsont))
 
 (test
  (name anthropic_test)

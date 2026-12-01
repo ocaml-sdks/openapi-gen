@@ -1,3 +1,14 @@
+== Pages
+  forward: next after_id=4
+  backward: next before_id=3
+  not an object: HTTP 200, unexpected response: a page of a list is an object with "data"
+  integer cursor: next page=2
+  link: 2 items, next per_page=2&page=3
+  link, no next: last page
+== Sse
+  CR, empty chunk, LF: "a\nb"
+  BOM: "a"
+  BOM in pieces: "b"
 == decode_json
   {"notes":[{"title":"a"},{"title":"b"}]}          ok: a,b
   {"notes":[{"title":"a"},{"title":1}]}            error: Expected string but found number (at .notes[1].title)
@@ -57,7 +68,11 @@ error body kept: 65536 of 200000 bytes
 429 {"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"},"request_id":"req_1"} HTTP 429, rate_limit_error: Rate limited
 400 {"error":"bad thing"}                                                  HTTP 400: bad thing
 404 {"message":"Not Found"}                                                HTTP 404: Not Found
+400 {"success":false,"error":"Not allowed"}                                HTTP 400: Not allowed
+422 {"detail":"Unprocessable"}                                             HTTP 422: Unprocessable
+400 {"error":{"type":"invalid"},"message":"top-level message"}             HTTP 400, invalid: top-level message
 502 <html>Bad Gateway</html>                                               HTTP 502, unexpected response: Expected JSON value but found <
+User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01
 == Config.from_env
 Token tok, http://localhost:8787, 5s, app/1, log true

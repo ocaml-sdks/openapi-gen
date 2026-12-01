@@ -187,10 +187,15 @@ let errors () =
       (429, {|{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"},"request_id":"req_1"}|});
       (400, {|{"error":"bad thing"}|});
       (404, {|{"message":"Not Found"}|});
+      (400, {|{"success":false,"error":"Not allowed"}|});
+      (422, {|{"detail":"Unprocessable"}|});
+      (400, {|{"error":{"type":"invalid"},"message":"top-level message"}|});
       (502, {|<html>Bad Gateway</html>|});
     ];
   (* Credentials as headers. *)
-  let r = R.to_http ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01") ]) (op_get ()) in
+  let r = R.to_http ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01"); ("User-Agent", "mine") ]) (op_get ()) in
+  Printf.printf "User-Agent headers: %s\n"
+    (String.concat ", " (List.filter_map (fun (k, v) -> if String.lowercase_ascii k = "user-agent" then Some v else None) r.headers));
   print_endline
     (String.concat "; "
        (List.filter_map (fun (k, v) -> if k = "x-api-key" || k = "anthropic-version" then Some (k ^ ": " ^ v) else None) r.headers))
@@ -256,7 +261,74 @@ let decode_json () =
         (match R.decode_json codec s with Ok l -> "ok: " ^ String.concat "," l | Error e -> "error: " ^ e))
     [ {|{"notes":[{"title":"a"},{"title":"b"}]}|}; {|{"notes":[{"title":"a"},{"title":1}]}|}; {|{"notes":1}|}; {|[}|}; {|{}|} ]
 
+(* Pages without envelope: integer cursors, backward paging, Link headers. *)
+let pages () =
+  print_endline "== Pages";
+  let item = Jsont.int in
+  let list_op ?(query = []) ?backward () =
+    R.make ~meth:`GET ~path:"/items" ~query
+      ~paging:{ R.cursor_param = Some "after_id"; page_param = None; offset_param = None; backward }
+      ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"last_id" ~more:"has_more" item))
+      ()
+  in
+  let next name op body =
+    match R.of_http op ~status:200 body with
+    | Error e -> Format.printf "  %s: %a@." name R.pp_error e
+    | Ok page -> (
+        match R.next_page op page with
+        | Some op' -> Printf.printf "  %s: next %s\n" name (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query))
+        | None -> Printf.printf "  %s: last page\n" name)
+  in
+  let body = {|{"data":[3,4],"has_more":true,"first_id":"3","last_id":"4"}|} in
+  next "forward" (list_op ()) body;
+  next "backward" (list_op ~query:[ ("before_id", "5") ] ~backward:("before_id", "first_id") ()) body;
+  next "not an object" (list_op ()) {|[1,2]|};
+  let token_op =
+    R.make ~meth:`GET ~path:"/files"
+      ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
+      ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next_page" item))
+      ()
+  in
+  next "integer cursor" token_op {|{"data":[1],"next_page":2}|};
+  let link_op =
+    R.make ~meth:`GET ~path:"/repos/o/r/issues" ~query:[ ("per_page", "2") ]
+      ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
+      ~response:(R.Link_page item) ()
+  in
+  let link next_page =
+    match
+      R.of_http link_op ~status:200
+        ~headers:
+          [ ("Link", Printf.sprintf {|<https://api.github.com/repos/o/r/issues?per_page=2&page=%s>; rel="next", <https://api.github.com/repos/o/r/issues?per_page=2&page=9>; rel="last"|} next_page) ]
+        "[1,2]"
+    with
+    | Error e -> Format.printf "  link: %a@." R.pp_error e
+    | Ok page -> (
+        match R.next_page link_op page with
+        | Some op' -> Printf.printf "  link: %d items, next %s\n" (List.length page.items) (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query))
+        | None -> print_endline "  link: last page")
+  in
+  link "3";
+  (match R.of_http link_op ~status:200 ~headers:[ ("link", {|<https://x/?page=1>; rel="prev"|}) ] "[5]" with
+  | Ok page -> Printf.printf "  link, no next: %s\n" (match R.next_page link_op page with Some _ -> "more?!" | None -> "last page")
+  | Error e -> Format.printf "  %a@." R.pp_error e)
+
+(* Server-sent events: an empty chunk after a lone CR, a byte order mark. *)
+let sse () =
+  print_endline "== Sse";
+  let events chunks =
+    let p = R.Sse.parser () in
+    let fed = List.concat_map (R.Sse.feed p) chunks in
+    let all = fed @ R.Sse.finish p in
+    String.concat " | " (List.map (fun (e : R.Sse.event) -> Printf.sprintf "%S" e.data) all)
+  in
+  Printf.printf "  CR, empty chunk, LF: %s\n" (events [ "data: a\r"; ""; "\ndata: b\r\n\r\n" ]);
+  Printf.printf "  BOM: %s\n" (events [ "\xEF\xBB\xBFdata: a\n\n" ]);
+  Printf.printf "  BOM in pieces: %s\n" (events [ "\xEF"; "\xBB\xBFda"; "ta: b\n\n" ])
+
 let () =
+  pages ();
+  sse ();
   decode_json ();
   user_agent ();
   auth_headers ();

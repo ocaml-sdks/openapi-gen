@@ -1,0 +1,106 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "3.1 test",
+  "version": "1"
+ },
+ "paths": {
+  "/v1/things": {
+   "get": {
+    "operationId": "things_list",
+    "tags": [
+     "things"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Thing"
+        },
+        "examples": {
+         "const": {
+          "value": {
+           "const": 1
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Thing": {
+    "type": "object",
+    "required": [
+     "names",
+     "labels"
+    ],
+    "properties": {
+     "names": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "labels": {
+      "type": "object",
+      "additionalProperties": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "maybe": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null",
+        "title": "None"
+       }
+      ]
+     },
+     "const": {
+      "type": "string",
+      "const": "fixed",
+      "default": "fixed"
+     },
+     "settings": {
+      "type": "object",
+      "default": {
+       "type": [
+        "a",
+        "null"
+       ],
+       "const": 3,
+       "examples": [
+        1,
+        2
+       ]
+      },
+      "properties": {
+       "mode": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -32,10 +32,19 @@ type envelope = {
 (* A paginated list without envelope: the items in a member, and the
    cursor of the next page in another (only while [more], if given, is
    true), which a query parameter takes. *)
-type list_pages = { items : string; next : string; more : string option; param : string }
+type list_pages = {
+  items : string;
+  next : string;
+  more : string option;
+  param : string;
+  backward : (string * string) option;
+      (** A query parameter paging backward, and the member it takes
+          (before_id, first_id): see Openapi_runtime.paging. *)
+}
 
 type t = {
   runtime : string;  (** The module the generated code calls. *)
+  runtime_library : string;  (** Its library (public name), for generated dune files. *)
   generator : string;  (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
@@ -49,6 +58,9 @@ type t = {
   pages : list_pages list;
       (** Without an envelope: the shapes of paginated lists, tried in order
           (a response with these members, from an operation taking [param]). *)
+  link_pages : string list;
+      (** Lists paginated by the Link header (GitHub's): the query parameters
+          that can take its cursor, in order of preference; [] for none. *)
   extra_schemas : string -> string list;
       (** Schemas (component names) to generate in a group although no
           operation refers to them (e.g. the events of a stream). *)
@@ -58,14 +70,15 @@ type t = {
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
-  scope : string -> string;
+  scope : name:string -> string -> string;
       (** A suffix telling apart operations of a group with the same name,
-          from their path. *)
+          from the name and the path ("" for none). *)
 }
 
 let cloudflare =
   {
     runtime = "Cloudflare_runtime";
+    runtime_library = "cloudflare-api.runtime";
     generator = "cloudflare-gen";
     api = "the Cloudflare API";
     spec = "Cloudflare's OpenAPI specification";
@@ -81,6 +94,7 @@ let cloudflare =
           empty_delete_is_unit = true;
         };
     pages = [];
+    link_pages = [];
     extra_schemas = (fun _ -> []);
     client_headers = [];
     docs =
@@ -98,7 +112,7 @@ let cloudflare =
     (* The same method name is often used for the account- and zone-scoped
        variants of an endpoint. *)
     scope =
-      (fun path ->
+      (fun ~name:_ path ->
         match String.split_on_char '/' path with
         | _ :: "accounts" :: _ -> "account"
         | _ :: "zones" :: _ -> "zone"
@@ -109,18 +123,44 @@ let cloudflare =
 (* The first segment of a path that is not a version ([v1], [v2]) or a
    parameter, after the path's query if it has one:
    /v1/messages/batches -> messages, /v1/messages?beta=true -> beta_messages. *)
+(* Words of an identifier: split at underscores, hyphens, slashes, dots and
+   spaces, and at case changes (BetaListAgents, repos/list-for-org). *)
+let words id =
+  let b = Buffer.create 16 and acc = ref [] in
+  let flush () =
+    if Buffer.length b > 0 then (
+      acc := String.lowercase_ascii (Buffer.contents b) :: !acc;
+      Buffer.clear b)
+  in
+  String.iteri
+    (fun i c ->
+      match c with
+      | '_' | '-' | '/' | '.' | ' ' -> flush ()
+      | c ->
+          if c >= 'A' && c <= 'Z' && i > 0 && (let p = id.[i - 1] in (p >= 'a' && p <= 'z') || (p >= '0' && p <= '9')) then
+            flush ();
+          Buffer.add_char b c)
+    id;
+  flush ();
+  List.rev !acc
+
+let version w = String.length w >= 2 && w.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub w 1 (String.length w - 1))
+let split_query p = match String.index_opt p '?' with Some i -> (String.sub p 0 i, String.sub p (i + 1) (String.length p - i - 1)) | None -> (p, "")
+
+(* The literal segments of a path, after its version segment if it has one
+   (/api/v1/users/{id}: users). *)
+let path_segments path =
+  let segs = List.filter (( <> ) "") (String.split_on_char '/' path) in
+  let rec after_version = function [] -> None | s :: rest when version s -> Some rest | _ :: rest -> after_version rest in
+  let segs = match after_version segs with Some rest -> rest | None -> segs in
+  List.filter (fun s -> s.[0] <> '{') segs
+
+(* The first segment of a path after its version ([v1], [v2]), with the
+   path's query if it has one as a prefix: /v1/messages/batches -> messages,
+   /v1/messages?beta=true -> beta_messages. *)
 let path_group spec_path =
-  let path, query =
-    match String.index_opt spec_path '?' with
-    | Some i -> (String.sub spec_path 0 i, String.sub spec_path (i + 1) (String.length spec_path - i - 1))
-    | None -> (spec_path, "")
-  in
-  let version s = String.length s >= 2 && s.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub s 1 (String.length s - 1)) in
-  let segment =
-    match List.filter (fun s -> s <> "" && not (version s) && s.[0] <> '{') (String.split_on_char '/' path) with
-    | s :: _ -> s
-    | [] -> "api"
-  in
+  let path, query = split_query spec_path in
+  let segment = match path_segments path with s :: _ -> s | [] -> "api" in
   (* Operations with a query in their path (beta=true) are a group of their
      own: beta_messages. *)
   let prefix =
@@ -134,61 +174,73 @@ let path_group spec_path =
   in
   String.concat "_" (prefix @ [ segment ])
 
+let singular w = if String.length w > 1 && w.[String.length w - 1] = 's' then String.sub w 0 (String.length w - 1) else w
+let same g w = w = g || w = singular g || singular w = singular g
+
+(* An identifier's words without its group's: the group's leading words
+   (beta), then a run of all its other words (memory store), once. Nothing
+   is dropped when nothing would be left. *)
+let without_group group ws =
+  let rec lead gs ws = match (gs, ws) with g :: gs', w :: ws' when same g w -> lead gs' ws' | _ -> (gs, ws) in
+  let gs, rest = lead (words group) ws in
+  let rec run gs ws =
+    (* Remove the first occurrence of the run [gs] in [ws]. *)
+    let rec prefix gs ws = match (gs, ws) with [], ws -> Some ws | g :: gs', w :: ws' when same g w -> prefix gs' ws' | _ -> None in
+    match ws with
+    | [] -> None
+    | w :: ws' -> ( match prefix gs ws with Some after -> Some after | None -> Option.map (fun r -> w :: r) (run gs ws'))
+  in
+  let rest = if gs = [] then rest else match run gs rest with Some r -> r | None -> rest in
+  if rest = [] then ws else rest
+
+let verbs = [ "create"; "get"; "list"; "update"; "delete"; "remove"; "add"; "set"; "put"; "patch"; "post"; "retrieve" ]
+
 (* A name from an operationId, within its group.
-   - Words are split at underscores and case changes, and the group's
-     words (also in the singular) are dropped: messages_post in group
-     messages, message_batches_list, BetaListAgents in group beta_agents.
-   - A final [post]: on a path that can also be listed, it creates (create,
-     batches_create); elsewhere, the name is the action (count_tokens,
-     batches_cancel).
-   - Of the form FUNCTION_v1_PATH_METHOD (FastAPI's): the function's name,
-     without the group's words (list_files in group files: list).
-   Both are in Anthropic's specification. *)
+   - The group's words are dropped (see [without_group]): messages_post in
+     group messages, message_batches_list, BetaCreateMemoryStore in group
+     beta_memory_stores (but BetaCreateMemory: create_memory),
+     repos/list-for-org in group repos.
+   - A final [post] after a resource (messages_post, not create_blog_post):
+     on a path that can also be listed, it creates (create, batches_create);
+     elsewhere, the name is the action (count_tokens, batches_cancel).
+   - Of the form FUNCTION_v1_PATH_METHOD (FastAPI's): the function's name
+     (list_files in group files: list).
+   Anthropic's specification has the three forms, GitHub's the fourth. *)
 let operation_name ~group ~path ~methods o =
   match str "operationId" o with
   | None -> None
   | Some id ->
-      (* Words, split at underscores and at case changes (BetaListAgents). *)
-      let words =
-        let b = Buffer.create 16 and acc = ref [] in
-        let flush () = if Buffer.length b > 0 then (acc := String.lowercase_ascii (Buffer.contents b) :: !acc; Buffer.clear b) in
-        String.iteri
-          (fun i c ->
-            if c = '_' || c = '-' then flush ()
-            else (
-              if c >= 'A' && c <= 'Z' && i > 0 && (let p = id.[i - 1] in p >= 'a' && p <= 'z') then flush ();
-              Buffer.add_char b c))
-          id;
-        flush ();
-        List.rev !acc
+      let ws = words id in
+      let rec before_version = function
+        | [] -> None
+        | w :: (_ :: _) when version w -> Some []
+        | w :: ws -> Option.map (fun l -> w :: l) (before_version ws)
       in
-      let group_words = List.filter (( <> ) "") (String.split_on_char '_' (String.lowercase_ascii group)) in
-      let singular w = if String.length w > 1 && w.[String.length w - 1] = 's' then String.sub w 0 (String.length w - 1) else w in
-      let version w = String.length w >= 2 && w.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub w 1 (String.length w - 1)) in
-      let rec before_version = function [] -> None | w :: _ when version w -> Some [] | w :: ws -> Option.map (fun l -> w :: l) (before_version ws) in
-      match before_version words with
-      | Some (_ :: _ as fn) ->
-          (* FastAPI's form, FUNCTION_v1_PATH_METHOD: the function's name,
-             without the group's words (list_files in group files: list). *)
-          let kept = List.filter (fun w -> not (List.exists (fun g -> w = g || w = singular g) group_words)) fn in
-          Some (String.concat "_" (if kept = [] then fn else kept))
-      | _ ->
-      let is_group w = List.exists (fun g -> w = g || w = singular g) group_words in
-      let rest = List.filter (fun w -> not (is_group w)) words in
-      let rest = if rest = [] then words else rest in
-      let path = match String.index_opt path '?' with Some i -> String.sub path 0 i | None -> path in
-      let ends_param = match List.rev (String.split_on_char '/' path) with s :: _ -> String.length s > 0 && s.[0] = '{' | [] -> false in
       let name =
-        match List.rev rest with
-        | "post" :: before ->
-            let before = List.rev before in
-            let collection = (not ends_param) && List.mem "get" methods in
-            if before = [] then "create"
-            else if collection then String.concat "_" before ^ "_create"
-            else String.concat "_" before
-        | _ -> String.concat "_" rest
+        match (String.contains id '_', before_version ws) with
+        | true, Some (_ :: _ as fn) -> String.concat "_" (without_group group fn)
+        | _ -> (
+            let rest = without_group group ws in
+            let path, _ = split_query path in
+            let ends_param = match List.rev (String.split_on_char '/' path) with s :: _ -> String.length s > 0 && s.[0] = '{' | [] -> false in
+            match List.rev rest with
+            | "post" :: (_ :: _ as before) when not (List.mem (List.hd rest) verbs) ->
+                let before = List.rev before in
+                if (not ends_param) && List.mem "get" methods then String.concat "_" before ^ "_create"
+                else String.concat "_" before
+            | [ "post" ] -> "create"
+            | _ -> String.concat "_" rest)
       in
       Some name
+
+(* Telling apart operations of a group with the same name: the segments of
+   the path not already in the name ("" if none). *)
+let path_scope ~name path =
+  let path, _ = split_query path in
+  let nws = String.split_on_char '_' name in
+  let segs = List.concat_map words (path_segments path) in
+  let segs = match segs with _ :: rest -> rest | [] -> [] in
+  String.concat "_" (List.filter (fun w -> not (List.exists (same w) nws)) segs)
 
 (* A plain OpenAPI specification: one group per tag (the first one), or,
    without tags, per first segment of the path; names from operationIds;
@@ -196,6 +248,7 @@ let operation_name ~group ~path ~methods o =
 let default =
   {
     runtime = "Openapi_runtime";
+    runtime_library = "cloudflare-api.openapi-runtime";
     generator = "openapi-gen";
     api = "the API";
     spec = "its OpenAPI specification";
@@ -206,13 +259,14 @@ let default =
        last_id} with after_id, as in Anthropic's specification. *)
     pages =
       [
-        { items = "data"; next = "next_page"; more = None; param = "page" };
-        { items = "data"; next = "last_id"; more = Some "has_more"; param = "after_id" };
+        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None };
+        { items = "data"; next = "last_id"; more = Some "has_more"; param = "after_id"; backward = Some ("before_id", "first_id") };
       ];
+    link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
     client_headers = [];
     docs = (fun _ -> []);
-    scope = (fun path -> match List.filter (( <> ) "") (String.split_on_char '/' path) with s :: _ -> s | [] -> "other");
+    scope = path_scope;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the

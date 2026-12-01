@@ -22,6 +22,7 @@ type ty =
   | List of ty
   | Map of ty  (** [additionalProperties] *)
   | Self  (** the type being defined, which refers to itself *)
+  | Nullable of ty  (** a list item or map value that may be null *)
 
 type field = {
   json_name : string;
@@ -112,6 +113,7 @@ type response =
   | Page_response of ty  (** a paginated list: [result] items and [result_info] *)
   | Unit_envelope  (** an envelope without [result] *)
   | List_page of ty * Profile.list_pages  (** a paginated list without envelope: its items' type *)
+  | Link_list of ty * string  (** a list paginated by the Link header: its items' type, the cursor parameter *)
   | Text_response
   | Empty_response
 
@@ -191,7 +193,7 @@ let value_name s =
   let s = if s.[0] >= '0' && s.[0] <= '9' then "v" ^ s else s in
   if List.mem s keywords then s ^ "_" else s
 
-let reserved_modules = [ "Jsont"; "Stdlib"; "Cloudflare_runtime"; "Cloudflare_js"; "Lwt"; "Js_of_ocaml" ]
+let reserved_modules = [ "Jsont"; "Stdlib"; "Cloudflare_runtime"; "Openapi_runtime"; "Cloudflare_js"; "Lwt"; "Js_of_ocaml" ]
 
 let module_name s =
   let s = snake s in
@@ -486,12 +488,17 @@ and simple st ~hint j =
   | Some "array" when bool "x-bytes" j -> Prim Bytes
   | Some "array" -> (
       match items with
-      | Some items -> List (ty_of st ~hint:(hint ^ "_item") items)
+      | Some items -> List (item_ty st ~hint:(hint ^ "_item") items)
       | None -> List (Prim Json))
   | _ -> (
       match member "additionalProperties" j with
-      | Some (`Assoc _ as s) -> Map (ty_of st ~hint:(hint ^ "_value") s)
+      | Some (`Assoc _ as s) -> Map (item_ty st ~hint:(hint ^ "_value") s)
       | _ -> Prim Json)
+
+(* A list item or map value, which may be null. *)
+and item_ty st ~hint s =
+  let t = ty_of st ~hint s in
+  if bool "nullable" s || bool "nullable" (deref st s) then Nullable t else t
 
 and enum_constrs values =
   List.fold_left
@@ -622,6 +629,7 @@ and union_def st ~mname v branches =
               | Prim Bytes -> "Bytes"
               | List _ -> "List"
               | Map _ -> "Map"
+              | Nullable _ -> "Nullable"
               | Self -> mname
             in
             let base =
@@ -826,7 +834,7 @@ let is_json ct =
 
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
-let response_of st ~meth ~hint ~query_names s =
+let response_of st ~meth ~hint ~query_names ~link s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
   (* A DELETE whose result is an object without members: checked live
@@ -860,6 +868,10 @@ let response_of st ~meth ~hint ~query_names s =
         | Some items -> str "type" (deref st items) = Some "array"
         | None -> false
       in
+      let link_param = if link then List.find_opt (fun p -> List.mem p query_names) st.profile.link_pages else None in
+      match (link_param, str "type" (deref st s), member "items" (deref st s)) with
+      | Some param, Some "array", Some items -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param)
+      | _ ->
       match List.find_opt page_style st.profile.pages with
       | Some p -> (
           match member "items" (deref st (List.assoc p.items v.props)) with
@@ -960,7 +972,13 @@ let operations st ~group =
                                     ((match member "parameters" o with Some (`List l) -> l | _ -> [])
                                     @ match member "parameters" item with Some (`List l) -> l | _ -> [])
                                 in
-                                Ok (response_of st ~meth ~hint ~query_names s)
+                                (* A Link response header (pagination). *)
+                                let link =
+                                  match member "headers" (deref st r) with
+                                  | Some (`Assoc l) -> List.exists (fun (k, _) -> String.lowercase_ascii k = "link") l
+                                  | _ -> false
+                                in
+                                Ok (response_of st ~meth ~hint ~query_names ~link s)
                             | None -> Ok (Json_response (Prim Json)))
                         | None -> Ok Text_response)
                     | Some _ -> Error "unexpected response content")
@@ -1087,13 +1105,13 @@ let operations st ~group =
     { op with params = List.stable_sort (fun a b -> compare (pos a) (pos b)) path @ others }
   in
   let ops = List.map (fun op -> dedupe_labels (path_order op)) ops in
-  let scope op = st.profile.scope op.path in
+  let scope op = st.profile.scope ~name:op.fn op.path in
   let count fn = List.length (List.filter (fun o -> o.fn = fn) ops) in
   let used = ref [] in
   let ops =
     List.map
       (fun op ->
-        let base = if count op.fn > 1 then op.fn ^ "_" ^ scope op else op.fn in
+        let base = if count op.fn > 1 then match scope op with "" -> op.fn | s -> op.fn ^ "_" ^ s else op.fn in
         let fn = uniq !used base in
         used := fn :: !used;
         { op with fn })
@@ -1112,7 +1130,7 @@ let entries st =
   Array.iteri (fun i e -> Hashtbl.replace index e.mname i) order;
   let rec refs acc = function
     | Named m -> ( match Hashtbl.find_opt index m with Some i -> i :: acc | None -> acc)
-    | List t | Map t -> refs acc t
+    | List t | Map t | Nullable t -> refs acc t
     | Prim _ | Self -> acc
   in
   let fields acc = List.fold_left (fun acc (f : field) -> refs acc f.ty) acc in
@@ -1189,7 +1207,7 @@ let entries st =
 let mark_nulls entries ops =
   let tbl = Hashtbl.create 64 in
   List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
-  let rec names acc = function Named m -> m :: acc | List t | Map t -> names acc t | Prim _ | Self -> acc in
+  let rec names acc = function Named m -> m :: acc | List t | Map t | Nullable t -> names acc t | Prim _ | Self -> acc in
   let fields acc = List.fold_left (fun acc (f : field) -> names acc f.ty) acc in
   let deps e =
     match e.def with

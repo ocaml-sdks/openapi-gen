@@ -58,6 +58,21 @@ type body =
 type raw = { status : int; headers : (string * string) list; body : string }
 (** A whole HTTP response (header names in lowercase). *)
 
+type page_info = {
+  page : int option;
+  per_page : int option;
+  count : int option;  (** Number of items on this page. *)
+  total_count : int option;
+  total_pages : int option;
+  cursor : string option;
+      (** Cursor of the next page: from [cursor], [cursors.after],
+          [next_cursor] or [next_page_token], whichever the response has. *)
+  raw : Jsont.json;  (** The whole [result_info], whatever its members. *)
+}
+
+type 'a page = { items : 'a list; info : page_info option }
+(** One page of a paginated list. *)
+
 type 'a response =
   | Json : 'a Jsont.t -> 'a response
       (** The whole response body, decoded with the codec (which, for APIs
@@ -66,6 +81,10 @@ type 'a response =
   | Text : string response  (** Any non-JSON body, as raw bytes. *)
   | Empty : unit response
   | Raw : raw response
+  | Link_page : 'a Jsont.t -> 'a page response
+      (** A list (the body: an array of items) whose next page is given by
+          the [Link] header ([rel="next"], GitHub's): the next cursor is the
+          value of the operation's [paging.cursor_param] in that URL. *)
       (** The undecoded response (for 2xx statuses). Generated operations
           never use it; replace [response] in an op to get headers. *)
 
@@ -73,6 +92,10 @@ type paging = {
   cursor_param : string option;  (** The query parameter taking a cursor ([cursor], [page_token]). *)
   page_param : string option;  (** The query parameter taking a page number. *)
   offset_param : string option;  (** The query parameter taking an offset. *)
+  backward : (string * string) option;
+      (** [Some (param, member)]: a request with [param] in its query pages
+          backward, its next page having [param] set to the response's
+          [member] (Anthropic's [before_id] and [first_id]). *)
 }
 (** How the pages of a paginated list are selected, by query parameters
     (see {!next_page}). Generated operations say which parameters they
@@ -118,26 +141,13 @@ module Query : sig
   val json : 'a Jsont.t -> 'a -> string
 end
 
-type page_info = {
-  page : int option;
-  per_page : int option;
-  count : int option;  (** Number of items on this page. *)
-  total_count : int option;
-  total_pages : int option;
-  cursor : string option;
-      (** Cursor of the next page: from [cursor], [cursors.after],
-          [next_cursor] or [next_page_token], whichever the response has. *)
-  raw : Jsont.json;  (** The whole [result_info], whatever its members. *)
-}
-
-type 'a page = { items : 'a list; info : page_info option }
-(** One page of a paginated list. *)
 
 val list_page_jsont : items:string -> next:string -> ?more:string -> 'a Jsont.t -> 'a page Jsont.t
 (** A paginated list without envelope: its items in member [items], the
     cursor of the next page in member [next] (if [more] is given, only
     while it is true): [{data, next_page}], or [{data, has_more, first_id,
-    last_id}]. The operation's [paging.cursor_param] takes the cursor.
+    last_id}]; a cursor is a string or an integer (a page number). The
+    operation's [paging.cursor_param] takes the cursor.
     [info.raw] is the whole response. *)
 
 val next_page : 'a page op -> 'a page -> 'a page op option

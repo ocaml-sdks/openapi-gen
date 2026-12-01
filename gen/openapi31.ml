@@ -10,11 +10,31 @@
 
 type json = Yojson.Safe.t
 
-let is_null_type = function `Assoc [ ("type", `String "null") ] -> true | _ -> false
+(* An alternative that only allows null: {"type": "null"} (with annotations
+   such as a title), {"type": ["null"]}, {"const": null}, {"enum": [null]}. *)
+let annotations = [ "title"; "description"; "default"; "examples"; "example"; "deprecated"; "readOnly"; "writeOnly" ]
+
+let is_null_type = function
+  | `Assoc kv ->
+      let only_null =
+        match (List.assoc_opt "type" kv, List.assoc_opt "const" kv, List.assoc_opt "enum" kv) with
+        | Some (`String "null"), None, None | Some (`List [ `String "null" ]), None, None -> true
+        | None, Some `Null, None | None, None, Some (`List [ `Null ]) -> true
+        | _ -> false
+      in
+      only_null && List.for_all (fun (k, _) -> List.mem k ("type" :: "const" :: "enum" :: annotations)) kv
+  | _ -> false
 
 (* Members whose value maps names to schemas (or to objects holding them):
    the map itself is not a schema, whatever its names ("const", "type"). *)
-let maps = [ "properties"; "patternProperties"; "schemas"; "$defs"; "definitions"; "paths"; "responses"; "parameters"; "content"; "headers"; "requestBodies"; "securitySchemes"; "components" ]
+let maps =
+  [ "properties"; "patternProperties"; "dependentSchemas"; "schemas"; "$defs"; "definitions"; "paths"; "responses";
+    "parameters"; "content"; "headers"; "requestBodies"; "securitySchemes"; "components"; "callbacks"; "links";
+    "encoding"; "pathItems"; "webhooks" ]
+
+(* Members whose value is data (instances, mappings), not schemas: left as
+   they are. *)
+let data = [ "default"; "example"; "enum"; "const"; "discriminator"; "externalDocs"; "xml" ]
 
 let rec rewrite (j : json) : json =
   match j with
@@ -24,6 +44,11 @@ let rec rewrite (j : json) : json =
 
 and member (k, v) =
   match v with
+  | _ when List.mem k data || String.starts_with ~prefix:"x-" k -> (k, v)
+  | `Assoc entries when k = "examples" ->
+      (* A media type's (or parameter's) named examples: data. *)
+      (k, `Assoc entries)
+  | `List _ when k = "examples" -> (k, v)
   | `Assoc entries when List.mem k maps -> (k, `Assoc (List.map (fun (n, x) -> (n, rewrite x)) entries))
   | v -> (k, rewrite v)
 
@@ -49,23 +74,23 @@ and schema kv =
         if List.length others < List.length ts then nullable kv else kv
     | _ -> kv
   in
-  let union_key = if List.mem_assoc "anyOf" kv then Some "anyOf" else if List.mem_assoc "oneOf" kv then Some "oneOf" else None in
-  match union_key with
-  | Some key -> (
-      match List.assoc key kv with
-      | `List branches when List.exists is_null_type branches -> (
-          let rest = List.filter (fun b -> not (is_null_type b)) branches in
-          let outer = List.filter (fun (k, _) -> k <> key) kv in
-          match rest with
-          | [ `Assoc [ ("$ref", r) ] ] -> `Assoc (nullable (outer @ [ ("allOf", `List [ `Assoc [ ("$ref", r) ] ]) ]))
-          | [ `Assoc b ] ->
-              (* The alternative's members, then the schema's own (its
-                 description, default, ...). *)
-              let b = List.filter (fun (k, _) -> not (List.mem_assoc k outer)) b in
-              `Assoc (nullable (b @ outer))
-          | rest -> `Assoc (nullable (outer @ [ (key, `List rest) ])))
-      | _ -> `Assoc kv)
-  | None -> `Assoc kv
+  let without_null key kv =
+    match List.assoc_opt key kv with
+    | Some (`List branches) when List.exists is_null_type branches -> (
+        let rest = List.filter (fun b -> not (is_null_type b)) branches in
+        let outer = List.filter (fun (k, _) -> k <> key) kv in
+        match rest with
+        | [] -> nullable outer
+        | [ `Assoc [ ("$ref", r) ] ] -> nullable (outer @ [ ("allOf", `List [ `Assoc [ ("$ref", r) ] ]) ])
+        | [ `Assoc b ] ->
+            (* The alternative's members, then the schema's own (its
+               description, default, ...). *)
+            let b = List.filter (fun (k, _) -> not (List.mem_assoc k outer)) b in
+            nullable (b @ outer)
+        | rest -> nullable (outer @ [ (key, `List rest) ]))
+    | _ -> kv
+  in
+  `Assoc (without_null "oneOf" (without_null "anyOf" kv))
 
 let apply (spec : json) : json =
   match spec with
