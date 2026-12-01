@@ -522,7 +522,7 @@ module type API = sig
 
   val headers : (string * string) list
   (** Headers sent with every request (e.g. an API version), unless the
-      credentials or the operation set them (see {!with_headers}). *)
+      credentials or the operation set them (see {!Openapi_runtime.with_headers}). *)
 
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)
