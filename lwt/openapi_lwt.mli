@@ -24,7 +24,7 @@
 
 (** {1 Streaming}
 
-    For large bodies: neither {!S.download} nor {!S.upload} holds the whole
+    For large bodies: neither {!S.val-download} nor {!S.upload} holds the whole
     body in memory. *)
 
 type download = {
@@ -116,7 +116,7 @@ module type S = sig
     body : string Lwt_stream.t;
     close : unit -> unit;
   }
-  (** See {!Openapi_lwt.download}. *)
+  (** See {!Openapi_lwt.type-download}. *)
 
   val download :
     ?base_url:string ->

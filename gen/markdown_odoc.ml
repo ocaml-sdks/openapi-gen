@@ -77,7 +77,7 @@ type ctx = {
   defs : Label.defs;
   in_link : bool;
   page : (string -> string option) option;
-      (** for whole pages ({!page}): maps links to other pages (".md") to
+      (** for whole pages ({!val-page}): maps links to other pages (".md") to
           odoc references *)
 }
 

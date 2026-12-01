@@ -517,7 +517,7 @@ module type API = sig
   (** The library's part of the [User-Agent]. *)
 
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
-  (** The logger, if none is given (see {!Log.resolver}). *)
+  (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)
 
   val config_from_env :
     ?getenv:(string -> string option) ->
