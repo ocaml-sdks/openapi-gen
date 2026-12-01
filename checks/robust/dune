@@ -1,0 +1,40 @@
+; Retries, Retry-After, timeouts and streamed bodies of the runners against
+; a local fault-injection server (fault_server.py): openapi-lwt with curl,
+; cohttp and fetch (node), openapi-eio and openapi-async. Each prints one
+; line per case; the outcomes must be the same for all.
+(library
+ (name robust_check)
+ (modules check)
+ (wrapped false)
+ (libraries openapi-lwt openapi-runtime lwt jsont))
+
+(executable
+ (name native)
+ (modules native)
+ (libraries robust_check openapi-lwt-curl lwt.unix unix))
+
+(rule (copy native.ml native_cohttp.ml))
+
+(executable
+ (name native_cohttp)
+ (modules native_cohttp)
+ (libraries robust_check openapi-lwt-cohttp lwt.unix unix))
+
+(executable
+ (name node)
+ (modules node)
+ (modes js)
+ (libraries robust_check openapi-lwt-js js_of_ocaml js_of_ocaml-lwt))
+
+(executable
+ (name native_eio)
+ (modules native_eio)
+ (libraries openapi-runtime openapi-eio jsont
+  (select native_eio.ml from
+   (eio eio_main cstruct -> native_eio.real.ml)
+   (-> native_eio.missing.ml))))
+
+(executable
+ (name native_async)
+ (modules native_async)
+ (libraries openapi-runtime openapi-async jsont async_kernel async_unix core unix))

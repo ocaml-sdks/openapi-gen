@@ -94,6 +94,9 @@ no default base URL).
 - `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.
+- `checks/robust`: retries, `Retry-After`, timeouts and streamed bodies
+  against a fault-injection server, with every runner (`run.sh`; CI runs
+  it).
 - `checks/anthropic`: Anthropic's API, live (needs `ANTHROPIC_API_KEY`).
 
 ## License

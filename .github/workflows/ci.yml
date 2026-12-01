@@ -28,6 +28,13 @@ jobs:
           @install
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       - run: opam exec -- dune test
+      # Retries, Retry-After, timeouts and streamed bodies against a
+      # fault-injection server: the same outcomes with every native runner.
+      - run: opam install eio_main
+      - run: >
+          opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
+          ./checks/robust/native_eio.exe ./checks/robust/native_async.exe
+      - run: checks/robust/run.sh native native_cohttp native_eio native_async
 
   js:
     # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
@@ -39,3 +46,6 @@ jobs:
           ocaml-compiler: "5.4"
       - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam
       - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js @install
+      # The robustness checks with fetch, in node.
+      - run: opam exec -- dune build ./checks/robust/node.bc.js
+      - run: checks/robust/run.sh node
