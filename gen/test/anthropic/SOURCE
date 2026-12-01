@@ -1,0 +1,5 @@
+spec.json.gz: Anthropic's API specification (OpenAPI 3.1), as shipped by
+the official Python SDK for its mock-server tests:
+anthropics/anthropic-sdk-python@1f893af, scripts/mock-spec.json.gz
+(2026-11-30). Copyright Anthropic, under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0), like the SDK. Unmodified.

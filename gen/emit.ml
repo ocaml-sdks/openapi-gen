@@ -626,7 +626,11 @@ let op_doc (op : op) =
   in
   let meta =
     [ Printf.sprintf "{b Request:} %s"
-        (Markdown_odoc.code_span (String.uppercase_ascii op.meth ^ " " ^ op.path)) ]
+        (Markdown_odoc.code_span
+           (String.uppercase_ascii op.meth ^ " " ^ op.path
+           ^ match op.fixed_query with
+             | [] -> ""
+             | q -> "?" ^ String.concat "&" (List.map (fun (k, v) -> if v = "" then k else k ^ "=" ^ v) q))) ]
     @ op.extra_docs
   in
   join_paragraphs
@@ -667,8 +671,12 @@ let emit_op entries mli ml (op : op) =
   Printf.bprintf ml "let %s %s =\n" op.fn params_pat;
   Printf.bprintf ml "  %s.make ~meth:`%s\n" !rt (String.uppercase_ascii op.meth);
   Printf.bprintf ml "    ~path:(%s)\n" (path_code entries op);
-  if query_params <> [] then
-    Printf.bprintf ml "    ~query:(Stdlib.List.concat [\n%s    ])\n"
+  if query_params <> [] || op.fixed_query <> [] then
+    Printf.bprintf ml "    ~query:(Stdlib.List.concat [\n%s%s    ])\n"
+      (if op.fixed_query = [] then ""
+       else
+         Printf.sprintf "      [ %s ];\n"
+           (String.concat "; " (List.map (fun (k, v) -> Printf.sprintf "(%S, %S)" k v) op.fixed_query)))
       (String.concat "" (List.map (fun p -> "      " ^ param_code entries p ^ ";\n") query_params));
   if header_params <> [] then
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"

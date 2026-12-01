@@ -34,7 +34,9 @@ type t = {
   generator : string;  (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
-  group : json -> string option;  (** An operation's group (one module per group). *)
+  group : path:string -> json -> string option;
+      (** An operation's group (one module per group), from its path and
+          its operation object. *)
   method_name : json -> string option;  (** An operation's function name, if not derived. *)
   envelope : envelope option;
   docs : json -> string list;
@@ -51,7 +53,7 @@ let cloudflare =
     generator = "cloudflare-gen";
     api = "the Cloudflare API";
     spec = "Cloudflare's OpenAPI specification";
-    group = str "x-fern-sdk-group-name";
+    group = (fun ~path:_ -> str "x-fern-sdk-group-name");
     method_name = str "x-fern-sdk-method-name";
     envelope =
       Some
@@ -85,15 +87,44 @@ let cloudflare =
         | _ -> "other");
   }
 
-(* A plain OpenAPI specification: one group per tag (the first one, or
-   "api"), names from operationIds, responses as they are. *)
+(* The first segment of a path that is not a version ([v1], [v2]) or a
+   parameter, after the path's query if it has one:
+   /v1/messages/batches -> messages, /v1/messages?beta=true -> beta_messages. *)
+let path_group spec_path =
+  let path, query =
+    match String.index_opt spec_path '?' with
+    | Some i -> (String.sub spec_path 0 i, String.sub spec_path (i + 1) (String.length spec_path - i - 1))
+    | None -> (spec_path, "")
+  in
+  let version s = String.length s >= 2 && s.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub s 1 (String.length s - 1)) in
+  let segment =
+    match List.filter (fun s -> s <> "" && not (version s) && s.[0] <> '{') (String.split_on_char '/' path) with
+    | s :: _ -> s
+    | [] -> "api"
+  in
+  (* Operations with a query in their path (beta=true) are a group of their
+     own: beta_messages. *)
+  let prefix =
+    List.filter_map
+      (fun kv ->
+        match String.split_on_char '=' kv with
+        | [ k; ("true" | "") ] | [ k ] -> if k = "" then None else Some k
+        | [ k; v ] -> Some (k ^ "_" ^ v)
+        | _ -> None)
+      (String.split_on_char '&' query)
+  in
+  String.concat "_" (prefix @ [ segment ])
+
+(* A plain OpenAPI specification: one group per tag (the first one), or,
+   without tags, per first segment of the path; names from operationIds;
+   responses as they are. *)
 let default =
   {
     runtime = "Openapi_runtime";
     generator = "openapi-gen";
     api = "the API";
     spec = "its OpenAPI specification";
-    group = (fun o -> match strings "tags" o with t :: _ -> Some t | [] -> Some "api");
+    group = (fun ~path o -> match strings "tags" o with t :: _ -> Some t | [] -> Some (path_group path));
     method_name = str "operationId";
     envelope = None;
     docs = (fun _ -> []);

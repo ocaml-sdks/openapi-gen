@@ -118,6 +118,8 @@ type op = {
   fn : string;
   meth : string;
   path : string;
+  fixed_query : (string * string) list;
+      (** a query in the specification's path (/v1/messages?beta=true) *)
   params : param list;
   body : body option;
   body_doc : string option;
@@ -852,11 +854,25 @@ let operations st ~group =
   let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
   let ops = ref [] and skipped = ref [] in
   List.iter
-    (fun (path, item) ->
+    (fun (spec_path, item) ->
+      (* A query in a path ("/v1/messages?beta=true") is a fixed part of the
+         operations' query. *)
+      let path, fixed_query =
+        match String.index_opt spec_path '?' with
+        | None -> (spec_path, [])
+        | Some i ->
+            ( String.sub spec_path 0 i,
+              List.filter_map
+                (fun kv ->
+                  match String.index_opt kv '=' with
+                  | Some j -> Some (String.sub kv 0 j, String.sub kv (j + 1) (String.length kv - j - 1))
+                  | None -> if kv = "" then None else Some (kv, ""))
+                (String.split_on_char '&' (String.sub spec_path (i + 1) (String.length spec_path - i - 1))) )
+      in
       List.iter
         (fun meth ->
           match member meth item with
-          | Some o when st.profile.group o = Some group ->
+          | Some o when st.profile.group ~path:spec_path o = Some group ->
               let fn = value_name (Option.value ~default:"op" (st.profile.method_name o)) in
               let hint = module_name fn in
               let skip reason =
@@ -970,7 +986,7 @@ let operations st ~group =
                   in
                   ops :=
                     ( {
-                        fn; meth; path; params; body; body_doc; response;
+                        fn; meth; path; fixed_query; params; body; body_doc; response;
                         summary = str "summary" o;
                         description = str "description" o;
                         deprecated = bool "deprecated" o;
