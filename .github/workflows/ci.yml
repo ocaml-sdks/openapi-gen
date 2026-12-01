@@ -1,0 +1,41 @@
+# Build and test the packages.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+      - run: >
+          opam install --deps-only --with-test ./openapi-runtime.opam
+          ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
+          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam
+      # The opam files (generated from dune-project) as opam-repository
+      # checks them.
+      - run: opam lint *.opam
+      - run: >
+          opam exec -- dune build
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen
+          @install
+      - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
+      - run: opam exec -- dune test
+
+  js:
+    # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam
+      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js @install
