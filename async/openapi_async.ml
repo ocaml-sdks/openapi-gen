@@ -1,4 +1,4 @@
-module R = Cloudflare_runtime
+module R = Openapi_runtime
 open Async_kernel
 
 let () = Curl.global_init Curl.CURLINIT_GLOBALALL
@@ -261,6 +261,9 @@ let send ?upload ~timeout r =
 
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
+(* The base URL: given, or the API's (see Make). *)
+let need_base_url = function Some u -> u | None -> invalid_arg "Openapi_async: no base URL (pass ~base_url)"
+
 let with_retries ~log ~meth ~url ~retry ~on_retry once =
   let rec loop attempt =
     report log (fun () -> R.Log.Request { meth; url; attempt });
@@ -288,9 +291,9 @@ let with_retries ~log ~meth ~url ~retry ~on_retry once =
   in
   loop 1
 
-let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log
+let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log ~agent
     ?user_agent ~auth op =
-  let request = R.to_http ?base_url ?user_agent ~auth op in
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
   with_retries ~log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~started:_ ~response () ->
       Deferred.map (send ~timeout request) ~f:(function
         | Error e -> `Retry (e, None)
@@ -300,29 +303,20 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry 
             | `Ok v -> `Done v
             | (`Retry _ | `Fail _) as r -> r)))
 
-let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-  run_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
-
-let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth f acc op =
+let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth f acc op =
   let rec loop acc op =
-    let* page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth op in
+    let* page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth op in
     let* acc = f acc page in
     match R.next_page op page with Some op -> loop acc op | None -> return acc
   in
   loop acc op
 
-let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth f acc op =
-  fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth f acc op
-
-let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth op =
+let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth op =
   Deferred.map
-    (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth
+    (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth
        (fun acc (p : _ R.page) -> return (p.items :: acc))
        [] op)
     ~f:(fun l -> List.concat (List.rev l))
-
-let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-  all_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
 
 (* Streaming *)
 
@@ -334,8 +328,8 @@ type download = {
 }
 
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
-    ~log ?user_agent ~auth op =
-  let request = R.to_http ?base_url ?user_agent ~auth op in
+    ~log ~agent ?user_agent ~auth op =
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
   with_retries ~log ~meth:request.meth ~url:request.url ~retry ~on_retry (fun ~started:_ ~response () ->
       let t = start request in
       let* h = with_timeout t timeout (Deferred.map (Ivar.read t.head) ~f:(Result.map_error (fun m -> R.Transport m))) in
@@ -354,20 +348,17 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
               let e = R.Retry.failure ~headers ~status body in
               return (if retry.retryable status then `Retry (e, R.Retry.retry_after ~now:(now ()) headers) else `Fail e)))
 
-let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-  download_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth op
-
 let with_content_type headers content_type =
   List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers @ [ ("Content-Type", content_type) ]
 
-let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_agent ~auth chunks op =
+let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ~agent ?user_agent ~auth chunks op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
     | Some ct, _ -> ct
     | None, Some (R.Raw_body { content_type; _ }) -> content_type
     | None, _ -> "application/octet-stream"
   in
-  let request = R.to_http ?base_url ?user_agent ~auth { (op : _ R.op) with body = None } in
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let request = { request with headers = with_content_type request.headers content_type } in
   let meth = request.meth and url = request.url in
   report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
@@ -398,60 +389,252 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
           report log (fun () -> R.Log.Response { meth; url; attempt = 1; status; duration = now () -. started });
           match R.of_http ~headers op ~status body with Ok v -> return v | Error e -> fail e))
 
-let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth chunks op =
-  upload_with_log ?base_url ?timeout ?content_type ?length ~log:(R.Log.resolve log) ?user_agent ~auth chunks op
+module type S = sig
+  type retry = R.Retry.t = {
+    max_retries : int;
+    initial_delay : float;
+    max_delay : float;
+    max_retry_after : float;
+    retryable : int -> bool;
+  }
 
-module Client = struct
-  type t = R.Config.t
+  val default_retry : retry
 
-  let make = R.Config.make
-  let from_env = R.Config.from_env
-  let of_config c = c
-  let config c = c
+  val no_retry : retry
 
-  let run ?timeout ?retry ?on_retry (c : t) op =
-    run_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+  val run :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    'a R.op ->
+    'a Deferred.t
 
-  let fold_pages ?timeout ?retry ?on_retry (c : t) f acc op =
-    fold_pages_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth f acc op
+  val fold_pages :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    ('acc -> 'a R.page -> 'acc Deferred.t) ->
+    'acc ->
+    'a R.page R.op ->
+    'acc Deferred.t
 
-  let all ?timeout ?retry ?on_retry (c : t) op =
-    all_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+  val all :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    'a R.page R.op ->
+    'a list Deferred.t
 
-  let download ?timeout ?retry ?on_retry (c : t) op =
-    download_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout)
-      ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ?user_agent:c.user_agent ~auth:c.auth op
+  type nonrec download = download = {
+    status : int;
+    headers : (string * string) list;
+    body : string Pipe.Reader.t;
+    transfer : (unit, R.error) result Deferred.t;
+  }
 
-  let upload ?timeout ?content_type ?length (c : t) chunks op =
-    upload_with_log ?base_url:c.base_url ~timeout:(Option.value timeout ~default:c.timeout) ?content_type ?length
-      ~log:c.log ?user_agent:c.user_agent ~auth:c.auth chunks op
+  val download :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    'a R.op ->
+    download Deferred.t
+
+  val upload :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?content_type:string ->
+    ?length:int ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    string Pipe.Reader.t ->
+    'a R.op ->
+    'a Deferred.t
+
+  module Client : sig
+    type t
+
+    val make :
+      ?base_url:string ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(R.Log.event -> unit) ->
+      ?user_agent:string ->
+      R.auth ->
+      t
+
+    val from_env :
+      ?getenv:(string -> string option) ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(R.Log.event -> unit) ->
+      ?user_agent:string ->
+      unit ->
+      t
+
+    val of_config : R.Config.t -> t
+    val config : t -> R.Config.t
+
+    val run :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.op ->
+      'a Deferred.t
+
+    val fold_pages :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      ('acc -> 'a R.page -> 'acc Deferred.t) ->
+      'acc ->
+      'a R.page R.op ->
+      'acc Deferred.t
+
+    val all :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.page R.op ->
+      'a list Deferred.t
+
+    val download :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.op ->
+      download Deferred.t
+
+    val upload :
+      ?timeout:float ->
+      ?content_type:string ->
+      ?length:int ->
+      t ->
+      string Pipe.Reader.t ->
+      'a R.op ->
+      'a Deferred.t
+  end
+
+  module Io : R.IO with type 'a t = 'a Deferred.t
+
+  module Runner : R.RUNNER with module Io = Io and type client = Client.t
 end
 
-(* For code written once for every runner. *)
+(* An API's instance: its default base URL, logger, User-Agent and
+   environment. *)
+module Make (A : R.API) = struct
+  type nonrec retry = retry = {
+    max_retries : int;
+    initial_delay : float;
+    max_delay : float;
+    max_retry_after : float;
+    retryable : int -> bool;
+  }
 
-module Io = struct
-  type 'a t = 'a Deferred.t
+  let default_retry = default_retry
+  let no_retry = no_retry
 
-  let return = Deferred.return
-  let bind d f = Deferred.bind d ~f
-  let map f d = Deferred.map d ~f
-  let fail e = raise e
+  type nonrec download = download = {
+    status : int;
+    headers : (string * string) list;
+    body : string Pipe.Reader.t;
+    transfer : (unit, R.error) result Deferred.t;
+  }
 
-  let catch f h =
-    Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Error e -> h e)
+  let agent = A.user_agent
+  let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
+
+  let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+
+  let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth f acc op =
+    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth f acc op
+
+  let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+
+  let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
+    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+
+  let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth chunks op =
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth chunks op
+
+  module Client = struct
+    type t = R.Config.t
+
+    let make ?base_url ?timeout ?retry ?log ?user_agent auth =
+      R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth
+
+    let from_env = A.config_from_env
+    let of_config c = c
+    let config c = c
+
+    let run ?timeout ?retry ?on_retry (c : t) op =
+      run_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+
+    let fold_pages ?timeout ?retry ?on_retry (c : t) f acc op =
+      fold_pages_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth f acc op
+
+    let all ?timeout ?retry ?on_retry (c : t) op =
+      all_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+
+    let download ?timeout ?retry ?on_retry (c : t) op =
+      download_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+
+    let upload ?timeout ?content_type ?length (c : t) chunks op =
+      upload_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout) ?content_type ?length
+        ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth chunks op
+  end
+
+  (* For code written once for every runner. *)
+
+  module Io = struct
+    type 'a t = 'a Deferred.t
+
+    let return = Deferred.return
+    let bind d f = Deferred.bind d ~f
+    let map f d = Deferred.map d ~f
+    let fail e = raise e
+
+    let catch f h =
+      Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Error e -> h e)
+  end
+
+  module Runner = struct
+    module Io = Io
+
+    type client = Client.t
+
+    let run client op =
+      Deferred.map (Monitor.try_with ~extract_exn:true (fun () -> Client.run client op)) ~f:(function
+        | Ok v -> Ok v
+        | Error (R.Error e) -> Error e
+        | Error e -> raise e)
+  end
 end
 
-module Runner = struct
-  module Io = Io
-
-  type client = Client.t
-
-  let run client op =
-    Deferred.map (Monitor.try_with ~extract_exn:true (fun () -> Client.run client op)) ~f:(function
-      | Ok v -> Ok v
-      | Error (R.Error e) -> Error e
-      | Error e -> raise e)
-end
+include (Make (R.Default_api) : S with type download := download and type retry := retry)

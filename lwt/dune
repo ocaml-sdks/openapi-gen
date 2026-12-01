@@ -1,9 +1,8 @@
-; One Lwt API for the generated bindings, natively and in Workers.
-; Virtual library: link with cloudflare-api-lwt-curl,
-; cloudflare-api-lwt-cohttp, or cloudflare-api-lwt-js (fetch, for
-; js_of_ocaml / wasm_of_ocaml).
+; One Lwt API for the generated bindings, natively and in JavaScript.
+; Virtual library: link with openapi-lwt-curl, openapi-lwt-cohttp, or
+; openapi-lwt-js (fetch, for js_of_ocaml / wasm_of_ocaml).
 (library
- (name cloudflare_lwt)
- (public_name cloudflare-api-lwt)
- (virtual_modules cloudflare_http)
- (libraries cloudflare_runtime lwt))
+ (name openapi_lwt)
+ (public_name openapi-lwt)
+ (virtual_modules openapi_http)
+ (libraries openapi_runtime lwt))

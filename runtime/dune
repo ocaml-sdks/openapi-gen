@@ -1,6 +1,6 @@
-; What code generated from an OpenAPI specification needs, whatever the API
-; (Cloudflare_runtime includes it).
+; What code generated from an OpenAPI specification needs, whatever the API,
+; and what the runners share.
 (library
  (name openapi_runtime)
- (public_name cloudflare-api.openapi-runtime)
+ (public_name openapi-runtime)
  (libraries jsont jsont.bytesrw))

@@ -1,7 +1,7 @@
 (* libcurl (through ocurl), run in Lwt's thread pool. libcurl verifies the
    certificate chain and the host name by default.
 
-   An alternative is cloudflare-api-lwt-cohttp (cohttp-lwt-unix). With
+   An alternative is openapi-lwt-cohttp (cohttp-lwt-unix). With
    OpenSSL 4 it needs ssl >= 0.8.1: ssl 0.8.0 asks OpenSSL for SSLv3 as the
    minimum protocol of [SSLv23] contexts, which OpenSSL 4 rejects, so
    conduit fails at startup with [Invalid_argument "Failed to set protocol
@@ -48,7 +48,7 @@ let format_header (k, v) = if v = "" then k ^ ";" else k ^ ": " ^ v
 let has_header name headers =
   List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
 
-let perform ?upload ~abort ~on_head ~on_data (r : Cloudflare_runtime.http_request) =
+let perform ?upload ~abort ~on_head ~on_data (r : Openapi_runtime.http_request) =
   let c = Curl.init () in
   Fun.protect
     ~finally:(fun () -> Curl.cleanup c)
@@ -102,7 +102,7 @@ let perform ?upload ~abort ~on_head ~on_data (r : Cloudflare_runtime.http_reques
       Curl.perform c;
       on_head (Curl.get_responsecode c, List.rev !hs))
 
-let send (r : Cloudflare_runtime.http_request) =
+let send (r : Openapi_runtime.http_request) =
   let p, w = Lwt.task () in
   let abort = Atomic.make false in
   Lwt.on_cancel p (fun () -> Atomic.set abort true);
@@ -132,7 +132,7 @@ let send (r : Cloudflare_runtime.http_request) =
 
 let sleep = Lwt_unix.sleep
 
-let send_stream ?body (r : Cloudflare_runtime.http_request) =
+let send_stream ?body (r : Openapi_runtime.http_request) =
   let head, head_w = Lwt.task () in
   let abort = Atomic.make false in
   let aborted, abort_w = Lwt.wait () in

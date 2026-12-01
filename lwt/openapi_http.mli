@@ -1,9 +1,9 @@
-(** HTTP backend of {!Cloudflare_lwt} (virtual module): one implementation
+(** HTTP backend of {!Openapi_lwt} (virtual module): one implementation
     per environment. *)
 
 type response = { status : int; headers : (string * string) list; body : string }
 
-val send : Cloudflare_runtime.http_request -> (response, string) result Lwt.t
+val send : Openapi_runtime.http_request -> (response, string) result Lwt.t
 (** [send r] performs [r], or returns [Error] when no response was
     received. *)
 
@@ -27,7 +27,7 @@ type stream_response = {
 
 val send_stream :
   ?body:int option * string Lwt_stream.t ->
-  Cloudflare_runtime.http_request ->
+  Openapi_runtime.http_request ->
   (stream_response, string) result Lwt.t
 (** Like {!send}, but returns as soon as the status and headers are known,
     with the body as a stream. With [body] (an optional length and chunks),

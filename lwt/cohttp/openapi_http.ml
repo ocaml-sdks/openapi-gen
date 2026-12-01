@@ -126,7 +126,7 @@ let exchange ~headers ~meth ~length uri next =
   Lwt.on_failure p (fun _ -> close ());
   (p, close)
 
-let send (r : Cloudflare_runtime.http_request) =
+let send (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let p, close =
@@ -171,7 +171,7 @@ type stream_response = {
   abort : unit -> unit;
 }
 
-let send_stream ?body (r : Cloudflare_runtime.http_request) =
+let send_stream ?body (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let once s =

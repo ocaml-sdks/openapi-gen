@@ -1,7 +1,7 @@
-; Run Cloudflare API operations with Eio (natively): cohttp-eio, with TLS
+; Run OpenAPI operations with Eio (natively): cohttp-eio, with TLS
 ; from tls-eio (pure OCaml) and the system's CA certificates.
 (library
- (name cloudflare_eio)
- (public_name cloudflare-api-eio)
- (libraries cloudflare_runtime cstruct eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
+ (name openapi_eio)
+ (public_name openapi-eio)
+ (libraries openapi_runtime cstruct eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
   mirage-crypto-rng mirage-crypto-rng.unix))

@@ -1,4 +1,4 @@
-module R = Cloudflare_runtime
+module R = Openapi_runtime
 
 type t = {
   net : [ `Generic ] Eio.Net.ty Eio.Resource.t;
@@ -102,6 +102,9 @@ let call t ~sw (r : R.http_request) =
    a transport error, retried unless [committed ()] (once the caller has
    the response). [`Raise] re-raises an exception of the caller's code. *)
 let report log event = match log with Some f -> f (event ()) | None -> ()
+
+(* The base URL: given, or the API's (see Make). *)
+let need_base_url = function Some u -> u | None -> invalid_arg "Openapi_eio: no base URL (pass ~base_url)"
 
 let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_retry once =
   let rec loop attempt =
@@ -273,9 +276,9 @@ let exchange t ~sw ~touch ~uri req source =
           loop ());
       (resp_status resp, resp_headers resp, Buffer.contents body)
 
-let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log
+let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log ~agent
     ?user_agent ~auth t op =
-  let request = R.to_http ?base_url ?user_agent ~auth op in
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
   with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry (fun ~started:_ ~response sw ->
       match
         attempt t ~timeout (fun () ->
@@ -305,29 +308,20 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry 
           | `Ok v -> `Done v
           | (`Retry _ | `Fail _) as r -> r))
 
-let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-  run_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op
-
-let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t f acc op =
+let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t f acc op =
   let rec loop acc op =
-    let page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t op in
+    let page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t op in
     let acc = f acc page in
     match R.next_page op page with Some op -> loop acc op | None -> acc
   in
   loop acc op
 
-let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
-  fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t f acc op
-
-let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t op =
+let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t op =
   List.concat
     (List.rev
-       (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ?user_agent ~auth t
+       (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t
           (fun acc (p : _ R.page) -> p.items :: acc)
           [] op))
-
-let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-  all_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op
 
 (* Streaming *)
 
@@ -351,8 +345,8 @@ let checked_source =
 
 
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
-    ~log ?user_agent ~auth t op f =
-  let request = R.to_http ?base_url ?user_agent ~auth op in
+    ~log ~agent ?user_agent ~auth t op f =
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
   let committed = ref false in
   with_retries ~committed:(fun () -> !committed) ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry
     (fun ~started:_ ~response sw ->
@@ -384,17 +378,14 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
                 let e = R.Retry.failure ~headers:hs ~status:s body in
                 if retry.retryable s then `Retry (e, R.Retry.retry_after ~now:(Eio.Time.now t.clock) hs) else `Fail e)
 
-let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
-  download_with_log ?base_url ?timeout ?retry ?on_retry ~log:(R.Log.resolve log) ?user_agent ~auth t op f
-
-let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_agent ~auth t source op =
+let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ~agent ?user_agent ~auth t source op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
     | Some ct, _ -> ct
     | None, Some (R.Raw_body { content_type; _ }) -> content_type
     | None, _ -> "application/octet-stream"
   in
-  let request = R.to_http ?base_url ?user_agent ~auth { (op : _ R.op) with body = None } in
+  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let meth = request.meth and url = request.url in
   report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
   let started = Eio.Time.now t.clock in
@@ -428,64 +419,269 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ?user_
       report log (fun () -> R.Log.Response { meth; url; attempt = 1; status; duration = Eio.Time.now t.clock -. started });
       match R.of_http ~headers op ~status body with Ok v -> v | Error e -> fail e)
 
-let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
-  upload_with_log ?base_url ?timeout ?content_type ?length ~log:(R.Log.resolve log) ?user_agent ~auth t source op
+module type S = sig
+  type nonrec t = t
 
-type conn = t
+  val make :
+    ?authenticator:X509.Authenticator.t ->
+    net:_ Eio.Net.t ->
+    clock:_ Eio.Time.clock ->
+    unit ->
+    t
 
-module Client = struct
-  type t = { conn : conn; config : R.Config.t }
+  type retry = R.Retry.t = {
+    max_retries : int;
+    initial_delay : float;
+    max_delay : float;
+    max_retry_after : float;
+    retryable : int -> bool;
+  }
 
-  let make ?base_url ?timeout ?retry ?log ?user_agent auth conn =
-    { conn; config = R.Config.make ?base_url ?timeout ?retry ?log ?user_agent auth }
+  val default_retry : retry
 
-  let from_env ?getenv ?timeout ?retry ?log ?user_agent conn =
-    { conn; config = R.Config.from_env ?getenv ?timeout ?retry ?log ?user_agent () }
+  val no_retry : retry
 
-  let of_config config conn = { conn; config }
-  let config c = c.config
-  let timeout c t = Option.value t ~default:c.config.timeout
-  let retry c r = Option.value r ~default:c.config.retry
+  val run :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    'a R.op ->
+    'a
 
-  let run ?timeout:t ?retry:r ?on_retry c op =
-    run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
-      ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+  val fold_pages :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    ('acc -> 'a R.page -> 'acc) ->
+    'acc ->
+    'a R.page R.op ->
+    'acc
 
-  let fold_pages ?timeout:t ?retry:r ?on_retry c f acc op =
-    fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry
-      ~log:c.config.log ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn f acc op
+  val all :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    'a R.page R.op ->
+    'a list
 
-  let all ?timeout:t ?retry:r ?on_retry c op =
-    all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
-      ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+  type nonrec download = download = {
+    status : int;
+    headers : (string * string) list;
+    body : Eio.Flow.source_ty Eio.Resource.t;
+  }
 
-  let download ?timeout:t ?retry:r ?on_retry c op f =
-    download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log
-      ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op f
+  val download :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    'a R.op ->
+    (download -> 'b) ->
+    'b
 
-  let upload ?timeout:t ?content_type ?length c source op =
-    upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ~log:c.config.log
-      ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn source op
+  val upload :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?content_type:string ->
+    ?length:int ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    _ Eio.Flow.source ->
+    'a R.op ->
+    'a
+
+  module Io : R.IO with type 'a t = 'a
+
+  type conn = t
+
+  module Client : sig
+    type t
+
+    val make :
+      ?base_url:string ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(R.Log.event -> unit) ->
+      ?user_agent:string ->
+      R.auth ->
+      conn ->
+      t
+
+    val from_env :
+      ?getenv:(string -> string option) ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(R.Log.event -> unit) ->
+      ?user_agent:string ->
+      conn ->
+      t
+
+    val of_config : R.Config.t -> conn -> t
+    val config : t -> R.Config.t
+
+    val run :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.op ->
+      'a
+
+    val fold_pages :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      ('acc -> 'a R.page -> 'acc) ->
+      'acc ->
+      'a R.page R.op ->
+      'acc
+
+    val all :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.page R.op ->
+      'a list
+
+    val download :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.op ->
+      (download -> 'b) ->
+      'b
+
+    val upload :
+      ?timeout:float -> ?content_type:string -> ?length:int -> t -> _ Eio.Flow.source -> 'a R.op -> 'a
+  end
+
+  module Runner : R.RUNNER with module Io = Io and type client = Client.t
 end
 
-(* For code written once for every runner. *)
+(* An API's instance: its default base URL, logger, User-Agent and
+   environment. *)
+module Make (A : R.API) = struct
+  type nonrec t = t
 
-module Io = struct
-  type 'a t = 'a
+  let make = make
 
-  let return x = x
-  let bind x f = f x
-  let map f x = f x
-  let fail e = raise e
+  type nonrec retry = retry = {
+    max_retries : int;
+    initial_delay : float;
+    max_delay : float;
+    max_retry_after : float;
+    retryable : int -> bool;
+  }
 
-  let catch f h =
-    match f () with v -> v | exception (Eio.Cancel.Cancelled _ as e) -> raise e | exception e -> h e
+  let default_retry = default_retry
+  let no_retry = no_retry
+
+  type nonrec download = download = {
+    status : int;
+    headers : (string * string) list;
+    body : Eio.Flow.source_ty Eio.Resource.t;
+  }
+
+  let agent = A.user_agent
+  let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
+
+  let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
+    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op
+
+  let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
+    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t f acc op
+
+  let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
+    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op
+
+  let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
+    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op f
+
+  let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth t source op
+
+  type conn = t
+
+  module Client = struct
+    type t = { conn : conn; config : R.Config.t }
+
+    let make ?base_url ?timeout ?retry ?log ?user_agent auth conn =
+      { conn; config = R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth }
+
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent conn =
+      { conn; config = A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent () }
+
+    let of_config config conn = { conn; config }
+    let config c = c.config
+    let timeout c t = Option.value t ~default:c.config.timeout
+    let retry c r = Option.value r ~default:c.config.retry
+
+    let run ?timeout:t ?retry:r ?on_retry c op =
+      run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
+        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+
+    let fold_pages ?timeout:t ?retry:r ?on_retry c f acc op =
+      fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry
+        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn f acc op
+
+    let all ?timeout:t ?retry:r ?on_retry c op =
+      all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
+        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+
+    let download ?timeout:t ?retry:r ?on_retry c op f =
+      download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
+        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op f
+
+    let upload ?timeout:t ?content_type ?length c source op =
+      upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~log:c.config.log ~agent
+        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn source op
+  end
+
+  (* For code written once for every runner. *)
+
+  module Io = struct
+    type 'a t = 'a
+
+    let return x = x
+    let bind x f = f x
+    let map f x = f x
+    let fail e = raise e
+
+    let catch f h =
+      match f () with v -> v | exception (Eio.Cancel.Cancelled _ as e) -> raise e | exception e -> h e
+  end
+
+  module Runner = struct
+    module Io = Io
+
+    type client = Client.t
+
+    let run client op = try Ok (Client.run client op) with R.Error e -> Error e
+  end
 end
 
-module Runner = struct
-  module Io = Io
-
-  type client = Client.t
-
-  let run client op = try Ok (Client.run client op) with R.Error e -> Error e
-end
+include (Make (R.Default_api) : S with type t := t and type download := download and type retry := retry)

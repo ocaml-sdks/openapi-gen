@@ -3,10 +3,11 @@
 
     Generated operations do not perform any I/O. They return an {!op}: a
     description of the HTTP request and of how to decode the response,
-    which a runner executes ([Cloudflare_lwt], [Cloudflare_eio],
-    [Cloudflare_async], with [Cloudflare_runtime]). This module holds what
-    generated code needs whatever the API: operations, query and path
-    encoding, multipart bodies, union and lenient codecs, and pages. *)
+    which a runner executes ([Openapi_lwt], [Openapi_eio], [Openapi_async]).
+    This module holds what generated code needs whatever the API
+    (operations, query and path encoding, multipart bodies, union and
+    lenient codecs, and pages) and what the runners share (HTTP requests
+    and responses, errors, retries, logs, settings). *)
 
 module String_map : Map.S with type key = string and type 'a t = 'a Map.Make(String).t
 
@@ -281,6 +282,265 @@ module Sse : sig
   val decode : 'a Jsont.t -> event -> ('a, string) result
   (** An event's data, as JSON (one-line errors, as {!decode_json}). *)
 end
+
+(** {1 Errors} *)
+
+type message = {
+  code : int;
+  message : string;
+  documentation_url : string option;
+}
+
+type error =
+  | Api of { status : int; errors : message list; messages : message list }
+      (** The API answered with an error status and a list of errors
+          ([{"errors": [{"code": ..., "message": ...}], "messages": [...]}],
+          Cloudflare's). *)
+  | Status of { status : int; kind : string option; message : string; body : string }
+      (** The API answered with an error status and an error body of another
+          general form: [{"error": {"type": kind, "message": message}}]
+          (Anthropic's, among others), [{"error": message}] or
+          [{"message": message}]. [body] is its start (at most 64 KiB). *)
+  | Unexpected of { status : int; reason : string; body : string }
+      (** The response body could not be decoded, or was not what the
+          operation expects. [body] is its start (at most 64 KiB). *)
+  | Transport of string  (** No HTTP response (network, TLS, ...). *)
+  | Runtime of string
+      (** A failure outside HTTP, reported by the platform: e.g. a call to
+          a Cloudflare Worker binding (KV, R2, ...) failed (the message of
+          the JavaScript exception), or a service reported a partial
+          failure of an operation otherwise performed. *)
+
+val failure_jsont : (message list * message list) Jsont.t
+(** An error list ([errors], [messages]), as in the body of a failed
+    Cloudflare request ([success: false]). *)
+
+val pp_error : Format.formatter -> error -> unit
+
+(** {1 Transports} *)
+
+type auth =
+  | Token of string  (** A bearer token ([Authorization: Bearer ...]). *)
+  | Headers of (string * string) list
+      (** Credentials as request headers: e.g. Anthropic's
+          [[("x-api-key", key); ("anthropic-version", "2023-06-01")]]. *)
+
+type http_request = {
+  meth : string;
+  url : string;
+  headers : (string * string) list;
+  body : string option;
+}
+
+val to_http : base_url:string -> ?agent:string -> ?user_agent:string -> auth:auth -> 'a op -> http_request
+(** The HTTP request for an operation. The [User-Agent] is [agent]
+    (default {!default_user_agent}: the library's), after [user_agent] if
+    given (an application's name and version), unless the operation sets
+    one. *)
+
+val version : string
+(** This library's version (["dev"] outside releases). *)
+
+val default_user_agent : string
+(** ["ocaml-openapi/VERSION (OCaml VERSION)"]. *)
+
+val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -> ('a, error) result
+(** Decode the HTTP response (status, headers and body) of an operation. *)
+
+(** {1 Runners}
+
+    Shared by the runners ([Openapi_lwt], [Openapi_eio], [Openapi_async]),
+    which perform the requests. *)
+
+exception Error of error
+(** How the runners report failures: an API error, an undecodable response,
+    a transport failure (including a timeout), or a failed Worker binding
+    call. *)
+
+(** Retries, as in the official SDKs of Cloudflare and Anthropic: on transport errors
+    (including timeouts) and on HTTP statuses 408, 409, 429 and 5xx, with
+    exponential backoff and jitter, honouring [Retry-After]. *)
+module Retry : sig
+  type t = {
+    max_retries : int;  (** Retries after the first attempt. *)
+    initial_delay : float;  (** Seconds before the first retry. *)
+    max_delay : float;  (** Cap on the delay between attempts (backoff). *)
+    max_retry_after : float;
+        (** The longest delay the server may ask for ([Retry-After]), which
+            is then waited for exactly; beyond it, the request fails
+            instead (default 60 s). *)
+    retryable : int -> bool;  (** Which HTTP statuses are retried (default {!retryable_status}). *)
+  }
+
+  val default : t
+  (** 2 retries, 0.5 s doubling up to 8 s, on {!retryable_status};
+      [Retry-After] honoured up to 60 s. *)
+
+  val none : t
+
+  val make :
+    ?max_retries:int ->
+    ?initial_delay:float ->
+    ?max_delay:float ->
+    ?max_retry_after:float ->
+    ?retryable:(int -> bool) ->
+    unit ->
+    t
+  (** A policy, from {!default}'s values. *)
+
+  val retryable_status : int -> bool
+  (** 408, 409, 429 and 5xx, as Cloudflare's and Anthropic's official SDKs. (Transport
+      errors and timeouts are always retryable.) *)
+
+  val retry_after : ?now:float -> (string * string) list -> float option
+  (** The delay the server asks for, in seconds: [retry-after-ms]
+      (milliseconds), or [Retry-After], in seconds or as an HTTP date
+      (with [now], the current time in seconds since the epoch). *)
+
+  val http_date : string -> float option
+  (** An HTTP date ([Sun, 06 Nov 1994 08:49:37 GMT]), in seconds since the
+      epoch. *)
+
+  val delay : t -> attempt:int -> retry_after:float option -> float option
+  (** The delay before retrying after attempt number [attempt] (from 1)
+      failed with a retryable error, or [None] to give up: the server's
+      delay ([retry_after]) if it asked for one, up to [max_retry_after]
+      (beyond it, [None]), else exponential backoff with jitter. *)
+
+  val decode :
+    ?retryable:(int -> bool) ->
+    ?now:float ->
+    headers:(string * string) list ->
+    'a op ->
+    status:int ->
+    string ->
+    [ `Ok of 'a | `Retry of error * float option | `Fail of error ]
+  (** {!of_http}, and whether a failure is retryable (with the delay the
+      server asks for). *)
+
+  val failure : headers:(string * string) list -> status:int -> string -> error
+  (** The error for a non-2xx response with this body. *)
+
+  val timed_out : float -> error
+end
+
+(** {1 Logging and settings} *)
+
+(** What the runners report, to a [log] function: requests, responses,
+    retries and failures. Headers (credentials) are never reported. *)
+module Log : sig
+  type event =
+    | Request of { meth : string; url : string; attempt : int }  (** About to be sent. *)
+    | Response of { meth : string; url : string; attempt : int; status : int; duration : float  (** seconds *) }
+    | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
+    | Failure of { meth : string; url : string; attempt : int; error : error }  (** Given up. *)
+
+  val pp : Format.formatter -> event -> unit
+  val to_stderr : ?name:string -> event -> unit
+  (** On stderr, after [[name]] (default ["openapi"]). *)
+
+  val from_env :
+    ?var:string -> ?name:string -> ?getenv:(string -> string option) -> unit -> (event -> unit) option
+  (** [var=debug] (default [OPENAPI_LOG]): every event, on stderr (see
+      {!to_stderr}); [info]: retries and failures. *)
+
+  val resolver : (unit -> (event -> unit) option) -> (event -> unit) option -> (event -> unit) option
+  (** [resolver from_env log] is [log] if given, or the logger [from_env]
+      gives (computed once, by the first call without one). *)
+
+  val resolve : (event -> unit) option -> (event -> unit) option
+  (** The {!resolver} of {!from_env}'s default. *)
+end
+
+(** Settings for a runner's client ([Openapi_lwt.Client],
+    [Openapi_eio.Client], [Openapi_async.Client]). *)
+module Config : sig
+  type t = {
+    auth : auth;
+    base_url : string option;  (** Default: the API's ({!API.base_url}). *)
+    timeout : float;  (** Per attempt, in seconds (default 60). *)
+    retry : Retry.t;
+    log : (Log.event -> unit) option;
+    user_agent : string option;  (** Prepended to the [User-Agent], e.g. ["my-app/1.2"]. *)
+  }
+
+  val make :
+    ?base_url:string -> ?timeout:float -> ?retry:Retry.t -> ?log:(Log.event -> unit) -> ?user_agent:string -> auth -> t
+end
+
+(** {1 I/O libraries}
+
+    What code written once for every runner (e.g. the REST implementations
+    of Cloudflare's services) needs from an I/O library: [Openapi_lwt.Io],
+    [Openapi_eio.Io] ([type 'a t = 'a], direct style) and
+    [Openapi_async.Io]. *)
+
+module type IO = sig
+  type 'a t
+
+  val return : 'a -> 'a t
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val map : ('a -> 'b) -> 'a t -> 'b t
+
+  val fail : exn -> 'a t
+  (** A failure with this exception. *)
+
+  val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
+end
+
+(** A runner, as seen by such code: [Openapi_lwt.Runner],
+    [Openapi_eio.Runner], [Openapi_async.Runner]. *)
+module type RUNNER = sig
+  module Io : IO
+
+  type client
+  (** The runner's client ([Openapi_lwt.Client.t], ...): credentials and
+      settings (base URL, timeout, retries, logger, User-Agent). *)
+
+  val run : client -> 'a op -> ('a, error) result Io.t
+  (** Run an operation, with the client's settings. *)
+end
+
+(** {1 APIs}
+
+    What a runner needs to know of an API besides its operations: the
+    runners are functors over it ([Openapi_lwt.Make], ...), and their
+    default instance is {!Default_api}'s. *)
+
+module type API = sig
+  val base_url : string option
+  (** The default base URL, if the API has one. Without it, the runners
+      need a [base_url]. *)
+
+  val user_agent : string
+  (** The library's part of the [User-Agent]. *)
+
+  val log : (Log.event -> unit) option -> (Log.event -> unit) option
+  (** The logger, if none is given (see {!Log.resolver}). *)
+
+  val config_from_env :
+    ?getenv:(string -> string option) ->
+    ?timeout:float ->
+    ?retry:Retry.t ->
+    ?log:(Log.event -> unit) ->
+    ?user_agent:string ->
+    unit ->
+    Config.t
+  (** Settings from environment variables ([Client.from_env]). *)
+end
+
+(** An API configured by environment variables [NAME_TOKEN] (a bearer
+    token), [NAME_BASE_URL] and [NAME_LOG] (see {!Log.from_env}). *)
+module Env_api (_ : sig
+  val name : string  (** e.g. ["GITHUB"] *)
+
+  val base_url : string option
+end) : API
+
+module Default_api : API
+(** [OPENAPI_TOKEN], [OPENAPI_BASE_URL], [OPENAPI_LOG], no default base
+    URL. *)
 
 (**/**)
 

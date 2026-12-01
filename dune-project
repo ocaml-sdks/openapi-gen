@@ -1,0 +1,50 @@
+(lang dune 3.18)
+(name openapi-gen)
+(generate_opam_files true)
+(license ISC)
+(authors "Jérôme Vouillon")
+(maintainers "Jérôme Vouillon <jerome.vouillon@gmail.com>")
+(source (github vouillon/openapi-gen))
+(maintenance_intent "(latest)")
+
+(package
+ (name openapi-runtime)
+ (synopsis "Runtime of the OCaml code generated from OpenAPI specifications by openapi-gen")
+ (description "Operations that describe requests and decode responses with jsont codecs, without performing any I/O; pages, unions, server-sent events; and what the runners share: HTTP requests and responses, errors, retries, logs and settings. Run operations with openapi-lwt, openapi-eio or openapi-async.")
+ (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0))))
+
+(package
+ (name openapi-lwt)
+ (synopsis "Run OpenAPI operations with Lwt, natively and in JavaScript")
+ (description "A dune virtual library: link one of openapi-lwt-curl, openapi-lwt-cohttp (native) or openapi-lwt-js (js_of_ocaml / wasm_of_ocaml).")
+ (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (lwt (>= 5.7.0))))
+
+(package
+ (name openapi-lwt-curl)
+ (synopsis "Backend of openapi-lwt using libcurl")
+ (depends (ocaml (>= 5.1)) dune (openapi-lwt (= :version)) (curl (>= 0.10.0)) (lwt (>= 5.7.0))))
+
+(package
+ (name openapi-lwt-cohttp)
+ (synopsis "Backend of openapi-lwt using cohttp-lwt-unix")
+ (description "With OpenSSL 4, needs ssl >= 0.8.1.")
+ (depends (ocaml (>= 5.1)) dune (openapi-lwt (= :version)) (cohttp (>= 6.0.0)) (cohttp-lwt (>= 6.0.0)) (cohttp-lwt-unix (>= 6.0.0)) (conduit-lwt-unix (>= 6.1.0)) (lwt_ssl (>= 1.2.0)) (lwt (>= 5.7.0)) uri)
+ (conflicts (ssl (< 0.8.1))))
+
+(package
+ (name openapi-lwt-js)
+ (synopsis "Backend of openapi-lwt using fetch (js_of_ocaml / wasm_of_ocaml)")
+ (description "Uses Js_of_ocaml.Fetch, Js_of_ocaml.Promise and Js_of_ocaml_lwt.Promise, released in js_of_ocaml 6.4.0.")
+ (depends (ocaml (>= 5.1)) dune (openapi-lwt (= :version)) (js_of_ocaml (>= 6.4.0)) (js_of_ocaml-ppx (>= 6.4.0)) (js_of_ocaml-lwt (>= 6.4.0))))
+
+(package
+ (name openapi-eio)
+ (synopsis "Run OpenAPI operations with Eio (natively)")
+ (description "cohttp-eio, with TLS from tls-eio and the system's CA certificates.")
+ (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (eio (>= 1.0)) (cohttp (>= 6.0.0)) (cohttp-eio (>= 6.0.0)) (tls (>= 2.0.0)) (tls-eio (>= 2.0.0)) (ca-certs (>= 1.0.0)) (mirage-crypto-rng (>= 2.0.0)) cstruct x509 domain-name uri http))
+
+(package
+ (name openapi-async)
+ (synopsis "Run OpenAPI operations with Async")
+ (description "libcurl, run in Async's thread pool.")
+ (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (async_kernel (>= v0.16)) (async_unix (>= v0.16)) (core (>= v0.16)) (curl (>= 0.10.0))))

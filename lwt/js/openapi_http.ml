@@ -48,7 +48,7 @@ let with_abort ?(ctrl = make_abort_controller ()) init f =
           Lwt.return ()));
   p
 
-let send (r : Cloudflare_runtime.http_request) =
+let send (r : Openapi_runtime.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   init##.headers := Fetch.headers_of_list r.headers;
@@ -128,7 +128,7 @@ let lwt_stream_of_readable rs =
                 release ();
                 Lwt.fail e))
 
-let send_stream ?body (r : Cloudflare_runtime.http_request) =
+let send_stream ?body (r : Openapi_runtime.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   Js.Unsafe.set init "redirect" (Js.string "manual");

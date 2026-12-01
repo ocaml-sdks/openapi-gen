@@ -1,5 +1,5 @@
 (library
- (name cloudflare_lwt_unix)
- (public_name cloudflare-api-lwt-curl)
- (implements cloudflare_lwt)
+ (name openapi_lwt_curl)
+ (public_name openapi-lwt-curl)
+ (implements openapi_lwt)
  (libraries curl lwt lwt.unix threads.posix unix))

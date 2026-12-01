@@ -1,7 +1,7 @@
 ; Alternative native backend: cohttp-lwt-unix. Needs ssl >= 0.8.1 with
-; OpenSSL 4 (ssl 0.8.0 fails at startup; see ../unix/cloudflare_http.ml).
+; OpenSSL 4 (ssl 0.8.0 fails at startup; see ../curl/openapi_http.ml).
 (library
- (name cloudflare_lwt_cohttp)
- (public_name cloudflare-api-lwt-cohttp)
- (implements cloudflare_lwt)
+ (name openapi_lwt_cohttp)
+ (public_name openapi-lwt-cohttp)
+ (implements openapi_lwt)
  (libraries cohttp cohttp-lwt cohttp-lwt-unix lwt lwt.unix unix uri))
