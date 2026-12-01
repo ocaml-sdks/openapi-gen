@@ -36,6 +36,7 @@ type field = {
   keeps_null : bool;
       (** optional and nullable, not set by the server, in a type sent in
           requests: [option option], [Some None] being [null] *)
+  sent : bool;  (** in a type sent in requests *)
 }
 
 type case = {
@@ -324,9 +325,8 @@ let rec flatten ?(seen = []) st j =
       let j = deref ~seen st j in
       let props = match member "properties" j with Some (`Assoc l) -> l | _ -> [] in
       let union =
-        match (member "oneOf" j, member "anyOf" j) with
-        | Some (`List l), _ | None, Some (`List l) when not (constraint_only l) -> Some l
-        | _ -> None
+        let real k = match member k j with Some (`List l) when not (constraint_only l) -> Some l | _ -> None in
+        match real "oneOf" with Some l -> Some l | None -> real "anyOf"
       in
       let base =
         {
@@ -379,8 +379,9 @@ and merge ~seen st a b =
 (* A [oneOf]/[anyOf] whose alternatives are all scalars of one kind (e.g.
    a TTL that is "a number in 30..86400, or 1") is just that scalar. *)
 let scalar_union st j =
-  match (member "oneOf" j, member "anyOf" j) with
-  | Some (`List l), _ | None, Some (`List l) when member "properties" j = None && not (constraint_only l) ->
+  let real k = match member k j with Some (`List l) when not (constraint_only l) -> Some l | _ -> None in
+  match (match real "oneOf" with Some l -> Some l | None -> real "anyOf") with
+  | Some l when member "properties" j = None ->
       let kinds =
         List.map
           (fun b ->
@@ -526,6 +527,7 @@ and fields_of st ~parent ~required props =
             deprecated = bool "deprecated" s || bool "deprecated" target;
             read_only = bool "readOnly" s || bool "readOnly" target;
             keeps_null = false;
+            sent = false;
           } ])
     [] props
 
@@ -564,6 +566,7 @@ and union_def st ~mname v branches =
       let distinguishing i (vb : view) =
         let others = List.concat (List.mapi (fun j (_, vb') -> if j = i then [] else List.map fst vb'.props) cases) in
         let unique = List.filter (fun (p, _) -> not (List.mem p others)) vb.props in
+        let unique = List.filter (fun (p, _) -> snake p <> "") unique in
         match List.find_opt (fun (p, _) -> List.mem p vb.required) unique with
         | Some (p, _) -> Some (snake p)
         | None -> (
@@ -573,7 +576,7 @@ and union_def st ~mname v branches =
                 let members (vb : view) = List.sort compare (List.map fst vb.props) in
                 let same = List.exists (fun (j, (_, vb')) -> j <> i && members vb' = members vb) (List.mapi (fun j c -> (j, c)) cases) in
                 let n = List.length vb.props in
-                if n >= 1 && n <= 3 && not same then Some (String.concat "_and_" (List.map (fun (p, _) -> snake p) vb.props))
+                if n >= 1 && n <= 3 && (not same) && List.for_all (fun (p, _) -> snake p <> "") vb.props then Some (String.concat "_and_" (List.map (fun (p, _) -> snake p) vb.props))
                 else None)
       in
       let ucases =
@@ -788,6 +791,7 @@ let parts_def st ~mname ~urlencoded j =
             deprecated = false;
             read_only = false;
             keeps_null = false;
+            sent = false;
           }
     | _ -> None
   in
@@ -1168,7 +1172,7 @@ let mark_nulls entries ops =
       | Some (Multipart_body m | Form_body m) -> visit m
       | Some (Raw_body _) | None -> ())
     ops;
-  let mark (f : field) = { f with keeps_null = (not f.required) && f.nullable && not f.read_only } in
+  let mark (f : field) = { f with keeps_null = (not f.required) && f.nullable && not f.read_only; sent = true } in
   List.map
     (fun e ->
       if not (Hashtbl.mem sent e.mname) then e

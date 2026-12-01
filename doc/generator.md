@@ -89,6 +89,12 @@ alternatives changed.
   A required scalar or list member decodes `null` or absence to its zero
   value, optional members accept both absent and `null`, enums have an
   `Other` case, and unknown members are ignored.
+- **Types sent in requests** (reachable from a request body): an optional
+  member that may be `null` and that the server does not set is an
+  `'a option option` (`Cloudflare_runtime.nullable`), so that `null` can be
+  sent and a value read is sent back as it was; a required member the
+  server sets (`readOnly`) is optional in `make`, and left out of the JSON
+  while it holds the zero value `make` gives it.
 - **`gen/overrides.json`:** corrections to the spec, found against the live
   API. Each is a JSON Merge Patch (RFC 7386) at a JSON pointer (with
   RFC 6901 escapes: `~1` for `/` in a path). For example:

@@ -44,7 +44,10 @@ let field_docs (f : field) =
 
 (* While emitting the implementation of a group of mutually recursive
    definitions [M], which are [M_rec] modules whose codec is [self], lazy. *)
-let in_group : string list ref = ref []
+let in_group : (string * string) list ref = ref []
+
+(* The [_rec] module of a group member (a name no other module has). *)
+let rec_name m = match List.assoc_opt m !in_group with Some r -> r | None -> m ^ "_rec"
 
 let rec ty_s = function
   | Prim String -> "string"
@@ -54,7 +57,7 @@ let rec ty_s = function
   | Prim Bool -> "bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "string"
-  | Named m when List.mem m !in_group -> m ^ "_rec.t"
+  | Named m when List.mem_assoc m !in_group -> rec_name m ^ ".t"
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
   | Map t -> ty_atom t ^ " " ^ rt ^ ".String_map.t"
@@ -70,7 +73,7 @@ let rec codec = function
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "Cloudflare_js.bytes_jsont"
-  | Named m when List.mem m !in_group -> "(Jsont.rec' " ^ m ^ "_rec.self)"
+  | Named m when List.mem_assoc m !in_group -> "(Jsont.rec' " ^ rec_name m ^ ".self)"
   | Named m -> m ^ ".jsont"
   | List t -> "(Jsont.list " ^ codec t ^ ")"
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
@@ -99,10 +102,14 @@ let field_mem (f : field) =
   if f.required && not f.nullable then
     match zero f.ty with
     | Some z ->
+        (* A member the server sets is not sent while it holds the zero
+           value that [make] gives it. *)
         Printf.sprintf
-          "    |> Jsont.Object.mem %S (%s.lenient %s %s) ~dec_absent:%s\n\
+          "    |> Jsont.Object.mem %S (%s.lenient %s %s) ~dec_absent:%s%s\n\
           \         ~enc:(fun (r : t) -> r.%s)\n"
-          f.json_name rt z (codec f.ty) z f.name
+          f.json_name rt z (codec f.ty) z
+          (if f.read_only && f.sent then Printf.sprintf " ~enc_omit:(fun v -> v = %s)" z else "")
+          f.name
     | None ->
         Printf.sprintf "    |> Jsont.Object.mem %S %s ~enc:(fun (r : t) -> r.%s)\n" f.json_name (codec f.ty)
           f.name
@@ -462,7 +469,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
                 "    let case_%s =\n      Jsont.Object.Case.map (Stdlib.Option.Some %S) %s ~dec:(fun x -> %s x)\n    in\n"
                 c.constr c.tag_value
                 (* [Case.map] needs the object codec itself, not [Jsont.rec']. *)
-                (if List.mem m !in_group then "(Lazy.force " ^ m ^ "_rec.self)" else codec (Named m))
+                (if List.mem_assoc m !in_group then "(Lazy.force " ^ rec_name m ^ ".self)" else codec (Named m))
                 c.constr
           | None ->
               Printf.bprintf ml
@@ -509,9 +516,9 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
     let i = Str.search_forward (Str.regexp_string marker) body 0 in
     let types = String.sub body 0 i in
     let codec = String.sub body (i + String.length marker) (String.length body - i - String.length marker) in
-    Printf.bprintf module_ml "%s %s_rec : sig\n%s  val self : t Jsont.t Lazy.t\nend = struct\n%s  let %sself =\n    lazy (\n%s  )\nend\n\n"
+    Printf.bprintf module_ml "%s %s : sig\n%s  val self : t Jsont.t Lazy.t\nend = struct\n%s  let %sself =\n    lazy (\n%s  )\nend\n\n"
       (if first_in_group then "module rec" else "and")
-      e.mname types types
+      (rec_name e.mname) types types
       (if recursive e then "rec " else "")
       codec)
   else (
@@ -538,14 +545,16 @@ let emit_entries ~fallback mli ml entries =
           (* The interface names the modules proper, the implementation
              the [_rec] ones. *)
           List.iteri (fun i e -> emit_entry ~first_in_group:(i = 0) ~fallback mli (Buffer.create 0) e) members;
-          in_group := e.recursive;
+          let names = List.map (fun (e : entry) -> e.mname) entries in
+          let rec fresh n = if List.mem n names then fresh (n ^ "_") else n in
+          in_group := List.map (fun m -> (m, fresh (m ^ "_rec"))) e.recursive;
           List.iteri (fun i e -> emit_entry ~first_in_group:(i = 0) ~fallback (Buffer.create 0) ml e) members;
-          in_group := [];
           List.iter
             (fun (e : entry) ->
-              Printf.bprintf ml "module %s = struct\n  include %s_rec\n\n  let jsont = Lazy.force self\n%send\n\n" e.mname e.mname
-                (make_ml e))
-            members
+              Printf.bprintf ml "module %s = struct\n  include %s\n\n  let jsont = Lazy.force self\n%send\n\n" e.mname
+                (rec_name e.mname) (make_ml e))
+            members;
+          in_group := []
       | _ -> ())
     entries
 
