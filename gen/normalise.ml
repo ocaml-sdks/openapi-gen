@@ -698,7 +698,9 @@ and union_def st ~mname v branches =
                         match vb.descr with Some d -> Some d | None -> str "title" (deref st b) ))
                 with
                 | `Ok m -> Some m
-                | `Cycle _ -> None
+                (* The case refers back to a union being defined: the
+                   definitions are mutually recursive (see [entries]). *)
+                | `Cycle m -> Some m
             in
             { tag_value; constr; case_module })
           cases
