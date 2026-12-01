@@ -1,3 +1,9 @@
+== decode_json
+  {"notes":[{"title":"a"},{"title":"b"}]}          ok: a,b
+  {"notes":[{"title":"a"},{"title":1}]}            error: Expected [1mstring[0m but found [1mnumber[0m (at .notes[1].title)
+  {"notes":1}                                      error: Expected [1marray<object>[0m but found [1mnumber[0m (at .notes)
+  [}                                               error: Expected [1mobject[0m but found [1marray[0m
+  {}                                               error: Missing member [1mnotes[0m in [1mobject[0m
 == User-Agent
 default_user_agent prefix: true
 default: <default>

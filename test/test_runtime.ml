@@ -219,7 +219,24 @@ let log () =
       R.Log.Failure { meth; url; attempt = 3; error };
     ]
 
+(* decode_json: error messages on one line, with the path of the value. *)
+let decode_json () =
+  print_endline "== decode_json";
+  let codec =
+    Jsont.Object.map (fun notes -> notes)
+    |> Jsont.Object.mem "notes"
+         (Jsont.list (Jsont.Object.map Fun.id |> Jsont.Object.mem "title" Jsont.string ~enc:Fun.id |> Jsont.Object.finish))
+         ~enc:Fun.id
+    |> Jsont.Object.finish
+  in
+  List.iter
+    (fun s ->
+      Printf.printf "  %-48s %s\n" s
+        (match R.decode_json codec s with Ok l -> "ok: " ^ String.concat "," l | Error e -> "error: " ^ e))
+    [ {|{"notes":[{"title":"a"},{"title":"b"}]}|}; {|{"notes":[{"title":"a"},{"title":1}]}|}; {|{"notes":1}|}; {|[}|}; {|{}|} ]
+
 let () =
+  decode_json ();
   user_agent ();
   auth_headers ();
   auth_from_env ();
