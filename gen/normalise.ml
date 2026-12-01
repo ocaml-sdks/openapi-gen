@@ -111,6 +111,7 @@ type response =
   | Result_response of ty * bool  (** the [result] of an envelope; nullable *)
   | Page_response of ty  (** a paginated list: [result] items and [result_info] *)
   | Unit_envelope  (** an envelope without [result] *)
+  | List_page of ty * Profile.list_pages  (** a paginated list without envelope: its items' type *)
   | Text_response
   | Empty_response
 
@@ -825,7 +826,7 @@ let is_json ct =
 
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
-let response_of st ~meth ~hint s =
+let response_of st ~meth ~hint ~query_names s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
   (* A DELETE whose result is an object without members: checked live
@@ -848,7 +849,23 @@ let response_of st ~meth ~hint s =
           | Some "array", Some items when has env.page_info ->
               Page_response (role_ty st ~hint:(hint ^ "_item") items)
           | _ -> Result_response (role_ty st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r)))
-  | _ -> Json_response (role_ty st ~hint:(hint ^ "_response") s)
+  | _ -> (
+      (* A paginated list: one of the profile's shapes, from an operation
+         that takes its cursor. *)
+      let page_style (p : Profile.list_pages) =
+        has p.next && List.mem p.param query_names
+        && (match p.more with Some m -> has m | None -> true)
+        &&
+        match List.assoc_opt p.items v.props with
+        | Some items -> str "type" (deref st items) = Some "array"
+        | None -> false
+      in
+      match List.find_opt page_style st.profile.pages with
+      | Some p -> (
+          match member "items" (deref st (List.assoc p.items v.props)) with
+          | Some items -> List_page (role_ty st ~hint:(hint ^ "_item") items, p)
+          | None -> Json_response (role_ty st ~hint:(hint ^ "_response") s))
+      | None -> Json_response (role_ty st ~hint:(hint ^ "_response") s))
 
 let operations st ~group =
   let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
@@ -873,7 +890,11 @@ let operations st ~group =
         (fun meth ->
           match member meth item with
           | Some o when st.profile.group ~path:spec_path o = Some group ->
-              let fn = value_name (Option.value ~default:"op" (st.profile.method_name o)) in
+              let methods_here = List.filter (fun m -> member m item <> None) methods in
+              let fn =
+                value_name
+                  (Option.value ~default:"op" (st.profile.method_name ~group ~path:spec_path ~methods:methods_here o))
+              in
               let hint = module_name fn in
               let skip reason =
                 skipped := { sk_fn = fn; sk_meth = meth; sk_path = path; reason } :: !skipped
@@ -930,7 +951,16 @@ let operations st ~group =
                         match List.find_opt (fun (ct, _) -> is_json ct) l with
                         | Some (_, c) -> (
                             match member "schema" c with
-                            | Some s -> Ok (response_of st ~meth ~hint s)
+                            | Some s ->
+                                let query_names =
+                                  List.filter_map
+                                    (fun p ->
+                                      let p = deref st p in
+                                      if str "in" p = Some "query" then str "name" p else None)
+                                    ((match member "parameters" o with Some (`List l) -> l | _ -> [])
+                                    @ match member "parameters" item with Some (`List l) -> l | _ -> [])
+                                in
+                                Ok (response_of st ~meth ~hint ~query_names s)
                             | None -> Ok (Json_response (Prim Json)))
                         | None -> Ok Text_response)
                     | Some _ -> Error "unexpected response content")
@@ -958,7 +988,10 @@ let operations st ~group =
                               | Some "path" -> Some Path
                               | Some "query" -> Some Query
                               (* Content-Length is computed by the transport *)
-                              | Some "header" when String.lowercase_ascii (Option.value ~default:"" (str "name" p)) <> "content-length" -> Some Header
+                              | Some "header"
+                                when (let n = String.lowercase_ascii (Option.value ~default:"" (str "name" p)) in
+                                      n <> "content-length" && not (List.mem n st.profile.client_headers)) ->
+                                  Some Header
                               | _ -> None
                             in
                             match (loc, str "name" p) with

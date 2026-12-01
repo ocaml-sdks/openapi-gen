@@ -117,10 +117,27 @@ alternatives changed.
   from tags or, without tags, from the first path segment after the
   version (`/v1/messages` gives `messages`). A query in a path
   (`?beta=true`) gives a group of its own (`beta_messages`) and fixed query
-  parameters. Names come from `operationId`s, and there is no envelope.
-  `cloudflare-gen --plain SPEC OUTDIR LIBRARY` generates a plain
+  parameters. There is no envelope.
+  - **Names** come from `operationId`s, within their group. Words are
+    split at underscores and case changes, and the group's words are
+    dropped. A final `post` on a path that can be listed is `create`, and
+    elsewhere the action it names. The FastAPI form
+    (`FUNCTION_v1_PATH_METHOD`) gives the function's name. So
+    `messages_post` gives `create`, `message_batches_list` gives
+    `batches_list`, `list_files_v1_files_get` gives `list`, and
+    `BetaListAgents` gives `list`.
+  - **Paginated lists** (`pages`): `{data, next_page}` with a page token,
+    or `{data, has_more, first_id, last_id}` with `after_id`. They return
+    `'a Cloudflare_runtime.page` (`list_page_jsont`), which `next_page`,
+    `fold_pages` and `all` follow.
+  - **Client headers** (`client_headers`): headers the client sends with
+    every request, left out of the operations (`anthropic-version` in
+    `Profile.anthropic`).
+
+  `cloudflare-gen --plain PROFILE SPEC OUTDIR LIBRARY` generates a plain
   specification as one library, with one module per group, and
-  `--plain-group SPEC GROUP MODULE OUTDIR` generates one group. Until the
+  `--plain-group PROFILE SPEC GROUP MODULE OUTDIR` generates one group.
+  The profiles are `default` and `anthropic`. Until the
   runtime is split, the code generated this way calls `Cloudflare_runtime`
   (only its general parts). The rest of the driver (`main.ml`) is
   Cloudflare's: its library layout and `groups.json`.

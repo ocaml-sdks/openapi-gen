@@ -29,6 +29,11 @@ type envelope = {
           (checked on the API: the result is [null] or [{}]). *)
 }
 
+(* A paginated list without envelope: the items in a member, and the
+   cursor of the next page in another (only while [more], if given, is
+   true), which a query parameter takes. *)
+type list_pages = { items : string; next : string; more : string option; param : string }
+
 type t = {
   runtime : string;  (** The module the generated code calls. *)
   generator : string;  (** The generator's name, in the headers of generated files. *)
@@ -37,8 +42,16 @@ type t = {
   group : path:string -> json -> string option;
       (** An operation's group (one module per group), from its path and
           its operation object. *)
-  method_name : json -> string option;  (** An operation's function name, if not derived. *)
+  method_name : group:string -> path:string -> methods:string list -> json -> string option;
+      (** An operation's function name, from its group, its path, the
+          methods its path has, and its operation object. *)
   envelope : envelope option;
+  pages : list_pages list;
+      (** Without an envelope: the shapes of paginated lists, tried in order
+          (a response with these members, from an operation taking [param]). *)
+  client_headers : string list;
+      (** Header parameters the client sends with every request (an API
+          version): left out of the operations (lowercase names). *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -54,7 +67,7 @@ let cloudflare =
     api = "the Cloudflare API";
     spec = "Cloudflare's OpenAPI specification";
     group = (fun ~path:_ -> str "x-fern-sdk-group-name");
-    method_name = str "x-fern-sdk-method-name";
+    method_name = (fun ~group:_ ~path:_ ~methods:_ -> str "x-fern-sdk-method-name");
     envelope =
       Some
         {
@@ -64,6 +77,8 @@ let cloudflare =
           page_info = "result_info";
           empty_delete_is_unit = true;
         };
+    pages = [];
+    client_headers = [];
     docs =
       (fun o ->
         let token_groups = strings "x-api-token-group" o in
@@ -115,6 +130,62 @@ let path_group spec_path =
   in
   String.concat "_" (prefix @ [ segment ])
 
+(* A name from an operationId, within its group.
+   - Words are split at underscores and case changes, and the group's
+     words (also in the singular) are dropped: messages_post in group
+     messages, message_batches_list, BetaListAgents in group beta_agents.
+   - A final [post]: on a path that can also be listed, it creates (create,
+     batches_create); elsewhere, the name is the action (count_tokens,
+     batches_cancel).
+   - Of the form FUNCTION_v1_PATH_METHOD (FastAPI's): the function's name,
+     without the group's words (list_files in group files: list).
+   Both are in Anthropic's specification. *)
+let operation_name ~group ~path ~methods o =
+  match str "operationId" o with
+  | None -> None
+  | Some id ->
+      (* Words, split at underscores and at case changes (BetaListAgents). *)
+      let words =
+        let b = Buffer.create 16 and acc = ref [] in
+        let flush () = if Buffer.length b > 0 then (acc := String.lowercase_ascii (Buffer.contents b) :: !acc; Buffer.clear b) in
+        String.iteri
+          (fun i c ->
+            if c = '_' || c = '-' then flush ()
+            else (
+              if c >= 'A' && c <= 'Z' && i > 0 && (let p = id.[i - 1] in p >= 'a' && p <= 'z') then flush ();
+              Buffer.add_char b c))
+          id;
+        flush ();
+        List.rev !acc
+      in
+      let group_words = List.filter (( <> ) "") (String.split_on_char '_' (String.lowercase_ascii group)) in
+      let singular w = if String.length w > 1 && w.[String.length w - 1] = 's' then String.sub w 0 (String.length w - 1) else w in
+      let version w = String.length w >= 2 && w.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub w 1 (String.length w - 1)) in
+      let rec before_version = function [] -> None | w :: _ when version w -> Some [] | w :: ws -> Option.map (fun l -> w :: l) (before_version ws) in
+      match before_version words with
+      | Some (_ :: _ as fn) ->
+          (* FastAPI's form, FUNCTION_v1_PATH_METHOD: the function's name,
+             without the group's words (list_files in group files: list). *)
+          let kept = List.filter (fun w -> not (List.exists (fun g -> w = g || w = singular g) group_words)) fn in
+          Some (String.concat "_" (if kept = [] then fn else kept))
+      | _ ->
+      let is_group w = List.exists (fun g -> w = g || w = singular g) group_words in
+      let rest = List.filter (fun w -> not (is_group w)) words in
+      let rest = if rest = [] then words else rest in
+      let path = match String.index_opt path '?' with Some i -> String.sub path 0 i | None -> path in
+      let ends_param = match List.rev (String.split_on_char '/' path) with s :: _ -> String.length s > 0 && s.[0] = '{' | [] -> false in
+      let name =
+        match List.rev rest with
+        | "post" :: before ->
+            let before = List.rev before in
+            let collection = (not ends_param) && List.mem "get" methods in
+            if before = [] then "create"
+            else if collection then String.concat "_" before ^ "_create"
+            else String.concat "_" before
+        | _ -> String.concat "_" rest
+      in
+      Some name
+
 (* A plain OpenAPI specification: one group per tag (the first one), or,
    without tags, per first segment of the path; names from operationIds;
    responses as they are. *)
@@ -125,8 +196,28 @@ let default =
     api = "the API";
     spec = "its OpenAPI specification";
     group = (fun ~path o -> match strings "tags" o with t :: _ -> Some t | [] -> Some (path_group path));
-    method_name = str "operationId";
+    method_name = operation_name;
     envelope = None;
+    (* {data, next_page} with a page token, and {data, has_more, first_id,
+       last_id} with after_id, as in Anthropic's specification. *)
+    pages =
+      [
+        { items = "data"; next = "next_page"; more = None; param = "page" };
+        { items = "data"; next = "last_id"; more = Some "has_more"; param = "after_id" };
+      ];
+    client_headers = [];
     docs = (fun _ -> []);
     scope = (fun path -> match List.filter (( <> ) "") (String.split_on_char '/' path) with s :: _ -> s | [] -> "other");
   }
+
+(* Anthropic's API (its specification is plain): the version header is the
+   client's. *)
+let anthropic =
+  {
+    default with
+    api = "the Anthropic API";
+    spec = "Anthropic's OpenAPI specification";
+    client_headers = [ "anthropic-version" ];
+  }
+
+let of_name = function "default" -> Some default | "anthropic" -> Some anthropic | "cloudflare" -> Some cloudflare | _ -> None

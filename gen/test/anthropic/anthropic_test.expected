@@ -1,9 +1,18 @@
 POST https://api.anthropic.com/v1/messages
 Content-Type: application/json
-anthropic-version: 2023-06-01
 {"model":"claude-opus-5-5","messages":[{"role":"user","content":"Hello, Claude"}],"max_tokens":1024,"thinking":{"type":"adaptive"}}
 thinking
 text: Hi!
 tool_use: get_weather
 other (an unknown kind of block)
 stop_reason: tool_use
+models: GET https://api.anthropic.com/v1/models?limit=2
+  claude-opus-5-5, claude-sonnet-5-5
+models: GET https://api.anthropic.com/v1/models?limit=2&after_id=claude-sonnet-5-5
+  claude-haiku-5-5
+models: no more pages
+files: GET https://api.anthropic.com/v1/files
+  a.pdf
+files: GET https://api.anthropic.com/v1/files?page=page_2
+  b.txt
+files: no more pages
