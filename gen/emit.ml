@@ -607,7 +607,7 @@ let path_code entries (op : op) =
 let response_ty = function
   | Json_response t | Result_response (t, false) -> ty_s t
   | Result_response (t, true) -> ty_atom t ^ " option"
-  | Page_response t | List_page (t, _) | Link_list (t, _) -> ty_atom t ^ " " ^ !rt ^ ".page"
+  | Page_response t | List_page (t, _) | Link_list (t, _, _) -> ty_atom t ^ " " ^ !rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
   | Text_response -> "string"
 
@@ -718,11 +718,12 @@ let emit_op entries mli ml (op : op) =
       Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s %s))\n" !rt !rt p.items p.next
         (match p.more with Some m -> Printf.sprintf " ~more:%S" m | None -> "")
         (codec t)
-  | Link_list (t, param) ->
+  | Link_list (t, param, member) ->
       Printf.bprintf ml
         "    ~paging:{ %s.default_paging with cursor_param = Stdlib.Option.Some %S; page_param = Stdlib.Option.None; offset_param = Stdlib.Option.None }\n"
         !rt param;
-      Printf.bprintf ml "    ~response:(%s.Link_page %s)\n" !rt (codec t)
+      Printf.bprintf ml "    ~response:(%s.Link_page (%s, %s))\n" !rt (codec t)
+        (match member with Some m -> Printf.sprintf "Stdlib.Option.Some %S" m | None -> "Stdlib.Option.None")
   | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" !rt !rt
   | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" !rt
   | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" !rt);
@@ -739,7 +740,7 @@ let fallback_docs entries ops =
         (fun m -> add m (Printf.sprintf "Request body of {!val-%s}." op.fn))
         (match op.body with Some (Json_body t) -> named t | Some (Multipart_body m | Form_body m) -> Some m | _ -> None);
       (match op.response with
-      | Json_response t | Result_response (t, _) | Page_response t | List_page (t, _) | Link_list (t, _) ->
+      | Json_response t | Result_response (t, _) | Page_response t | List_page (t, _) | Link_list (t, _, _) ->
           Option.iter (fun m -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)) (named t)
       | Text_response | Empty_response | Unit_envelope -> ());
       List.iter

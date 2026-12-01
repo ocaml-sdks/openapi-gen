@@ -184,7 +184,7 @@ type 'a response =
   | Text : string response
   | Empty : unit response
   | Raw : raw response
-  | Link_page : 'a Jsont.t -> 'a page response
+  | Link_page : 'a Jsont.t * string option -> 'a page response
 
 type paging = {
   cursor_param : string option;

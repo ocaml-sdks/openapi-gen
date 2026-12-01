@@ -113,7 +113,9 @@ type response =
   | Page_response of ty  (** a paginated list: [result] items and [result_info] *)
   | Unit_envelope  (** an envelope without [result] *)
   | List_page of ty * Profile.list_pages  (** a paginated list without envelope: its items' type *)
-  | Link_list of ty * string  (** a list paginated by the Link header: its items' type, the cursor parameter *)
+  | Link_list of ty * string * string option
+      (** a list paginated by the Link header: its items' type, the cursor
+          parameter, and the member holding the items (or the body) *)
   | Text_response
   | Empty_response
 
@@ -869,8 +871,18 @@ let response_of st ~meth ~hint ~query_names ~link s =
         | None -> false
       in
       let link_param = if link then List.find_opt (fun p -> List.mem p query_names) st.profile.link_pages else None in
-      match (link_param, str "type" (deref st s), member "items" (deref st s)) with
-      | Some param, Some "array", Some items -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param)
+      (* An object around the list: its one array member (with maybe a
+         total_count). *)
+      let array_members =
+        List.filter_map
+          (fun (k, p) ->
+            let p = deref st p in
+            match (str "type" p, member "items" p) with Some "array", Some items -> Some (k, items) | _ -> None)
+          v.props
+      in
+      match (link_param, str "type" (deref st s), member "items" (deref st s), array_members) with
+      | Some param, Some "array", Some items, _ -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param, None)
+      | Some param, _, _, [ (k, items) ] -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param, Some k)
       | _ ->
       match List.find_opt page_style st.profile.pages with
       | Some p -> (

@@ -139,7 +139,9 @@ alternatives changed.
     (or number), or `{data, has_more, first_id, last_id}` with `after_id`
     (or backward, with `before_id`). Lists paginated by the `Link` header
     (`link_pages`, GitHub's: an operation declaring a `Link` response
-    header) are `Link_page` responses. All return `'a page`, which
+    header) are `Link_page` responses: the body is the list, or an object
+    whose one array member is (with `total_count`, as GitHub's
+    `{total_count, workflow_runs}`). All return `'a page`, which
     `next_page`, `fold_pages` and `all` follow.
   - **Client headers** (`client_headers`): headers the client sends with
     every request, left out of the operations (`anthropic-version` in

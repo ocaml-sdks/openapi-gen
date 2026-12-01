@@ -293,7 +293,7 @@ let pages () =
   let link_op =
     R.make ~meth:`GET ~path:"/repos/o/r/issues" ~query:[ ("per_page", "2") ]
       ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
-      ~response:(R.Link_page item) ()
+      ~response:(R.Link_page (item, None)) ()
   in
   let link next_page =
     match
@@ -311,7 +311,26 @@ let pages () =
   link "3";
   (match R.of_http link_op ~status:200 ~headers:[ ("link", {|<https://x/?page=1>; rel="prev"|}) ] "[5]" with
   | Ok page -> Printf.printf "  link, no next: %s\n" (match R.next_page link_op page with Some _ -> "more?!" | None -> "last page")
-  | Error e -> Format.printf "  %a@." R.pp_error e)
+  | Error e -> Format.printf "  %a@." R.pp_error e);
+  (* The list inside an object, with its total count. *)
+  let wrapped_op =
+    R.make ~meth:`GET ~path:"/repos/o/r/actions/runs"
+      ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
+      ~response:(R.Link_page (item, Some "workflow_runs")) ()
+  in
+  let wrapped body =
+    match R.of_http wrapped_op ~status:200 ~headers:[ ("Link", {|<https://x/?page=2>; rel="next"|}) ] body with
+    | Error e -> Format.printf "  wrapped: %a@." R.pp_error e
+    | Ok page ->
+        Printf.printf "  wrapped: %s, total %s, next %s\n"
+          (String.concat "," (List.map string_of_int page.items))
+          (match page.info with Some { total_count = Some n; _ } -> string_of_int n | _ -> "-")
+          (match R.next_page wrapped_op page with Some op' -> List.assoc "page" op'.query | None -> "-")
+  in
+  wrapped {|{"total_count":7,"workflow_runs":[1,2]}|};
+  wrapped {|{"workflow_runs":[3]}|};
+  wrapped {|{"total_count":7}|};
+  wrapped {|{"total_count":7,"workflow_runs":["x"]}|}
 
 (* Server-sent events: an empty chunk after a lone CR, a byte order mark. *)
 let sse () =

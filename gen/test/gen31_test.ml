@@ -13,3 +13,21 @@ let () =
            (List.map (fun (k, v) -> k ^ "=" ^ Option.value ~default:"null" v) (Openapi_runtime.String_map.bindings t.labels)));
       Printf.printf "maybe: %s\n" (match t.maybe with Some n -> string_of_int n | None -> "null");
       Printf.printf "back: %s\n" (Result.get_ok (Jsont_bytesrw.encode_string M.Thing.jsont t))
+
+(* Lists paginated by the Link header: the body is the list, or an object
+   holding it (with its total count). *)
+let () =
+  let show name op body =
+    let headers = [ ("Link", {|<https://x/v1/things/all?per_page=1&page=2>; rel="next"|}) ] in
+    match Cloudflare_runtime.of_http ~headers op ~status:200 body with
+    | Error e -> Format.printf "%s: %a@." name Cloudflare_runtime.pp_error e
+    | Ok (p : M.Thing.t Openapi_runtime.page) ->
+        Printf.printf "%s: %d item(s), total %s, next %s\n" name (List.length p.items)
+          (match p.info with Some { total_count = Some n; _ } -> string_of_int n | _ -> "-")
+          (match Openapi_runtime.next_page op p with
+          | Some op -> String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op.query)
+          | None -> "-")
+  in
+  let thing = {|{"names":[],"labels":{},"maybe":null,"const":"fixed"}|} in
+  show "all" (M.all ~per_page:1 ()) ("[" ^ thing ^ "]");
+  show "runs" (M.runs ~per_page:1 ()) ({|{"total_count":3,"runs":[|} ^ thing ^ "]}")

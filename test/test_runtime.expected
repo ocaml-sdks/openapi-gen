@@ -5,6 +5,10 @@
   integer cursor: next page=2
   link: 2 items, next per_page=2&page=3
   link, no next: last page
+  wrapped: 1,2, total 7, next 2
+  wrapped: 3, total -, next 2
+  wrapped: HTTP 200, unexpected response: Missing member workflow_runs in object
+  wrapped: HTTP 200, unexpected response: String "x" does not parse to OCaml int value (at .workflow_runs[0])
 == Sse
   CR, empty chunk, LF: "a\nb"
   BOM: "a"

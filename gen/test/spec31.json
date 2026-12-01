@@ -31,6 +31,112 @@
      }
     }
    }
+  },
+  "/v1/things/all": {
+   "get": {
+    "operationId": "things_all",
+    "tags": [
+     "things"
+    ],
+    "parameters": [
+     {
+      "name": "per_page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "headers": {
+       "Link": {
+        "description": "Next page",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Thing"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/things/runs": {
+   "get": {
+    "operationId": "things_runs",
+    "tags": [
+     "things"
+    ],
+    "parameters": [
+     {
+      "name": "per_page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "headers": {
+       "Link": {
+        "description": "Next page",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "total_count",
+          "runs"
+         ],
+         "properties": {
+          "total_count": {
+           "type": "integer"
+          },
+          "runs": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Thing"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {

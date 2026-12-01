@@ -2,3 +2,5 @@ names: a, null
 labels: x=1, y=null
 maybe: null
 back: {"names":["a",null],"labels":{"x":"1","y":null},"const":"fixed","settings":{"mode":"m"}}
+all: 1 item(s), total -, next per_page=1&page=2
+runs: 1 item(s), total 3, next per_page=1&page=2

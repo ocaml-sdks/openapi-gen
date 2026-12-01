@@ -81,10 +81,12 @@ type 'a response =
   | Text : string response  (** Any non-JSON body, as raw bytes. *)
   | Empty : unit response
   | Raw : raw response
-  | Link_page : 'a Jsont.t -> 'a page response
-      (** A list (the body: an array of items) whose next page is given by
-          the [Link] header ([rel="next"], GitHub's): the next cursor is the
-          value of the operation's [paging.cursor_param] in that URL. *)
+  | Link_page : 'a Jsont.t * string option -> 'a page response
+      (** [Link_page (item, member)]: a list whose next page is given by the
+          [Link] header ([rel="next"], GitHub's), the next cursor being the
+          value of the operation's [paging.cursor_param] in that URL. The
+          body is an array of items or, with [member], an object holding
+          them in that member (and maybe a [total_count]). *)
       (** The undecoded response (for 2xx statuses). Generated operations
           never use it; replace [response] in an op to get headers. *)
 
