@@ -1,5 +1,6 @@
-; models: Anthropic's API, live (needs ANTHROPIC_API_KEY), with the bindings
-; generated from its specification and the curl backend.
-(executable
- (name models)
- (libraries anthropic_test_api cloudflare_runtime cloudflare-api-lwt cloudflare-api-lwt-curl lwt lwt.unix))
+; Anthropic's API, live (needs ANTHROPIC_API_KEY), with the bindings generated
+; from its specification and the curl backend: models (not billed) and stream
+; (a streamed message, billed but tiny).
+(executables
+ (names models stream)
+ (libraries anthropic_test_api openapi_runtime cloudflare_runtime cloudflare-api-lwt cloudflare-api-lwt-curl lwt lwt.unix))
