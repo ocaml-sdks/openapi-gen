@@ -3,7 +3,7 @@
    to a JSON Merge Patch (RFC 7386) applied to the object found there: its
    members are merged recursively, and a null member deletes the key. *)
 
-let file_from_env = Sys.getenv_opt "CFGEN_OVERRIDES"
+let file_from_env = Sys.getenv_opt "CLOUDFLARE_GEN_OVERRIDES"
 let file = Option.value ~default:"gen/overrides.json" file_from_env
 
 let rec merge (target : Yojson.Safe.t) (patch : Yojson.Safe.t) =

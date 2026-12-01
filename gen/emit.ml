@@ -3,7 +3,8 @@
 
 open Normalise
 
-let rt = "Cloudflare_runtime"
+(* The runtime module of the profile being emitted ([Profile.runtime]). *)
+let rt = ref Profile.cloudflare.runtime
 
 (* ---------------------------------------------------------------------- *)
 (* Docs *)
@@ -60,7 +61,7 @@ let rec ty_s = function
   | Named m when List.mem_assoc m !in_group -> rec_name m ^ ".t"
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
-  | Map t -> ty_atom t ^ " " ^ rt ^ ".String_map.t"
+  | Map t -> ty_atom t ^ " " ^ !rt ^ ".String_map.t"
   | Self -> "t"
 
 and ty_atom t = match t with List _ | Map _ -> "(" ^ ty_s t ^ ")" | _ -> ty_s t
@@ -95,7 +96,7 @@ let zero = function
   | Prim Bool -> Some "false"
   | Prim Bytes -> Some "\"\""
   | List _ -> Some "[]"
-  | Map _ -> Some (rt ^ ".String_map.empty")
+  | Map _ -> Some (!rt ^ ".String_map.empty")
   | Prim Json | Named _ | Self -> None
 
 let field_mem (f : field) =
@@ -107,7 +108,7 @@ let field_mem (f : field) =
         Printf.sprintf
           "    |> Jsont.Object.mem %S (%s.lenient %s %s) ~dec_absent:%s%s\n\
           \         ~enc:(fun (r : t) -> r.%s)\n"
-          f.json_name rt z (codec f.ty) z
+          f.json_name !rt z (codec f.ty) z
           (if f.read_only && f.sent then Printf.sprintf " ~enc_omit:(fun v -> v = %s)" z else "")
           f.name
     | None ->
@@ -124,7 +125,7 @@ let field_mem (f : field) =
     Printf.sprintf
       "    |> Jsont.Object.mem %S (%s.nullable %s) ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
-      f.json_name rt (codec f.ty) f.name
+      f.json_name !rt (codec f.ty) f.name
   else
     (* Optional: accept both an absent member and null. *)
     Printf.sprintf
@@ -158,17 +159,17 @@ let jsont_doc = "  val jsont : t Jsont.t\n  (** JSON codec. *)\n"
 
 (* Form bodies: one record field per part (or per name/value pair). *)
 
-let mp = rt ^ ".Multipart"
+let mp () = !rt ^ ".Multipart"
 
 let part_ty ~urlencoded ((f : field), kind) =
   match kind with
   | Text | Json_part -> field_ty f
   | File ->
-      let t = if urlencoded then "string" else mp ^ ".file" in
+      let t = if urlencoded then "string" else mp () ^ ".file" in
       if f.required && not f.nullable then t else t ^ " option"
-  | Files | Files_by_filename -> (if urlencoded then "string" else mp ^ ".file") ^ " list"
+  | Files | Files_by_filename -> (if urlencoded then "string" else mp () ^ ".file") ^ " list"
 
-let named_ty ~urlencoded = if urlencoded then "(string * string) list" else mp ^ ".part list"
+let named_ty ~urlencoded = if urlencoded then "(string * string) list" else mp () ^ ".part list"
 
 let part_doc ~urlencoded ((f : field), kind) =
   let n = Markdown_odoc.code_span f.json_name in
@@ -201,7 +202,7 @@ let text_conv ty v =
   match ty with
   | Prim Int -> Printf.sprintf "(Stdlib.string_of_int %s)" v
   | Prim Int64 -> Printf.sprintf "(Stdlib.Int64.to_string %s)" v
-  | Prim Float -> Printf.sprintf "(%s.Query.float %s)" rt v
+  | Prim Float -> Printf.sprintf "(%s.Query.float %s)" !rt v
   | Prim Bool -> Printf.sprintf "(Stdlib.string_of_bool %s)" v
   | Named m -> Printf.sprintf "(%s.to_string %s)" m v
   | _ -> v
@@ -210,15 +211,15 @@ let text_conv ty v =
 let part_code ~urlencoded ((f : field), kind) =
   let one v =
     match (kind, urlencoded) with
-    | Text, false -> Printf.sprintf "%s.text %S %s" mp f.json_name (text_conv f.ty v)
+    | Text, false -> Printf.sprintf "%s.text %S %s" (mp ()) f.json_name (text_conv f.ty v)
     | Text, true -> Printf.sprintf "(%S, %s)" f.json_name (text_conv f.ty v)
-    | Json_part, false -> Printf.sprintf "%s.json %S %s %s" mp f.json_name (codec f.ty) v
-    | Json_part, true -> Printf.sprintf "(%S, %s.Query.json %s %s)" f.json_name rt (codec f.ty) v
+    | Json_part, false -> Printf.sprintf "%s.json %S %s %s" (mp ()) f.json_name (codec f.ty) v
+    | Json_part, true -> Printf.sprintf "(%S, %s.Query.json %s %s)" f.json_name !rt (codec f.ty) v
     | _ -> Printf.sprintf "(%S, %s)" f.json_name v
   in
   let r = "r." ^ f.name in
   match kind with
-  | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" mp f.json_name r
+  | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" (mp ()) f.json_name r
   | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
   | Text | Json_part | File ->
       if not (f.required && not f.nullable) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
@@ -241,7 +242,7 @@ let emit_parts mli ml ~urlencoded parts named =
     named;
   Buffer.add_string mli "  }\n";
   Buffer.add_string ml "  }\n";
-  let fn, ty = if urlencoded then ("to_form", "(string * string) list") else ("to_parts", mp ^ ".part list") in
+  let fn, ty = if urlencoded then ("to_form", "(string * string) list") else ("to_parts", mp () ^ ".part list") in
   Printf.bprintf mli "\n  val %s : t -> %s\n  (** The %s. *)\n" fn ty
     (if urlencoded then "name/value pairs, in the order of the fields" else "parts: text and JSON parts first, then files");
   (* Fields before files, as some servers require (and as wrangler and
@@ -278,7 +279,7 @@ let make_args (e : entry) =
   | Record fields -> Some (List.map field fields)
   | Union { common; tag_field; _ } -> Some (List.map field common @ [ (tag_field, Required "case") ])
   | Parts { urlencoded; parts; named } ->
-      let file = if urlencoded then "string" else mp ^ ".file" in
+      let file = if urlencoded then "string" else mp () ^ ".file" in
       Some
         (List.map
            (fun (((f : field), kind) as p) ->
@@ -390,7 +391,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
       in
       Printf.bprintf mli "  type t =\n%s\n%s" (decl true) jsont_doc;
       Printf.bprintf ml "  type t =\n%s\n" (decl false);
-      let u = rt ^ ".Untagged" in
+      let u = !rt ^ ".Untagged" in
       let kind = function
         | UObject (known, required) ->
             let l xs = "[" ^ String.concat "; " (List.map (Printf.sprintf "%S") xs) ^ "]" in
@@ -456,7 +457,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
       record_type_ml ml common (Printf.sprintf "    %s : case;\n" tag_field);
       Buffer.add_string mli jsont_doc;
       Buffer.add_string ml "  let jsont =\n";
-      Printf.bprintf ml "    let tagged = %s.Tagged.create ~name:%S in\n" rt tag;
+      Printf.bprintf ml "    let tagged = %s.Tagged.create ~name:%S in\n" !rt tag;
       Printf.bprintf ml "    let known = [ %s ] in\n"
         (String.concat "; " (List.map (fun c -> Printf.sprintf "%S" c.tag_value) cases));
       Buffer.add_string ml
@@ -487,7 +488,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
         \         |> Jsont.Object.finish)\n\
         \        ~dec:(fun j -> Other (%s.Tagged.other tagged j))\n\
         \    in\n"
-        rt;
+        !rt;
       Printf.bprintf ml "    Jsont.Object.map ~kind:%S %s\n" e.mname (constructor_fun common [ tag_field ]);
       List.iter (fun f -> Buffer.add_string ml (field_mem f)) common;
       Printf.bprintf ml
@@ -495,7 +496,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
         \         ~enc_case:(function\n%s           | Other j -> Jsont.Object.Case.value case_other (%s.Tagged.encode_other tagged j))\n\
         \         Jsont.Object.Case.[ %s; make case_other ]\n\
         \    |> Jsont.Object.finish\n"
-        tag rt tag_field
+        tag !rt tag_field
         (String.concat ""
            (List.map
               (fun c ->
@@ -503,7 +504,7 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
                 | Some _ -> Printf.sprintf "           | %s x -> Jsont.Object.Case.value case_%s x\n" c.constr c.constr
                 | None -> Printf.sprintf "           | %s -> Jsont.Object.Case.value case_%s ()\n" c.constr c.constr)
               cases))
-        rt
+        !rt
         (String.concat "; " (List.map (fun c -> "make case_" ^ c.constr) cases)));
   Buffer.add_string mli (make_mli e);
   Printf.bprintf mli "end%s\n\n" after;
@@ -569,21 +570,21 @@ let to_string_fn entries = function
   | Prim String -> "Stdlib.Fun.id"
   | Prim Int -> "Stdlib.string_of_int"
   | Prim Int64 -> "Stdlib.Int64.to_string"
-  | Prim Float -> rt ^ ".Query.float"
+  | Prim Float -> !rt ^ ".Query.float"
   | Prim Bool -> "Stdlib.string_of_bool"
   | Named m when is_enum entries m -> m ^ ".to_string"
-  | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self) as t -> Printf.sprintf "(%s.Query.json %s)" rt (codec t)
+  | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self) as t -> Printf.sprintf "(%s.Query.json %s)" !rt (codec t)
 
 let param_code entries (p : param) =
   (* A list parameter is repeated (explode: true) or comma-joined (explode: false). *)
   let f = match p.pty with List t -> to_string_fn entries t | t -> to_string_fn entries t in
   match (p.pty, p.prequired, p.pexplode) with
-  | List _, true, true -> Printf.sprintf "%s.Query.list %S %s %s" rt p.wire_name f p.label
-  | List _, false, true -> Printf.sprintf "%s.Query.opt_list %S %s %s" rt p.wire_name f p.label
-  | List _, true, false -> Printf.sprintf "%s.Query.csv %S %s %s" rt p.wire_name f p.label
-  | List _, false, false -> Printf.sprintf "%s.Query.opt_csv %S %s %s" rt p.wire_name f p.label
+  | List _, true, true -> Printf.sprintf "%s.Query.list %S %s %s" !rt p.wire_name f p.label
+  | List _, false, true -> Printf.sprintf "%s.Query.opt_list %S %s %s" !rt p.wire_name f p.label
+  | List _, true, false -> Printf.sprintf "%s.Query.csv %S %s %s" !rt p.wire_name f p.label
+  | List _, false, false -> Printf.sprintf "%s.Query.opt_csv %S %s %s" !rt p.wire_name f p.label
   | _, true, _ -> Printf.sprintf "[ (%S, %s %s) ]" p.wire_name f p.label
-  | _, false, _ -> Printf.sprintf "%s.Query.opt %S %s %s" rt p.wire_name f p.label
+  | _, false, _ -> Printf.sprintf "%s.Query.opt %S %s %s" !rt p.wire_name f p.label
 
 (* "/zones/{zone_id}/dns_records" -> code building the path *)
 let path_code entries (op : op) =
@@ -595,7 +596,7 @@ let path_code entries (op : op) =
         | Str.Delim d ->
             let name = String.sub d 1 (String.length d - 2) in
             match List.find_opt (fun p -> p.loc = Path && p.wire_name = name) op.params with
-            | Some p -> Printf.sprintf "%s.path_segment (%s %s)" rt (to_string_fn entries p.pty) p.label
+            | Some p -> Printf.sprintf "%s.path_segment (%s %s)" !rt (to_string_fn entries p.pty) p.label
             | None -> failwith ("path parameter not declared: " ^ name))
       parts
   in
@@ -604,7 +605,7 @@ let path_code entries (op : op) =
 let response_ty = function
   | Json_response t | Result_response (t, false) -> ty_s t
   | Result_response (t, true) -> ty_atom t ^ " option"
-  | Page_response t -> ty_atom t ^ " " ^ rt ^ ".page"
+  | Page_response t -> ty_atom t ^ " " ^ !rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
   | Text_response -> "string"
 
@@ -626,9 +627,7 @@ let op_doc (op : op) =
   let meta =
     [ Printf.sprintf "{b Request:} %s"
         (Markdown_odoc.code_span (String.uppercase_ascii op.meth ^ " " ^ op.path)) ]
-    @ (if op.token_groups = [] then []
-       else [ "{b Accepted API token permissions} (at least one required){b :} " ^ String.concat ", " op.token_groups ^ "." ])
-    @ if op.plans = [] then [] else [ "{b Plans:} " ^ String.concat ", " op.plans ^ "." ]
+    @ op.extra_docs
   in
   join_paragraphs
     (Option.to_list summary @ Option.to_list (md op.description) @ meta
@@ -658,7 +657,7 @@ let emit_op entries mli ml (op : op) =
   Printf.bprintf mli "val %s :\n  %s ->\n  %s %s.op%s\n\n" op.fn (String.concat " ->\n  " args)
     (let t = response_ty op.response in
      if String.contains t ' ' then "(" ^ t ^ ")" else t)
-    rt after;
+    !rt after;
   let params_pat =
     String.concat " "
       (List.map (fun p -> (if p.prequired then "~" else "?") ^ p.label) ordered
@@ -666,7 +665,7 @@ let emit_op entries mli ml (op : op) =
       @ [ "()" ])
   in
   Printf.bprintf ml "let %s %s =\n" op.fn params_pat;
-  Printf.bprintf ml "  %s.make ~meth:`%s\n" rt (String.uppercase_ascii op.meth);
+  Printf.bprintf ml "  %s.make ~meth:`%s\n" !rt (String.uppercase_ascii op.meth);
   Printf.bprintf ml "    ~path:(%s)\n" (path_code entries op);
   if query_params <> [] then
     Printf.bprintf ml "    ~query:(Stdlib.List.concat [\n%s    ])\n"
@@ -675,17 +674,17 @@ let emit_op entries mli ml (op : op) =
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
       (String.concat "" (List.map (fun p -> "      " ^ param_code entries p ^ ";\n") header_params));
   (match op.body with
-  | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" rt (codec t)
-  | Some (Raw_body ct) -> Printf.bprintf ml "    ~body:(%s.Raw_body { content_type = %S; data = body })\n" rt ct
-  | Some (Multipart_body m) -> Printf.bprintf ml "    ~body:(%s.Multipart_body (%s.to_parts body))\n" rt m
-  | Some (Form_body m) -> Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" rt m
+  | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" !rt (codec t)
+  | Some (Raw_body ct) -> Printf.bprintf ml "    ~body:(%s.Raw_body { content_type = %S; data = body })\n" !rt ct
+  | Some (Multipart_body m) -> Printf.bprintf ml "    ~body:(%s.Multipart_body (%s.to_parts body))\n" !rt m
+  | Some (Form_body m) -> Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" !rt m
   | None -> ());
   (match op.response with
-  | Json_response t -> Printf.bprintf ml "    ~response:(%s.Json %s)\n" rt (codec t)
+  | Json_response t -> Printf.bprintf ml "    ~response:(%s.Json %s)\n" !rt (codec t)
   | Result_response (t, true) ->
-      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont ~zero:Stdlib.Option.None (Jsont.option %s)))\n" rt rt (codec t)
+      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont ~zero:Stdlib.Option.None (Jsont.option %s)))\n" !rt !rt (codec t)
   | Result_response (t, false) ->
-      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont%s %s))\n" rt rt
+      Printf.bprintf ml "    ~response:(%s.Json (%s.result_jsont%s %s))\n" !rt !rt
         (match zero t with Some z -> " ~zero:" ^ z | None -> "")
         (codec t)
   | Page_response t ->
@@ -693,14 +692,14 @@ let emit_op entries mli ml (op : op) =
       let accepts name = List.exists (fun p -> p.loc = Query && p.wire_name = name) op.params in
       let first names = List.find_opt accepts names in
       let opt = function Some n -> Printf.sprintf "(Stdlib.Option.Some %S)" n | None -> "Stdlib.Option.None" in
-      Printf.bprintf ml "    ~paging:{ %s.cursor_param = %s; page_param = %s; offset_param = %s }\n" rt
+      Printf.bprintf ml "    ~paging:{ %s.cursor_param = %s; page_param = %s; offset_param = %s }\n" !rt
         (opt (first [ "cursor"; "page_token" ]))
         (opt (first [ "page" ]))
         (opt (first [ "offset" ]));
-      Printf.bprintf ml "    ~response:(%s.Json (%s.page_jsont %s))\n" rt rt (codec t)
-  | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" rt rt
-  | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" rt
-  | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" rt);
+      Printf.bprintf ml "    ~response:(%s.Json (%s.page_jsont %s))\n" !rt !rt (codec t)
+  | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" !rt !rt
+  | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" !rt
+  | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" !rt);
   Buffer.add_string ml "    ()\n\n"
 
 (* A synopsis for types the spec does not describe, from how they are used. *)
@@ -756,14 +755,15 @@ let fallback_docs entries ops =
     entries;
   Hashtbl.find_opt tbl
 
-let generate ~title ~group (entries, ops, skipped) =
+let generate ?(profile = Profile.cloudflare) ~title ~group (entries, ops, skipped) =
+  rt := profile.runtime;
   let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
   let fallback = fallback_docs entries ops in
   Printf.bprintf mli
     "(** %s\n\n\
-    \    Bindings for the operations of the Cloudflare API group [%s].\n\n\
-    \    Generated by [cloudflare-gen] from Cloudflare's OpenAPI specification; do not edit.%s%s *)\n\n"
-    title group
+    \    Bindings for the operations of %s group [%s].\n\n\
+    \    Generated by [%s] from %s; do not edit.%s%s *)\n\n"
+    title profile.api group profile.generator profile.spec
     ("\n\n    Operations: "
     ^ String.concat ", " (List.map (fun op -> Printf.sprintf "{!val-%s}" op.fn) ops)
     ^ ".")
@@ -778,7 +778,7 @@ let generate ~title ~group (entries, ops, skipped) =
                    s.sk_path s.reason)
                l)
         ^ "    }");
-  Buffer.add_string ml "(* Generated by cloudflare-gen; do not edit. *)\n\n[@@@warning \"-30\"]\n\n";
+  Printf.bprintf ml "(* Generated by %s; do not edit. *)\n\n[@@@warning \"-30\"]\n\n" profile.generator;
   Buffer.add_string mli "(** {1 Types} *)\n\n";
   emit_entries ~fallback mli ml entries;
   Buffer.add_string mli "(** {1 Operations}\n\n    Each function describes a request; run it with a transport. *)\n\n";

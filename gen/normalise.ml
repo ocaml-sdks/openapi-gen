@@ -125,8 +125,7 @@ type op = {
   summary : string option;
   description : string option;
   deprecated : bool;
-  token_groups : string list;
-  plans : string list;
+  extra_docs : string list;  (** paragraphs from the profile ([Profile.docs]) *)
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
@@ -220,6 +219,7 @@ type state = {
   keys : (string, string) Hashtbl.t;  (** schema key -> module name *)
   in_progress : (string, unit) Hashtbl.t;
   mutable defining : string list;  (** the modules being defined, innermost first *)
+  profile : Profile.t;
 }
 
 let component st kind name =
@@ -821,7 +821,8 @@ let is_json ct =
   let ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
   ct = "application/json" || String.ends_with ~suffix:"+json" ct
 
-(* Cloudflare's envelope: {success, errors, messages, result, result_info}. *)
+(* The result of an envelope, if the profile has one (Cloudflare's:
+   {success, errors, messages, result, result_info}), or the body. *)
 let response_of st ~meth ~hint s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
@@ -834,17 +835,18 @@ let response_of st ~meth ~hint s =
     vr.props = [] && vr.union = None && vr.prim_type = Some "object"
     && member "additionalProperties" (deref st r) = None
   in
-  if has "success" || (has "errors" && has "messages") then
-    match List.assoc_opt "result" v.props with
-    | None -> Unit_envelope
-    | Some r when meth = "delete" && empty_object r -> Unit_envelope
-    | Some r -> (
-        let rd = deref st r in
-        match (str "type" rd, member "items" rd) with
-        | Some "array", Some items when has "result_info" ->
-            Page_response (role_ty st ~hint:(hint ^ "_item") items)
-        | _ -> Result_response (role_ty st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r))
-  else Json_response (role_ty st ~hint:(hint ^ "_response") s)
+  match st.profile.envelope with
+  | Some env when env.is_envelope has -> (
+      match List.assoc_opt env.result v.props with
+      | None -> Unit_envelope
+      | Some r when env.empty_delete_is_unit && meth = "delete" && empty_object r -> Unit_envelope
+      | Some r -> (
+          let rd = deref st r in
+          match (str "type" rd, member "items" rd) with
+          | Some "array", Some items when has env.page_info ->
+              Page_response (role_ty st ~hint:(hint ^ "_item") items)
+          | _ -> Result_response (role_ty st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r)))
+  | _ -> Json_response (role_ty st ~hint:(hint ^ "_response") s)
 
 let operations st ~group =
   let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
@@ -854,8 +856,8 @@ let operations st ~group =
       List.iter
         (fun meth ->
           match member meth item with
-          | Some o when str "x-fern-sdk-group-name" o = Some group ->
-              let fn = value_name (Option.value ~default:"op" (str "x-fern-sdk-method-name" o)) in
+          | Some o when st.profile.group o = Some group ->
+              let fn = value_name (Option.value ~default:"op" (st.profile.method_name o)) in
               let hint = module_name fn in
               let skip reason =
                 skipped := { sk_fn = fn; sk_meth = meth; sk_path = path; reason } :: !skipped
@@ -966,19 +968,13 @@ let operations st ~group =
                   let body_doc =
                     Option.bind (member "requestBody" o) (fun rb -> str "description" (deref st rb))
                   in
-                  let plans =
-                    match member "x-cfPlanAvailability" o with
-                    | Some (`Assoc l) -> List.filter_map (fun (k, v) -> if v = `Bool true then Some k else None) l
-                    | _ -> []
-                  in
                   ops :=
                     ( {
                         fn; meth; path; params; body; body_doc; response;
                         summary = str "summary" o;
                         description = str "description" o;
                         deprecated = bool "deprecated" o;
-                        token_groups = strings "x-api-token-group" o;
-                        plans;
+                        extra_docs = st.profile.docs o;
                       },
                       deferred )
                     :: !ops
@@ -1042,13 +1038,7 @@ let operations st ~group =
     { op with params = List.stable_sort (fun a b -> compare (pos a) (pos b)) path @ others }
   in
   let ops = List.map (fun op -> dedupe_labels (path_order op)) ops in
-  let scope op =
-    match String.split_on_char '/' op.path with
-    | _ :: "accounts" :: _ -> "account"
-    | _ :: "zones" :: _ -> "zone"
-    | _ :: "user" :: _ -> "user"
-    | _ -> "other"
-  in
+  let scope op = st.profile.scope op.path in
   let count fn = List.length (List.filter (fun o -> o.fn = fn) ops) in
   let used = ref [] in
   let ops =
@@ -1185,12 +1175,13 @@ let mark_nulls entries ops =
         | _ -> e)
     entries
 
-let run ~spec ~group ~prefix =
-  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = [] } in
+let run ?(profile = Profile.cloudflare) ~spec ~group ~prefix () =
+  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile } in
   let ops, skipped = operations st ~group in
   (mark_nulls (entries st) ops, ops, skipped)
 
 (* For other front ends (cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
-let make_state ~spec ~prefix = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = [] }
+let make_state ?(profile = Profile.cloudflare) ~spec ~prefix () =
+  { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile }
 
