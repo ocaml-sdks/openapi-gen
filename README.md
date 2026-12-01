@@ -30,8 +30,8 @@ opam pin add -n git+https://github.com/vouillon/openapi-gen.git
 opam install openapi-gen openapi-lwt-curl
 ```
 
-Generate bindings for a specification, here GitHub's
-([api.github.com.json](https://github.com/github/rest-api-description)),
+In a dune project, generate bindings for a specification, here GitHub's
+([`descriptions/api.github.com/api.github.com.json`](https://github.com/github/rest-api-description/tree/main/descriptions/api.github.com)),
 as library `github_api` in directory `github/`:
 
 ```sh
@@ -54,9 +54,11 @@ let () =
      List.iter (fun (i : Github_api.Issues.Issue.t) -> Printf.printf "#%d %s\n" i.number i.title) issues.items)
 ```
 
-`Github.Client.all` and `fold_pages` follow the pages; credentials can
-also be given per call (`Github.run ~auth:(Openapi_runtime.Token t)`, or
-`~auth:(Openapi_runtime.Headers [])` for none).
+`Github.Client.all` and `fold_pages` follow the pages. Credentials can
+also be given to a client (`Github.Client.make (Openapi_runtime.Token t)`;
+`Openapi_runtime.Headers []` for none: GitHub answers public requests
+anonymously), or per call (`Github.run ~auth`). `GITHUB_LOG=debug` logs
+the requests.
 
 `Github_api.Api` comes from the specification: the base URL is its first
 server's, and the credentials those of its security schemes (a bearer
