@@ -559,12 +559,22 @@ and union_def st ~mname v branches =
       let used = ref [ "Other" ] in
       (* An object alternative without a title is named after a member only
          it has (a required one if possible): With_prompt, With_messages. *)
+      (* Failing that, after its members, if no other alternative has the
+         same ones and there are at most three: With_mode_and_region. *)
       let distinguishing i (vb : view) =
         let others = List.concat (List.mapi (fun j (_, vb') -> if j = i then [] else List.map fst vb'.props) cases) in
         let unique = List.filter (fun (p, _) -> not (List.mem p others)) vb.props in
         match List.find_opt (fun (p, _) -> List.mem p vb.required) unique with
-        | Some (p, _) -> Some p
-        | None -> ( match unique with (p, _) :: _ -> Some p | [] -> None)
+        | Some (p, _) -> Some (snake p)
+        | None -> (
+            match unique with
+            | (p, _) :: _ -> Some (snake p)
+            | [] ->
+                let members (vb : view) = List.sort compare (List.map fst vb.props) in
+                let same = List.exists (fun (j, (_, vb')) -> j <> i && members vb' = members vb) (List.mapi (fun j c -> (j, c)) cases) in
+                let n = List.length vb.props in
+                if n >= 1 && n <= 3 && not same then Some (String.concat "_and_" (List.map (fun (p, _) -> snake p) vb.props))
+                else None)
       in
       let ucases =
         List.mapi
@@ -578,7 +588,7 @@ and union_def st ~mname v branches =
             let hint =
               match (str "title" target, with_member) with
               | Some t, _ -> mname ^ "_" ^ snake t
-              | None, Some p -> mname ^ "_with_" ^ snake p
+              | None, Some p -> mname ^ "_with_" ^ p
               | None, None -> Printf.sprintf "%s_%d" mname (i + 1)
             in
             let uty = ty_of st ~hint b in
@@ -610,7 +620,7 @@ and union_def st ~mname v branches =
             in
             let base =
               match (with_member, str "title" target, schema_ref_name b) with
-              | Some p, _, _ -> module_name ("with_" ^ snake p)
+              | Some p, _, _ -> module_name ("with_" ^ p)
               | None, Some t, None when snake t <> "" -> module_name (snake t)
               | _ -> base
             in
