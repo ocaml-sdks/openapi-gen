@@ -740,8 +740,11 @@ let fallback_docs entries ops =
         (fun m -> add m (Printf.sprintf "Request body of {!val-%s}." op.fn))
         (match op.body with Some (Json_body t) -> named t | Some (Multipart_body m | Form_body m) -> Some m | _ -> None);
       (match op.response with
-      | Json_response t | Result_response (t, _) | Page_response t | List_page (t, _) | Link_list (t, _, _) ->
-          Option.iter (fun m -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)) (named t)
+      | Json_response t | Result_response (t, _) ->
+          let what = match t with List _ -> "An item of the response" | _ -> "Response" in
+          Option.iter (fun m -> add m (Printf.sprintf "%s of {!val-%s}." what op.fn)) (named t)
+      | Page_response t | List_page (t, _) | Link_list (t, _, _) ->
+          Option.iter (fun m -> add m (Printf.sprintf "An item of the response of {!val-%s}." op.fn)) (named t)
       | Text_response | Empty_response | Unit_envelope -> ());
       List.iter
         (fun p ->

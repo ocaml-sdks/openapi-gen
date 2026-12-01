@@ -9,3 +9,5 @@ THINGS_TOKEN: Token t
 THINGS_API_KEY: Headers X-Key=k
 THINGS_TOKEN, THINGS_API_KEY: Token t
 Openapi_runtime.Env_api.config_from_env: set THINGS_TOKEN or THINGS_API_KEY
+stars: user a, user b
+stars: star 2020-01-01

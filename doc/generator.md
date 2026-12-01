@@ -44,6 +44,12 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
     - The first alternative that decodes wins.
   - **Unions covering every JSON kind, and free-form objects** stay
     `Jsont.json`.
+  - **Alternatives between lists of objects** (`Alternatives`) become a
+    list of the alternatives between the objects, each item told apart
+    by its members (GitHub's stargazers: users, or users with a date).
+    Otherwise a list would decode as the first alternative, absent required
+    members taking their zero value. Lists of numbers or lists stay
+    alternatives: decoding tells them apart by kind.
   - **Recursive types** (and mutually recursive ones) are generated in
     recursive modules.
 - **Operations:** path, query and header parameters become labelled

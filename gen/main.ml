@@ -30,7 +30,7 @@ let profile_of_name name =
 let load ?overrides spec =
   let spec = Yojson.Safe.from_file spec in
   let spec = match overrides with Some file -> Overrides.apply ~file spec | None -> spec in
-  Openapi31.apply spec
+  Alternatives.lists (Openapi31.apply spec)
 
 let group ~profile spec group modname outdir =
   let ir = Normalise.run ~profile ~spec ~group ~prefix:"" () in

@@ -137,6 +137,63 @@
      }
     }
    }
+  },
+  "/v1/things/stars": {
+   "get": {
+    "operationId": "things_stars",
+    "tags": [
+     "things"
+    ],
+    "parameters": [
+     {
+      "name": "per_page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "headers": {
+       "Link": {
+        "description": "Next page",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/User"
+           }
+          },
+          {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Star"
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -204,6 +261,34 @@
         "type": "string"
        }
       }
+     }
+    }
+   },
+   "User": {
+    "type": "object",
+    "required": [
+     "login"
+    ],
+    "properties": {
+     "login": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     }
+    }
+   },
+   "Star": {
+    "type": "object",
+    "required": [
+     "starred_at"
+    ],
+    "properties": {
+     "starred_at": {
+      "type": "string"
+     },
+     "user": {
+      "$ref": "#/components/schemas/User"
      }
     }
    }

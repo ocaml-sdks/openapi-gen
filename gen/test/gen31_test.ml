@@ -49,3 +49,22 @@ let () =
   match A.config_from_env ~getenv:(fun _ -> None) () with
   | _ -> print_endline "none: accepted?"
   | exception Failure m -> print_endline m
+
+(* Alternatives between lists of objects: a list of alternatives, each item
+   told apart by its members (as GitHub's stargazers). *)
+let () =
+  let op = M.stars ~per_page:2 () in
+  List.iter
+    (fun body ->
+      match Openapi_runtime.of_http op ~status:200 body with
+      | Error e -> Format.printf "stars: %a@." Openapi_runtime.pp_error e
+      | Ok p ->
+          Printf.printf "stars: %s\n"
+            (String.concat ", "
+               (List.map
+                  (function
+                    | M.Stars_item.User (u : M.User.t) -> "user " ^ u.login
+                    | Star (s : M.Star.t) -> "star " ^ s.starred_at
+                    | Other _ -> "other")
+                  p.items)))
+    [ {|[{"login":"a","id":1},{"login":"b"}]|}; {|[{"starred_at":"2020-01-01","user":{"login":"c"}}]|} ]
