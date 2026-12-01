@@ -194,6 +194,64 @@
      }
     }
    }
+  },
+  "/v1/things/peek": {
+   "get": {
+    "operationId": "things_peek",
+    "tags": [
+     "things"
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "examples": {
+        "a": {
+         "summary": "misplaced"
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/things/poke": {
+   "post": {
+    "operationId": "things_poke",
+    "tags": [
+     "things"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {}
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {

@@ -948,7 +948,16 @@ let operations st ~group =
                     | Some (_, c) -> (
                         match member "schema" c with
                         | Some s -> (Ok (Some (Json_body (role_ty st ~hint:(hint ^ "_body") s))), variant)
-                        | None -> (Error "request body without schema", None))
+                        | None ->
+                            (* No schema: an optional body is left out (GitHub's
+                               repos/get-content declares one with examples
+                               only); a required one is any JSON. *)
+                            let required =
+                              match Option.map (deref st) (member "requestBody" o) with
+                              | Some rb -> bool "required" rb
+                              | None -> false
+                            in
+                            if required then (Ok (Some (Json_body (Prim Json))), variant) else (Ok None, variant))
                     | None -> (
                         (* Bytes or text: the caller provides the encoded body. *)
                         match

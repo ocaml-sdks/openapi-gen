@@ -80,6 +80,9 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
     existing definitions.
   - **Operations that also take JSON or raw bytes** keep that body, and
     get a second function, suffixed `_multipart`, for the form.
+  - **A JSON body without a schema** is left out if it is optional (as
+    GitHub's `repos/get-content` declares one, with examples only), and is
+    any JSON (`Jsont.json`) if it is required.
 - **Lenient decoding:** decoding follows the leniency of Cloudflare's
   official Go SDK. A required scalar or list member decodes `null` or
   absence to its zero value, optional members accept both absent and

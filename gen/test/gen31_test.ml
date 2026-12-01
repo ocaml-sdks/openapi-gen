@@ -68,3 +68,9 @@ let () =
                     | Other _ -> "other")
                   p.items)))
     [ {|[{"login":"a","id":1},{"login":"b"}]|}; {|[{"starred_at":"2020-01-01","user":{"login":"c"}}]|} ]
+
+(* Request bodies without a schema: an optional one is left out, a required
+   one is any JSON. *)
+let () =
+  let peek = M.peek () and poke = M.poke ~body:(Jsont.Json.object' []) () in
+  Printf.printf "peek: body %b; poke: body %b\n" (peek.body <> None) (poke.body <> None)
