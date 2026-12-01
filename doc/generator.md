@@ -7,6 +7,10 @@ How the REST API bindings are generated from Cloudflare's OpenAPI specification.
 `gen/spec/VERSION`) and `gen/overrides.json`. The output is committed, so building
 the packages needs neither. CI checks that regenerating changes nothing.
 
+A weekly workflow (`.github/workflows/spec-update.yml`) runs
+`gen/update-spec.sh` and opens (or updates) a pull request from the branch
+`spec-update` with the summary, and starts CI on it.
+
 `gen/update-spec.sh [REV]` updates the spec to `cloudflare/api-schemas` at
 `REV` (by default its latest commit), regenerates `api/`, and prints what
 changed in the interfaces: groups, operations and types removed or added
