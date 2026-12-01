@@ -53,6 +53,12 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes
+400 {"success":false,"errors":[{"code":10013,"message":"namespace not found"}],"messages":[]} HTTP 400; error 10013: namespace not found
+429 {"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"},"request_id":"req_1"} HTTP 429, rate_limit_error: Rate limited
+400 {"error":"bad thing"}                                                  HTTP 400: bad thing
+404 {"message":"Not Found"}                                                HTTP 404: Not Found
+502 <html>Bad Gateway</html>                                               HTTP 502, unexpected response: Expected JSON value but found <
+x-api-key: k; anthropic-version: 2023-06-01
 == Config.from_env
 Token tok, http://localhost:8787, 5s, app/1, log true
 GET http://localhost:8787/zones

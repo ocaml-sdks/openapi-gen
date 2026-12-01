@@ -1227,6 +1227,11 @@ let mark_nulls entries ops =
 let run ?(profile = Profile.cloudflare) ~spec ~group ~prefix () =
   let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile } in
   let ops, skipped = operations st ~group in
+  List.iter
+    (fun name ->
+      let r = `Assoc [ ("$ref", `String ("#/components/schemas/" ^ name)) ] in
+      ignore (ty_of st ~hint:(module_name (strip_prefix st name)) r))
+    (profile.extra_schemas group);
   (mark_nulls (entries st) ops, ops, skipped)
 
 (* For other front ends (cloudflare-gen-workers): a state over a spec holding only

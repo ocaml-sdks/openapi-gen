@@ -61,6 +61,7 @@ let pp_auth = function
   | Some (R.Token t) -> "Token " ^ t
   | Some (R.Key { email; key }) -> Printf.sprintf "Key %s %s" email key
   | Some (R.Service_key k) -> "Service_key " ^ k
+  | Some (R.Headers h) -> "Headers " ^ String.concat ", " (List.map fst h)
 
 let auth_from_env () =
   print_endline "== Auth.from_env";
@@ -164,15 +165,35 @@ let retryable () =
 
 (* Decoding errors: plain text (no ANSI escapes), and the start of a large
    body only. *)
+let op_get () = R.make ~meth:`GET ~path:"/v1/models" ~response:R.Empty ()
+
 let errors () =
   print_endline "== Errors";
   let op = R.make ~meth:`GET ~path:"/x" ~response:(R.Json (R.result_jsont Jsont.int)) () in
   (match R.of_http op ~status:200 {|{"success":true,"errors":[],"messages":[],"result":"no"}|} with
   | Error (R.Unexpected { reason; _ }) -> Printf.printf "reason has escapes: %b\n" (String.contains reason '\027')
   | _ -> print_endline "decoded?!");
-  match R.of_http op ~status:503 (String.make 200_000 'x') with
+  (match R.of_http op ~status:503 (String.make 200_000 'x') with
   | Error (R.Unexpected { body; _ }) -> Printf.printf "error body kept: %d of 200000 bytes\n" (String.length body)
-  | _ -> print_endline "no error?!"
+  | _ -> print_endline "no error?!");
+  (* Error bodies: Cloudflare's, the general forms (Anthropic's...), other. *)
+  List.iter
+    (fun (status, body) ->
+      match R.of_http op ~status body with
+      | Error e -> Format.printf "%d %-70s %a@." status body R.pp_error e
+      | Ok _ -> print_endline "no error?!")
+    [
+      (400, {|{"success":false,"errors":[{"code":10013,"message":"namespace not found"}],"messages":[]}|});
+      (429, {|{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"},"request_id":"req_1"}|});
+      (400, {|{"error":"bad thing"}|});
+      (404, {|{"message":"Not Found"}|});
+      (502, {|<html>Bad Gateway</html>|});
+    ];
+  (* Credentials as headers. *)
+  let r = R.to_http ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01") ]) (op_get ()) in
+  print_endline
+    (String.concat "; "
+       (List.filter_map (fun (k, v) -> if k = "x-api-key" || k = "anthropic-version" then Some (k ^ ": " ^ v) else None) r.headers))
 
 let config () =
   print_endline "== Config.from_env";

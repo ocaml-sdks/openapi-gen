@@ -141,6 +141,22 @@ alternatives changed.
   runtime is split, the code generated this way calls `Cloudflare_runtime`
   (only its general parts). The rest of the driver (`main.ml`) is
   Cloudflare's: its library layout and `groups.json`.
+- **The runtime** is split. `Openapi_runtime` (`runtime/core/`) is what
+  generated code needs whatever the API:
+  - operations;
+  - path and query encoding;
+  - multipart bodies;
+  - union and lenient codecs;
+  - pages;
+  - server-sent events (`Sse`).
+
+  `Cloudflare_runtime` includes it, and adds Cloudflare's base URL, its
+  envelope, credentials and errors, and the transport helpers, retries,
+  logs and settings that the runners use. Code generated for plain specs
+  links with `Openapi_runtime` alone. It runs with the same runners, given
+  `Headers` credentials (other APIs' errors decode as `Status`).
+  `extra_schemas` in a profile generates schemas no operation refers to.
+  Anthropic's names its stream events, which `Sse.decode` decodes.
 - **OpenAPI 3.1** (`gen/src/openapi31.ml`): 3.1 schemas are rewritten
   into the 3.0 forms the generator reads:
   - `anyOf`/`oneOf` with `{"type": "null"}` becomes `nullable`;

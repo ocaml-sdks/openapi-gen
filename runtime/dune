@@ -1,0 +1,6 @@
+; What code generated from an OpenAPI specification needs, whatever the API
+; (Cloudflare_runtime includes it).
+(library
+ (name openapi_runtime)
+ (public_name cloudflare-api.openapi-runtime)
+ (libraries jsont jsont.bytesrw))

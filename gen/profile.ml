@@ -49,6 +49,9 @@ type t = {
   pages : list_pages list;
       (** Without an envelope: the shapes of paginated lists, tried in order
           (a response with these members, from an operation taking [param]). *)
+  extra_schemas : string -> string list;
+      (** Schemas (component names) to generate in a group although no
+          operation refers to them (e.g. the events of a stream). *)
   client_headers : string list;
       (** Header parameters the client sends with every request (an API
           version): left out of the operations (lowercase names). *)
@@ -78,6 +81,7 @@ let cloudflare =
           empty_delete_is_unit = true;
         };
     pages = [];
+    extra_schemas = (fun _ -> []);
     client_headers = [];
     docs =
       (fun o ->
@@ -205,6 +209,7 @@ let default =
         { items = "data"; next = "next_page"; more = None; param = "page" };
         { items = "data"; next = "last_id"; more = Some "has_more"; param = "after_id" };
       ];
+    extra_schemas = (fun _ -> []);
     client_headers = [];
     docs = (fun _ -> []);
     scope = (fun path -> match List.filter (( <> ) "") (String.split_on_char '/' path) with s :: _ -> s | [] -> "other");
@@ -218,6 +223,10 @@ let anthropic =
     api = "the Anthropic API";
     spec = "Anthropic's OpenAPI specification";
     client_headers = [ "anthropic-version" ];
+    (* The events of streamed messages (stream: true), which the
+       specification describes but no operation returns. *)
+    extra_schemas =
+      (function "messages" -> [ "MessageStreamEvent" ] | "beta_messages" -> [ "BetaMessageStreamEvent" ] | _ -> []);
   }
 
 let of_name = function "default" -> Some default | "anthropic" -> Some anthropic | "cloudflare" -> Some cloudflare | _ -> None

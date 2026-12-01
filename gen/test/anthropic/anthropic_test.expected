@@ -16,3 +16,12 @@ files: GET https://api.anthropic.com/v1/files
 files: GET https://api.anthropic.com/v1/files?page=page_2
   b.txt
 files: no more pages
+stream:
+  message_start: message msg_1
+  content_block_start: another kind
+  ping: other
+  content_block_delta: text "Hello"
+  content_block_delta: text ", world"
+  content_block_stop: another kind
+  message_delta: stop_reason end_turn
+  message_stop: stop

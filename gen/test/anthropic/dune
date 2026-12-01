@@ -17,10 +17,11 @@
  (name anthropic_test_api)
  (modules messages models files)
  (flags (:standard -w -a))
- (libraries cloudflare_runtime jsont))
+ ; Only the general runtime: generated code needs nothing of Cloudflare's.
+ (libraries openapi_runtime jsont))
 
 (test
  (name anthropic_test)
  (modules anthropic_test)
  (package cloudflare-gen)
- (libraries anthropic_test_api cloudflare_runtime jsont))
+ (libraries anthropic_test_api openapi_runtime cloudflare_runtime jsont))

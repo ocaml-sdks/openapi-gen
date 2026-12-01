@@ -81,3 +81,56 @@ let () =
       {|{"data":[{"type":"file","id":"file_1","filename":"a.pdf","mime_type":"application/pdf","size_bytes":10,"created_at":"2026-11-01T00:00:00Z"}],"next_page":"page_2"}|};
       {|{"data":[{"type":"file","id":"file_2","filename":"b.txt","mime_type":"text/plain","size_bytes":3,"created_at":"2026-11-01T00:00:00Z"}],"next_page":null}|};
     ]
+
+(* A streamed message (stream: true): server-sent events, in chunks that
+   split lines and events anywhere, decoded with the generated union. *)
+let () =
+  print_endline "stream:";
+  let stream =
+    String.concat "\n"
+      [
+        "event: message_start";
+        {|data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-opus-5-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":25,"output_tokens":1}}}|};
+        "";
+        "event: content_block_start";
+        {|data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"","citations":null}}|};
+        "";
+        "event: ping";
+        {|data: {"type": "ping"}|};
+        "";
+        "event: content_block_delta";
+        {|data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}|};
+        "";
+        "event: content_block_delta";
+        {|data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":", world"}}|};
+        "";
+        "event: content_block_stop";
+        {|data: {"type":"content_block_stop","index":0}|};
+        "";
+        "event: message_delta";
+        {|data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":15}}|};
+        "";
+        "event: message_stop";
+        {|data: {"type":"message_stop"}|};
+        "";
+        "";
+      ]
+  in
+  let p = Openapi_runtime.Sse.parser () in
+  let chunks = List.init ((String.length stream + 36) / 37) (fun i -> String.sub stream (i * 37) (min 37 (String.length stream - (i * 37)))) in
+  let events = List.concat_map (Openapi_runtime.Sse.feed p) chunks @ Openapi_runtime.Sse.finish p in
+  List.iter
+    (fun (e : Openapi_runtime.Sse.event) ->
+      let name = Option.value ~default:"-" e.event in
+      match Openapi_runtime.Sse.decode M.Message_stream_event.jsont e with
+      | Error err -> Printf.printf "  %s: decode error: %s\n" name err
+      | Ok ev ->
+          Printf.printf "  %s: %s\n" name
+            (match ev.type_ with
+            | Message_start s -> "message " ^ s.message.id
+            | Content_block_delta { delta = { type_ = Text_delta t }; _ } -> Printf.sprintf "text %S" t.text
+            | Message_delta d -> "stop_reason " ^ Option.fold ~none:"null" ~some:M.Stop_reason.to_string d.delta.stop_reason
+            | Message_stop -> "stop"
+            | Other _ -> "other"
+            | _ -> "another kind"))
+    events
