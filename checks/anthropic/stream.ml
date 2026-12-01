@@ -15,7 +15,7 @@ let () =
         prerr_endline "set ANTHROPIC_API_KEY";
         exit 2
   in
-  let auth = Cloudflare_runtime.Headers [ ("x-api-key", key); ("anthropic-version", "2023-06-01") ] in
+  let auth = Openapi_runtime.Headers [ ("x-api-key", key); ("anthropic-version", "2023-06-01") ] in
   let op =
     M.create
       ~body:
@@ -51,7 +51,7 @@ let () =
   Lwt_main.run
     (Lwt.catch
        (fun () ->
-         let* d = Cloudflare_lwt.download ~base_url:"https://api.anthropic.com" ~auth op in
+         let* d = Openapi_lwt.download ~base_url:"https://api.anthropic.com" ~auth op in
          Printf.printf "HTTP %d, %s\n" d.status
            (Option.value ~default:"?"
               (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Some v else None) d.headers));
@@ -60,7 +60,7 @@ let () =
          Printf.printf "text: %S\n" (Buffer.contents text);
          Lwt.return_unit)
        (function
-         | Cloudflare_lwt.Error e ->
-             Format.printf "error: %a@." Cloudflare_runtime.pp_error e;
+         | Openapi_lwt.Error e ->
+             Format.printf "error: %a@." Openapi_runtime.pp_error e;
              Lwt.return_unit
          | e -> Lwt.fail e))

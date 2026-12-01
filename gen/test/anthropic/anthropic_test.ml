@@ -2,7 +2,7 @@
    3.1), without calling the API: a Messages request built with make, a
    typical response decoded, and the two kinds of paginated lists. *)
 module M = Anthropic_test_api.Messages
-module R = Cloudflare_runtime
+module R = Openapi_runtime
 
 let () =
   let op =

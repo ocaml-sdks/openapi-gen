@@ -1,0 +1,14 @@
+; The generator: a library (for other front ends, e.g. cloudflare-gen) and
+; the openapi-gen command.
+(library
+ (name openapi_gen)
+ (public_name openapi-gen)
+ (modules markdown_odoc profile openapi31 normalise emit overrides)
+ (libraries cmarkit yojson str))
+
+(executable
+ (name main)
+ (public_name openapi-gen)
+ (package openapi-gen)
+ (modules main)
+ (libraries openapi_gen yojson))

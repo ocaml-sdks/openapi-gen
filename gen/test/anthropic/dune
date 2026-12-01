@@ -1,4 +1,4 @@
-; The generator's plain mode (Profile.default, OpenAPI 3.1) on Anthropic's
+; The generator (Profile.anthropic, OpenAPI 3.1) on Anthropic's
 ; specification (spec.json.gz, see SOURCE): the messages, models and files
 ; groups are generated, compiled, and used without calling the API.
 (rule
@@ -9,19 +9,18 @@
  (deps spec.json)
  (action
   (progn
-   (run %{exe:../../src/main.exe} --plain-group anthropic spec.json messages messages .)
-   (run %{exe:../../src/main.exe} --plain-group anthropic spec.json models models .)
-   (run %{exe:../../src/main.exe} --plain-group anthropic spec.json files files .))))
+   (run %{exe:../../main.exe} --group anthropic spec.json messages messages .)
+   (run %{exe:../../main.exe} --group anthropic spec.json models models .)
+   (run %{exe:../../main.exe} --group anthropic spec.json files files .))))
 
 (library
  (name anthropic_test_api)
  (modules messages models files)
  (flags (:standard -w -a))
- ; Only the general runtime: generated code needs nothing of Cloudflare's.
- (libraries cloudflare-api.openapi-runtime jsont))
+ (libraries openapi-runtime jsont))
 
 (test
  (name anthropic_test)
  (modules anthropic_test)
- (package cloudflare-gen)
- (libraries anthropic_test_api openapi_runtime cloudflare_runtime jsont))
+ (package openapi-gen)
+ (libraries anthropic_test_api openapi-runtime jsont))

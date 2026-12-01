@@ -19,8 +19,8 @@ let () =
 let () =
   let show name op body =
     let headers = [ ("Link", {|<https://x/v1/things/all?per_page=1&page=2>; rel="next"|}) ] in
-    match Cloudflare_runtime.of_http ~headers op ~status:200 body with
-    | Error e -> Format.printf "%s: %a@." name Cloudflare_runtime.pp_error e
+    match Openapi_runtime.of_http ~headers op ~status:200 body with
+    | Error e -> Format.printf "%s: %a@." name Openapi_runtime.pp_error e
     | Ok (p : M.Thing.t Openapi_runtime.page) ->
         Printf.printf "%s: %d item(s), total %s, next %s\n" name (List.length p.items)
           (match p.info with Some { total_count = Some n; _ } -> string_of_int n | _ -> "-")

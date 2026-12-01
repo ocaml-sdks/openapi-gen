@@ -1,10 +1,13 @@
-(* The runtime's client conveniences: User-Agent, credentials from the
-   environment, Retry-After, retry predicates, settings and log events. *)
+(* The runtime: pages, server-sent events, decoding, requests (User-Agent,
+   credentials), Retry-After and retry predicates, errors, settings from
+   the environment and log events. *)
 
-module R = Cloudflare_runtime
+module R = Openapi_runtime
+
+let base_url = "https://api.example.com/v1"
 
 let op ?headers () =
-  R.make ~meth:`GET ~path:"/zones" ?headers ~response:R.Empty ()
+  R.make ~meth:`GET ~path:"/things" ?headers ~response:R.Empty ()
 
 let header name (r : R.http_request) = List.assoc_opt name r.headers
 let show = function Some s -> s | None -> "-"
@@ -20,17 +23,21 @@ let ua s =
 let user_agent () =
   print_endline "== User-Agent";
   Printf.printf "default_user_agent prefix: %b\n"
-    (String.starts_with ~prefix:"cloudflare-ocaml/" R.default_user_agent);
+    (String.starts_with ~prefix:"ocaml-openapi/" R.default_user_agent);
   let auth = R.Token "t" in
   Printf.printf "default: %s\n"
-    (ua (show (header "User-Agent" (R.to_http ~auth (op ())))));
+    (ua (show (header "User-Agent" (R.to_http ~base_url ~auth (op ())))));
   Printf.printf "app: %s\n"
     (ua
        (show
           (header "User-Agent"
-             (R.to_http ~user_agent:"my-app/1.2" ~auth (op ())))));
+             (R.to_http ~base_url ~user_agent:"my-app/1.2" ~auth (op ())))));
+  Printf.printf "agent: %s\n"
+    (show
+       (header "User-Agent"
+          (R.to_http ~base_url ~agent:"lib/2" ~user_agent:"my-app/1.2" ~auth (op ()))));
   let r =
-    R.to_http ~user_agent:"my-app/1.2" ~auth
+    R.to_http ~base_url ~user_agent:"my-app/1.2" ~auth
       (op ~headers:[ ("User-Agent", "mine") ] ())
   in
   Printf.printf "set by the op: %s (%d)\n"
@@ -40,47 +47,21 @@ let user_agent () =
           (fun (k, _) -> String.lowercase_ascii k = "user-agent")
           r.headers))
 
+let getenv vars name = List.assoc_opt name vars
+
+let pp_auth = function
+  | R.Token t -> "Token " ^ t
+  | R.Headers h -> "Headers " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h)
+
 let auth_headers () =
   print_endline "== Auth headers";
   List.iter
     (fun (name, auth) ->
-      let r = R.to_http ~auth (op ()) in
+      let r = R.to_http ~base_url:(base_url ^ "/") ~auth (op ()) in
       let hs = List.filter (fun (k, _) -> k <> "User-Agent") r.headers in
-      Printf.printf "%s: %s\n" name
+      Printf.printf "%s: %s %s\n" name r.url
         (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) hs)))
-    [
-      ("token", R.Token "tok");
-      ("key", R.Key { email = "a@example.com"; key = "k" });
-      ("service key", R.Service_key "v1.0-sk");
-    ]
-
-let getenv vars name = List.assoc_opt name vars
-
-let pp_auth = function
-  | None -> "none"
-  | Some (R.Token t) -> "Token " ^ t
-  | Some (R.Key { email; key }) -> Printf.sprintf "Key %s %s" email key
-  | Some (R.Service_key k) -> "Service_key " ^ k
-  | Some (R.Headers h) -> "Headers " ^ String.concat ", " (List.map fst h)
-
-let auth_from_env () =
-  print_endline "== Auth.from_env";
-  List.iter
-    (fun vars ->
-      Printf.printf "%s\n" (pp_auth (R.Auth.from_env ~getenv:(getenv vars) ())))
-    [
-      [];
-      [ ("CLOUDFLARE_API_TOKEN", "tok") ];
-      [ ("CLOUDFLARE_API_KEY", "k"); ("CLOUDFLARE_EMAIL", "a@example.com") ];
-      [ ("CLOUDFLARE_API_KEY", "k") ];
-      [ ("CLOUDFLARE_API_USER_SERVICE_KEY", "sk") ];
-      [
-        ("CLOUDFLARE_API_TOKEN", "tok");
-        ("CLOUDFLARE_API_KEY", "k");
-        ("CLOUDFLARE_EMAIL", "a@example.com");
-      ];
-      [ ("CLOUDFLARE_API_TOKEN", "") ];
-    ]
+    [ ("token", R.Token "tok"); ("headers", R.Headers [ ("x-api-key", "k") ]) ]
 
 let pp_delay = function None -> "none" | Some d -> Printf.sprintf "%.3f" d
 
@@ -124,9 +105,7 @@ let retry_after () =
 
 let retryable () =
   print_endline "== Retry predicates";
-  let body =
-    {|{"success":false,"errors":[{"code":1,"message":"no"}],"messages":[],"result":null}|}
-  in
+  let body = {|{"error":{"type":"overloaded","message":"no"}}|} in
   let decode ?retryable status =
     match
       R.Retry.decode ?retryable
@@ -169,14 +148,15 @@ let op_get () = R.make ~meth:`GET ~path:"/v1/models" ~response:R.Empty ()
 
 let errors () =
   print_endline "== Errors";
-  let op = R.make ~meth:`GET ~path:"/x" ~response:(R.Json (R.result_jsont Jsont.int)) () in
-  (match R.of_http op ~status:200 {|{"success":true,"errors":[],"messages":[],"result":"no"}|} with
+  let op = R.make ~meth:`GET ~path:"/x" ~response:(R.Json Jsont.int) () in
+  (match R.of_http op ~status:200 {|"no"|} with
   | Error (R.Unexpected { reason; _ }) -> Printf.printf "reason has escapes: %b\n" (String.contains reason '\027')
   | _ -> print_endline "decoded?!");
   (match R.of_http op ~status:503 (String.make 200_000 'x') with
   | Error (R.Unexpected { body; _ }) -> Printf.printf "error body kept: %d of 200000 bytes\n" (String.length body)
   | _ -> print_endline "no error?!");
-  (* Error bodies: Cloudflare's, the general forms (Anthropic's...), other. *)
+  (* Error bodies: error lists (Cloudflare's), the general forms
+     (Anthropic's...), other. *)
   List.iter
     (fun (status, body) ->
       match R.of_http op ~status body with
@@ -193,48 +173,47 @@ let errors () =
       (502, {|<html>Bad Gateway</html>|});
     ];
   (* Credentials as headers. *)
-  let r = R.to_http ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01"); ("User-Agent", "mine") ]) (op_get ()) in
+  let r = R.to_http ~base_url ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01"); ("User-Agent", "mine") ]) (op_get ()) in
   Printf.printf "User-Agent headers: %s\n"
     (String.concat ", " (List.filter_map (fun (k, v) -> if String.lowercase_ascii k = "user-agent" then Some v else None) r.headers));
   print_endline
     (String.concat "; "
        (List.filter_map (fun (k, v) -> if k = "x-api-key" || k = "anthropic-version" then Some (k ^ ": " ^ v) else None) r.headers))
 
+(* An API configured by environment variables. *)
+module Github = R.Env_api (struct
+  let name = "GITHUB"
+  let base_url = Some "https://api.github.com"
+end)
+
 let config () =
-  print_endline "== Config.from_env";
+  print_endline "== Env_api";
   let c =
-    R.Config.from_env
-      ~getenv:
-        (getenv
-           [
-             ("CLOUDFLARE_API_TOKEN", "tok");
-             ("CLOUDFLARE_BASE_URL", "http://localhost:8787");
-           ])
+    Github.config_from_env
+      ~getenv:(getenv [ ("GITHUB_TOKEN", "tok"); ("GITHUB_BASE_URL", "http://localhost:8787") ])
       ~timeout:5. ~user_agent:"app/1" ~log:ignore ()
   in
-  Printf.printf "%s, %s, %.0fs, %s, log %b\n" (pp_auth (Some c.auth))
-    (show c.base_url) c.timeout (show c.user_agent) (c.log <> None);
-  let r =
-    R.to_http ?base_url:c.base_url ?user_agent:c.user_agent ~auth:c.auth (op ())
-  in
-  Printf.printf "%s %s\n" r.meth r.url;
-  match R.Config.from_env ~getenv:(getenv []) () with
+  Printf.printf "%s, %s, %.0fs, %s, log %b\n" (pp_auth c.auth) (show c.base_url) c.timeout (show c.user_agent)
+    (c.log <> None);
+  let c = Github.config_from_env ~getenv:(getenv [ ("GITHUB_TOKEN", "tok") ]) () in
+  Printf.printf "default base URL: %s\n" (show c.base_url);
+  (match Github.config_from_env ~getenv:(getenv []) () with
   | _ -> print_endline "no credentials: accepted?"
-  | exception Failure _ -> print_endline "no credentials: Failure"
+  | exception Failure m -> Printf.printf "no credentials: %s\n" m);
+  Printf.printf "Default_api base URL: %s\n" (show R.Default_api.base_url)
 
 let log () =
   print_endline "== Log";
   let levels = [ None; Some "debug"; Some "info"; Some "DEBUG"; Some "off" ] in
   List.iter
     (fun level ->
-      let vars =
-        match level with None -> [] | Some l -> [ ("CLOUDFLARE_LOG", l) ]
-      in
-      Printf.printf "CLOUDFLARE_LOG=%s: %b\n" (show level)
-        (R.Log.from_env ~getenv:(getenv vars) () <> None))
+      let vars = match level with None -> [] | Some l -> [ ("OPENAPI_LOG", l) ] in
+      Printf.printf "OPENAPI_LOG=%s: %b\n" (show level) (R.Log.from_env ~getenv:(getenv vars) () <> None))
     levels;
+  Printf.printf "GITHUB_LOG=debug: %b\n"
+    (R.Log.from_env ~var:"GITHUB_LOG" ~getenv:(getenv [ ("GITHUB_LOG", "debug") ]) () <> None);
   let error = R.Retry.timed_out 2. in
-  let meth = "GET" and url = "https://api.cloudflare.com/client/v4/zones" in
+  let meth = "GET" and url = "https://api.example.com/v1/things" in
   List.iter
     (fun e -> Format.printf "%a@." R.Log.pp e)
     [
@@ -351,7 +330,6 @@ let () =
   decode_json ();
   user_agent ();
   auth_headers ();
-  auth_from_env ();
   retry_after ();
   retryable ();
   errors ();

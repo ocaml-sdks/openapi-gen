@@ -778,7 +778,7 @@ let parts_def st ~mname ~urlencoded j =
           else
             match (str "type" d, member "items" d) with
             | Some "array", Some items when is_binary st items ->
-                if str "x-cloudflare-gen-part-name" s = Some "filename" || str "x-cloudflare-gen-part-name" d = Some "filename" then
+                if str "x-openapi-gen-part-name" s = Some "filename" || str "x-openapi-gen-part-name" d = Some "filename" then
                   Files_by_filename
                 else Files
             | _ -> (
@@ -1254,7 +1254,7 @@ let mark_nulls entries ops =
         | _ -> e)
     entries
 
-let run ?(profile = Profile.cloudflare) ~spec ~group ~prefix () =
+let run ~(profile : Profile.t) ~spec ~group ~prefix () =
   let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile } in
   let ops, skipped = operations st ~group in
   List.iter
@@ -1264,8 +1264,8 @@ let run ?(profile = Profile.cloudflare) ~spec ~group ~prefix () =
     (profile.extra_schemas group);
   (mark_nulls (entries st) ops, ops, skipped)
 
-(* For other front ends (cloudflare-gen-workers): a state over a spec holding only
+(* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
-let make_state ?(profile = Profile.cloudflare) ~spec ~prefix () =
+let make_state ~(profile : Profile.t) ~spec ~prefix () =
   { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile }
 

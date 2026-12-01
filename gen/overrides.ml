@@ -1,10 +1,8 @@
-(* Corrections to the specification, from observed API behaviour. They live
-   in gen/overrides.json: a map from a JSON pointer
-   to a JSON Merge Patch (RFC 7386) applied to the object found there: its
-   members are merged recursively, and a null member deletes the key. *)
-
-let file_from_env = Sys.getenv_opt "CLOUDFLARE_GEN_OVERRIDES"
-let file = Option.value ~default:"gen/overrides.json" file_from_env
+(* Corrections to a specification, e.g. from observed API behaviour, in a
+   JSON file: a map from a JSON pointer to a JSON Merge Patch (RFC 7386)
+   applied to the object found there: its members are merged recursively,
+   and a null member deletes the key. Members whose name starts with "_"
+   are comments. *)
 
 let rec merge (target : Yojson.Safe.t) (patch : Yojson.Safe.t) =
   match (target, patch) with
@@ -36,11 +34,8 @@ let rec update (j : Yojson.Safe.t) path f =
       | _ -> failwith ("override: invalid array index " ^ k))
   | k :: _, _ -> failwith ("override: cannot index with " ^ k)
 
-let apply ?file:opt_file spec =
-  let explicit = Option.is_some opt_file || Option.is_some file_from_env in
-  let file = Option.value ~default:file opt_file in
-  if not (Sys.file_exists file) then
-    if explicit then failwith ("overrides file not found: " ^ file) else spec
+let apply ~file spec =
+  if not (Sys.file_exists file) then failwith ("overrides file not found: " ^ file)
   else
     match Yojson.Safe.from_file file with
     | `Assoc overrides ->
@@ -57,4 +52,4 @@ let apply ?file:opt_file spec =
               let path = List.map unescape (List.tl (String.split_on_char '/' pointer)) in
               update spec path (fun j -> merge j patch)))
           spec overrides
-    | _ -> failwith "overrides.json: expected an object"
+    | _ -> failwith (file ^ ": expected an object")

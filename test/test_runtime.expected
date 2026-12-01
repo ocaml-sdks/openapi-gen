@@ -23,19 +23,11 @@
 default_user_agent prefix: true
 default: <default>
 app: my-app/1.2 <default>
+agent: my-app/1.2 lib/2
 set by the op: mine (1)
 == Auth headers
-token: Authorization=Bearer tok
-key: X-Auth-Email=a@example.com, X-Auth-Key=k
-service key: X-Auth-User-Service-Key=v1.0-sk
-== Auth.from_env
-none
-Token tok
-Key a@example.com k
-none
-Service_key sk
-Token tok
-none
+token: https://api.example.com/v1/things Authorization=Bearer tok
+headers: https://api.example.com/v1/things x-api-key=k
 == Retry-After
  -> none
 Retry-After: 3 -> 3.000
@@ -78,18 +70,20 @@ error body kept: 65536 of 200000 bytes
 502 <html>Bad Gateway</html>                                               HTTP 502, unexpected response: Expected JSON value but found <
 User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01
-== Config.from_env
+== Env_api
 Token tok, http://localhost:8787, 5s, app/1, log true
-GET http://localhost:8787/zones
-no credentials: Failure
+default base URL: https://api.github.com
+no credentials: Openapi_runtime.Env_api.config_from_env: set GITHUB_TOKEN
+Default_api base URL: -
 == Log
-CLOUDFLARE_LOG=-: false
-CLOUDFLARE_LOG=debug: true
-CLOUDFLARE_LOG=info: true
-CLOUDFLARE_LOG=DEBUG: true
-CLOUDFLARE_LOG=off: false
-GET https://api.cloudflare.com/client/v4/zones
-GET https://api.cloudflare.com/client/v4/zones (attempt 2)
-GET https://api.cloudflare.com/client/v4/zones: 200 in 0.123s
-GET https://api.cloudflare.com/client/v4/zones: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
-GET https://api.cloudflare.com/client/v4/zones: failed after 3 attempts: transport error: timed out after 2s
+OPENAPI_LOG=-: false
+OPENAPI_LOG=debug: true
+OPENAPI_LOG=info: true
+OPENAPI_LOG=DEBUG: true
+OPENAPI_LOG=off: false
+GITHUB_LOG=debug: true
+GET https://api.example.com/v1/things
+GET https://api.example.com/v1/things (attempt 2)
+GET https://api.example.com/v1/things: 200 in 0.123s
+GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
+GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s

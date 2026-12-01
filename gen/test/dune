@@ -1,0 +1,22 @@
+; OpenAPI 3.1 (Openapi31): null alternatives in list items, map values and
+; members (with a title), data left as it is (defaults, examples, a member
+; named const), with the default profile; lists paginated by the Link
+; header.
+(rule
+ (targets m31.ml m31.mli)
+ (deps spec31.json)
+ (action
+  (with-stdout-to gen31.log
+   (run %{exe:../main.exe} --group default spec31.json things m31 .))))
+
+(library
+ (name gen_test_m31)
+ (modules m31)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name gen31_test)
+ (modules gen31_test)
+ (package openapi-gen)
+ (libraries gen_test_m31 openapi-runtime jsont jsont.bytesrw))

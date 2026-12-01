@@ -3,4 +3,4 @@
 ; (a streamed message, billed but tiny).
 (executables
  (names models stream)
- (libraries anthropic_test_api openapi_runtime cloudflare_runtime cloudflare-api-lwt cloudflare-api-lwt-curl lwt lwt.unix))
+ (libraries anthropic_test_api openapi-runtime openapi-lwt openapi-lwt-curl lwt lwt.unix))

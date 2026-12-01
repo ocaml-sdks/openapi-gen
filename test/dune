@@ -1,0 +1,6 @@
+; The runtime, without I/O: pages, server-sent events, decoding, requests,
+; retries, errors, settings and logs.
+(test
+ (name test_runtime)
+ (package openapi-runtime)
+ (libraries openapi_runtime jsont))

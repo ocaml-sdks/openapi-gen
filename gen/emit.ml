@@ -4,7 +4,7 @@
 open Normalise
 
 (* The runtime module of the profile being emitted ([Profile.runtime]). *)
-let rt = ref Profile.cloudflare.runtime
+let rt = ref Profile.default.runtime
 
 (* ---------------------------------------------------------------------- *)
 (* Docs *)
@@ -782,7 +782,7 @@ let fallback_docs entries ops =
     entries;
   Hashtbl.find_opt tbl
 
-let generate ?(profile = Profile.cloudflare) ~title ~group (entries, ops, skipped) =
+let generate ~(profile : Profile.t) ~title ~group (entries, ops, skipped) =
   rt := profile.runtime;
   let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
   let fallback = fallback_docs entries ops in
