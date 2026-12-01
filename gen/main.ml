@@ -9,7 +9,14 @@
 
 open Openapi_gen
 
-let write outdir f s = Out_channel.with_open_bin (Filename.concat outdir f) (fun oc -> output_string oc s)
+let rec mkdir_p d =
+  if not (Sys.file_exists d) then (
+    mkdir_p (Filename.dirname d);
+    Sys.mkdir d 0o755)
+
+let write outdir f s =
+  mkdir_p outdir;
+  Out_channel.with_open_bin (Filename.concat outdir f) (fun oc -> output_string oc s)
 
 let profile_of_name name =
   match Profile.of_name name with
