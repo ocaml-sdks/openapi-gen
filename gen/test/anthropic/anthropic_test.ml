@@ -137,3 +137,15 @@ let () =
             | Other _ -> "other"
             | _ -> "another kind"))
     events
+
+(* Api: the base URL from the specification, the credentials and version
+   header from the profile. *)
+let () =
+  let module A = Anthropic_test_api.Api in
+  Printf.printf "Api: %s; headers: %s\n"
+    (Option.value A.base_url ~default:"-")
+    (String.concat ", " (List.map (fun (k, v) -> k ^ ": " ^ v) A.headers));
+  let c = A.config_from_env ~getenv:(function "ANTHROPIC_API_KEY" -> Some "k" | _ -> None) () in
+  match R.with_headers A.headers c.auth with
+  | R.Headers h -> Printf.printf "credentials: %s\n" (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h))
+  | R.Token _ -> print_endline "credentials: a token?!"

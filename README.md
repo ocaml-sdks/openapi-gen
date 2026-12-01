@@ -42,23 +42,28 @@ and call them (`dune`: `(libraries github_api openapi-lwt openapi-lwt-curl
 lwt.unix)`):
 
 ```ocaml
-(* GitHub's API: GITHUB_TOKEN, GITHUB_BASE_URL and GITHUB_LOG, and its base
-   URL by default. *)
-module Github = Openapi_lwt.Make (Openapi_runtime.Env_api (struct
-  let name = "GITHUB"
-  let base_url = Some "https://api.github.com"
-end))
+(* GitHub's API: its base URL, GITHUB_TOKEN, GITHUB_BASE_URL and GITHUB_LOG
+   (Github_api.Api, generated). *)
+module Github = Openapi_lwt.Make (Github_api.Api)
 
 let () =
   let client = Github.Client.from_env () in
   Lwt_main.run
     (let open Lwt.Syntax in
-     let+ issues = Github.Client.run client (Github_api.Issues.list_for_repo ~owner:"ocaml" ~repo:"ocaml" ()) in
+     let+ issues = Github.Client.run client (Github_api.Issues.list_for_repo ~owner:"ocaml" ~repo:"ocaml" ~per_page:3 ()) in
      List.iter (fun (i : Github_api.Issues.Issue.t) -> Printf.printf "#%d %s\n" i.number i.title) issues.items)
 ```
 
 `Github.Client.all` and `fold_pages` follow the pages; credentials can
-also be given per call (`Github.run ~auth:(Openapi_runtime.Token t)`).
+also be given per call (`Github.run ~auth:(Openapi_runtime.Token t)`, or
+`~auth:(Openapi_runtime.Headers [])` for none).
+
+`Github_api.Api` comes from the specification: the base URL is its first
+server's, and the credentials those of its security schemes (a bearer
+token, or an API key in a header), else a bearer token (`GITHUB_TOKEN`,
+from the library's name). Profiles can say otherwise: Anthropic's reads
+`ANTHROPIC_API_KEY` into the `x-api-key` header, and sends
+`anthropic-version` with every request.
 
 ## Packages
 

@@ -1,21 +1,15 @@
 (* stream: a streamed message (stream: true), live: the runner's streamed
    download, Openapi_runtime.Sse, and the generated stream events
    (Messages.Message_stream_event). Billed, but tiny: Claude Haiku 5.5, at
-   most 64 output tokens. The key is read from $ANTHROPIC_API_KEY. *)
+   most 64 output tokens. The key is read from $ANTHROPIC_API_KEY (Api). *)
 
 let ( let* ) = Lwt.bind
 
 module M = Anthropic_test_api.Messages
+module Anthropic = Openapi_lwt.Make (Anthropic_test_api.Api)
 
 let () =
-  let key =
-    match Sys.getenv_opt "ANTHROPIC_API_KEY" with
-    | Some k when k <> "" -> k
-    | _ ->
-        prerr_endline "set ANTHROPIC_API_KEY";
-        exit 2
-  in
-  let auth = Openapi_runtime.Headers [ ("x-api-key", key); ("anthropic-version", "2023-06-01") ] in
+  let client = Anthropic.Client.from_env () in
   let op =
     M.create
       ~body:
@@ -51,7 +45,7 @@ let () =
   Lwt_main.run
     (Lwt.catch
        (fun () ->
-         let* d = Openapi_lwt.download ~base_url:"https://api.anthropic.com" ~auth op in
+         let* d = Anthropic.Client.download client op in
          Printf.printf "HTTP %d, %s\n" d.status
            (Option.value ~default:"?"
               (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Some v else None) d.headers));
@@ -60,7 +54,7 @@ let () =
          Printf.printf "text: %S\n" (Buffer.contents text);
          Lwt.return_unit)
        (function
-         | Openapi_lwt.Error e ->
+         | Anthropic.Error e ->
              Format.printf "error: %a@." Openapi_runtime.pp_error e;
              Lwt.return_unit
          | e -> Lwt.fail e))

@@ -4,3 +4,8 @@ maybe: null
 back: {"names":["a",null],"labels":{"x":"1","y":null},"const":"fixed","settings":{"mode":"m"}}
 all: 1 item(s), total -, next per_page=1&page=2
 runs: 1 item(s), total 3, next per_page=1&page=2
+Api: https://eu.example.com/v1
+THINGS_TOKEN: Token t
+THINGS_API_KEY: Headers X-Key=k
+THINGS_TOKEN, THINGS_API_KEY: Token t
+Openapi_runtime.Env_api.config_from_env: set THINGS_TOKEN or THINGS_API_KEY

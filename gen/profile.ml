@@ -43,6 +43,11 @@ type list_pages = {
           (before_id, first_id): see Openapi_runtime.paging. *)
 }
 
+(* How an environment variable gives credentials. *)
+type credential =
+  | Bearer  (** a bearer token *)
+  | Header of string  (** the value of this header (an API key) *)
+
 type t = {
   runtime : string;  (** The module the generated code calls. *)
   runtime_library : string;  (** Its library (public name), for generated dune files. *)
@@ -65,9 +70,18 @@ type t = {
   extra_schemas : string -> string list;
       (** Schemas (component names) to generate in a group although no
           operation refers to them (e.g. the events of a stream). *)
-  client_headers : string list;
+  client_headers : (string * string) list;
       (** Header parameters the client sends with every request (an API
-          version): left out of the operations (lowercase names). *)
+          version), with their value: left out of the operations (lowercase
+          names), and sent by the generated [Api]. *)
+  env : string option;
+      (** The prefix of the environment variables of the generated [Api]
+          (NAME_TOKEN, NAME_BASE_URL, NAME_LOG); default: from the library's
+          name ([github_api] gives GITHUB). *)
+  credentials : (string * credential) list option;
+      (** Environment variables holding credentials, by preference; default:
+          from the specification's security schemes, else NAME_TOKEN (a
+          bearer token). *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -221,6 +235,8 @@ let default =
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
     client_headers = [];
+    env = None;
+    credentials = None;
     docs = (fun _ -> []);
     scope = path_scope;
   }
@@ -232,7 +248,9 @@ let anthropic =
     default with
     api = "the Anthropic API";
     spec = "Anthropic's OpenAPI specification";
-    client_headers = [ "anthropic-version" ];
+    client_headers = [ ("anthropic-version", "2023-06-01") ];
+    env = Some "ANTHROPIC";
+    credentials = Some [ ("ANTHROPIC_API_KEY", Header "x-api-key") ];
     (* The events of streamed messages (stream: true), which the
        specification describes but no operation returns. *)
     extra_schemas =

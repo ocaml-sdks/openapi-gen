@@ -25,3 +25,5 @@ stream:
   content_block_stop: another kind
   message_delta: stop_reason end_turn
   message_stop: stop
+Api: https://api.anthropic.com; headers: anthropic-version: 2023-06-01
+credentials: x-api-key=k, anthropic-version=2023-06-01

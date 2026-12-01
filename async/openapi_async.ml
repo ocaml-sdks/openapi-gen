@@ -563,21 +563,22 @@ module Make (A : R.API) = struct
 
   let agent = A.user_agent
   let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
+  let auth_of auth = R.with_headers A.headers auth
 
   let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth f acc op =
-    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth f acc op
+    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) f acc op
 
   let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth op =
-    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth op
+    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth chunks op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth chunks op
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) chunks op
 
   module Client = struct
     type t = R.Config.t
@@ -591,23 +592,23 @@ module Make (A : R.API) = struct
 
     let run ?timeout ?retry ?on_retry (c : t) op =
       run_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
-        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:(auth_of c.auth) op
 
     let fold_pages ?timeout ?retry ?on_retry (c : t) f acc op =
       fold_pages_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
-        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth f acc op
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:(auth_of c.auth) f acc op
 
     let all ?timeout ?retry ?on_retry (c : t) op =
       all_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
-        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:(auth_of c.auth) op
 
     let download ?timeout ?retry ?on_retry (c : t) op =
       download_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout)
-        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth op
+        ~retry:(Option.value retry ~default:c.retry) ?on_retry ~log:c.log ~agent ?user_agent:c.user_agent ~auth:(auth_of c.auth) op
 
     let upload ?timeout ?content_type ?length (c : t) chunks op =
       upload_with_log ?base_url:(base c.base_url) ~timeout:(Option.value timeout ~default:c.timeout) ?content_type ?length
-        ~log:c.log ~agent ?user_agent:c.user_agent ~auth:c.auth chunks op
+        ~log:c.log ~agent ?user_agent:c.user_agent ~auth:(auth_of c.auth) chunks op
   end
 
   (* For code written once for every runner. *)

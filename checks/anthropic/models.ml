@@ -1,28 +1,20 @@
 (* models: Anthropic's models, live, through the bindings generated from its
-   specification (gen/test/anthropic) and Openapi_lwt's runner, two at a
-   time (following the after_id pagination). GET /v1/models is not billed.
-   The key is read from $ANTHROPIC_API_KEY. *)
+   specification (gen/test/anthropic) and Openapi_lwt's runner for its Api,
+   two at a time (following the after_id pagination). GET /v1/models is not
+   billed. The key is read from $ANTHROPIC_API_KEY (Api). *)
 
 let ( let* ) = Lwt.bind
 
 module Models = Anthropic_test_api.Models
+module Anthropic = Openapi_lwt.Make (Anthropic_test_api.Api)
 
 let () =
-  let key =
-    match Sys.getenv_opt "ANTHROPIC_API_KEY" with
-    | Some k when k <> "" -> k
-    | _ ->
-        prerr_endline "set ANTHROPIC_API_KEY";
-        exit 2
-  in
-  (* Anthropic's credentials and version, as headers. *)
-  let auth = Openapi_runtime.Headers [ ("x-api-key", key); ("anthropic-version", "2023-06-01") ] in
-  let base_url = "https://api.anthropic.com" in
+  let client = Anthropic.Client.from_env () in
   Lwt_main.run
     (Lwt.catch
        (fun () ->
          let* pages =
-           Openapi_lwt.fold_pages ~base_url ~auth
+           Anthropic.Client.fold_pages client
              (fun n (p : Models.Model_info.t Openapi_runtime.page) ->
                List.iter (fun (m : Models.Model_info.t) -> Printf.printf "%-28s %s\n" m.id m.display_name) p.items;
                Lwt.return (n + 1))
@@ -32,7 +24,7 @@ let () =
          (* An error, as Anthropic reports it. *)
          Lwt.catch
            (fun () ->
-             let* _ = Openapi_lwt.run ~base_url ~auth (Models.get ~model_id:"no-such-model" ()) in
+             let* _ = Anthropic.Client.run client (Models.get ~model_id:"no-such-model" ()) in
              Lwt.return (print_endline "no-such-model: found?!"))
            (function
              | Openapi_lwt.Error e -> Lwt.return (Format.printf "no-such-model: %a@." Openapi_runtime.pp_error e)

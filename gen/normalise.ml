@@ -1020,7 +1020,7 @@ let operations st ~group =
                               (* Content-Length is computed by the transport *)
                               | Some "header"
                                 when (let n = String.lowercase_ascii (Option.value ~default:"" (str "name" p)) in
-                                      n <> "content-length" && not (List.mem n st.profile.client_headers)) ->
+                                      n <> "content-length" && not (List.mem_assoc n st.profile.client_headers)) ->
                                   Some Header
                               | _ -> None
                             in

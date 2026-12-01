@@ -599,6 +599,14 @@ let pp_error ppf = function
 
 type auth = Token of string | Headers of (string * string) list
 
+let with_headers defaults auth =
+  match defaults with
+  | [] -> auth
+  | _ ->
+      let given = match auth with Token t -> [ ("Authorization", "Bearer " ^ t) ] | Headers h -> h in
+      let set = List.map (fun (k, _) -> String.lowercase_ascii k) given in
+      Headers (given @ List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) set)) defaults)
+
 type http_request = { meth : string; url : string; headers : (string * string) list; body : string option }
 
 let query_encode s =
@@ -1007,6 +1015,7 @@ end
 module type API = sig
   val base_url : string option
   val user_agent : string
+  val headers : (string * string) list
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
 
   val config_from_env :
@@ -1022,10 +1031,13 @@ end
 module Env_api (P : sig
   val name : string
   val base_url : string option
+  val credentials : (string * (string -> auth)) list
+  val headers : (string * string) list
 end) =
 struct
   let base_url = P.base_url
   let user_agent = default_user_agent
+  let headers = P.headers
   let var suffix = String.uppercase_ascii P.name ^ "_" ^ suffix
   let log_name = String.lowercase_ascii P.name
   let log_from_env ?getenv () = Log.from_env ~var:(var "LOG") ~name:log_name ?getenv ()
@@ -1034,9 +1046,12 @@ struct
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
     let get k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None in
     let auth =
-      match get (var "TOKEN") with
-      | Some t -> Token t
-      | None -> failwith (Printf.sprintf "Openapi_runtime.Env_api.config_from_env: set %s" (var "TOKEN"))
+      match List.find_map (fun (v, f) -> Option.map f (get v)) P.credentials with
+      | Some a -> a
+      | None ->
+          failwith
+            (Printf.sprintf "Openapi_runtime.Env_api.config_from_env: set %s"
+               (String.concat " or " (List.map fst P.credentials)))
     in
     let log = match log with Some _ -> log | None -> log_from_env ~getenv () in
     { Config.auth; base_url = (match get (var "BASE_URL") with Some u -> Some u | None -> base_url); timeout; retry; log; user_agent }
@@ -1045,4 +1060,6 @@ end
 module Default_api = Env_api (struct
   let name = "OPENAPI"
   let base_url = None
+  let credentials = [ ("OPENAPI_TOKEN", fun t -> Token t) ]
+  let headers = []
 end)

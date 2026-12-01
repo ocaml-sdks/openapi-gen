@@ -135,6 +135,20 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
   groups and names, the `{success, errors, messages, result,
   result_info}` envelope, token permissions and plans in the docs, and
   `_account`/`_zone` suffixes.
+- **`Api`** (`Api_emit`): every generated library has a module `Api`, an
+  `Openapi_runtime.API` for the runners (`Openapi_lwt.Make (Lib.Api)`):
+  - its base URL is the first server's (variables replaced by their
+    defaults);
+  - its credentials come from environment variables: the profile's
+    (`credentials`), else those of the security schemes (`NAME_TOKEN` for
+    a bearer token, OAuth2 or OpenID Connect, `NAME_API_KEY` for an API key
+    in a header), else `NAME_TOKEN`; `NAME` is the profile's `env`, else
+    the library's name without `_api`;
+  - it sends the profile's client headers (with their values) unless the
+    credentials or the operation set them;
+  - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs.
+
+  `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
 - **The runtime** (`openapi-runtime`): `Openapi_runtime` is what generated
   code needs, whatever the API (operations, path and query encoding,
   multipart bodies, union and lenient codecs, pages, server-sent events),

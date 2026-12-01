@@ -184,6 +184,16 @@ let errors () =
 module Github = R.Env_api (struct
   let name = "GITHUB"
   let base_url = Some "https://api.github.com"
+  let credentials = [ ("GITHUB_TOKEN", fun t -> R.Token t) ]
+  let headers = []
+end)
+
+(* An API key in a header, and a version header sent by default. *)
+module Anthropic = R.Env_api (struct
+  let name = "ANTHROPIC"
+  let base_url = Some "https://api.anthropic.com"
+  let credentials = [ ("ANTHROPIC_API_KEY", fun k -> R.Headers [ ("x-api-key", k) ]) ]
+  let headers = [ ("anthropic-version", "2023-06-01") ]
 end)
 
 let config () =
@@ -200,7 +210,16 @@ let config () =
   (match Github.config_from_env ~getenv:(getenv []) () with
   | _ -> print_endline "no credentials: accepted?"
   | exception Failure m -> Printf.printf "no credentials: %s\n" m);
-  Printf.printf "Default_api base URL: %s\n" (show R.Default_api.base_url)
+  Printf.printf "Default_api base URL: %s\n" (show R.Default_api.base_url);
+  let c = Anthropic.config_from_env ~getenv:(getenv [ ("ANTHROPIC_API_KEY", "k") ]) () in
+  Printf.printf "API key: %s; default headers: %s\n" (pp_auth c.auth)
+    (pp_auth (R.with_headers Anthropic.headers c.auth));
+  Printf.printf "set by the credentials: %s\n"
+    (pp_auth (R.with_headers Anthropic.headers (R.Headers [ ("Anthropic-Version", "2024-01-01") ])));
+  Printf.printf "with a token: %s\n" (pp_auth (R.with_headers Anthropic.headers (R.Token "t")));
+  match Anthropic.config_from_env ~getenv:(getenv []) () with
+  | _ -> print_endline "no credentials: accepted?"
+  | exception Failure m -> Printf.printf "no credentials: %s\n" m
 
 let log () =
   print_endline "== Log";

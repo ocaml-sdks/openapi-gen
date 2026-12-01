@@ -5,17 +5,18 @@
  (with-stdout-to spec.json (run gzip -dc %{dep:spec.json.gz})))
 
 (rule
- (targets messages.ml messages.mli models.ml models.mli files.ml files.mli)
+ (targets messages.ml messages.mli models.ml models.mli files.ml files.mli api.ml api.mli)
  (deps spec.json)
  (action
   (progn
    (run %{exe:../../main.exe} --group anthropic spec.json messages messages .)
    (run %{exe:../../main.exe} --group anthropic spec.json models models .)
-   (run %{exe:../../main.exe} --group anthropic spec.json files files .))))
+   (run %{exe:../../main.exe} --group anthropic spec.json files files .)
+   (run %{exe:../../main.exe} --api anthropic spec.json anthropic_test_api .))))
 
 (library
  (name anthropic_test_api)
- (modules messages models files)
+ (modules messages models files api)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 

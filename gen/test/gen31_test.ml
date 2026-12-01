@@ -31,3 +31,21 @@ let () =
   let thing = {|{"names":[],"labels":{},"maybe":null,"const":"fixed"}|} in
   show "all" (M.all ~per_page:1 ()) ("[" ^ thing ^ "]");
   show "runs" (M.runs ~per_page:1 ()) ({|{"total_count":3,"runs":[|} ^ thing ^ "]}")
+
+(* Api: the server's URL with its variable's default; the credentials of
+   the security schemes (a bearer token, an API key in a header; not one
+   in the query). *)
+let () =
+  let module A = Gen_test_m31.Api in
+  Printf.printf "Api: %s\n" (Option.value A.base_url ~default:"-");
+  List.iter
+    (fun vars ->
+      let c = A.config_from_env ~getenv:(fun v -> List.assoc_opt v vars) () in
+      Printf.printf "%s: %s\n" (String.concat ", " (List.map fst vars))
+        (match c.auth with
+        | Openapi_runtime.Token t -> "Token " ^ t
+        | Openapi_runtime.Headers h -> "Headers " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h)))
+    [ [ ("THINGS_TOKEN", "t") ]; [ ("THINGS_API_KEY", "k") ]; [ ("THINGS_TOKEN", "t"); ("THINGS_API_KEY", "k") ] ];
+  match A.config_from_env ~getenv:(fun _ -> None) () with
+  | _ -> print_endline "none: accepted?"
+  | exception Failure m -> print_endline m

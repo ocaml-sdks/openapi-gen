@@ -207,6 +207,43 @@
      }
     }
    }
+  },
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   },
+   "key": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-Key"
+   },
+   "both": {
+    "type": "apiKey",
+    "in": "query",
+    "name": "k"
+   }
   }
- }
+ },
+ "servers": [
+  {
+   "url": "https://{region}.example.com/v1",
+   "variables": {
+    "region": {
+     "default": "eu"
+    }
+   }
+  }
+ ],
+ "security": [
+  {
+   "bearer": []
+  },
+  {
+   "key": []
+  },
+  {
+   "both": []
+  }
+ ]
 }

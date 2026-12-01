@@ -608,21 +608,22 @@ module Make (A : R.API) = struct
 
   let agent = A.user_agent
   let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
+  let auth_of auth = R.with_headers A.headers auth
 
   let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op
+    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
 
   let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
-    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t f acc op
+    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t f acc op
 
   let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op
+    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
 
   let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
-    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth t op f
+    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op f
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth t source op
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t source op
 
   type conn = t
 
@@ -642,23 +643,23 @@ module Make (A : R.API) = struct
 
     let run ?timeout:t ?retry:r ?on_retry c op =
       run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
 
     let fold_pages ?timeout:t ?retry:r ?on_retry c f acc op =
       fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry
-        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn f acc op
+        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn f acc op
 
     let all ?timeout:t ?retry:r ?on_retry c op =
       all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op
+        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
 
     let download ?timeout:t ?retry:r ?on_retry c op f =
       download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn op f
+        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op f
 
     let upload ?timeout:t ?content_type ?length c source op =
       upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:c.config.auth c.conn source op
+        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
   end
 
   (* For code written once for every runner. *)

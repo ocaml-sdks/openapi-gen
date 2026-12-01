@@ -325,6 +325,10 @@ type auth =
       (** Credentials as request headers: e.g. Anthropic's
           [[("x-api-key", key); ("anthropic-version", "2023-06-01")]]. *)
 
+val with_headers : (string * string) list -> auth -> auth
+(** [with_headers defaults auth]: the credentials [auth], with the headers
+    of [defaults] that they do not set (e.g. an API version). *)
+
 type http_request = {
   meth : string;
   url : string;
@@ -516,6 +520,10 @@ module type API = sig
   val user_agent : string
   (** The library's part of the [User-Agent]. *)
 
+  val headers : (string * string) list
+  (** Headers sent with every request (e.g. an API version), unless the
+      credentials or the operation set them (see {!with_headers}). *)
+
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)
 
@@ -530,17 +538,25 @@ module type API = sig
   (** Settings from environment variables ([Client.from_env]). *)
 end
 
-(** An API configured by environment variables [NAME_TOKEN] (a bearer
-    token), [NAME_BASE_URL] and [NAME_LOG] (see {!Log.from_env}). *)
+(** An API configured by environment variables: its credentials, the first
+    of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
+    [NAME_BASE_URL] (default [base_url]) and [NAME_LOG] (see
+    {!Log.from_env}). Generated libraries have one, [Api]. *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)
 
   val base_url : string option
+
+  val credentials : (string * (string -> auth)) list
+  (** Environment variables holding credentials, by preference, and the
+      credentials each gives. *)
+
+  val headers : (string * string) list
 end) : API
 
 module Default_api : API
-(** [OPENAPI_TOKEN], [OPENAPI_BASE_URL], [OPENAPI_LOG], no default base
-    URL. *)
+(** [OPENAPI_TOKEN] (a bearer token), [OPENAPI_BASE_URL], [OPENAPI_LOG], no
+    default base URL. *)
 
 (**/**)
 
