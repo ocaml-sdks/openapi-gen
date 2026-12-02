@@ -8,6 +8,12 @@ let () = Curl.global_init Curl.CURLINIT_GLOBALALL
 
 exception Aborted
 
+(* The message of a failed transfer. *)
+let error_message = function
+  | Curl.CurlException (code, _, _) -> Curl.strerror code
+  | Failure m -> m
+  | e -> Printexc.to_string e
+
 let parse_header line =
   match String.index_opt line ':' with
   | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
@@ -29,7 +35,7 @@ let has_header name headers =
    its next chunk ([""] at the end). [abort] aborts the transfer when set
    (checked at least once a second). *)
 let perform ?upload ~abort ~on_head ~on_data (r : Openapi_runtime.http_request) =
-  let c = Curl.init () in
+  let c = Curl.init () and too_long = ref None in
   Fun.protect
     ~finally:(fun () -> Curl.cleanup c)
     (fun () ->
@@ -48,10 +54,20 @@ let perform ?upload ~abort ~on_head ~on_data (r : Openapi_runtime.http_request) 
       | Some (length, next), _ ->
           Curl.set_upload c true;
           Option.iter (fun n -> Curl.set_infilesizelarge c (Int64.of_int n)) length;
-          let pending = ref "" in
+          let pending = ref "" and taken = ref 0 in
           Curl.set_readfunction c (fun n ->
               if Atomic.get abort then raise Aborted;
-              if !pending = "" then pending := next ();
+              if !pending = "" then begin
+                pending := next ();
+                taken := !taken + String.length !pending;
+                (* curl would send only the first [length] bytes: a longer
+                   body fails, as with the other backends. *)
+                match length with
+                | Some l when !taken > l ->
+                    too_long := Some l;
+                    raise Aborted
+                | _ -> ()
+              end;
               let k = min n (String.length !pending) in
               let out = String.sub !pending 0 k in
               pending := String.sub !pending k (String.length !pending - k);
@@ -85,6 +101,8 @@ let perform ?upload ~abort ~on_head ~on_data (r : Openapi_runtime.http_request) 
       Curl.set_writefunction c (fun data -> if on_data data then String.length data else 0);
       Curl.set_noprogress c false;
       Curl.set_xferinfofunction c (fun _ _ _ _ -> Atomic.get abort);
-      Curl.perform c;
+      (try Curl.perform c
+       with Curl.CurlException _ when !too_long <> None ->
+         failwith (Printf.sprintf "upload body longer than its length (%d bytes)" (Option.get !too_long)));
       on_head (Curl.get_responsecode c, List.rev !hs))
 

@@ -285,12 +285,12 @@ let () =
              (Eio.Flow.string_source "abc")
              (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ()))
       with Invalid_argument _ -> "ok, rejected");
-  let source_case name source path =
+  let source_case ?(length = 5000) name source path =
     scase name (fun () ->
         let t0 = now () in
         try
           Printf.sprintf "error: server saw %d bytes"
-            (Openapi_eio.upload ~base_url ~timeout:5. ~length:5000 ~auth client source
+            (Openapi_eio.upload ~base_url ~timeout:5. ~length ~auth client source
                (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
@@ -300,6 +300,7 @@ let () =
   in
   source_case "upload, its source failing" (failing_source ()) "/upload/fail/";
   source_case "upload, its source too short" (Eio.Flow.string_source (String.make 1000 'u')) "/upload/short/";
+  source_case ~length:1000 "upload, its source too long" (Eio.Flow.string_source (String.make 2000 'u')) "/upload/long/";
   scase "Link headers: two lines, REL=NEXT" (fun () ->
       Check_headers.pages (Openapi_eio.all ~base_url ~timeout:5. ~auth client (Check_headers.links_op id)));
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";

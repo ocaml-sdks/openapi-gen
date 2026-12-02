@@ -320,13 +320,13 @@ let run ~now ~sleep ~base_url =
                  (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ())))
           (function Invalid_argument _ -> Lwt.return "ok, rejected" | e -> Lwt.fail e))
   in
-  let source_case name chunks path =
+  let source_case ?(length = 5000) name chunks path =
     scase name (fun () ->
         let t0 = now () in
         Lwt.catch
           (fun () ->
             Lwt.map (Printf.sprintf "error: server saw %d bytes")
-              (Openapi_lwt.upload ~base_url ~timeout:5. ~length:5000 ~auth chunks
+              (Openapi_lwt.upload ~base_url ~timeout:5. ~length ~auth chunks
                  (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ())))
           (fun e ->
             let m = match e with R.Error e -> Format.asprintf "%a" R.pp_error e | e -> Printexc.to_string e in
@@ -341,6 +341,9 @@ let run ~now ~sleep ~base_url =
       "/upload/fail/"
   in
   let* () = source_case "upload, its source too short" (Lwt_stream.of_list [ String.make 1000 'u' ]) "/upload/short/" in
+  let* () =
+    source_case ~length:1000 "upload, its source too long" (Lwt_stream.of_list [ String.make 2000 'u' ]) "/upload/long/"
+  in
   let* () =
     scase "Link headers: two lines, REL=NEXT" (fun () ->
         Lwt.map Check_headers.pages (Openapi_lwt.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))

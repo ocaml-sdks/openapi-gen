@@ -172,9 +172,9 @@ it generates.
   - `Pacing.reserve` is safe between domains (Eio).
   - `Link_page`: several `Link` headers are one list, `rel` is matched in
     any case, a fragment is dropped from the next page's query.
-  - Uploads: a failing body source, or one shorter or longer than its
-    `~length`, fails at once with cohttp and Eio (they waited for the
-    timeout); a response without body (204) frees its connection at once
+  - Uploads: a failing body source, or one shorter than its `~length`,
+    fails at once with cohttp and Eio (they waited for the timeout); one
+    longer fails with every backend (curl sent its first `length` bytes); a response without body (204) frees its connection at once
     (cohttp); the watchdogs of uploads are stopped on cancellation (Lwt)
     and not doubled (Async).
   - A URL without host fails (cohttp and Eio connected to localhost).

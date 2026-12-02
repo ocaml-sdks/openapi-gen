@@ -105,8 +105,7 @@ let start ?upload (r : R.http_request) =
     in_thread (fun () ->
         match perform ?upload ~abort ~on_head ~on_data r with
         | () -> Ok ()
-        | exception Curl.CurlException (code, _, _) -> Error (Curl.strerror code)
-        | exception e -> Error (Printexc.to_string e))
+        | exception e -> Error (error_message e))
   in
   let finished =
     Deferred.map finished ~f:(fun res ->
@@ -140,9 +139,10 @@ let outcome t =
    seconds, until [t] is over. Closing the body pipe aborts at once. Once
    per transfer (an upload watches it, then reads the response's body). *)
 let watch t ~idle =
+  (* A fresh window at each call (the response's body after the upload). *)
+  t.last <- now ();
   if not t.watched then begin
   t.watched <- true;
-  t.last <- now ();
   let over = Deferred.ignore_m t.finished in
   let rec loop () =
     if Deferred.is_determined over then return ()

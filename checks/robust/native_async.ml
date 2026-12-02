@@ -329,12 +329,12 @@ let main () =
         | Error (Invalid_argument _) -> return "ok, rejected"
         | Error e -> raise e)
   in
-  let source_case name chunks path =
+  let source_case ?(length = 5000) name chunks path =
     scase name (fun () ->
         let t0 = Unix.gettimeofday () in
         let* r =
           Monitor.try_with ~extract_exn:true (fun () ->
-              Openapi_async.upload ~base_url ~timeout:5. ~length:5000 ~auth chunks
+              Openapi_async.upload ~base_url ~timeout:5. ~length ~auth chunks
                 (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
         in
         match r with
@@ -351,6 +351,7 @@ let main () =
       "/upload/fail/"
   in
   let* () = source_case "upload, its source too short" (Pipe.of_list [ String.make 1000 'u' ]) "/upload/short/" in
+  let* () = source_case ~length:1000 "upload, its source too long" (Pipe.of_list [ String.make 2000 'u' ]) "/upload/long/" in
   let* () =
     scase "Link headers: two lines, REL=NEXT" (fun () ->
         Deferred.map ~f:Check_headers.pages (Openapi_async.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))

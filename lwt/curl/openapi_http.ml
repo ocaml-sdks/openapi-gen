@@ -54,8 +54,7 @@ let send (r : Openapi_runtime.http_request) =
              | () ->
                  let status, headers = Option.value ~default:(0, []) !head in
                  Ok { status; headers; body = Buffer.contents buf }
-             | exception Curl.CurlException (code, _, _) -> Error (Curl.strerror code)
-             | exception e -> Error (Printexc.to_string e)))
+             | exception e -> Error (error_message e)))
         (fun res ->
           if Lwt.state p = Lwt.Sleep then Lwt.wakeup_later w res;
           Lwt.return ()));
@@ -130,7 +129,7 @@ let send_stream ?body (r : Openapi_runtime.http_request) =
           Lwt.catch
             (fun () -> in_thread worker)
             (fun e ->
-              let msg = match e with Curl.CurlException (code, _, _) -> Curl.strerror code | e -> Printexc.to_string e in
+              let msg = error_message e in
               if !head_sent then
                 if Atomic.get abort then Lwt.return ()
                 else Lwt.pick [ push#push (Error msg); aborted ]
