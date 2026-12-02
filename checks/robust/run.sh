@@ -27,6 +27,10 @@ for v in "$@"; do
   awk '/^primary limit, reset in an hour/ { found = 1; ok = /resets at/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }
        END { exit !ok }' "$TMP/$v.txt"
+  # A paced upload's failure comes back as an Error (a 401; with node's
+  # fetch, a transport error, as without pacing), and frees its slot (the
+  # next case).
+  grep -Eq '^paced upload answered early \(401\) *error: (HTTP 401|transport error)' "$TMP/$v.txt"
   # A redirect loop: an error at the limit, not retried.
   awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }

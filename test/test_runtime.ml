@@ -337,6 +337,57 @@ let redirects () =
   let raw = R.make ~meth:`GET ~path:"/zipball" ~response:R.Raw () and json = R.make ~meth:`GET ~path:"/x" ~response:R.Empty () in
   Printf.printf "  follows: Raw %b, other %b\n" (R.Redirect.follows raw) (R.Redirect.follows json)
 
+(* The runners' loop, over the identity monad, with scripted attempts:
+   retries after a redirect, the redirect limit, the events. *)
+module L = R.Loop (struct
+  type 'a t = 'a
+
+  let return x = x
+  let bind x f = f x
+  let fail e = raise e
+end)
+
+let loop () =
+  print_endline "== Loop";
+  let events = ref [] in
+  let log e = events := Format.asprintf "%a" R.Log.pp e :: !events in
+  let run ?(idempotent = false) name script (request : R.http_request) =
+    events := [];
+    let script = ref script in
+    let once ~attempt:_ ~response ~redirect (r : R.http_request) =
+      match !script with
+      | [] -> L.Done "out of script"
+      | step :: rest ->
+          script := rest;
+          step ~response ~redirect r
+    in
+    let result =
+      match
+        L.run ~log:(Some log) ~retry:(R.Retry.make ~initial_delay:0. ()) ~rules:R.Retry.default_rules ~idempotent
+          ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+          ~follow:true ~credentials:[] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~meth:_ f -> f ()) request once
+      with
+      | v -> "done: " ^ v
+      | exception R.Error e -> Format.asprintf "error: %a" R.pp_error e
+    in
+    Printf.printf "  %s: %s\n" name result;
+    List.iter (fun e -> Printf.printf "    %s\n" e) (List.rev !events)
+  in
+  let redirect_to status location ~response ~redirect (_ : R.http_request) =
+    let headers = [ ("Location", location) ] in
+    response ~status ~headers;
+    match redirect ~status ~headers with Some next -> L.Redirect (status, next) | None -> L.Done "not followed"
+  in
+  let transport ~response:_ ~redirect:_ (_ : R.http_request) = L.Failed (R.Transport "connection reset", R.Retry.transport) in
+  let ok ~response ~redirect:_ (r : R.http_request) =
+    response ~status:200 ~headers:[];
+    L.Done (r.meth ^ " " ^ r.url)
+  in
+  let post = { R.meth = "POST"; url = "https://api.example.com/v1/jobs"; headers = []; body = Some "{}" } in
+  run "POST, 303, then a transport error" [ redirect_to 303 "/v1/jobs/1"; transport; ok ] post;
+  run "POST, a transport error" [ transport; ok ] post;
+  run "302 six times" (List.init 6 (fun _ -> redirect_to 302 "/v1/again")) { post with meth = "GET"; body = None }
+
 (* Pacing: mutations reserve their start, an interval apart. *)
 let pacing () =
   print_endline "== Pacing";
@@ -622,6 +673,7 @@ let () =
   rate_limits ();
   idempotency ();
   redirects ();
+  loop ();
   pacing ();
   errors ();
   config ();

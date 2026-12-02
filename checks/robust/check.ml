@@ -213,9 +213,11 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "3 mutations, 0.5s apart" (fun () ->
         let t0 = now () in
+        (* Through a client, which paces its own requests. *)
+        let client = Paced.Client.make ~base_url ~timeout:5. auth in
         let* _ =
           Lwt_list.map_p
-            (fun i -> Paced.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+            (fun i -> Paced.Client.run client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
             [ 1; 2; 3 ]
         in
         let d = now () -. t0 in
@@ -237,6 +239,18 @@ let run ~now ~sleep ~base_url =
         Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
           (Serial.run ~base_url ~timeout:5. ~retry:Openapi_lwt.no_retry ~auth
              (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "paced upload answered early (401)" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (Serial.upload ~base_url ~timeout:5. ~auth
+             (Lwt_stream.of_list (List.init 32 (fun _ -> String.make 65536 'u')))
+             (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "then a paced request" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   (* Downloads left unread (more than any thread pool), then a request. *)
   let* () =

@@ -430,8 +430,9 @@ exception Error of error
       [Retry-After] or a message about a secondary rate limit) are
       retried, whatever the method (the request was not performed), after
       the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
-      without one after the API's minimum delay (GitHub: 60 s), doubling,
-      or else exponential backoff; when the wait is longer than
+      without one after a minimum delay, doubling (60 s after a message
+      about a secondary rate limit, whatever the API; else the API's), or
+      else exponential backoff; when the wait is longer than
       [max_retry_after], the request fails at once, with a {!Rate_limited}
       error saying when the limit resets;
     - 408, 5xx and transport errors (including timeouts), which may have
@@ -610,7 +611,9 @@ end
 
     With [openapi-lwt-js] in a browser, fetch hides redirects ([redirect:
     "manual"] gives an opaque response, of status 0), which then fail; in
-    node and in Cloudflare Workers, they are followed as natively. *)
+    node, fetch gives the redirect itself, which is followed as natively
+    (checked); Cloudflare's workerd is documented to do the same (not
+    checked here). *)
 module Redirect : sig
   val max : int
   (** 5. *)

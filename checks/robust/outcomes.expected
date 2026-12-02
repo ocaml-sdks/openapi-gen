@@ -45,4 +45,6 @@ download through a 302 ok
 3 mutations, 0.5s apart ok
 4 reads, at most 2 at once ok
 unread downloads, 1 at a time ok
+paced upload answered early (401) error
+then a paced request ok
 6 unread downloads, then a request ok

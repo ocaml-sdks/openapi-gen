@@ -183,9 +183,11 @@ let () =
   (* Pacing. *)
   scase "3 mutations, 0.5s apart" (fun () ->
       let t0 = now () in
+      (* Through a client, which paces its own requests. *)
+      let paced = Paced.Client.make ~base_url ~timeout:5. auth client in
       let _ =
         Eio.Fiber.List.map
-          (fun i -> Paced.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+          (fun i -> Paced.Client.run paced (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
           [ 1; 2; 3 ]
       in
       let d = now () -. t0 in
@@ -209,6 +211,14 @@ let () =
       Printf.sprintf "ok, server saw %d request(s)"
         (Serial.run ~base_url ~timeout:5. ~retry:Openapi_eio.no_retry ~auth client
            (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
+  scase "paced upload answered early (401)" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes"
+        (Serial.upload ~base_url ~timeout:5. ~auth client
+           (Eio.Flow.string_source (String.make (32 * 65536) 'u'))
+           (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
+  scase "then a paced request" (fun () ->
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do

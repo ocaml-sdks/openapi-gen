@@ -37,8 +37,9 @@ it generates.
     `x-ratelimit-remaining: 0`, a `Retry-After` or a secondary-limit
     message. They are retried whatever the method, after `Retry-After`, or
     a second after `x-ratelimit-reset` when the remaining count is 0, or
-    else after the API's `rate_limit_delay` (GitHub: 60 s), doubling, or
-    backoff (`Retry.t.rate_limit_delay` overrides the API's). A wait longer
+    else after a minimum delay, doubling (60 s after GitHub's
+    secondary-limit message, else the API's `rate_limit_delay`), or
+    backoff (`Retry.t.rate_limit_delay` overrides both). A wait longer
     than `max_retry_after` fails at once.
   - New error `Rate_limited { error; retry_after; reset; headers }`, around
     the response's error: when the limit resets, and the rate-limit
@@ -60,7 +61,7 @@ it generates.
     `Retry.decide`, `Retry.transport`.
   - `Log.Response` has the response's rate-limit headers and request ids
     (`headers`), e.g. to pace requests on `x-ratelimit-remaining`.
-  - Profiles `github` (60 s after a secondary limit) and `stripe`
+  - Profiles `github` (60 s after any rate limit without a delay) and `stripe`
     (`Idempotency-Key`); `anthropic` retries 409 and every method; a
     profile's `retry_rules` is the generated `Api`'s.
 - Runners: `exchange` (the whole response, whatever its status; only
