@@ -56,7 +56,8 @@ it generates.
     gives `Retry.default_rules`) classify a failed response from its
     status, headers and body (`classify`, a `Retry.verdict`), which
     replaces `Retry.t.retryable` (and `Retry.retryable_status`).
-  - Rate limits are recognised: 429, and GitHub's 403 with
+  - Rate limits are recognised: 429, and, with GitHub's rules
+    (`Retry.github_rules`, see below), GitHub's 403 with
     `x-ratelimit-remaining: 0`, a `Retry-After` or a secondary-limit
     message. They are retried whatever the method, after `Retry-After`, or
     a second after `x-ratelimit-reset` when the remaining count is 0, or
@@ -118,9 +119,9 @@ it generates.
 - A message about a secondary rate limit (GitHub's "secondary rate limit",
   or the older "abuse detection") without `Retry-After` now means waiting
   at least 60 s (then twice as long) whatever the API's
-  `rate_limit_delay`, so that a GitHub library generated with the
-  `default` profile waits as GitHub asks (the verdict's new `minimum`);
-  `Retry.t.rate_limit_delay` still overrides it.
+  `rate_limit_delay` (the verdict's new `minimum`); with the default rules
+  this applies to a 429 only, a 403 being a rate limit with GitHub's rules
+  only (see below); `Retry.t.rate_limit_delay` still overrides it.
 - A response body cut short (the connection ending in the middle of a
   chunked body, or before its `Content-Length`) is a transport error
   (retried where allowed) with the cohttp backends too

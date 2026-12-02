@@ -363,7 +363,7 @@ own copy of the schemas it uses. The profiles are `default`,
     seconds; small values are seconds from now); without either, a
     minimum doubling at each attempt: the policy's
     (`Retry.t.rate_limit_delay`) if set, else 60 s after a message about
-    a secondary rate limit (GitHub's, whatever the API), else the rules'
+    a secondary rate limit (GitHub's; a 429's with any rules), else the rules'
     `rate_limit_delay` (GitHub's: 60 s), or exponential backoff with
     jitter when it is 0. A wait longer than the policy's
     `max_retry_after` (60 s) fails at once.

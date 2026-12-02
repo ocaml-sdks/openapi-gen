@@ -82,7 +82,8 @@ Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
   403s: `x-ratelimit-remaining: 0`, or a secondary limit), whatever the
   method, after `Retry-After` or until
   `x-ratelimit-reset`, or after a secondary limit without either, a
-  minute (then twice as long), as GitHub asks, whatever the API; when
+  minute (then twice as long), as GitHub asks (on a 429 with any API's
+  rules, on a 403 with GitHub's); when
   that is further away than `max_retry_after`
   (60 s), the request fails at once with `Rate_limited`, which says when
   the limit resets and keeps the rate-limit headers and request ids;
