@@ -36,7 +36,15 @@ let () =
   let show op =
     let r = R.to_http ~base_url:"https://pets.example/v1" ~auth:(R.Token "k") op in
     Printf.printf "%s %s\n" r.meth r.url;
-    Option.iter print_endline r.body
+    (* A multipart body's boundary is random. *)
+    Option.iter
+      (fun b ->
+        List.iter
+          (fun l ->
+            let l = String.trim l in
+            print_endline (if String.starts_with ~prefix:"--" l then "--BOUNDARY" else l))
+          (String.split_on_char '\n' b))
+      r.body
   in
   show (S.Pets.list ~status:Pending ());
   (* Sent by group pets: a null tag is kept. *)
