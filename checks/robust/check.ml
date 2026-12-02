@@ -7,8 +7,7 @@ module R = Openapi_runtime
 
 let hits_jsont = Jsont.Object.map Fun.id |> Jsont.Object.mem "hits" Jsont.int ~enc:Fun.id |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
-(* APIs with other retry rules: GitHub's (with a minimum delay of 1 s after
-   a secondary limit, instead of 60 s), Stripe's (an idempotency key),
+(* APIs with other retry rules: Stripe's (an idempotency key),
    Cloudflare's (409 and every method retried). *)
 module Api (Rules : sig val rules : R.Retry.rules end) = struct
   include R.Default_api
@@ -16,7 +15,6 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
-module Github = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
 module Stripe = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
 
 (* APIs with pacing: mutations 0.5 s apart, at most 2 requests at once;
@@ -50,7 +48,7 @@ let run ~now ~sleep ~base_url =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -66,7 +64,6 @@ let run ~now ~sleep ~base_url =
                   (Openapi_lwt.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                   op
             | `Default -> Openapi_lwt.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-            | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op))
         (function Openapi_lwt.Error e -> Lwt.return (Format.asprintf "error: %a" R.pp_error e) | e -> Lwt.fail e)
@@ -90,8 +87,8 @@ let run ~now ~sleep ~base_url =
   let* () = case "primary limit, reset in 2s" "/primary" in
   let* () = case "primary limit, reset in an hour" "/primaryfar" in
   let* () = case "secondary limit, Retry-After: 1" "/secondary" in
-  let* () = case "secondary limit, 1s minimum" ~api:`Github "/secondarymin" in
-  let* () = case "secondary limit, backoff too soon" "/secondarymin/backoff" in
+  let* () = case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
   let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
   let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
   let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in

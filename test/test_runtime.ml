@@ -156,8 +156,10 @@ let rate_limits () =
   let show_verdict = function
     | R.Retry.Fail -> "fail"
     | R.Retry.Retry { delay; safe } -> Printf.sprintf "retry %s, safe %b" (pp_delay delay) safe
-    | R.Retry.Rate_limit { delay; reset } ->
-        Printf.sprintf "rate limit, delay %s, reset %s" (pp_delay delay) (match reset with Some r -> R.utc r | None -> "-")
+    | R.Retry.Rate_limit { delay; reset; minimum } ->
+        Printf.sprintf "rate limit, delay %s, reset %s%s" (pp_delay delay)
+          (match reset with Some r -> R.utc r | None -> "-")
+          (match minimum with Some m -> Printf.sprintf ", minimum %.0f" m | None -> "")
   in
   List.iter
     (fun (name, status, headers, body) ->
@@ -191,7 +193,7 @@ let rate_limits () =
     | None -> "give up"
     | Some d -> Printf.sprintf "%.1fs" d
   in
-  let limit delay = R.Retry.Rate_limit { delay; reset = None } in
+  let limit delay = R.Retry.Rate_limit { delay; reset = None; minimum = None } in
   Printf.printf "  reset in 30s: %s; in 3600s: %s; with max_retry_after 4000: %s\n"
     (decide 1 (limit (Some 31.))) (decide 1 (limit (Some 3601.)))
     (decide ~policy:(R.Retry.make ~max_retry_after:4000. ()) 1 (limit (Some 3601.)));
@@ -206,6 +208,17 @@ let rate_limits () =
   let backoff d = match d with Some d -> d >= 0. && d <= 8. | None -> false in
   Printf.printf "  no delay, default rules: backoff %b\n"
     (backoff (R.Retry.decide R.Retry.default R.Retry.default_rules ~idempotent:true ~attempt:1 (limit None)));
+  (* GitHub's secondary limit without Retry-After: 60 s, then 120 s, with
+     the default rules too; the policy's minimum still wins. *)
+  let secondary_verdict =
+    R.Retry.classify ~now ~status:403 ~headers:[] secondary
+  in
+  Printf.printf "  secondary message, default rules: %s, %s, %s; policy's 1s: %s; 0 (backoff): %b\n"
+    (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 1 secondary_verdict)
+    (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 2 secondary_verdict)
+    (decide 2 secondary_verdict)
+    (decide ~policy:(R.Retry.make ~rate_limit_delay:1. ()) 1 secondary_verdict)
+    (backoff (R.Retry.decide (R.Retry.make ~rate_limit_delay:0. ()) R.Retry.default_rules ~idempotent:true ~attempt:1 secondary_verdict));
   Printf.printf "  rate limit, not idempotent: %s; no_retry: %s\n"
     (decide ~idempotent:false 1 (limit (Some 2.))) (decide ~policy:R.Retry.none 1 (limit (Some 2.)))
 
@@ -228,7 +241,7 @@ let idempotency () =
     Printf.sprintf "%b (503: %s, transport: %s, 429: %s)%s" idem
       (after (R.Retry.Retry { delay = None; safe = false }))
       (after R.Retry.transport)
-      (after (R.Retry.Rate_limit { delay = Some 1.; reset = None }))
+      (after (R.Retry.Rate_limit { delay = Some 1.; reset = None; minimum = None }))
       (match key with
       | None -> ""
       | Some k when String.length k = 36 && k.[14] = '4' -> ", a new key"

@@ -1039,7 +1039,7 @@ module Retry = struct
   type verdict =
     | Fail
     | Retry of { delay : float option; safe : bool }
-    | Rate_limit of { delay : float option; reset : float option }
+    | Rate_limit of { delay : float option; reset : float option; minimum : float option }
 
   (* GitHub's secondary limits say so in their message. *)
   let secondary_limit body =
@@ -1061,12 +1061,16 @@ module Retry = struct
      differ. *)
   let reset_margin = 1.
 
+  (* GitHub's guidance after a secondary limit without Retry-After. *)
+  let secondary_limit_delay = 60.
+
   let rate_limited ~now ~status ~headers body =
     let exhausted =
       match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false
     in
     let server_delay = retry_after ~now headers in
-    if status = 429 || (status = 403 && (exhausted || server_delay <> None || secondary_limit body)) then
+    let secondary = secondary_limit body in
+    if status = 429 || (status = 403 && (exhausted || server_delay <> None || secondary)) then
       let reset = if exhausted then reset_time ~now headers else None in
       let delay =
         match (server_delay, reset) with
@@ -1074,7 +1078,8 @@ module Retry = struct
         | None, Some r -> Some (Float.max 0. (r -. now) +. reset_margin)
         | None, None -> None
       in
-      Some (Rate_limit { delay; reset })
+      let minimum = if secondary && delay = None then Some secondary_limit_delay else None in
+      Some (Rate_limit { delay; reset; minimum })
     else None
 
   let classify ?(conflict = false) ~now ~status ~headers body =
@@ -1155,8 +1160,13 @@ module Retry = struct
       | Fail -> None
       | Retry { safe = false; _ } when not idempotent -> None
       | Retry { delay = d; _ } | Rate_limit { delay = Some _ as d; _ } -> delay t ~attempt ~retry_after:d
-      | Rate_limit { delay = None; _ } ->
-          let minimum = Option.value t.rate_limit_delay ~default:rules.rate_limit_delay in
+      | Rate_limit { delay = None; minimum; _ } ->
+          (* The caller's, else the response's, else the API's. *)
+          let minimum =
+            match (t.rate_limit_delay, minimum) with
+            | Some d, _ | None, Some d -> d
+            | None, None -> rules.rate_limit_delay
+          in
           if minimum <= 0. then Some (backoff t attempt)
           else
             (* The minimum, then doubling; no jitter below the minimum. *)
@@ -1164,7 +1174,7 @@ module Retry = struct
             if d <= t.max_retry_after then Some d else None
 
   let with_verdict ~headers error = function
-    | Rate_limit { delay; reset } -> Rate_limited { error; retry_after = delay; reset; headers = rate_limit_headers headers }
+    | Rate_limit { delay; reset; _ } -> Rate_limited { error; retry_after = delay; reset; headers = rate_limit_headers headers }
     | Fail | Retry _ -> error
 
   let decode ?(rules = default_rules) ~now ~headers op ~status body =

@@ -148,8 +148,8 @@ with their own.
     (`Openapi_runtime.Retry.rules`), an OCaml expression; by default
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
-    waits at least 60 s after a secondary rate limit without
-    `Retry-After`, then twice as long; `Profile.stripe` (`default`
+    waits at least 60 s after any rate limit without a delay, then twice
+    as long; `Profile.stripe` (`default`
     otherwise) sends an `Idempotency-Key`.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
@@ -194,9 +194,12 @@ with their own.
     `Retry.classify`.
   - Delays: `Retry-After` (or `retry-after-ms`); for a rate limit with
     `x-ratelimit-remaining: 0`, a second after `x-ratelimit-reset` (epoch
-    seconds; small values are seconds from now); without either, the
-    rules' `rate_limit_delay` (GitHub: 60 s) doubling at each attempt, or
-    exponential backoff with jitter. A wait longer than the policy's
+    seconds; small values are seconds from now); without either, a
+    minimum doubling at each attempt: the policy's
+    (`Retry.t.rate_limit_delay`) if set, else 60 s after a message about
+    a secondary rate limit (GitHub's, whatever the API), else the rules'
+    `rate_limit_delay` (GitHub's: 60 s), or exponential backoff with
+    jitter when it is 0. A wait longer than the policy's
     `max_retry_after` (60 s) fails at once.
   - A rate-limited request was not performed: it is retried whatever its
     method. After a 408, a 5xx or a transport error (which may have been

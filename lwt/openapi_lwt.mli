@@ -74,7 +74,8 @@ module type S = sig
             request fails at once. *)
     rate_limit_delay : float option;
         (** The minimum delay after a rate limit without a server's delay
-            (default: the API's, {!Openapi_runtime.API.retry_rules}). *)
+            (default: the response's, 60 s for GitHub's secondary limits,
+            else the API's, {!Openapi_runtime.API.retry_rules}). *)
   }
 
   val default_retry : retry

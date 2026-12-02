@@ -452,8 +452,9 @@ module Retry : sig
             (default 60 s). *)
     rate_limit_delay : float option;
         (** The minimum delay after a rate limit for which the server gives
-            no delay, doubling at each attempt: [None] for the API's
-            ({!rules}[.rate_limit_delay]). *)
+            no delay, doubling at each attempt (0: backoff), overriding
+            the response's ({!verdict}) and the API's
+            ({!rules}[.rate_limit_delay]): [None] for those. *)
   }
   (** A retry policy: the client's choice (see {!rules} for the API's). *)
 
@@ -481,11 +482,15 @@ module Retry : sig
         (** Retried after [delay] (the server's), else after backoff.
             [safe]: the request was not performed, so it is retried
             whatever its method; otherwise only if it is idempotent. *)
-    | Rate_limit of { delay : float option; reset : float option }
+    | Rate_limit of { delay : float option; reset : float option; minimum : float option }
         (** A rate limit (the request was not performed): retried after
-            [delay] (the server's), or without one after the minimum
-            delay; [reset]: when the limit resets (seconds since the
-            epoch). The error is a {!Rate_limited}. *)
+            [delay] (the server's), or without one after a minimum delay,
+            doubling at each attempt: the policy's
+            ([Retry.t.rate_limit_delay]) if set, else [minimum] (the
+            response's: GitHub's secondary limits call for 60 s), else the
+            API's ([rules.rate_limit_delay]). [reset]: when the limit
+            resets (seconds since the epoch). The error is a
+            {!Rate_limited}. *)
   (** How a failed response is retried. *)
 
   type rules = {
@@ -495,9 +500,9 @@ module Retry : sig
             Successful responses that fail to decode are classified too
             (with their 2xx status). *)
     rate_limit_delay : float;
-        (** The minimum delay after a rate limit for which the server gives
-            no delay, doubling at each attempt (GitHub's secondary limits:
-            60 s); 0 for exponential backoff. *)
+        (** The minimum delay after a rate limit for which neither the
+            server nor the classification gives a delay, doubling at each
+            attempt (GitHub's: 60 s); 0 for exponential backoff. *)
     retry_all_methods : bool;
         (** Retry every request after a failure that may have been
             performed, not only idempotent ones (Cloudflare's and
@@ -518,7 +523,9 @@ module Retry : sig
         (GitHub's), with the server's delay: [Retry-After] or
         [retry-after-ms], else a second after [x-ratelimit-reset] if the
         remaining count is 0 (epoch seconds; values before 2001 are
-        seconds from now);
+        seconds from now); without either, a message about a secondary
+        rate limit sets [minimum] to 60 s, as GitHub asks, whatever the
+        API's [rate_limit_delay];
       - [Retry { safe = false }]: 408 and 5xx, with [Retry-After];
       - [Retry { safe = true }]: 409, with [conflict] (default [false]:
         a conflict, e.g. GitHub's or Google's; Cloudflare's SDKs retry

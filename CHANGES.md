@@ -91,3 +91,9 @@ it generates.
   `decline_code`, `doc_url`, ...); `pp_error` prints the code and the
   parameter.
 - The runners share their retry and redirect loop (`Openapi_runtime.Loop`).
+- A message about a secondary rate limit (GitHub's "secondary rate limit",
+  or the older "abuse detection") without `Retry-After` now means waiting
+  at least 60 s (then twice as long) whatever the API's
+  `rate_limit_delay`, so that a GitHub library generated with the
+  `default` profile waits as GitHub asks (the verdict's new `minimum`);
+  `Retry.t.rate_limit_delay` still overrides it.

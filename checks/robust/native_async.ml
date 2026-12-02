@@ -13,7 +13,6 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
-module Github = Openapi_async.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
 module Stripe = Openapi_async.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
 
 (* APIs with pacing (as in check.ml). *)
@@ -45,7 +44,7 @@ let main () =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -58,7 +57,6 @@ let main () =
                 (Openapi_async.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                 op
           | `Default -> Openapi_async.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
           | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
           | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op)
     in
@@ -87,8 +85,8 @@ let main () =
   let* () = case "primary limit, reset in 2s" "/primary" in
   let* () = case "primary limit, reset in an hour" "/primaryfar" in
   let* () = case "secondary limit, Retry-After: 1" "/secondary" in
-  let* () = case "secondary limit, 1s minimum" ~api:`Github "/secondarymin" in
-  let* () = case "secondary limit, backoff too soon" "/secondarymin/backoff" in
+  let* () = case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
   let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
   let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
   let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in
