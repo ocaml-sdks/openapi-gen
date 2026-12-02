@@ -184,12 +184,15 @@ own copy of the schemas it uses. The profiles are `default`,
   - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
     generated nonetheless: Anthropic's stream events, which `Sse.decode`
     decodes.
+  - **Pacing** (`pacing`): the `Api`'s (`Openapi_runtime.Pacing.t`), an
+    OCaml expression; by default `Pacing.none`. `Profile.github`: at most
+    4 requests at once, mutations one at a time and a second apart.
   - **Retry rules** (`retry_rules`): the `Api`'s
     (`Openapi_runtime.Retry.rules`), an OCaml expression; by default
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
-    waits at least 60 s after a secondary rate limit without
-    `Retry-After`, then twice as long; `Profile.stripe` (`default`
+    waits at least 60 s after any rate limit without a delay, then twice
+    as long; `Profile.stripe` (`default`
     otherwise) sends an `Idempotency-Key`.
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
@@ -211,7 +214,8 @@ own copy of the schemas it uses. The profiles are `default`,
   - it sends the profile's client headers (with their values) unless the
     credentials or the operation set them;
   - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs;
-  - its retry rules are the profile's (`retry_rules`).
+  - its retry rules and pacing are the profile's (`retry_rules`,
+    `pacing`).
 
   `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
 - **The runtime** (`openapi-runtime`): `Openapi_runtime` is what generated
@@ -236,9 +240,12 @@ own copy of the schemas it uses. The profiles are `default`,
     `Retry.classify`.
   - Delays: `Retry-After` (or `retry-after-ms`); for a rate limit with
     `x-ratelimit-remaining: 0`, a second after `x-ratelimit-reset` (epoch
-    seconds; small values are seconds from now); without either, the
-    rules' `rate_limit_delay` (GitHub: 60 s) doubling at each attempt, or
-    exponential backoff with jitter. A wait longer than the policy's
+    seconds; small values are seconds from now); without either, a
+    minimum doubling at each attempt: the policy's
+    (`Retry.t.rate_limit_delay`) if set, else 60 s after a message about
+    a secondary rate limit (GitHub's, whatever the API), else the rules'
+    `rate_limit_delay` (GitHub's: 60 s), or exponential backoff with
+    jitter when it is 0. A wait longer than the policy's
     `max_retry_after` (60 s) fails at once.
   - A rate-limited request was not performed: it is retried whatever its
     method. After a 408, a 5xx or a transport error (which may have been
@@ -252,6 +259,25 @@ own copy of the schemas it uses. The profiles are `default`,
   - Errors: a rate limit is `Rate_limited { error; retry_after; reset;
     headers }`, around the response's error, with its rate-limit headers
     and request ids (`rate_limit_headers`); `Log.Response` has them too.
+- **The runners' loop** (`Openapi_runtime.Loop`, a functor over each
+  runner's monad): attempts, retries, redirects, pacing and logs, the
+  runners only making one attempt (an exchange with their backend).
+  - **Redirects** (`Openapi_runtime.Redirect`; the backends never follow
+    them): 301, 302, 307 and 308 keep the method and body, 303 becomes a
+    `GET` without body; the `Location` is resolved against the request's
+    URL (RFC 3986); credentials (`Authorization`, `Cookie`, the headers of
+    `Headers` credentials) are dropped on a redirect to another origin
+    (scheme, host, port); more than 5 in a row fail; each is logged
+    (`Log.Redirect`) and is not a retry. A 303 after a `POST` makes the
+    request idempotent. By default `run` follows them unless the
+    operation's response is `Raw`, `download` follows them, `exchange`
+    does not, `upload` never does (`?follow_redirects`).
+  - **Pacing** (`Openapi_runtime.Pacing`, `API.pacing`): a cap on requests
+    in flight, another on mutations in flight, and a minimum interval
+    between the starts of mutations, with each runner's primitives
+    (`Lwt_pool`, `Eio.Semaphore`, Async's `Throttle`). Every attempt is
+    paced, outside its timeout; each `Client.t` has its own pacing, the
+    functions without client share one per `Make` instance.
 - **OpenAPI 3.1** (`Openapi31`): 3.1 schemas are rewritten into the 3.0
   forms the generator reads:
   - `anyOf`/`oneOf` with `{"type": "null"}` becomes `nullable`;

@@ -315,11 +315,25 @@ type error =
       (** The API answered with an error status and a list of errors
           ([{"errors": [{"code": ..., "message": ...}], "messages": [...]}],
           Cloudflare's). *)
-  | Status of { status : int; kind : string option; message : string; body : string }
+  | Status of {
+      status : int;
+      kind : string option;
+      message : string;
+      code : string option;
+          (** The error object's [code]: a string (Stripe's [card_declined]),
+              or a number in decimal (Google's [404]). *)
+      param : string option;  (** The error object's [param] (Stripe's: the parameter at fault). *)
+      details : (string * string) list;
+          (** The error object's other members whose values are strings, in
+              order: e.g. Stripe's [decline_code], [doc_url],
+              [request_log_url]; Google's [status]. *)
+      body : string;
+    }
       (** The API answered with an error status and an error body of another
-          general form: [{"error": {"type": kind, "message": message}}]
-          (Anthropic's, among others), [{"error": message}] or
-          [{"message": message}]. [body] is its start (at most 64 KiB). *)
+          general form: [{"error": {"type": kind, "message": message, "code":
+          code, "param": param, ...}}] (Anthropic's, Stripe's, among
+          others), [{"error": message}] or [{"message": message}]. [body] is
+          its start (at most 64 KiB). *)
   | Unexpected of { status : int; reason : string; body : string }
       (** The response body could not be decoded, or was not what the
           operation expects. [body] is its start (at most 64 KiB). *)
@@ -416,8 +430,9 @@ exception Error of error
       [Retry-After] or a message about a secondary rate limit) are
       retried, whatever the method (the request was not performed), after
       the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
-      without one after the API's minimum delay (GitHub: 60 s), doubling,
-      or else exponential backoff; when the wait is longer than
+      without one after a minimum delay, doubling (60 s after a message
+      about a secondary rate limit, whatever the API; else the API's), or
+      else exponential backoff; when the wait is longer than
       [max_retry_after], the request fails at once, with a {!Rate_limited}
       error saying when the limit resets;
     - 408, 5xx and transport errors (including timeouts), which may have
@@ -438,8 +453,9 @@ module Retry : sig
             (default 60 s). *)
     rate_limit_delay : float option;
         (** The minimum delay after a rate limit for which the server gives
-            no delay, doubling at each attempt: [None] for the API's
-            ({!rules}[.rate_limit_delay]). *)
+            no delay, doubling at each attempt (0: backoff), overriding
+            the response's ({!verdict}) and the API's
+            ({!rules}[.rate_limit_delay]): [None] for those. *)
   }
   (** A retry policy: the client's choice (see {!rules} for the API's). *)
 
@@ -467,11 +483,15 @@ module Retry : sig
         (** Retried after [delay] (the server's), else after backoff.
             [safe]: the request was not performed, so it is retried
             whatever its method; otherwise only if it is idempotent. *)
-    | Rate_limit of { delay : float option; reset : float option }
+    | Rate_limit of { delay : float option; reset : float option; minimum : float option }
         (** A rate limit (the request was not performed): retried after
-            [delay] (the server's), or without one after the minimum
-            delay; [reset]: when the limit resets (seconds since the
-            epoch). The error is a {!Rate_limited}. *)
+            [delay] (the server's), or without one after a minimum delay,
+            doubling at each attempt: the policy's
+            ([Retry.t.rate_limit_delay]) if set, else [minimum] (the
+            response's: GitHub's secondary limits call for 60 s), else the
+            API's ([rules.rate_limit_delay]). [reset]: when the limit
+            resets (seconds since the epoch). The error is a
+            {!Rate_limited}. *)
   (** How a failed response is retried. *)
 
   type rules = {
@@ -481,9 +501,9 @@ module Retry : sig
             Successful responses that fail to decode are classified too
             (with their 2xx status). *)
     rate_limit_delay : float;
-        (** The minimum delay after a rate limit for which the server gives
-            no delay, doubling at each attempt (GitHub's secondary limits:
-            60 s); 0 for exponential backoff. *)
+        (** The minimum delay after a rate limit for which neither the
+            server nor the classification gives a delay, doubling at each
+            attempt (GitHub's: 60 s); 0 for exponential backoff. *)
     retry_all_methods : bool;
         (** Retry every request after a failure that may have been
             performed, not only idempotent ones (Cloudflare's and
@@ -504,7 +524,9 @@ module Retry : sig
         (GitHub's), with the server's delay: [Retry-After] or
         [retry-after-ms], else a second after [x-ratelimit-reset] if the
         remaining count is 0 (epoch seconds; values before 2001 are
-        seconds from now);
+        seconds from now); without either, a message about a secondary
+        rate limit sets [minimum] to 60 s, as GitHub asks, whatever the
+        API's [rate_limit_delay];
       - [Retry { safe = false }]: 408 and 5xx, with [Retry-After];
       - [Retry { safe = true }]: 409, with [conflict] (default [false]:
         a conflict, e.g. GitHub's or Google's; Cloudflare's SDKs retry
@@ -573,6 +595,92 @@ module Retry : sig
   val timed_out : float -> error
 end
 
+(** {1 Redirects}
+
+    The runners follow redirects themselves (their backends never do), so
+    that all behave the same, as GitHub asks: 301, 302, 307 and 308 with
+    the same method and body, 303 as a [GET] without body; at most
+    {!Redirect.max} in a row; credentials kept only on the same origin.
+    Each one is logged ({!Log.Redirect}), and does not count as a retry.
+    [run], [fold_pages] and [all] follow them, unless the operation's
+    response is [Raw] (operations that only redirect, e.g. GitHub's
+    downloads: their [Location] is the answer); [download] does too
+    (a download wants the body); [exchange] does not; [upload] never does
+    (its body is a stream, which cannot be sent again). Each takes
+    [?follow_redirects] to say otherwise.
+
+    With [openapi-lwt-js] in a browser, fetch hides redirects ([redirect:
+    "manual"] gives an opaque response, of status 0), which then fail; in
+    node, fetch gives the redirect itself, which is followed as natively
+    (checked); Cloudflare's workerd is documented to do the same (not
+    checked here). *)
+module Redirect : sig
+  val max : int
+  (** 5. *)
+
+  val resolve : base:string -> string -> string option
+  (** [resolve ~base reference]: a [Location] (absolute, or relative to
+      [base], the request's URL), as an absolute URL without fragment
+      (RFC 3986), or [None] if [base] is not absolute. *)
+
+  val same_origin : string -> string -> bool
+  (** Same scheme, host (in any case) and port (the scheme's default if
+      none). *)
+
+  val credentials : auth -> string list
+  (** The headers dropped on a redirect to another origin: [Authorization],
+      [Proxy-Authorization], [Cookie], and the headers of [Headers]
+      credentials (lowercase names). *)
+
+  val next :
+    ?credentials:string list -> http_request -> status:int -> headers:(string * string) list -> http_request option
+  (** The request a response redirects to, if it is a redirect (301, 302,
+      303, 307, 308 with a [Location]; a 308 without one, as Google's
+      resumable uploads answer, is not): the same request at the new URL,
+      or for a 303 a [GET] without body (nor its [Content-*] headers);
+      without the [credentials] headers (default: those of
+      [credentials (Headers [])]) if it goes to another origin. *)
+
+  val too_many : status:int -> error
+  (** The error when there are more than {!max} redirects in a row. *)
+
+  val follows : 'a op -> bool
+  (** Whether [run] follows redirects by default: unless the operation's
+      response is [Raw]. *)
+end
+
+(** {1 Pacing}
+
+    How fast a runner's client sends requests, per API ({!API.pacing}):
+    nothing by default. GitHub wants requests serial, and mutations ([POST],
+    [PATCH], [PUT], [DELETE]) at least a second apart. Each attempt is a
+    request (retries and redirects too); the wait does not count in the
+    timeout. *)
+module Pacing : sig
+  type t = {
+    max_concurrent : int option;  (** Requests in flight at once, at most ([None]: no limit). *)
+    max_concurrent_mutations : int option;  (** Mutations in flight at once, at most. *)
+    mutation_interval : float;  (** Seconds between the starts of two mutations (0: none). *)
+  }
+
+  val none : t
+  (** No limit. *)
+
+  val make : ?max_concurrent:int -> ?max_concurrent_mutations:int -> ?mutation_interval:float -> unit -> t
+
+  val mutating : string -> bool
+  (** Any method but [GET], [HEAD] and [OPTIONS]. *)
+
+  type schedule
+  (** When the next mutation may start. *)
+
+  val schedule : unit -> schedule
+
+  val reserve : t -> schedule -> now:float -> float
+  (** [reserve t s ~now]: how long to wait before starting a mutation, the
+      start being reserved (the next one comes [mutation_interval] later). *)
+end
+
 (** {1 Logging and settings} *)
 
 (** What the runners report, to a [log] function: requests, responses,
@@ -595,6 +703,8 @@ module Log : sig
       }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }  (** Given up. *)
+    | Redirect of { meth : string; url : string; attempt : int; status : int; location : string }
+        (** A redirect followed, to [location] (absolute). *)
 
   val pp : Format.formatter -> event -> unit
   val to_stderr : ?name:string -> event -> unit
@@ -684,6 +794,13 @@ module type API = sig
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)
 
+  val pacing : Pacing.t
+  (** How fast requests are sent: {!Openapi_runtime.Pacing.none}, or e.g.
+      GitHub's (a few requests at once, mutations one at a time and a
+      second apart). Each client ([Client.t]) paces its own requests, and
+      the functions without client share one pacing per runner instance
+      ([Make (A)]). *)
+
   val retry_rules : Retry.rules
   (** How the API's failures are retried: {!Openapi_runtime.Retry.default_rules}, or e.g.
       Cloudflare's (409 and every method retried), GitHub's (60 s after a
@@ -703,7 +820,8 @@ end
 (** An API configured by environment variables: its credentials, the first
     of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
     [NAME_BASE_URL] (default [base_url]) and [NAME_LOG] (see
-    {!Log.from_env}), and {!Openapi_runtime.Retry.default_rules}. Generated libraries
+    {!Log.from_env}), {!Openapi_runtime.Retry.default_rules} and
+    {!Openapi_runtime.Pacing.none}. Generated libraries
     have one, [Api]. *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)
@@ -730,3 +848,35 @@ val check_header_value : what:string -> string -> unit
 val check_header_name : what:string -> string -> unit
 val plain : string -> string
 val set_query : string -> string -> (string * string) list -> (string * string) list
+
+(* The retry and redirect loop of the runners: attempts made by [once]
+   (after [pace]), retried as {!Retry.decide} says, redirects followed
+   (with [follow]) as {!Redirect.next} says, events logged. *)
+module Loop (M : sig
+  type 'a t
+
+  val return : 'a -> 'a t
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val fail : exn -> 'a t
+end) : sig
+  type 'a outcome = Done of 'a | Failed of error * Retry.verdict | Redirect of int * http_request
+
+  val run :
+    log:(Log.event -> unit) option ->
+    retry:Retry.t ->
+    rules:Retry.rules ->
+    idempotent:bool ->
+    on_retry:(attempt:int -> delay:float -> error -> unit) ->
+    follow:bool ->
+    credentials:string list ->
+    now:(unit -> float) ->
+    sleep:(float -> unit M.t) ->
+    pace:(meth:string -> (unit -> 'a outcome M.t) -> 'a outcome M.t) ->
+    http_request ->
+    (attempt:int ->
+    response:(status:int -> headers:(string * string) list -> unit) ->
+    redirect:(status:int -> headers:(string * string) list -> http_request option) ->
+    http_request ->
+    'a outcome M.t) ->
+    'a M.t
+end

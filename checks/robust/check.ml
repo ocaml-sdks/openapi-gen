@@ -7,8 +7,7 @@ module R = Openapi_runtime
 
 let hits_jsont = Jsont.Object.map Fun.id |> Jsont.Object.mem "hits" Jsont.int ~enc:Fun.id |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
-(* APIs with other retry rules: GitHub's (with a minimum delay of 1 s after
-   a secondary limit, instead of 60 s), Stripe's (an idempotency key),
+(* APIs with other retry rules: Stripe's (an idempotency key),
    Cloudflare's (409 and every method retried). *)
 module Api (Rules : sig val rules : R.Retry.rules end) = struct
   include R.Default_api
@@ -16,8 +15,21 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
-module Github = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
 module Stripe = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
+
+(* APIs with pacing: mutations 0.5 s apart, at most 2 requests at once;
+   at most 1. *)
+module Paced_api (P : sig val pacing : R.Pacing.t end) = struct
+  include R.Default_api
+
+  let pacing = P.pacing
+end
+
+module Paced = Openapi_lwt.Make (Paced_api (struct
+  let pacing = R.Pacing.make ~max_concurrent:2 ~max_concurrent_mutations:1 ~mutation_interval:0.5 ()
+end))
+
+module Serial = Openapi_lwt.Make (Paced_api (struct let pacing = R.Pacing.make ~max_concurrent:1 () end))
 
 module Cloudflare = Openapi_lwt.Make (Api (struct
   let rules = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true }
@@ -36,7 +48,7 @@ let run ~now ~sleep ~base_url =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -52,7 +64,6 @@ let run ~now ~sleep ~base_url =
                   (Openapi_lwt.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                   op
             | `Default -> Openapi_lwt.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-            | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op))
         (function Openapi_lwt.Error e -> Lwt.return (Format.asprintf "error: %a" R.pp_error e) | e -> Lwt.fail e)
@@ -76,8 +87,8 @@ let run ~now ~sleep ~base_url =
   let* () = case "primary limit, reset in 2s" "/primary" in
   let* () = case "primary limit, reset in an hour" "/primaryfar" in
   let* () = case "secondary limit, Retry-After: 1" "/secondary" in
-  let* () = case "secondary limit, 1s minimum" ~api:`Github "/secondarymin" in
-  let* () = case "secondary limit, backoff too soon" "/secondarymin/backoff" in
+  let* () = case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
   let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
   let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
   let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in
@@ -172,6 +183,74 @@ let run ~now ~sleep ~base_url =
     scase "download, secondary limit, retried" (fun () ->
         let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  (* Redirects. *)
+  let* () = case "301, same origin, credentials kept" "/r301" in
+  let* () = case "302, other origin, credentials gone" "/r302x" in
+  let body = R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' } in
+  let* () =
+    scase "POST 303, then a GET" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_lwt.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "POST 307, the body sent again" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (Openapi_lwt.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+  in
+  let* () = case "redirect loop (at most 5)" "/loop" in
+  let* () =
+    scase "302 for a Raw op, not followed" (fun () ->
+        Lwt.map (fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status)
+          (Openapi_lwt.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())))
+  in
+  let* () =
+    scase "download through a 302" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/dl302") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  (* Pacing. *)
+  let* () =
+    scase "3 mutations, 0.5s apart" (fun () ->
+        let t0 = now () in
+        (* Through a client, which paces its own requests. *)
+        let client = Paced.Client.make ~base_url ~timeout:5. auth in
+        let* _ =
+          Lwt_list.map_p
+            (fun i -> Paced.Client.run client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+            [ 1; 2; 3 ]
+        in
+        let d = now () -. t0 in
+        Lwt.return (if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d))
+  in
+  let* () =
+    scase "4 reads, at most 2 at once" (fun () ->
+        let* peaks =
+          Lwt_list.map_p
+            (fun _ -> Paced.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
+            [ 1; 2; 3; 4 ]
+        in
+        let peak = List.fold_left max 0 peaks in
+        Lwt.return (if peak <= 2 then Printf.sprintf "ok, %d at most" peak else Printf.sprintf "error: %d at once" peak))
+  in
+  let* () =
+    scase "unread downloads, 1 at a time" (fun () ->
+        let* _ds = Lwt_list.map_s (fun _ -> Serial.download ~base_url ~timeout:5. ~auth (raw "/big")) [ 1; 2 ] in
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Serial.run ~base_url ~timeout:5. ~retry:Openapi_lwt.no_retry ~auth
+             (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "paced upload answered early (401)" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (Serial.upload ~base_url ~timeout:5. ~auth
+             (Lwt_stream.of_list (List.init 32 (fun _ -> String.make 65536 'u')))
+             (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "then a paced request" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   (* Downloads left unread (more than any thread pool), then a request. *)
   let* () =

@@ -120,7 +120,8 @@ let generate ~(profile : Profile.t) ~spec ~library =
           ^ ", unless the credentials or the operation set it.")
       ^ (match profile.retry_rules with
         | None -> ""
-        | Some e -> Printf.sprintf "\n\n    Its retry rules ([retry_rules]): [%s]." e))
+        | Some e -> Printf.sprintf "\n\n    Its retry rules ([retry_rules]): [%s]." e)
+      ^ match profile.pacing with None -> "" | Some e -> Printf.sprintf "\n\n    Its pacing ([pacing]): [%s]." e)
       profile.generator profile.spec rt
   in
   let cred (v, c) =
@@ -141,8 +142,9 @@ let generate ~(profile : Profile.t) ~spec ~library =
       (match base with Some u -> Printf.sprintf "Some %S" u | None -> "None")
       (list (List.map cred creds))
       (list (List.map (fun (k, v) -> Printf.sprintf "(%S, %S)" k v) profile.client_headers))
-      (match profile.retry_rules with
-      | None -> ""
-      | Some e -> Printf.sprintf "\nlet retry_rules = %s.(%s)\n" rt e)
+      ((match profile.retry_rules with
+       | None -> ""
+       | Some e -> Printf.sprintf "\nlet retry_rules = %s.(%s)\n" rt e)
+      ^ match profile.pacing with None -> "" | Some e -> Printf.sprintf "\nlet pacing = %s.(%s)\n" rt e)
   in
   (mli, ml)

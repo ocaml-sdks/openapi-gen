@@ -12,8 +12,8 @@ Async.
   events.
 - **No I/O in generated code**: an operation describes a request and how
   to decode its response. A runner sends it, with retries (exponential
-  backoff, `Retry-After`, rate limits, idempotency), timeouts, logs and
-  streaming.
+  backoff, `Retry-After`, rate limits, idempotency), redirects, pacing,
+  timeouts, logs and streaming.
 - **Profiles** for what a specification does not say: how an API groups
   and names its operations, wraps its responses, or paginates.
 
@@ -72,7 +72,9 @@ Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
 
 - rate limits (429, and GitHub's 403s: `x-ratelimit-remaining: 0`, or a
   secondary limit), whatever the method, after `Retry-After` or until
-  `x-ratelimit-reset`; when that is further away than `max_retry_after`
+  `x-ratelimit-reset`, or after a secondary limit without either, a
+  minute (then twice as long), as GitHub asks, whatever the API; when
+  that is further away than `max_retry_after`
   (60 s), the request fails at once with `Rate_limited`, which says when
   the limit resets and keeps the rate-limit headers and request ids;
 - 408, 5xx and transport errors (timeouts included) only for idempotent
@@ -81,12 +83,20 @@ Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
   ~idempotent`) says; a `POST` may have been performed.
 
 The rest is the API's (`Api.retry_rules`, from the profile): GitHub's
-waits at least a minute after a secondary limit without `Retry-After`
-(then twice as long); Stripe's sends an `Idempotency-Key` with each `POST`
+waits at least a minute after any rate limit without a delay (then twice
+as long); Stripe's sends an `Idempotency-Key` with each `POST`
 and `PATCH`, the same for all its attempts, and retries them;
 Anthropic's and Cloudflare's retry every method, and 409, as their SDKs
 do. Successful responses report their rate-limit headers to the logger
 (`Log.Response`), e.g. to pace requests on `x-ratelimit-remaining`.
+
+Redirects (301, 302, 307, 308; 303 as a `GET`) are followed by the
+runners, up to 5, keeping credentials only on the same origin
+(`Openapi_runtime.Redirect`), except for operations that only redirect
+(their response is `Raw`, e.g. GitHub's downloads: the `Location` is the
+answer); `~follow_redirects` says otherwise. An API can pace its requests
+(`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
+sends at most 4 at once, mutations one at a time and a second apart.
 
 ## Packages
 
@@ -123,8 +133,8 @@ no default base URL).
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
-  timeouts and streamed bodies against a fault-injection server, with
-  every runner (`run.sh`; CI runs it).
+  redirects, pacing, timeouts and streamed bodies against a
+  fault-injection server, with every runner (`run.sh`; CI runs it).
 - `checks/anthropic`: Anthropic's API, live (needs `ANTHROPIC_API_KEY`).
 
 ## License

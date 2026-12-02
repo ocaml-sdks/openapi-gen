@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fault-injection server for the robustness checks:
 fault_server.py [PORT [AGENT]] (default 8787, "robust-check/1 ocaml-openapi/").
+It also listens on PORT+1: another origin, for redirects.
 
 Paths end with a per-run id, so that runs do not share counters:
   /flaky/ID      503, 503, then 200
@@ -33,6 +34,18 @@ Paths end with a per-run id, so that runs do not share counters:
   POST /idem/ID      needs an Idempotency-Key: 503, then 200 if the key is
                      the first request's, else 400
   POST /idemfixed/ID as /idem, the key being "caller-key"
+Redirects:
+  /r301/ID       301 to /creds/yes/ID (same origin)
+  /r302x/ID      302 to /creds/no/ID on PORT+1 (another origin)
+  /creds/yes/ID  200 with an Authorization header, else 401
+  /creds/no/ID   200 without an Authorization header, else 400
+  POST /r303/ID  303 to ../seeget/ID; GET /seeget/ID: 200 without a body
+  POST /r307/ID  307 to /echo/ID; POST /echo/ID: 200 if it has 1234 bytes
+  /loop/ID       302 to itself
+  /moved/ID, /dl302/ID  302 to /x/ID
+Pacing:
+  /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
+                 at once on that path so far}
 Successful responses are {"hits": N}, N being the number of requests seen
 on that path; errors are {"error": {"type": T, "message": M}} (GitHub's
 {"message": M} for rate limits)."""
@@ -42,6 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 hits = {}
 state = {}
+inflight = {}
 lock = threading.Lock()
 SECONDARY = "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."
 
@@ -104,12 +118,31 @@ class Handler(BaseHTTPRequestHandler):
             n = hits[self.path] = hits.get(self.path, 0) + 1
         return n
 
+    def redirect(self, status, location):
+        self.reply(status, {"redirect": location}, [("Location", location)])
+
     def do_POST(self):
         n = self.count()
         kind = self.path.strip("/").split("/")[0]
+        rest = self.path.strip("/").split("/", 1)[1] if "/" in self.path.strip("/") else ""
         try:
-            self.read_body()
+            size = self.read_body()
         except (BrokenPipeError, ConnectionResetError, ValueError):
+            return
+        if kind == "r303":
+            self.redirect(303, "../seeget/" + rest)
+            return
+        if kind == "r307":
+            self.redirect(307, "/echo/" + rest)
+            return
+        if kind == "echo":
+            if size == 1234:
+                self.reply(200, {"hits": size})
+            else:
+                self.reply(400, {"error": {"type": "invalid_request", "message": "%d bytes" % size}})
+            return
+        if kind == "seeget":
+            self.reply(405, {"error": {"type": "invalid_request", "message": "POST after a 303"}})
             return
         fail = lambda kind, msg: {"error": {"type": kind, "message": msg}}
         key = self.headers.get("Idempotency-Key")
@@ -160,6 +193,36 @@ class Handler(BaseHTTPRequestHandler):
         n = self.count()
         now = time.time()
         kind = self.path.strip("/").split("/")[0]
+        rest = self.path.strip("/").split("/", 1)[1] if "/" in self.path.strip("/") else ""
+        auth = self.headers.get("Authorization")
+        if kind == "r301":
+            return self.redirect(301, "/creds/yes/" + rest)
+        if kind == "r302x":
+            return self.redirect(302, "http://127.0.0.1:%d/creds/no/%s" % (port + 1, rest))
+        if kind == "creds":
+            want = rest.split("/")[0]
+            if (want == "yes") == (auth is not None):
+                return self.reply(200, {"hits": n})
+            return self.reply(401 if want == "yes" else 400,
+                              {"error": {"type": "credentials", "message": "Authorization: " + str(auth)}})
+        if kind == "seeget":
+            body = self.headers.get("Content-Length", "0")
+            if body in ("", "0") and "Transfer-Encoding" not in self.headers:
+                return self.reply(200, {"hits": n})
+            return self.reply(400, {"error": {"type": "invalid_request", "message": "a body after a 303"}})
+        if kind == "loop":
+            return self.redirect(302, self.path)
+        if kind in ("moved", "dl302"):
+            return self.redirect(302, "/x/" + rest)
+        if kind == "inflight":
+            with lock:
+                cur = inflight[self.path] = inflight.get(self.path, 0) + 1
+                peak = state[self.path] = max(state.get(self.path, 0), cur)
+            time.sleep(0.3)
+            with lock:
+                inflight[self.path] -= 1
+                peak = state[self.path]
+            return self.reply(200, {"hits": peak})
         limited = lambda msg, headers: self.reply(403, {"message": msg, "documentation_url": "https://docs.github.com/rest"},
                                                   headers + [("X-GitHub-Request-Id", "C0DE:%d" % n)])
         ok = {"hits": n}
@@ -219,4 +282,6 @@ class Handler(BaseHTTPRequestHandler):
 
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
 AGENT = sys.argv[2] if len(sys.argv) > 2 else "robust-check/1 ocaml-openapi/"
+other = ThreadingHTTPServer(("127.0.0.1", port + 1), Handler)
+threading.Thread(target=other.serve_forever, daemon=True).start()
 ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
