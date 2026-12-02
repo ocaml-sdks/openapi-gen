@@ -75,7 +75,7 @@ and ty_atom t = match t with List _ | Map _ | Nullable _ -> "(" ^ ty_s t ^ ")" |
 let rec codec = function
   | Prim String -> "Jsont.string"
   | Prim Int -> "Jsont.int"
-  | Prim Int64 -> "Jsont.int64"
+  | Prim Int64 -> !rt ^ ".int64"
   | Prim Float -> "Jsont.number"
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"

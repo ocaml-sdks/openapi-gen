@@ -1,0 +1,48 @@
+int64:
+  0                        -> 0, encoded 0
+  -3                       -> -3, encoded -3
+  1.9                      -> 1, encoded 1
+  2147483648               -> 2147483648, encoded 2147483648
+  4294967296               -> 4294967296, encoded 4294967296
+  9007199254740991         -> 9007199254740991, encoded 9007199254740991
+  9007199254740993         -> 9007199254740992, encoded "9007199254740992"
+  "9223372036854775807"    -> 9223372036854775807, encoded "9223372036854775807"
+  "-9223372036854775808"   -> -9223372036854775808, encoded "-9223372036854775808"
+  "9223372036854775808"    -> error: "9223372036854775808" is not int64
+  "0x10"                   -> error: "0x10" is not int64
+  "1_000"                  -> error: "1_000" is not int64
+  ""                       -> error: "" is not int64
+  1e30                     -> error: 1e+30 is not int64
+  true                     -> error: Expected int64 but found bool
+uint32:
+  0                        -> 0, encoded 0
+  1073741824               -> 1073741824, encoded 1073741824
+  2147483648               -> 2147483648, encoded 2147483648
+  4294967295               -> 4294967295, encoded 4294967295
+  4294967296               -> error: 4294967296 is not uint32 (0 to 4294967295)
+  -1                       -> error: -1 is not uint32 (0 to 4294967295)
+  "4294967295"             -> 4294967295, encoded 4294967295
+  "12a"                    -> error: "12a" is not uint32 (0 to 4294967295)
+  null                     -> error: Expected uint32 (0 to 4294967295) but found null
+Uint32 functions:
+  of_int64 4294967295 = 4294967295, of_int64 4294967296 = None, of_int (-1) = None, of_int 1000000000 = 1000000000
+  of_string "3000000000" = 3000000000, of_string "+1" = 1, of_string "0x1" = None
+  (x :> int64) = 3000000000, compare zero = -1, equal = true, pp = 3000000000
+  of_int64_exn (-1): Uint32.of_int64_exn: -1 is not in [0, 4294967295]
+unix_time:
+  0                        -> 1970-01-01T00:00:00Z, encoded 0
+  1733136940               -> 2024-12-02T10:55:40Z, encoded 1733136940
+  1733136940.5             -> 2024-12-02T10:55:40.5Z, encoded 1733136940
+  "1733136940"             -> 2024-12-02T10:55:40Z, encoded 1733136940
+  -86401                   -> 1969-12-30T23:59:59Z, encoded -86401
+  4102444800               -> 2100-01-01T00:00:00Z, encoded 4102444800
+  253402300799             -> 9999-12-31T23:59:59Z, encoded 253402300799
+  1e20                     -> error: 1e+20 is not a Unix time
+  "soon"                   -> error: "soon" is not a Unix time (seconds since 1970-01-01)
+  to_string: 1733136940; of_string "1733136940": 2024-12-02T10:55:40Z
+optional unix_time member:
+  {}               -> None, encoded {}
+  {"at":null}      -> None, encoded {}
+  {"at":""}        -> None, encoded {}
+  {"at":1733136940} -> 2024-12-02T10:55:40Z, encoded {"at":1733136940}
+  {"at":"x"}       -> error: "x" is not a Unix time (seconds since 1970-01-01) (at .at)

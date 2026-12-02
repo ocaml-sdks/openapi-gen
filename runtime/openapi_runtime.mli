@@ -314,6 +314,62 @@ val optional : 'a Jsont.t -> 'a option Jsont.t
     decodes with [t], failing if it does not (so a malformed value is not
     taken for an absent one). *)
 
+(** {1 Integers}
+
+    OpenAPI's [integer] is an OCaml [int], which holds 63 bits natively but
+    32 with js_of_ocaml and 31 with wasm_of_ocaml. Formats whose values may
+    not fit are other types: [int64] (and [uint64], or a [maximum] beyond
+    2{^30}) is [int64], read with {!int64}; [uint32] is {!Uint32.t}; Unix
+    times ([unix-time], Stripe's) are Ptime values ({!unix_time}).
+    Profiles map formats to them ([Profile.formats]). *)
+
+val int64 : int64 Jsont.t
+(** A JSON number, or a decimal string (as some APIs send 64-bit
+    integers), truncated. Beyond 2{^53}, a JSON number is not exact (jsont
+    reads numbers as floats): it decodes to the nearest float's value
+    rather than failing. Encoded as a JSON number, or as a decimal string
+    beyond 2{^53} ([Jsont.int64]). *)
+
+(** Unsigned 32-bit integers ([uint32]), as [int64]s: [(x :> int64)]. *)
+module Uint32 : sig
+  type t = private int64
+
+  val of_int64 : int64 -> t option
+  (** [None] outside \[0;2{^32}-1\]. *)
+
+  val of_int64_exn : int64 -> t
+  (** @raise Invalid_argument outside \[0;2{^32}-1\]. *)
+
+  val of_int : int -> t option
+  val to_int64 : t -> int64
+
+  val to_string : t -> string
+  (** Decimal: for parameters. *)
+
+  val of_string : string -> t option
+  (** Decimal digits only. *)
+
+  val zero : t
+  val compare : t -> t -> int
+  val equal : t -> t -> bool
+  val pp : Format.formatter -> t -> unit
+
+  val jsont : t Jsont.t
+  (** A JSON number, or a decimal string, in \[0;2{^32}-1\]; out of range
+      fails decoding, with a message naming the value. *)
+end
+
+val unix_time : Ptime.t Jsont.t
+(** A Unix time: seconds since 1970-01-01T00:00:00Z, a JSON number (or,
+    leniently, a decimal string). Fractions of a second are kept on
+    decoding, and dropped (rounded down) on encoding, as a JSON integer. *)
+
+val unix_time_of_string : string -> (Ptime.t, string) result
+(** A decimal Unix time. *)
+
+val unix_time_to_string : Ptime.t -> string
+(** A Unix time in decimal seconds (for parameters). *)
+
 (** {1 Server-sent events}
 
     Streamed responses ([text/event-stream]): a body read in chunks (e.g.

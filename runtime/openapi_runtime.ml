@@ -509,6 +509,15 @@ let date_of_string = Dates.date_of_string
 let date_to_string = Dates.date_to_string
 let optional = Dates.optional
 
+(* Integers: see Integers. *)
+let int64 = Integers.int64
+
+module Uint32 = Integers.Uint32
+
+let unix_time = Integers.unix_time
+let unix_time_of_string = Integers.unix_time_of_string
+let unix_time_to_string = Integers.unix_time_to_string
+
 module Sse = struct
   type event = { event : string option; data : string; id : string option }
 

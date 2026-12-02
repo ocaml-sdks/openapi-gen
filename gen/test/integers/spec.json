@@ -1,0 +1,61 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Integers", "version": "1" },
+  "servers": [ { "url": "https://ints.example/v1" } ],
+  "paths": {
+    "/networks/{asn}": {
+      "get": {
+        "tags": [ "networks" ],
+        "operationId": "networks/get",
+        "parameters": [
+          { "name": "asn", "in": "path", "required": true, "schema": { "type": "integer", "format": "uint32" } },
+          { "name": "since", "in": "query", "schema": { "type": "integer", "format": "unix-time" } },
+          { "name": "after", "in": "query", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "X-Request-Size", "in": "header", "schema": { "type": "integer", "format": "uint32" } }
+        ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Network" } } } } }
+      },
+      "put": {
+        "tags": [ "networks" ],
+        "operationId": "networks/update",
+        "parameters": [ { "name": "asn", "in": "path", "required": true, "schema": { "type": "integer", "format": "uint32" } } ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [ "asn", "expires" ],
+                "properties": {
+                  "asn": { "type": "integer", "format": "uint32" },
+                  "expires": { "type": "integer", "format": "unix-time" },
+                  "quota": { "type": "integer", "format": "int64" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Network" } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Network": {
+        "type": "object",
+        "required": [ "id", "asn", "created" ],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "asn": { "type": "integer", "format": "uint32" },
+          "created": { "type": "integer", "format": "unix-time" },
+          "updated": { "type": "integer", "format": "unix-time", "nullable": true },
+          "peers": { "type": "array", "items": { "type": "integer", "format": "uint32" } },
+          "bytes": { "type": "object", "additionalProperties": { "type": "integer", "format": "int64" } },
+          "port": { "type": "integer", "format": "int32" },
+          "count": { "type": "integer" },
+          "big": { "type": "integer", "maximum": 4294967295 }
+        }
+      }
+    }
+  }
+}
