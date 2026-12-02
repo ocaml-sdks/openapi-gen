@@ -76,7 +76,7 @@ own copy of the schemas it uses. The profiles are `default`,
     - `additionalProperties` (parts with names chosen by the user) is a
       list of named parts.
     Text and JSON parts come before files. `Openapi_runtime.to_http`
-    encodes the parts, with a deterministic boundary chosen not to occur
+    encodes the parts, with a random boundary chosen not to occur
     in them, so runners send forms like any other body. Form bodies are
     typed after the group's other types, so that they do not move
     existing definitions.

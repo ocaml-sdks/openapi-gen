@@ -48,6 +48,25 @@ module Slow_source = struct
     k
 end
 
+(* A source giving 1000 bytes, then failing. *)
+module Failing_source = struct
+  type t = { mutable sent : bool }
+
+  let read_methods = []
+
+  let single_read t buf =
+    if t.sent then failwith "source broken"
+    else begin
+      t.sent <- true;
+      Cstruct.memset (Cstruct.sub buf 0 1000) (Char.code 'u');
+      1000
+    end
+end
+
+let failing_source =
+  let ops = Eio.Flow.Pi.source (module Failing_source) in
+  fun () -> (Eio.Resource.T ({ Failing_source.sent = false }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
+
 let slow_source =
   let ops = Eio.Flow.Pi.source (module Slow_source) in
   fun ~clock ~every ~n ->
@@ -247,6 +266,43 @@ let () =
       let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
       let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ()) in
       Check_headers.redacted !urls);
+  (* Review fixes: schemes, header values, upload sources, Link headers,
+     URLs without host. *)
+  let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in
+  scase "exchange on a file:// URL" (fun () ->
+      let (r : R.raw) =
+        Openapi_eio.exchange ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") ~timeout:5. ~retry:once ~auth client
+          (raw_op "/outcomes.expected")
+      in
+      Printf.sprintf "ok, status %d, %d bytes" r.status (String.length r.body));
+  scase "redirect to file://, not followed" (fun () ->
+      let (r : R.raw) = Openapi_eio.exchange ~base_url ~follow_redirects:true ~timeout:5. ~retry:once ~auth client (raw "/tofile") in
+      if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body));
+  scase "upload, CR LF in the content type" (fun () ->
+      try
+        Printf.sprintf "error: sent, server saw %d bytes"
+          (Openapi_eio.upload ~base_url ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" ~auth client
+             (Eio.Flow.string_source "abc")
+             (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ()))
+      with Invalid_argument _ -> "ok, rejected");
+  let source_case name source path =
+    scase name (fun () ->
+        let t0 = now () in
+        try
+          Printf.sprintf "error: server saw %d bytes"
+            (Openapi_eio.upload ~base_url ~timeout:5. ~length:5000 ~auth client source
+               (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
+        with
+        | Eio.Cancel.Cancelled _ as e -> raise e
+        | e ->
+            let m = match e with R.Error e -> Format.asprintf "%a" R.pp_error e | e -> Printexc.to_string e in
+            Check_headers.failed_at_once (now () -. t0) m)
+  in
+  source_case "upload, its source failing" (failing_source ()) "/upload/fail/";
+  source_case "upload, its source too short" (Eio.Flow.string_source (String.make 1000 'u')) "/upload/short/";
+  scase "Link headers: two lines, REL=NEXT" (fun () ->
+      Check_headers.pages (Openapi_eio.all ~base_url ~timeout:5. ~auth client (Check_headers.links_op id)));
+  case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do

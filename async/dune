@@ -1,7 +1,11 @@
-; Run OpenAPI operations with Async: libcurl in Async's thread pool.
+; Run OpenAPI operations with Async: libcurl, each transfer in a thread of
+; its own; the transfer is shared with openapi-lwt-curl.
+(copy_files# ../curl/openapi_curl.ml)
+
 ; (cohttp-async is not used: its TLS goes through async_ssl, which does not
 ; build with OpenSSL 4.)
 (library
  (name openapi_async)
  (public_name openapi-async)
+ (private_modules openapi_curl)
  (libraries openapi_runtime async_kernel async_unix core curl threads.posix unix))

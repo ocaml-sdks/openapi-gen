@@ -36,12 +36,12 @@ let make ?authenticator ~net ~clock () =
     | None -> (
         match Ca_certs.authenticator () with
         | Ok a -> a
-        | Error (`Msg m) -> invalid_arg ("Cloudflare_eio.make: no CA certificates: " ^ m))
+        | Error (`Msg m) -> invalid_arg ("Openapi_eio.make: no CA certificates: " ^ m))
   in
   let tls =
     match Tls.Config.client ~authenticator () with
     | Ok c -> c
-    | Error (`Msg m) -> invalid_arg ("Cloudflare_eio.make: " ^ m)
+    | Error (`Msg m) -> invalid_arg ("Openapi_eio.make: " ^ m)
   in
   let net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
   {
@@ -331,7 +331,11 @@ let connect t ~sw uri =
   let scheme = String.lowercase_ascii (Option.value ~default:"http" (Uri.scheme uri)) in
   if scheme <> "http" && scheme <> "https" then failwith ("unsupported URI scheme: " ^ scheme);
   let service = match Uri.port uri with Some p -> string_of_int p | None -> scheme in
-  let host = Uri.host_with_default ~default:"localhost" uri in
+  let host =
+    match Uri.host uri with
+    | Some h when h <> "" -> h
+    | _ -> failwith ("no host in URL " ^ Uri.to_string uri)
+  in
   let rec try_addrs = function
     | [] -> failwith ("cannot resolve " ^ host)
     | [ addr ] -> Eio.Net.connect ~sw t.net addr
@@ -381,27 +385,50 @@ let exchange t ~sw ~touch ~uri req source =
         (try Ok (Response_io.read input) with
         | Eio.Cancel.Cancelled _ as e -> raise e
         | e -> Error e));
+  (* A failure of the body's source (or a body of another length than
+     announced) ends the exchange at once: the server would wait for the
+     rest of the body. *)
+  let length =
+    match Http.Header.get_transfer_encoding (Http.Request.headers req) with Http.Transfer.Fixed n -> Some (Int64.to_int n) | _ -> None
+  in
+  let source_error = ref None in
+  let source_failed e =
+    if !source_error = None then source_error := Some e;
+    raise e
+  in
   let written =
     try
       Eio.Buf_write.with_flow conn (fun out ->
           Request_io.write ~flush:true
             (fun writer ->
               let buf = Cstruct.create 65536 in
-              let rec loop () =
+              let rec loop sent =
                 if not (Eio.Promise.is_resolved head) then
                   match Eio.Flow.single_read source buf with
-                  | n ->
-                      Request_io.write_body writer (Cstruct.to_string ~len:n buf);
-                      loop ()
-                  | exception End_of_file -> ()
+                  | n -> (
+                      match length with
+                      | Some len when sent + n > len ->
+                          source_failed (Failure (Printf.sprintf "upload body longer than its length (%d bytes)" len))
+                      | _ ->
+                          Request_io.write_body writer (Cstruct.to_string ~len:n buf);
+                          loop (sent + n))
+                  | exception End_of_file -> (
+                      match length with
+                      | Some len when sent < len ->
+                          source_failed
+                            (Failure (Printf.sprintf "upload body shorter than its length (%d of %d bytes)" sent len))
+                      | _ -> ())
+                  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+                  | exception e -> source_failed e
               in
-              loop ())
+              loop 0)
             req out);
       Ok ()
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e -> Error e
   in
+  Option.iter raise !source_error;
   match (Eio.Promise.await head, written) with
   | (Error _ | Ok (`Eof | `Invalid _)), Error e -> raise e
   | Error e, Ok () -> raise e
@@ -596,12 +623,7 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
                     `Outcome (L.Failed (e, verdict))))
 
 let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~rules ~log ~agent ?user_agent ~auth t source op =
-  let content_type =
-    match (content_type, (op : _ R.op).body) with
-    | Some ct, _ -> ct
-    | None, Some (R.Raw_body { content_type; _ }) -> content_type
-    | None, _ -> "application/octet-stream"
-  in
+  let content_type = R.upload_content_type ?content_type op in
   let request = R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
@@ -642,6 +664,8 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~r
       | `Error (e, _) -> fail e)
 
 module type S = sig
+  exception Error of R.error
+
   type nonrec t = t
 
   val make :
@@ -849,6 +873,8 @@ end
 (* An API's instance: its default base URL, logger, User-Agent and
    environment. *)
 module Make (A : R.API) = struct
+  exception Error = R.Error
+
   type nonrec t = t
 
   let make = make
@@ -975,7 +1001,7 @@ module Make (A : R.API) = struct
 
     type client = Client.t
 
-    let run client op = try Ok (Client.run client op) with R.Error e -> Error e
+    let run client op = try Ok (Client.run client op) with R.Error e -> Stdlib.Error e
   end
 end
 

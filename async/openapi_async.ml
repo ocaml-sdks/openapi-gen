@@ -1,9 +1,6 @@
 module R = Openapi_runtime
 open Async_kernel
-
-let () = Curl.global_init Curl.CURLINIT_GLOBALALL
-
-exception Aborted
+open Openapi_curl
 
 let ( let* ) d f = Deferred.bind d ~f
 let return = Deferred.return
@@ -26,80 +23,6 @@ let now = Unix.gettimeofday
 
 let in_async f = Async_unix.Thread_safe.run_in_async_wait_exn f
 
-let parse_header line =
-  match String.index_opt line ':' with
-  | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
-  | None -> None
-
-let parse_status_code line =
-  match List.filter (( <> ) "") (String.split_on_char ' ' line) with
-  | _ :: code :: _ -> Option.value ~default:0 (int_of_string_opt code)
-  | _ -> 0
-
-let format_header (k, v) = if v = "" then k ^ ";" else k ^ ": " ^ v
-let has_header name headers = List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
-
-(* [perform r] runs the transfer. [on_head] gets the final status and
-   headers; [on_data] each chunk of the body, and returns [false] to abort.
-   [upload]: the optional length of the request body, and a function giving
-   its next chunk ([""] at the end). *)
-let perform ?upload ~abort ~on_head ~on_data (r : R.http_request) =
-  let c = Curl.init () in
-  Fun.protect
-    ~finally:(fun () -> Curl.cleanup c)
-    (fun () ->
-      Curl.set_url c r.url;
-      Curl.set_nosignal c true;
-      Curl.set_followlocation c false;
-      (* A GET with a body stays a GET (set_postfields would make it a POST). *)
-      (match (r.meth, r.body) with "GET", None -> () | m, _ -> Curl.set_customrequest c m);
-      let headers = List.map format_header r.headers in
-      (match (upload, r.body) with
-      | Some (length, next), _ ->
-          Curl.set_upload c true;
-          Option.iter (fun n -> Curl.set_infilesizelarge c (Int64.of_int n)) length;
-          let pending = ref "" in
-          Curl.set_readfunction c (fun n ->
-              if Atomic.get abort then raise Aborted;
-              if !pending = "" then pending := next ();
-              let k = min n (String.length !pending) in
-              let out = String.sub !pending 0 k in
-              pending := String.sub !pending k (String.length !pending - k);
-              out);
-          Curl.set_httpheader c (if length = None then "Transfer-Encoding: chunked" :: headers else headers)
-      | None, Some b ->
-          Curl.set_postfields c b;
-          Curl.set_postfieldsize c (String.length b);
-          Curl.set_httpheader c headers
-      | None, None ->
-          let headers =
-            if (r.meth = "POST" || r.meth = "PUT" || r.meth = "PATCH") && not (has_header "content-length" r.headers)
-            then "Content-Length: 0" :: headers
-            else headers
-          in
-          Curl.set_httpheader c headers);
-      (* A status line starts a new response (100 Continue, proxy CONNECT);
-         the blank line ends it. Checking [get_responsecode] skips proxy
-         [200 Connection established] headers where only
-         [get_httpconnectcode] is set. *)
-      let status = ref 0 and hs = ref [] in
-      Curl.set_headerfunction c (fun line ->
-          let l = String.trim line in
-          if String.length l >= 5 && String.sub l 0 5 = "HTTP/" then begin
-            hs := [];
-            status := parse_status_code l
-          end
-          else if l = "" then (if !status >= 200 && Curl.get_responsecode c >= 200 then on_head (!status, List.rev !hs))
-          else Option.iter (fun h -> hs := h :: !hs) (parse_header l);
-          String.length line);
-      Curl.set_writefunction c (fun data -> if on_data data then String.length data else 0);
-      (* Called at least once a second, even when idle: aborts timed-out
-         transfers. *)
-      Curl.set_noprogress c false;
-      Curl.set_xferinfofunction c (fun _ _ _ _ -> Atomic.get abort);
-      Curl.perform c;
-      on_head (Curl.get_responsecode c, List.rev !hs))
-
 type transfer = {
   head : (int * (string * string) list, string) result Ivar.t;
   chunks : string Pipe.Reader.t;
@@ -109,6 +32,7 @@ type transfer = {
   mutable last : float;  (** The last progress (see [start]). *)
   mutable failure : R.error option;  (** Why the transfer was aborted. *)
   mutable over : bool;  (** Set before the pipe is closed at the end. *)
+  mutable watched : bool;  (** Under the idle timeout already (see [watch]). *)
 }
 
 (* [in_thread f]: [f ()] in a thread of its own, not in Async's pool: a
@@ -191,7 +115,7 @@ let start ?upload (r : R.http_request) =
         Pipe.close writer;
         res)
   in
-  let t = { head; chunks; finished; abort; aborted; last = now (); failure = None; over = false } in
+  let t = { head; chunks; finished; abort; aborted; last = now (); failure = None; over = false; watched = false } in
   t_ref := Some t;
   t
 
@@ -213,8 +137,11 @@ let outcome t =
       | None, Error m -> Error (R.Transport m))
 
 (* The idle timeout: abort [t] when it has made no progress for [idle]
-   seconds, until [t] is over. Closing the body pipe aborts at once. *)
+   seconds, until [t] is over. Closing the body pipe aborts at once. Once
+   per transfer (an upload watches it, then reads the response's body). *)
 let watch t ~idle =
+  if not t.watched then begin
+  t.watched <- true;
   t.last <- now ();
   let over = Deferred.ignore_m t.finished in
   let rec loop () =
@@ -230,6 +157,7 @@ let watch t ~idle =
   don't_wait_for (loop ());
   (* Closed by the reader, not by the transfer's end. *)
   upon (Pipe.closed t.chunks) (fun () -> if not t.over then abort_with t (R.Transport "download closed"))
+  end
 
 (* [d] within [timeout] seconds, else abort [t]. *)
 let with_timeout t timeout d =
@@ -407,12 +335,7 @@ let with_content_type headers content_type =
   List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers @ [ ("Content-Type", content_type) ]
 
 let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~rules ~log ~agent ?user_agent ~auth chunks op =
-  let content_type =
-    match (content_type, (op : _ R.op).body) with
-    | Some ct, _ -> ct
-    | None, Some (R.Raw_body { content_type; _ }) -> content_type
-    | None, _ -> "application/octet-stream"
-  in
+  let content_type = R.upload_content_type ?content_type op in
   let request = R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let request = { request with headers = with_content_type request.headers content_type } in
   let meth = request.meth and url = request.url in
@@ -450,6 +373,8 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~r
           | `Error (e, _) -> fail e))
 
 module type S = sig
+  exception Error of R.error
+
   type retry = R.Retry.t = {
     max_retries : int;
     initial_delay : float;
@@ -644,6 +569,8 @@ end
 (* An API's instance: its default base URL, logger, User-Agent and
    environment. *)
 module Make (A : R.API) = struct
+  exception Error = R.Error
+
   type nonrec retry = retry = {
     max_retries : int;
     initial_delay : float;
@@ -757,7 +684,7 @@ module Make (A : R.API) = struct
     let fail e = raise e
 
     let catch f h =
-      Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Error e -> h e)
+      Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Stdlib.Error e -> h e)
   end
 
   module Runner = struct
@@ -768,8 +695,8 @@ module Make (A : R.API) = struct
     let run client op =
       Deferred.map (Monitor.try_with ~extract_exn:true (fun () -> Client.run client op)) ~f:(function
         | Ok v -> Ok v
-        | Error (R.Error e) -> Error e
-        | Error e -> raise e)
+        | Stdlib.Error (R.Error e) -> Stdlib.Error e
+        | Stdlib.Error e -> raise e)
   end
 end
 

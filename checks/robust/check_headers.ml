@@ -19,3 +19,26 @@ let redacted urls =
   match urls with
   | [ u ] when contains "key=REDACTED" u && not (contains "secret" u) -> "ok, key=REDACTED"
   | l -> "error: logged " ^ String.concat " " l
+
+(* Whether [sub] occurs in [s]. *)
+let contains sub s =
+  let n = String.length sub and m = String.length s in
+  let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+  go 0
+
+(* An upload that failed, after [d] seconds, with message [m]: at once
+   (well within its 5 s timeout), not by timing out. *)
+let failed_at_once d m =
+  if d < 2. && not (contains "timed out" m) then "ok, failed at once"
+  else Printf.sprintf "error: after %.1fs: %s" d m
+
+(* The port of a base URL. *)
+let port base_url = String.sub base_url (String.rindex base_url ':' + 1) (String.length base_url - String.rindex base_url ':' - 1)
+
+let links_op id =
+  let module R = Openapi_runtime in
+  R.make ~meth:`GET ~path:("/links/" ^ id)
+    ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
+    ~response:(R.Link_page (Jsont.int, None)) ()
+
+let pages l = if l = [ 1; 2 ] then "ok, 2 pages" else "error: " ^ String.concat "," (List.map string_of_int l)

@@ -286,12 +286,7 @@ let with_content_type headers content_type =
 let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~rules ~log ~agent ?user_agent ~auth chunks op =
   let* request =
     Lwt.wrap (fun () ->
-        let content_type =
-          match (content_type, (op : _ R.op).body) with
-          | Some ct, _ -> ct
-          | None, Some (R.Raw_body { content_type; _ }) -> content_type
-          | None, _ -> "application/octet-stream"
-        in
+        let content_type = R.upload_content_type ?content_type op in
         let request = R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
         { request with headers = with_content_type request.headers content_type })
   in
@@ -317,14 +312,19 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~r
             c)
           (Lwt_stream.get chunks))
   in
+  (* The watchdog is stopped however this ends (also if cancelled). *)
   let* result =
-    Lwt.pick
-      [
-        Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send_stream ~body:(length, chunks) request);
-        Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
-      ]
+    Lwt.finalize
+      (fun () ->
+        Lwt.pick
+          [
+            Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send_stream ~body:(length, chunks) request);
+            Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
+          ])
+      (fun () ->
+        w.stop ();
+        Lwt.return ())
   in
-  w.stop ();
   match result with
   | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
   | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)

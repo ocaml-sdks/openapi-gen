@@ -46,7 +46,7 @@
 (package
  (name openapi-async)
  (synopsis "Run OpenAPI operations with Async")
- (description "libcurl, run in Async's thread pool.")
+ (description "libcurl, each transfer in a thread of its own.")
  (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (async_kernel (>= v0.16)) (async_unix (>= v0.16)) (core (>= v0.16)) (curl (>= 0.10.0))))
 
 (package

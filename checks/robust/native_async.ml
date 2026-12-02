@@ -299,6 +299,63 @@ let main () =
         let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
         Deferred.map ~f:(fun _ -> Check_headers.redacted !urls) (Openapi_async.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
   in
+  (* Review fixes: schemes, header values, upload sources, Link headers,
+     URLs without host. *)
+  let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in
+  let* () =
+    scase "exchange on a file:// URL" (fun () ->
+        Deferred.map
+          ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d, %d bytes" r.status (String.length r.body))
+          (Openapi_async.exchange ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") ~timeout:5. ~retry:once ~auth
+             (raw_op "/outcomes.expected")))
+  in
+  let* () =
+    scase "redirect to file://, not followed" (fun () ->
+        Deferred.map
+          ~f:(fun (r : R.raw) ->
+            if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body))
+          (Openapi_async.exchange ~base_url ~follow_redirects:true ~timeout:5. ~retry:once ~auth (raw "/tofile")))
+  in
+  let* () =
+    scase "upload, CR LF in the content type" (fun () ->
+        let* r =
+          Monitor.try_with ~extract_exn:true (fun () ->
+              Openapi_async.upload ~base_url ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" ~auth
+                (Pipe.of_list [ "abc" ])
+                (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ()))
+        in
+        match r with
+        | Ok n -> return (Printf.sprintf "error: sent, server saw %d bytes" n)
+        | Error (Invalid_argument _) -> return "ok, rejected"
+        | Error e -> raise e)
+  in
+  let source_case name chunks path =
+    scase name (fun () ->
+        let t0 = Unix.gettimeofday () in
+        let* r =
+          Monitor.try_with ~extract_exn:true (fun () ->
+              Openapi_async.upload ~base_url ~timeout:5. ~length:5000 ~auth chunks
+                (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
+        in
+        match r with
+        | Ok n -> return (Printf.sprintf "error: server saw %d bytes" n)
+        | Error e ->
+            let m = match e with R.Error e -> Format.asprintf "%a" R.pp_error e | e -> Printexc.to_string e in
+            return (Check_headers.failed_at_once (Unix.gettimeofday () -. t0) m))
+  in
+  (* A pipe cannot fail its reader: its writer stops early, as in the next
+     case. *)
+  let* () =
+    source_case "upload, its source failing"
+      (Pipe.create_reader ~close_on_exception:false (fun w -> Pipe.write w (String.make 1000 'u')))
+      "/upload/fail/"
+  in
+  let* () = source_case "upload, its source too short" (Pipe.of_list [ String.make 1000 'u' ]) "/upload/short/" in
+  let* () =
+    scase "Link headers: two lines, REL=NEXT" (fun () ->
+        Deferred.map ~f:Check_headers.pages (Openapi_async.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))
+  in
+  let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
         let* _ds =

@@ -48,13 +48,17 @@ Truncated bodies (the connection closed early):
   /truncshort/ID    200, Content-Length: 2000, 1000 bytes
   /trunconce/ID     as /truncchunked, then 200 with the whole body
   POST /truncchunked/ID  as GET, after reading the request body
+Review fixes:
+  /tofile/ID     302 to file://CWD/checks/robust/outcomes.expected
+  /links/ID      ?page=1 (or none): [1], with two Link headers, rel="prev"
+                 then REL="NEXT" (to ?page=2, with a fragment); ?page=2: [2]
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
 Successful responses are {"hits": N}, N being the number of requests seen
 on that path; errors are {"error": {"type": T, "message": M}} (GitHub's
 {"message": M} for rate limits)."""
-import json, sys, threading, time
+import json, os, sys, threading, time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -222,6 +226,22 @@ class Handler(BaseHTTPRequestHandler):
         n = self.count()
         now = time.time()
         kind = self.path.strip("/").split("/")[0]
+        if kind == "tofile":
+            return self.redirect(302, "file://" + os.getcwd() + "/checks/robust/outcomes.expected")
+        if kind == "links":
+            base, _, query = self.path.partition("?")
+            page = 2 if "page=2" in query else 1
+            if page == 2:
+                return self.reply(200, [2])
+            data = json.dumps([1]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Link", '<http://127.0.0.1:%d%s?page=0>; rel="prev"' % (port, base))
+            self.send_header("Link", '<http://127.0.0.1:%d%s?per_page=1&page=2#frag>; REL="NEXT"' % (port, base))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         rest = self.path.strip("/").split("/", 1)[1] if "/" in self.path.strip("/") else ""
         auth = self.headers.get("Authorization")
         if kind == "r301":

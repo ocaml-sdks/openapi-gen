@@ -328,6 +328,10 @@ let redirects () =
       ("303", 303, Some "/v1/status/1");
       ("308", 308, Some "things3");
       ("308 without Location", 308, None);
+      ("302 to file:", 302, Some "file:///etc/passwd");
+      ("302 to FTP:", 302, Some "FTP://ftp.example.com/x");
+      ("302 to //host (same scheme)", 302, Some "//other.example.com/x");
+      ("302 to javascript:", 302, Some "javascript:alert(1)");
       ("304", 304, Some "/x");
     ];
   Printf.printf "  303 from a GET: %s\n"
@@ -396,6 +400,13 @@ let pacing () =
   Printf.printf "  waits at 0, 0, 0.5, 5: %s\n"
     (String.concat ", "
        (List.map (fun now -> Printf.sprintf "%.1f" (R.Pacing.reserve t s ~now)) [ 0.; 0.; 0.5; 5. ]));
+  (* From several domains at once: every start reserved once. *)
+  let s = R.Pacing.schedule () in
+  let ds = List.init 4 (fun _ -> Domain.spawn (fun () -> List.init 250 (fun _ -> R.Pacing.reserve t s ~now:0.))) in
+  let waits = List.sort compare (List.concat_map Domain.join ds) in
+  Printf.printf "  4 domains, 1000 reservations: distinct %b, last %.0f\n"
+    (List.sort_uniq compare waits = waits)
+    (List.nth waits 999);
   Printf.printf "  none: %.1f\n" (R.Pacing.reserve R.Pacing.none (R.Pacing.schedule ()) ~now:0.);
   Printf.printf "  mutating: %s\n"
     (String.concat ", " (List.map (fun m -> Printf.sprintf "%s %b" m (R.Pacing.mutating m)) [ "GET"; "HEAD"; "POST"; "PUT"; "PATCH"; "DELETE" ]));
@@ -617,6 +628,21 @@ let pages () =
         | None -> print_endline "  link: last page")
   in
   link "3";
+  (* Several Link headers, a relation in capitals, a fragment. *)
+  (match
+     R.of_http link_op ~status:200
+       ~headers:
+         [
+           ("Link", {|<https://api.github.com/repos/o/r/issues?per_page=2&page=1>; rel="prev"|});
+           ("link", {|<https://api.github.com/repos/o/r/issues?per_page=2&page=3#frag>; REL="NEXT"|});
+         ]
+       "[1,2]"
+   with
+  | Ok page -> (
+      match R.next_page link_op page with
+      | Some op' -> Printf.printf "  two Link headers: next %s\n" (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query))
+      | None -> print_endline "  two Link headers: last page?!")
+  | Error e -> Format.printf "  two Link headers: %a@." R.pp_error e);
   (match R.of_http link_op ~status:200 ~headers:[ ("link", {|<https://x/?page=1>; rel="prev"|}) ] "[5]" with
   | Ok page -> Printf.printf "  link, no next: %s\n" (match R.next_page link_op page with Some _ -> "more?!" | None -> "last page")
   | Error e -> Format.printf "  %a@." R.pp_error e);
@@ -683,7 +709,18 @@ let sse () =
   in
   Printf.printf "  CR, empty chunk, LF: %s\n" (events [ "data: a\r"; ""; "\ndata: b\r\n\r\n" ]);
   Printf.printf "  BOM: %s\n" (events [ "\xEF\xBB\xBFdata: a\n\n" ]);
-  Printf.printf "  BOM in pieces: %s\n" (events [ "\xEF"; "\xBB\xBFda"; "ta: b\n\n" ])
+  Printf.printf "  BOM in pieces: %s\n" (events [ "\xEF"; "\xBB\xBFda"; "ta: b\n\n" ]);
+  (* One byte at a time gives what the whole stream gives. *)
+  let bytes s = List.init (String.length s) (fun i -> String.make 1 s.[i]) in
+  List.iter
+    (fun (name, s) -> Printf.printf "  %s, whole: %s; byte by byte: %s\n" name (events [ s ]) (events (bytes s)))
+    [
+      ("BOM", "\xEF\xBB\xBFdata: hi\n\ndata: two\r\n\r\n");
+      ("no BOM", "data: hi\r\rdata: two\n\n");
+      ("BOM's first byte only", "\xEFdata: x\n\n");
+      ("BOM's first two bytes only", "\xEF\xBBdata: x\n\n");
+      ("empty data", "data\n\n");
+    ]
 
 (* Scalars carried as strings: 64-bit integers, bytes. *)
 let formats () =
