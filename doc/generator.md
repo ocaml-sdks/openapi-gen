@@ -89,6 +89,13 @@ own copy of the schemas it uses. The profiles are `default`,
   official Go SDK. A required scalar or list member decodes `null` or
   absence to its zero value, optional members accept both absent and
   `null`, enums have an `Other` case, and unknown members are ignored.
+- **Members whose absence stands for a value** (`"x-zero-default": true`
+  on a property; gcloud's front end sets it for proto3 fields without
+  presence): the member is plain, absent or `null` decodes as the zero
+  value of its type (`""`, `0`, `false`, `[]`, an empty map) or, for an
+  enum, its first value; it is left out of the JSON while it holds that
+  value, and `make` defaults to it. Types without a zero (objects, untyped
+  JSON, dates) ignore the extension.
 - **Docs of enum values** (`x-enum-descriptions`, `x-enum-deprecated`:
   arrays as long as the enum, as Google's Discovery documents give them):
   each constructor's doc, and **Deprecated.** on deprecated values.

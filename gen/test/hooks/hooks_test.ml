@@ -33,3 +33,26 @@ let () =
   match R.of_http (T.count ()) ~status:200 {|{"count":3}|} with
   | Ok n -> Printf.printf "  %d\n" n
   | Error e -> Format.printf "  %a@." R.pp_error e
+
+(* Members whose absence stands for their zero value (x-zero-default):
+   plain, absent or null is the zero, the zero is not sent; but a date
+   (no zero) and untyped JSON stay options. *)
+let () =
+  print_endline "zero defaults:";
+  let encode t = Result.get_ok (Jsont_bytesrw.encode_string T.Thing.jsont t) in
+  List.iter
+    (fun s ->
+      match R.decode_json T.Thing.jsont s with
+      | Ok (t : T.Thing.t) ->
+          Printf.printf "  %s -> state %s, note %S, tags [%s], sizes %d, created %b, extra %b -> %s\n" s
+            (T.Thing_state.to_string t.state) t.note (String.concat ";" t.tags) (R.String_map.cardinal t.sizes)
+            (t.created <> None) (t.extra <> None) (encode t)
+      | Error e -> Printf.printf "  %s -> error %s\n" s e)
+    [
+      "{}";
+      {|{"state":null,"note":null,"tags":null,"sizes":null}|};
+      {|{"state":"STATE_UNSPECIFIED","note":"","tags":[],"sizes":{}}|};
+      {|{"state":"ACTIVE","note":"n","tags":["a"],"sizes":{"x":1},"created":"2026-12-02T10:00:00Z","extra":0}|};
+      {|{"state":"NEW"}|};
+    ];
+  Printf.printf "  make (): %s\n" (encode (T.Thing.make ()))

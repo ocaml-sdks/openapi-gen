@@ -27,6 +27,12 @@ type ty =
   | Self  (** the type being defined, which refers to itself *)
   | Nullable of ty  (** a list item or map value that may be null *)
 
+(* What an absent member stands for, when the specification says
+   ([x-zero-default]; Google's proto3 fields without presence). *)
+type absent =
+  | Zero  (** the zero value of a scalar, list or map type ([""], [0], [false], [[]], an empty map) *)
+  | First_value of string  (** an enum's first value (proto3's zero), by its constructor *)
+
 type field = {
   json_name : string;
   name : string;
@@ -41,6 +47,10 @@ type field = {
       (** optional and nullable, not set by the server, in a type sent in
           requests: [option option], [Some None] being [null] *)
   sent : bool;  (** in a type sent in requests *)
+  absent : absent option;
+      (** [x-zero-default]: absent (or [null]) is this value. The member is
+          then plain, left out of the JSON while it holds that value, and
+          defaults to it in [make]. *)
 }
 
 type case = {
@@ -582,11 +592,12 @@ and fields_of st ~parent ~required props =
       let target = deref st s in
       let doc = match str "description" s with Some d -> Some d | None -> str "description" target in
       let example = match member "example" s with Some e -> Some e | None -> member "example" target in
+      let ty = ty_of st ~hint:(parent ^ "_" ^ snake k) s in
       acc
       @ [ {
             json_name = k;
             name;
-            ty = ty_of st ~hint:(parent ^ "_" ^ snake k) s;
+            ty;
             required = List.mem k required;
             nullable = bool "nullable" target || bool "nullable" s;
             doc;
@@ -595,8 +606,24 @@ and fields_of st ~parent ~required props =
             read_only = bool "readOnly" s || bool "readOnly" target;
             keeps_null = false;
             sent = false;
+            absent = (if bool "x-zero-default" s then absent_value st ty target else None);
           } ])
     [] props
+
+(* What an absent member of type [ty] (schema [target]) stands for: its
+   zero value, or an enum's first value; [None] for types without one
+   (objects, untyped JSON, scalars without zero such as dates). *)
+and absent_value st ty target =
+  match ty with
+  | Prim (String | Int | Int64 | Float | Bool | Bytes) | List _ | Map _ -> Some Zero
+  | Prim (Scalar s) -> Option.map (fun _ -> Zero) s.zero
+  | Named _ -> (
+      let v = flatten st target in
+      match (v.prim_type, v.enum) with
+      | Some "string", (_ :: _ :: _ as values) when v.union = None && v.props = [] ->
+          Some (First_value (snd (List.hd (enum_constrs values))))
+      | _ -> None)
+  | Prim Json | Self | Nullable _ -> None
 
 and union_def st ~mname v branches =
   let rec expand bs =
@@ -866,6 +893,7 @@ let parts_def st ~mname ~urlencoded ~deep j =
             read_only = false;
             keeps_null = false;
             sent = false;
+            absent = None;
           }
     | _ -> None
   in

@@ -30,7 +30,12 @@ end
 module Thing : sig
   type t = {
     id : string option;
-    state : Thing_state.t option; (** Its state. *)
+    state : Thing_state.t; (** Its state. *)
+    note : string;
+    tags : string list;
+    sizes : int Openapi_runtime.String_map.t;
+    created : Ptime.t option;
+    extra : Jsont.json option;
   }
   val jsont : t Jsont.t
   (** JSON codec. *)
@@ -38,6 +43,11 @@ module Thing : sig
   val make :
     ?id:string ->
     ?state:Thing_state.t ->
+    ?note:string ->
+    ?tags:string list ->
+    ?sizes:int Openapi_runtime.String_map.t ->
+    ?created:Ptime.t ->
+    ?extra:Jsont.json ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)

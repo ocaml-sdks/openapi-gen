@@ -108,12 +108,22 @@ let zero = function
    form bodies (see [plain]). *)
 let no_zero = function Prim (Scalar { zero = None; _ }) -> true | _ -> false
 
-(* A member of plain type, not an option: required and not nullable; if a
-   scalar without zero value, only in a form body ([form]), which is never
+(* What an absent member stands for ([field.absent]), as code. *)
+let absent_value (f : field) =
+  match (f.absent, f.ty) with
+  | Some Zero, t -> zero t
+  | Some (First_value c), (Named _ as t) ->
+      let t = ty_s t in
+      Some (String.sub t 0 (String.length t - 2) ^ "." ^ c)
+  | Some (First_value _), _ | None, _ -> None
+
+(* A member of plain type, not an option: one whose absence stands for a
+   value ([absent_value]), or one required and not nullable; if a scalar
+   without zero value, only in a form body ([form]), which is never
    decoded. (A JSON type sent in requests may be decoded from responses
    too: Cloudflare's Spectrum applications, created_on.) *)
 let plain ?(form = false) (f : field) =
-  f.required && (not f.nullable) && ((not (no_zero f.ty)) || (form && not f.read_only))
+  absent_value f <> None || (f.required && (not f.nullable) && ((not (no_zero f.ty)) || (form && not f.read_only)))
 
 let field_ty ?form (f : field) =
   if plain ?form f then ty_s f.ty
@@ -124,6 +134,14 @@ let field_ty ?form (f : field) =
 let option_codec t = if no_zero t then Printf.sprintf "(%s.optional %s)" !rt (codec t) else "(Jsont.option " ^ codec t ^ ")"
 
 let field_mem (f : field) =
+  match absent_value f with
+  | Some z ->
+      (* Absent and the value it stands for are the same: not sent. *)
+      Printf.sprintf
+        "    |> Jsont.Object.mem %S (%s.lenient %s %s) ~dec_absent:%s ~enc_omit:(fun v -> v = %s)\n\
+        \         ~enc:(fun (r : t) -> r.%s)\n"
+        f.json_name !rt z (codec f.ty) z z f.name
+  | None ->
   if plain f then
     match zero f.ty with
     | Some z ->
@@ -298,6 +316,9 @@ type make_arg = Required of string | Optional of string | Defaulted of string * 
 
 let make_args (e : entry) =
   let field ?form (f : field) =
+    match absent_value f with
+    | Some z -> (f.name, Defaulted (ty_s f.ty, z))
+    | None ->
     if plain ?form f then
       match (f.read_only, zero f.ty) with
       | true, Some z -> (f.name, Defaulted (ty_s f.ty, z))

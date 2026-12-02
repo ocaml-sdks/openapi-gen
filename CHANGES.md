@@ -149,3 +149,6 @@ it generates.
   instead of pairs.
 - `Normalise.Custom_response`: a response whose type and `make` arguments
   a front end writes (gcloud's pages and long-running operations).
+- Members whose absence stands for their zero value (`x-zero-default`,
+  `Normalise.field.absent`): plain, absent or `null` decoded as the zero
+  (an enum's first value), the zero not sent, `make` defaulting to it.

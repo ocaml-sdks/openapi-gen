@@ -4,7 +4,9 @@
    [x-base-url]); path parameters keeping their slashes
    ([Profile.reserved_paths]); enum values with docs
    ([x-enum-descriptions], [x-enum-deprecated]); a response the driver
-   writes ([Custom_response], here for [x-custom] operations). *)
+   writes ([Custom_response], here for [x-custom] operations). Members
+   whose absence stands for their zero value ([x-zero-default]) need no
+   hook. *)
 open Openapi_gen
 
 let profile =

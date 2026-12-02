@@ -135,7 +135,34 @@
               false,
               false,
               true
-            ]
+            ],
+            "x-zero-default": true
+          },
+          "note": {
+            "type": "string",
+            "x-zero-default": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-zero-default": true
+          },
+          "sizes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "x-zero-default": true
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time",
+            "x-zero-default": true
+          },
+          "extra": {
+            "x-zero-default": true
           }
         }
       },

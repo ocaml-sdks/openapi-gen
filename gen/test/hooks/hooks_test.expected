@@ -10,3 +10,10 @@ reserved expansion:
   path_segment: projects%2Fp
 custom response:
   3
+zero defaults:
+  {} -> state STATE_UNSPECIFIED, note "", tags [], sizes 0, created false, extra false -> {}
+  {"state":null,"note":null,"tags":null,"sizes":null} -> state STATE_UNSPECIFIED, note "", tags [], sizes 0, created false, extra false -> {}
+  {"state":"STATE_UNSPECIFIED","note":"","tags":[],"sizes":{}} -> state STATE_UNSPECIFIED, note "", tags [], sizes 0, created false, extra false -> {}
+  {"state":"ACTIVE","note":"n","tags":["a"],"sizes":{"x":1},"created":"2026-12-02T10:00:00Z","extra":0} -> state ACTIVE, note "n", tags [a], sizes 1, created true, extra true -> {"state":"ACTIVE","note":"n","tags":["a"],"sizes":{"x":1},"created":"2026-12-02T10:00:00Z","extra":0}
+  {"state":"NEW"} -> state NEW, note "", tags [], sizes 0, created false, extra false -> {"state":"NEW"}
+  make (): {}
