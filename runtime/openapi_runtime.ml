@@ -619,7 +619,15 @@ type message = { code : int; message : string; documentation_url : string option
 
 type error =
   | Api of { status : int; errors : message list; messages : message list }
-  | Status of { status : int; kind : string option; message : string; body : string }
+  | Status of {
+      status : int;
+      kind : string option;
+      message : string;
+      code : string option;
+      param : string option;
+      details : (string * string) list;
+      body : string;
+    }
   | Unexpected of { status : int; reason : string; body : string }
   | Transport of string
   | Runtime of string
@@ -715,8 +723,9 @@ let rec pp_error ppf = function
   | Api { status; errors; _ } ->
       Format.fprintf ppf "HTTP %d" status;
       List.iter (fun m -> Format.fprintf ppf "; error %d: %s" m.code m.message) errors
-  | Status { status; kind; message; _ } ->
-      Format.fprintf ppf "HTTP %d%s: %s" status (match kind with Some k -> ", " ^ k | None -> "") message
+  | Status { status; kind; message; code; param; _ } ->
+      let opt prefix = function Some v -> prefix ^ v | None -> "" in
+      Format.fprintf ppf "HTTP %d%s%s%s: %s" status (opt ", " kind) (opt ", code " code) (opt ", param " param) message
   | Unexpected { status; reason; _ } -> Format.fprintf ppf "HTTP %d, unexpected response: %s" status reason
   | Transport msg -> Format.fprintf ppf "transport error: %s" msg
   | Runtime msg -> Format.fprintf ppf "%s" msg
@@ -826,17 +835,35 @@ let status_error ~status body =
   | Error _ -> None
   | Ok j -> (
       let top = match str (mem "message" j) with Some m -> Some m | None -> str (mem "detail" j) in
+      let plain message = (None, message, None, None, []) in
       let found =
         match mem "error" j with
-        | Some (Jsont.Object _ as e) -> (
+        | Some (Jsont.Object (members, _) as e) -> (
             match (str (mem "message" e), top) with
-            | Some m, _ | None, Some m -> Some (str (mem "type" e), m)
+            | Some m, _ | None, Some m ->
+                (* A string or integer code; a null or absent one is none. *)
+                let code =
+                  match mem "code" e with
+                  | Some (Jsont.String (s, _)) -> Some s
+                  | Some (Jsont.Number (f, _)) when Float.is_integer f -> Some (Printf.sprintf "%.0f" f)
+                  | _ -> None
+                in
+                let details =
+                  List.filter_map
+                    (fun ((n, _), v) ->
+                      match v with
+                      | Jsont.String (s, _) when not (List.mem n [ "type"; "message"; "code"; "param" ]) -> Some (n, s)
+                      | _ -> None)
+                    members
+                in
+                Some (str (mem "type" e), m, code, str (mem "param" e), details)
             | None, None -> None)
-        | Some (Jsont.String (m, _)) -> Some (None, m)
-        | _ -> Option.map (fun m -> (None, m)) top
+        | Some (Jsont.String (m, _)) -> Some (plain m)
+        | _ -> Option.map plain top
       in
       match found with
-      | Some (kind, message) -> Some (Status { status; kind; message; body = error_body body })
+      | Some (kind, message, code, param, details) ->
+          Some (Status { status; kind; message; code; param; details; body = error_body body })
       | None -> None)
 
 (* The query of the URL of a Link header's rel="next" entry

@@ -315,11 +315,25 @@ type error =
       (** The API answered with an error status and a list of errors
           ([{"errors": [{"code": ..., "message": ...}], "messages": [...]}],
           Cloudflare's). *)
-  | Status of { status : int; kind : string option; message : string; body : string }
+  | Status of {
+      status : int;
+      kind : string option;
+      message : string;
+      code : string option;
+          (** The error object's [code]: a string (Stripe's [card_declined]),
+              or a number in decimal (Google's [404]). *)
+      param : string option;  (** The error object's [param] (Stripe's: the parameter at fault). *)
+      details : (string * string) list;
+          (** The error object's other members whose values are strings, in
+              order: e.g. Stripe's [decline_code], [doc_url],
+              [request_log_url]; Google's [status]. *)
+      body : string;
+    }
       (** The API answered with an error status and an error body of another
-          general form: [{"error": {"type": kind, "message": message}}]
-          (Anthropic's, among others), [{"error": message}] or
-          [{"message": message}]. [body] is its start (at most 64 KiB). *)
+          general form: [{"error": {"type": kind, "message": message, "code":
+          code, "param": param, ...}}] (Anthropic's, Stripe's, among
+          others), [{"error": message}] or [{"message": message}]. [body] is
+          its start (at most 64 KiB). *)
   | Unexpected of { status : int; reason : string; body : string }
       (** The response body could not be decoded, or was not what the
           operation expects. [body] is its start (at most 64 KiB). *)

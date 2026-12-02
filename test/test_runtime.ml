@@ -290,7 +290,19 @@ let errors () =
       (422, {|{"detail":"Unprocessable"}|});
       (400, {|{"error":{"type":"invalid"},"message":"top-level message"}|});
       (502, {|<html>Bad Gateway</html>|});
+      (402, {|{"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","charge":"ch_1"}}|});
+      (404, {|{"error":{"code":404,"message":"Not found","status":"NOT_FOUND","details":[]}}|});
+      (400, {|{"error":{"type":"invalid_request_error","code":null,"param":null,"message":"Missing"}}|});
     ];
+  (* Stripe's error object: code, param, and the other string members. *)
+  (match
+     R.of_http op ~status:402
+       {|{"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","payment_intent":{"id":"pi_1"}}}|}
+   with
+  | Error (R.Status { code; param; details; _ }) ->
+      Printf.printf "code %s, param %s, details: %s\n" (show code) (show param)
+        (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) details))
+  | _ -> print_endline "not a Status?!");
   (* Credentials as headers. *)
   let r = R.to_http ~base_url ~auth:(R.Headers [ ("x-api-key", "k"); ("anthropic-version", "2023-06-01"); ("User-Agent", "mine") ]) (op_get ()) in
   Printf.printf "User-Agent headers: %s\n"

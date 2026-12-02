@@ -135,6 +135,10 @@ error body kept: 65536 of 200000 bytes
 422 {"detail":"Unprocessable"}                                             HTTP 422: Unprocessable
 400 {"error":{"type":"invalid"},"message":"top-level message"}             HTTP 400, invalid: top-level message
 502 <html>Bad Gateway</html>                                               HTTP 502, unexpected response: Expected JSON value but found <
+402 {"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","charge":"ch_1"}} HTTP 402, card_error, code card_declined, param source: Your card was declined.
+404 {"error":{"code":404,"message":"Not found","status":"NOT_FOUND","details":[]}} HTTP 404, code 404: Not found
+400 {"error":{"type":"invalid_request_error","code":null,"param":null,"message":"Missing"}} HTTP 400, invalid_request_error: Missing
+code card_declined, param source, details: decline_code=insufficient_funds, doc_url=https://stripe.com/docs/error-codes/card-declined
 User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01
 == Env_api
