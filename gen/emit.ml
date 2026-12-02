@@ -617,6 +617,7 @@ let response_ty = function
   | Page_response t | List_page (t, _) | Link_list (t, _, _) -> ty_atom t ^ " " ^ !rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
   | Text_response -> "string"
+  | Redirect_response -> !rt ^ ".raw"
 
 let op_doc (op : op) =
   let summary =
@@ -734,7 +735,8 @@ let emit_op entries mli ml (op : op) =
         (match member with Some m -> Printf.sprintf "Stdlib.Option.Some %S" m | None -> "Stdlib.Option.None")
   | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" !rt !rt
   | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" !rt
-  | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" !rt);
+  | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" !rt
+  | Redirect_response -> Printf.bprintf ml "    ~response:%s.Raw\n" !rt);
   Buffer.add_string ml "    ()\n\n"
 
 (* A synopsis for types the spec does not describe, from how they are used. *)
@@ -753,7 +755,7 @@ let fallback_docs entries ops =
           Option.iter (fun m -> add m (Printf.sprintf "%s of {!val-%s}." what op.fn)) (named t)
       | Page_response t | List_page (t, _) | Link_list (t, _, _) ->
           Option.iter (fun m -> add m (Printf.sprintf "An item of the response of {!val-%s}." op.fn)) (named t)
-      | Text_response | Empty_response | Unit_envelope -> ());
+      | Text_response | Empty_response | Redirect_response | Unit_envelope -> ());
       List.iter
         (fun p ->
           Option.iter

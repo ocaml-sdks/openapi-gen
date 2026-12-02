@@ -82,14 +82,16 @@ type 'a response =
   | Text : string response  (** Any non-JSON body, as raw bytes. *)
   | Empty : unit response
   | Raw : raw response
+      (** The undecoded response, for 2xx and 3xx statuses: generated
+          operations that only answer with a redirect (a download's
+          [Location]) return it; replace [response] in another op to get
+          headers. *)
   | Link_page : 'a Jsont.t * string option -> 'a page response
       (** [Link_page (item, member)]: a list whose next page is given by the
-          [Link] header ([rel="next"], GitHub's), the next cursor being the
-          value of the operation's [paging.cursor_param] in that URL. The
-          body is an array of items or, with [member], an object holding
-          them in that member (and maybe a [total_count]). *)
-      (** The undecoded response (for 2xx statuses). Generated operations
-          never use it; replace [response] in an op to get headers. *)
+          [Link] header ([rel="next"], GitHub's): the next page's request has
+          the query of that URL ([info.cursor] holds it). The body is an
+          array of items or, with [member], an object holding them in that
+          member (and maybe a [total_count]); [info.raw] is the body. *)
 
 type paging = {
   cursor_param : string option;  (** The query parameter taking a cursor ([cursor], [page_token]). *)
@@ -559,7 +561,7 @@ module Env_api (_ : sig
 
   val credentials : (string * (string -> auth)) list
   (** Environment variables holding credentials, by preference, and the
-      credentials each gives. *)
+      credentials each gives; [[]] for an API without credentials. *)
 
   val headers : (string * string) list
 end) : API

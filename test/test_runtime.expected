@@ -7,8 +7,13 @@
   link, no next: last page
   wrapped: 1,2, total 7, next 2
   wrapped: 3, total -, next 2
-  wrapped: HTTP 200, unexpected response: Missing member workflow_runs in object
+  wrapped: , total 7, next 2
   wrapped: HTTP 200, unexpected response: String "x" does not parse to OCaml int value (at .workflow_runs[0])
+  wrapped: , total -, next 2
+  next URL's query: labels=a,b&per_page=1&page=2
+  204, empty: None
+  204, empty list: 0 items
+  302: 302 https://codeload.example/z
 == Sse
   CR, empty chunk, LF: "a\nb"
   BOM: "a"

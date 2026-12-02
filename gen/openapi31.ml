@@ -20,9 +20,12 @@ let is_null_type = function
         match (List.assoc_opt "type" kv, List.assoc_opt "const" kv, List.assoc_opt "enum" kv) with
         | Some (`String "null"), None, None | Some (`List [ `String "null" ]), None, None -> true
         | None, Some `Null, None | None, None, Some (`List [ `Null ]) -> true
+        (* {"type": ["null"]}, already rewritten (alternatives are
+           rewritten before the schema holding them). *)
+        | None, None, None -> List.assoc_opt "nullable" kv = Some (`Bool true)
         | _ -> false
       in
-      only_null && List.for_all (fun (k, _) -> List.mem k ("type" :: "const" :: "enum" :: annotations)) kv
+      only_null && List.for_all (fun (k, _) -> List.mem k ("type" :: "const" :: "enum" :: "nullable" :: annotations)) kv
   | _ -> false
 
 (* Members whose value maps names to schemas (or to objects holding them):
@@ -94,6 +97,17 @@ and schema kv =
 
 let apply (spec : json) : json =
   match spec with
-  | `Assoc kv when (match List.assoc_opt "openapi" kv with Some (`String v) -> String.starts_with ~prefix:"3.1" v | _ -> false) ->
+  | `Assoc kv
+    when match List.assoc_opt "openapi" kv with
+         | Some (`String v) -> (
+             (* 3.1 and later. *)
+             match String.split_on_char '.' v with
+             | maj :: min :: _ -> (
+                 match (int_of_string_opt maj, int_of_string_opt min) with
+                 | Some 3, Some m -> m >= 1
+                 | Some m, _ -> m > 3
+                 | _ -> false)
+             | _ -> false)
+         | _ -> false ->
       rewrite spec
   | spec -> spec

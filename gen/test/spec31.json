@@ -624,6 +624,18 @@
         "type": "string"
        }
       }
+     },
+     "typed_null": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": [
+         "null"
+        ]
+       }
+      ]
      }
     }
    },

@@ -120,6 +120,7 @@ type response =
           parameter, and the member holding the items (or the body) *)
   | Text_response
   | Empty_response
+  | Redirect_response  (** only a 3xx (a download's Location): the raw response *)
 
 type op = {
   fn : string;
@@ -996,7 +997,29 @@ let operations st ~group =
               in
               let response =
                 let responses = Option.value ~default:(`Assoc []) (member "responses" o) in
-                match List.find_map (fun code -> member code responses) [ "200"; "201"; "202"; "2XX"; "204" ] with
+                let codes = match responses with `Assoc l -> List.map fst l | _ -> [] in
+                let success c = String.length c = 3 && c.[0] = '2' in
+                let chosen = List.find_opt (fun code -> List.mem code codes) [ "200"; "201"; "202"; "2XX"; "204" ] in
+                (* Another 2xx without content (GitHub's 204 when nothing
+                   changed): the response is optional. *)
+                let other_empty =
+                  List.exists
+                    (fun c ->
+                      success c && Some c <> chosen
+                      &&
+                      match Option.bind (member c responses) (fun r -> member "content" (deref st r)) with
+                      | None | Some (`Assoc []) -> true
+                      | _ -> false)
+                    codes
+                in
+                let optional = function
+                  | Ok (Json_response (Nullable _ | Prim Json) as r) -> Ok r
+                  | Ok (Json_response t) when other_empty -> Ok (Json_response (Nullable t))
+                  | r -> r
+                in
+                optional
+                @@
+                match Option.bind chosen (fun code -> member code responses) with
                 | Some r -> (
                     match member "content" (deref st r) with
                     | None | Some (`Assoc []) -> Ok Empty_response
@@ -1023,7 +1046,9 @@ let operations st ~group =
                             | None -> Ok (Json_response (Prim Json)))
                         | None -> Ok Text_response)
                     | Some _ -> Error "unexpected response content")
-                | None -> Ok Empty_response
+                | None ->
+                    if List.exists (fun c -> String.length c = 3 && c.[0] = '3') codes then Ok Redirect_response
+                    else Ok Empty_response
               in
               (match (body, response) with
               | Ok body, Ok response ->

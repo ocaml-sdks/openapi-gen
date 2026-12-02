@@ -73,14 +73,20 @@ let from_schemes ~name spec =
           if List.exists (fun (_, c') -> c' = c) acc then acc
           else
             let var = name ^ "_" ^ suffix in
-            let var = if List.mem_assoc var acc then name ^ "_" ^ String.uppercase_ascii k else var in
+            let safe = String.map (function ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9') as c -> Char.uppercase_ascii c | _ -> '_') in
+            let var = if List.mem_assoc var acc then name ^ "_" ^ safe k else var in
             acc @ [ (var, c) ])
     [] requirements
 
 let credentials ~(profile : Profile.t) ~name spec =
   match profile.credentials with
   | Some c -> c
-  | None -> ( match from_schemes ~name spec with [] -> [ (name ^ "_TOKEN", Bearer) ] | c -> c)
+  | None -> (
+      match (from_schemes ~name spec, member "security" spec) with
+      (* security: [] says the API takes no credentials. *)
+      | [], Some (`List []) -> []
+      | [], _ -> [ (name ^ "_TOKEN", Bearer) ]
+      | c, _ -> c)
 
 let describe = function Bearer -> "a bearer token" | Header h -> "the [" ^ h ^ "] header"
 
@@ -102,7 +108,9 @@ let generate ~(profile : Profile.t) ~spec ~library =
        include %s.API\n"
       (String.capitalize_ascii profile.api) modname
       (match base with Some u -> "[" ^ u ^ "]" | None -> "none (runners need a [base_url])")
-      (String.concat "; or " (List.map (fun (v, c) -> Printf.sprintf "[%s], %s" v (describe c)) creds))
+      (match creds with
+      | [] -> "none"
+      | _ -> String.concat "; or " (List.map (fun (v, c) -> Printf.sprintf "[%s], %s" v (describe c)) creds))
       name name
       (match profile.client_headers with
       | [] -> ""

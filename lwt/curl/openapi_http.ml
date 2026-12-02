@@ -56,7 +56,8 @@ let perform ?upload ~abort ~on_head ~on_data (r : Openapi_runtime.http_request) 
       Curl.set_url c r.url;
       Curl.set_nosignal c true;
       Curl.set_followlocation c false;
-      (match r.meth with "GET" -> () | m -> Curl.set_customrequest c m);
+      (* A GET with a body stays a GET (set_postfields would make it a POST). *)
+      (match (r.meth, r.body) with "GET", None -> () | m, _ -> Curl.set_customrequest c m);
       let headers = List.map format_header r.headers in
       (match (upload, r.body) with
       | Some (length, next), _ ->

@@ -328,7 +328,39 @@ let pages () =
   wrapped {|{"total_count":7,"workflow_runs":[1,2]}|};
   wrapped {|{"workflow_runs":[3]}|};
   wrapped {|{"total_count":7}|};
-  wrapped {|{"total_count":7,"workflow_runs":["x"]}|}
+  wrapped {|{"total_count":7,"workflow_runs":["x"]}|};
+  wrapped {|{"total_count":null,"workflow_runs":null}|};
+  (* The next page is the next URL's query: whatever its parameter (page
+     here, the op takes after), with commas in it. *)
+  let after_op =
+    R.make ~meth:`GET ~path:"/repos/o/r/code-scanning/alerts" ~query:[ ("per_page", "1") ]
+      ~paging:{ R.default_paging with cursor_param = Some "after"; page_param = None; offset_param = None }
+      ~response:(R.Link_page (item, None)) ()
+  in
+  (match
+     R.of_http after_op ~status:200
+       ~headers:[ ("Link", {|<https://x/repos/o/r/issues?labels=a,b&per_page=1&page=2>; rel="next", <https://x/?page=5>; rel="last"|}) ]
+       "[1]"
+   with
+  | Ok page -> (
+      match R.next_page after_op page with
+      | Some op' -> Printf.printf "  next URL's query: %s\n" (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query))
+      | None -> print_endline "  next URL's query: none?!")
+  | Error e -> Format.printf "  %a@." R.pp_error e);
+  (* Empty 2xx bodies: null for an optional response, an empty page. *)
+  let opt_op = R.make ~meth:`PUT ~path:"/x" ~response:(R.Json (Jsont.option Jsont.int)) () in
+  (match R.of_http opt_op ~status:204 "" with
+  | Ok None -> print_endline "  204, empty: None"
+  | Ok (Some _) -> print_endline "  204, empty: Some?!"
+  | Error e -> Format.printf "  204, empty: %a@." R.pp_error e);
+  (match R.of_http link_op ~status:204 "" with
+  | Ok p -> Printf.printf "  204, empty list: %d items\n" (List.length p.items)
+  | Error e -> Format.printf "  204, empty list: %a@." R.pp_error e);
+  (* A redirect, for an op that only answers with one. *)
+  let raw_op = R.make ~meth:`GET ~path:"/zipball" ~response:R.Raw () in
+  match R.of_http raw_op ~status:302 ~headers:[ ("Location", "https://codeload.example/z") ] "" with
+  | Ok r -> Printf.printf "  302: %d %s\n" r.status (Option.value ~default:"-" (List.assoc_opt "location" r.headers))
+  | Error e -> Format.printf "  302: %a@." R.pp_error e
 
 (* Server-sent events: an empty chunk after a lone CR, a byte order mark. *)
 let sse () =

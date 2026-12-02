@@ -118,11 +118,15 @@ let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_ret
       try Eio.Switch.run (once ~started ~response) with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | R.Error _ as e -> raise e
-      | e when committed () ->
+      (* I/O and TLS errors (the exchange is already guarded: these come
+         from the switch's teardown); other exceptions (from a logger, say)
+         escape, as with the other runners. *)
+      | (Eio.Io _ | End_of_file | Unix.Unix_error _ | Tls_eio.Tls_alert _ | Tls_eio.Tls_failure _) as e when committed () ->
           let error = R.Transport (message e) in
           report log (fun () -> R.Log.Failure { meth; url; attempt; error });
           raise (R.Error error)
-      | e -> `Retry (R.Transport (message e), None)
+      | (Eio.Io _ | End_of_file | Unix.Unix_error _ | Tls_eio.Tls_alert _ | Tls_eio.Tls_failure _) as e ->
+          `Retry (R.Transport (message e), None)
     in
     match r with
     | `Done v -> v

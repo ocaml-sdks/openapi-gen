@@ -317,7 +317,9 @@ let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
       if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
     in
     let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
-    (match j with Jsont.Object _ -> () | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
+    (match j with
+    | Jsont.Object _ | Jsont.Null _ -> ()
+    | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
     (* A string or integer cursor (a page token or number). *)
     let cursor =
       match mem next with
@@ -342,7 +344,46 @@ let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
   in
   Jsont.map ~kind:"list page" ~dec ~enc Jsont.json
 
-let next_page op p =
+(* Percent-decoding (and + as a space), for query strings. *)
+let pct_decode s =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      if s.[i] = '%' && i + 2 < n then (
+        match int_of_string_opt ("0x" ^ String.sub s (i + 1) 2) with
+        | Some c ->
+            Buffer.add_char b (Char.chr c);
+            go (i + 3)
+        | None ->
+            Buffer.add_char b s.[i];
+            go (i + 1))
+      else (
+        Buffer.add_char b (if s.[i] = '+' then ' ' else s.[i]);
+        go (i + 1))
+  in
+  go 0;
+  Buffer.contents b
+
+let parse_query q =
+  List.filter_map
+    (fun kv ->
+      if kv = "" then None
+      else
+        match String.index_opt kv '=' with
+        | Some k -> Some (pct_decode (String.sub kv 0 k), pct_decode (String.sub kv (k + 1) (String.length kv - k - 1)))
+        | None -> Some (pct_decode kv, ""))
+    (String.split_on_char '&' q)
+
+let next_page : type a. a page op -> a page -> a page op option =
+ fun op p ->
+  match (op.response, p.info) with
+  | Link_page _, Some { cursor = Some q; _ } ->
+      (* The query of the Link header's next URL. *)
+      let query = parse_query q in
+      if query = [] || query = op.query then None else Some { op with query }
+  | Link_page _, _ -> None
+  | _ ->
   match p.info with
   | None -> None
   | Some info when (match op.paging.backward with Some (param, _) -> List.mem_assoc param op.query | None -> false) -> (
@@ -733,88 +774,76 @@ let status_error ~status body =
       | Some (kind, message) -> Some (Status { status; kind; message; body = error_body body })
       | None -> None)
 
-(* The value of [param] in the URL of a Link header's rel="next" entry:
-   <https://api.github.com/repos/o/r/issues?per_page=2&page=3>; rel="next". *)
-let link_cursor link param =
-  let pct s =
-    let b = Buffer.create (String.length s) in
-    let n = String.length s in
-    let rec go i =
-      if i < n then
-        if s.[i] = '%' && i + 2 < n then (
-          match int_of_string_opt ("0x" ^ String.sub s (i + 1) 2) with
-          | Some c -> Buffer.add_char b (Char.chr c); go (i + 3)
-          | None -> Buffer.add_char b s.[i]; go (i + 1))
-        else (
-          Buffer.add_char b (if s.[i] = '+' then ' ' else s.[i]);
-          go (i + 1))
-    in
-    go 0;
-    Buffer.contents b
+(* The query of the URL of a Link header's rel="next" entry
+   (<https://api.github.com/repos/o/r/issues?per_page=2&page=3>; rel="next"):
+   entries are <URL> then parameters, URLs may hold commas. *)
+let link_next link =
+  let n = String.length link in
+  let rec entries i acc =
+    match String.index_from_opt link i '<' with
+    | None -> List.rev acc
+    | Some a -> (
+        match String.index_from_opt link a '>' with
+        | None -> List.rev acc
+        | Some b ->
+            let url = String.sub link (a + 1) (b - a - 1) in
+            let next_lt = match String.index_from_opt link b '<' with Some c -> c | None -> n in
+            let attrs = String.sub link (b + 1) (next_lt - b - 1) in
+            entries next_lt ((url, attrs) :: acc))
   in
-  let entries = String.split_on_char ',' link in
   List.find_map
-    (fun e ->
-      match (String.index_opt e '<', String.index_opt e '>') with
-      | Some i, Some j when j > i ->
-          let url = String.sub e (i + 1) (j - i - 1) and attrs = String.sub e (j + 1) (String.length e - j - 1) in
-          let is_next =
-            List.exists
-              (fun a ->
-                match String.split_on_char '=' (String.trim a) with
-                | [ "rel"; v ] -> List.mem "next" (String.split_on_char ' ' (String.trim (String.map (function '"' -> ' ' | c -> c) v)))
-                | _ -> false)
-              (String.split_on_char ';' attrs)
-          in
-          if not is_next then None
-          else
-            Option.bind (String.index_opt url '?') (fun q ->
-                List.find_map
-                  (fun kv ->
-                    match String.index_opt kv '=' with
-                    | Some k when pct (String.sub kv 0 k) = param ->
-                        let v = pct (String.sub kv (k + 1) (String.length kv - k - 1)) in
-                        if v = "" then None else Some v
-                    | _ -> None)
-                  (String.split_on_char '&' (String.sub url (q + 1) (String.length url - q - 1))))
-      | _ -> None)
-    entries
+    (fun (url, attrs) ->
+      let is_next =
+        List.exists
+          (fun a ->
+            match String.index_opt a '=' with
+            | Some k when String.trim (String.sub a 0 k) = "rel" ->
+                let v = String.sub a (k + 1) (String.length a - k - 1) in
+                List.mem "next" (String.split_on_char ' ' (String.trim (String.map (function '"' | ',' -> ' ' | c -> c) v)))
+            | _ -> false)
+          (String.split_on_char ';' attrs)
+      in
+      if not is_next then None
+      else Option.map (fun q -> String.sub url (q + 1) (String.length url - q - 1)) (String.index_opt url '?'))
+    (entries 0 [])
 
 let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> string -> (a, error) result =
  fun ?(headers = []) op ~status body ->
-  if status >= 200 && status < 300 then
+  let redirect = match op.response with Raw -> status >= 300 && status < 400 | _ -> false in
+  (* An empty 2xx body (a 204, or a 200 declared without content beside
+     one with) decodes as null. *)
+  let json_body = if String.trim body = "" then "null" else body in
+  if (status >= 200 && status < 300) || redirect then
     match op.response with
     | Json t -> (
-        match decode_json t body with
+        match decode_json t json_body with
         | Ok v -> Ok v
         | Error reason -> Error (unexpected ~status ~reason body))
     | Text -> Ok body
     | Empty -> Ok ()
     | Raw -> Ok { status; headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v)) headers; body }
     | Link_page (t, member) -> (
+        (* Lenient, as list pages: no list (or null) is an empty one. *)
+        let items_jsont = Jsont.map ~dec:(Option.value ~default:[]) ~enc:Option.some (Jsont.option (Jsont.list t)) in
         let decoded =
           match member with
-          | None -> Result.map (fun items -> (items, None)) (decode_json (Jsont.list t) body)
+          | None -> Result.map (fun items -> (items, None)) (decode_json items_jsont json_body)
           | Some name ->
               (* The list inside an object, with maybe its total count. *)
               let wrapped =
-                Jsont.Object.map (fun items total -> (items, total))
-                |> Jsont.Object.mem name (Jsont.list t) ~enc:fst
-                |> Jsont.Object.opt_mem "total_count" Jsont.int ~enc:snd
+                Jsont.Object.map (fun items total -> (items, Option.join total))
+                |> Jsont.Object.mem name items_jsont ~dec_absent:[] ~enc:fst
+                |> Jsont.Object.opt_mem "total_count" (Jsont.option Jsont.int) ~enc:(fun (_, t) -> Some t)
                 |> Jsont.Object.skip_unknown |> Jsont.Object.finish
               in
-              decode_json wrapped body
+              decode_json (Jsont.map ~dec:(Option.value ~default:([], None)) ~enc:Option.some (Jsont.option wrapped)) json_body
         in
         match decoded with
         | Error reason -> Error (unexpected ~status ~reason body)
         | Ok (items, total_count) ->
             let link = List.find_map (fun (k, v) -> if String.lowercase_ascii k = "link" then Some v else None) headers in
-            let cursor =
-              match (link, op.paging.cursor_param) with
-              | Some link, Some param -> link_cursor link param
-              | _ -> None
-            in
-            let raw = Jsont.Json.object' (match link with Some l -> [ Jsont.Json.mem (Jsont.Json.name "link") (Jsont.Json.string l) ] | None -> []) in
+            let cursor = Option.bind link link_next in
+            let raw = match decode_json Jsont.json json_body with Ok j -> j | Error _ -> Jsont.Json.null () in
             Ok
               {
                 items;
@@ -1072,6 +1101,7 @@ struct
     let auth =
       match List.find_map (fun (v, f) -> Option.map f (get v)) P.credentials with
       | Some a -> a
+      | None when P.credentials = [] -> Headers []
       | None ->
           failwith
             (Printf.sprintf "Openapi_runtime.Env_api.config_from_env: set %s"
