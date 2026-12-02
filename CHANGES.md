@@ -28,7 +28,8 @@ it generates.
   group; the groups keep an alias for each schema they use, and the
   library's main module has the groups, `Api` and each schema
   (`Github_api.Issue`). `Profile.external_schema`: component schemas
-  defined in another module. Stripe's bindings: TODO.
+  defined in another module. Stripe's bindings: 640,000 lines instead of
+  4.2 million, built in 3 minutes of CPU instead of 46.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.

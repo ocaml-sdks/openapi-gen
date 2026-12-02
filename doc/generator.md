@@ -96,9 +96,11 @@ own copy of the schemas it uses. The profiles are `default`,
   server sets (`readOnly`) is optional in `make`, and left out of the JSON
   while it holds the zero value `make` gives it.
 - **Shared schemas** (library mode): the component schemas that the
-  operations use are generated once, not in each group using them
-  (Stripe's 1,538 schemas gave 76,084 type modules across 78 groups, 4.2
-  million lines).
+  operations use are generated once, not in each group using them.
+  Stripe's bindings had 89,236 type modules across 78 groups (4.2 million
+  lines, 46 minutes of CPU to build); they now have 2,930 shared ones and
+  2,708 in the groups (640,000 lines, 3 minutes). GitHub's: 181,000 lines
+  and 86 s of CPU before, 147,000 lines and 72 s after.
   - The groups refer to them (`Profile.external_schema`: the module to
     refer to for a component schema), and keep an alias for each one they
     use, directly or not, as when they had their own copies:
@@ -114,7 +116,8 @@ own copy of the schemas it uses. The profiles are `default`,
     (`Schemas_issues`), else after a digest of the groups' names
     (`Schemas_2aaa9c09`): adding a group renames only the units of the
     schemas it uses. Units are cut in dependency order, keeping mutually
-    recursive schemas together, and the next one of a class is `_2`, `_3`...
+    recursive schemas together (Stripe has a unit of 339, one recursive
+    group), and the next one of a class is `_2`, `_3`...
     Not one unit for all: with OCaml 5.4, a reference into a submodule of
     a unit costs typing time quadratic in its number of submodules. Not one
     unit each: each compiler run has a fixed cost.
