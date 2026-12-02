@@ -47,6 +47,7 @@ Truncated bodies (the connection closed early):
   /truncchunked/ID  200, chunked: one 1000-byte chunk, no last chunk
   /truncshort/ID    200, Content-Length: 2000, 1000 bytes
   /trunconce/ID     as /truncchunked, then 200 with the whole body
+  POST /truncchunked/ID  as GET, after reading the request body
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
@@ -153,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = self.read_body()
         except (BrokenPipeError, ConnectionResetError, ValueError):
+            return
+        if kind == "truncchunked":
+            self.truncated(True)
             return
         if kind == "r303":
             self.redirect(303, "../seeget/" + rest)

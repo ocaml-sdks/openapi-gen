@@ -52,6 +52,7 @@ short body, run error
 truncated chunked body, download error
 short body, download error
 truncated chunked body, exchange error
+truncated body after a POST error
 truncated once, then retried ok
 logged URL, key redacted ok
 6 unread downloads, then a request ok

@@ -231,6 +231,10 @@ let () =
   scase "truncated chunked body, exchange" (fun () ->
       let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/exchange") in
       bytes r.body);
+  scase "truncated body after a POST" (fun () ->
+      bytes
+        (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client
+           (R.make ~meth:`POST ~path:("/truncchunked/post/" ^ id) ~body:(R.Raw_body { content_type = "text/plain"; data = "hello" }) ~response:R.Text ())));
   scase "truncated once, then retried" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~auth client (raw "/trunconce")));
   scase "logged URL, key redacted" (fun () ->
       let urls = ref [] in

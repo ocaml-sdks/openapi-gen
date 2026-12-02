@@ -166,7 +166,10 @@ let exchange ~headers ~meth ?body uri =
                           finished := true;
                           (* A chunked or sized body ends before the
                              connection does. *)
-                          if framed && ic.eof then Lwt.fail truncated else Lwt.return None))
+                          if framed && ic.eof then (
+                            close ();
+                            Lwt.fail truncated)
+                          else Lwt.return None))
         in
         Lwt.async (fun () -> Lwt.map close (Lwt_stream.closed body));
         Lwt.return (resp, body)

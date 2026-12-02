@@ -271,6 +271,12 @@ let run ~now ~sleep ~base_url =
     scase "truncated chunked body, exchange" (fun () ->
         Lwt.map (fun (r : R.raw) -> bytes r.body) (Openapi_lwt.exchange ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/exchange")))
   in
+  let* () =
+    scase "truncated body after a POST" (fun () ->
+        Lwt.map bytes
+          (Openapi_lwt.run ~base_url ~timeout:5. ~retry:once ~auth
+             (R.make ~meth:`POST ~path:("/truncchunked/post/" ^ id) ~body:(R.Raw_body { content_type = "text/plain"; data = "hello" }) ~response:R.Text ())))
+  in
   let* () = scase "truncated once, then retried" (fun () -> Lwt.map bytes (Openapi_lwt.run ~base_url ~timeout:5. ~auth (raw "/trunconce"))) in
   let* () =
     scase "logged URL, key redacted" (fun () ->
