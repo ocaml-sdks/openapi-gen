@@ -165,7 +165,7 @@ let mp () = !rt ^ ".Multipart"
 
 let part_ty ~urlencoded ((f : field), kind) =
   match kind with
-  | Text | Json_part -> field_ty f
+  | Text | Json_part | Deep_part -> field_ty f
   | File ->
       let t = if urlencoded then "string" else mp () ^ ".file" in
       if f.required && not f.nullable then t else t ^ " option"
@@ -188,6 +188,7 @@ let part_doc ~urlencoded ((f : field), kind) =
           n
     | (Text | File), true -> Printf.sprintf "Field %s." n
     | Json_part, true -> Printf.sprintf "Field %s, as JSON text." n
+    | Deep_part, _ -> Printf.sprintf "Fields %s[...], in the deepObject style." n
     | (Files | Files_by_filename), true -> Printf.sprintf "Field %s, repeated." n
   in
   (* Examples of files are curl syntax ("@document.pdf"): leave them out. *)
@@ -223,6 +224,10 @@ let part_code ~urlencoded ((f : field), kind) =
   match kind with
   | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" (mp ()) f.json_name r
   | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
+  | Deep_part ->
+      if not (f.required && not f.nullable) then
+        Printf.sprintf "%s.Query.opt_deep %S %s %s" !rt f.json_name (codec f.ty) r
+      else Printf.sprintf "%s.Query.deep %S %s %s" !rt f.json_name (codec f.ty) r
   | Text | Json_part | File ->
       if not (f.required && not f.nullable) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
       else Printf.sprintf "[ %s ]" (one r)
@@ -249,7 +254,7 @@ let emit_parts mli ml ~urlencoded parts named =
     (if urlencoded then "name/value pairs, in the order of the fields" else "parts: text and JSON parts first, then files");
   (* Fields before files, as some servers require (and as wrangler and
      browsers do with forms whose file inputs come last). *)
-  let fields, files = List.partition (fun (_, k) -> k = Text || k = Json_part) parts in
+  let fields, files = List.partition (fun (_, k) -> k = Text || k = Json_part || k = Deep_part) parts in
   Printf.bprintf ml "\n  let %s (r : t) =\n    Stdlib.List.concat\n      [\n%s      ]\n" fn
     (String.concat ""
        (List.map (fun p -> "        " ^ part_code ~urlencoded p ^ ";\n") (if urlencoded then parts else fields @ files)
@@ -286,7 +291,7 @@ let make_args (e : entry) =
         (List.map
            (fun (((f : field), kind) as p) ->
              match kind with
-             | Text | Json_part -> field f
+             | Text | Json_part | Deep_part -> field f
              | File -> if f.required && not f.nullable then (f.name, Required file) else (f.name, Optional file)
              | Files | Files_by_filename -> (f.name, Defaulted (part_ty ~urlencoded p, "[]")))
            parts
@@ -581,6 +586,8 @@ let param_code entries (p : param) =
   (* A list parameter is repeated (explode: true) or comma-joined (explode: false). *)
   let f = match p.pty with List t -> to_string_fn entries t | t -> to_string_fn entries t in
   match (p.pty, p.prequired, p.pexplode) with
+  | (Named _ | List _ | Map _ | Prim Json), _, _ when p.pdeep && not (match p.pty with Named m -> is_enum entries m | _ -> false) ->
+      Printf.sprintf "%s.Query.%sdeep %S %s %s" !rt (if p.prequired then "" else "opt_") p.wire_name (codec p.pty) p.label
   | List _, true, true -> Printf.sprintf "%s.Query.list %S %s %s" !rt p.wire_name f p.label
   | List _, false, true -> Printf.sprintf "%s.Query.opt_list %S %s %s" !rt p.wire_name f p.label
   | List _, true, false -> Printf.sprintf "%s.Query.csv %S %s %s" !rt p.wire_name f p.label
@@ -715,8 +722,9 @@ let emit_op entries mli ml (op : op) =
         | Some (param, member) when List.exists (fun q -> q.loc = Query && q.wire_name = param) op.params ->
             Printf.sprintf "Stdlib.Option.Some (%S, %S)" param member
         | _ -> "Stdlib.Option.None");
-      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s %s))\n" !rt !rt p.items p.next
+      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s%s %s))\n" !rt !rt p.items p.next
         (match p.more with Some m -> Printf.sprintf " ~more:%S" m | None -> "")
+        (if p.in_last_item then " ~in_last_item:true" else "")
         (codec t)
   | Link_list (t, param, member) ->
       Printf.bprintf ml

@@ -252,6 +252,311 @@
      }
     }
    }
+  },
+  "/v1/charges": {
+   "get": {
+    "operationId": "GetCharges",
+    "parameters": [
+     {
+      "name": "created",
+      "in": "query",
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "object",
+         "properties": {
+          "gt": {
+           "type": "integer"
+          },
+          "lte": {
+           "type": "integer"
+          }
+         }
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      }
+     },
+     {
+      "name": "expand",
+      "in": "query",
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "starting_after",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "encoding": {},
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "has_more"
+         ],
+         "properties": {
+          "object": {
+           "type": "string",
+           "enum": [
+            "list"
+           ]
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Charge"
+           }
+          },
+          "has_more": {
+           "type": "boolean"
+          },
+          "url": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "PostCharges",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "encoding": {
+        "metadata": {
+         "style": "deepObject",
+         "explode": true
+        },
+        "shipping": {
+         "style": "deepObject",
+         "explode": true
+        }
+       },
+       "schema": {
+        "type": "object",
+        "required": [
+         "amount"
+        ],
+        "properties": {
+         "amount": {
+          "type": "integer"
+         },
+         "metadata": {
+          "type": "object",
+          "additionalProperties": {
+           "type": "string"
+          }
+         },
+         "shipping": {
+          "type": "object",
+          "properties": {
+           "address": {
+            "type": "object",
+            "properties": {
+             "city": {
+              "type": "string"
+             }
+            }
+           },
+           "lines": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Charge"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/charges/{charge}": {
+   "get": {
+    "operationId": "GetChargesCharge",
+    "parameters": [
+     {
+      "name": "charge",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Charge"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "PostChargesCharge",
+    "parameters": [
+     {
+      "name": "charge",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Charge"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/charges/{charge}/capture": {
+   "post": {
+    "operationId": "PostChargesChargeCapture",
+    "parameters": [
+     {
+      "name": "charge",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Charge"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/charges/{charge}/refunds": {
+   "get": {
+    "operationId": "GetChargesChargeRefunds",
+    "parameters": [
+     {
+      "name": "charge",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "PostChargesChargeRefunds",
+    "parameters": [
+     {
+      "name": "charge",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "ok",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -347,6 +652,20 @@
      },
      "user": {
       "$ref": "#/components/schemas/User"
+     }
+    }
+   },
+   "Charge": {
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "amount": {
+      "type": "integer"
      }
     }
    }

@@ -234,6 +234,24 @@ module Query = struct
     match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
     | Ok s -> s
     | Error e -> invalid_arg e
+
+  (* deepObject: name[key]=v for object members, name[i]=v for array
+     elements, recursively; null as an empty value. *)
+  let deep name t v =
+    let j = match Tagged.protect (fun () -> Jsont.Json.encode' t v) with Ok j -> j | Error e -> invalid_arg (Jsont.Error.to_string e) in
+    let rec go name (j : Jsont.json) acc =
+      match j with
+      | Jsont.Null _ -> (name, "") :: acc
+      | Jsont.Bool (b, _) -> (name, string_of_bool b) :: acc
+      | Jsont.Number (f, _) -> (name, float f) :: acc
+      | Jsont.String (s, _) -> (name, s) :: acc
+      | Jsont.Array (l, _) ->
+          List.fold_left (fun (i, acc) v -> (i + 1, go (Printf.sprintf "%s[%d]" name i) v acc)) (0, acc) l |> snd
+      | Jsont.Object (m, _) -> List.fold_left (fun acc ((k, _), v) -> go (Printf.sprintf "%s[%s]" name k) v acc) acc m
+    in
+    List.rev (go name j [])
+
+  let opt_deep name t = function None -> [] | Some v -> deep name t v
 end
 
 let lenient zero t =
@@ -282,15 +300,21 @@ let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 
 (* The next page, by what the response says and what the operation
    accepts: a cursor, a page number, or an offset. *)
-let list_page_jsont ~items ~next ?more item =
+let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
   let dec (j : Jsont.json) =
-    let mem k =
+    let mem_of j k =
       match j with Jsont.Object (ms, _) -> List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms | _ -> None
     in
+    let mem = mem_of j in
+    let raw_items = match mem items with Some (Jsont.Array (l, _)) -> l | _ -> [] in
     let list =
       match mem items with
       | None | Some (Jsont.Null _) -> []
       | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
+    in
+    (* The cursor: a member of the page, or of its last item. *)
+    let mem k =
+      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
     in
     let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
     (match j with Jsont.Object _ -> () | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);

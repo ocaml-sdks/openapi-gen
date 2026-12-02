@@ -12,3 +12,12 @@ Openapi_runtime.Env_api.config_from_env: set THINGS_TOKEN or THINGS_API_KEY
 stars: user a, user b
 stars: star 2020-01-01
 peek: body false; poke: body true
+GET /v1/charges?created=5&expand[0]=customer&expand[1]=invoice&limit=2
+GET /v1/charges?created[gt]=1&created[lte]=9
+POST /v1/charges? form: amount=100&metadata[order]=42&shipping[address][city]=Paris&shipping[lines][0]=a&shipping[lines][1]=b
+GET /v1/charges/ch_1?
+POST /v1/charges/ch_1?
+POST /v1/charges/ch_1/capture?
+GET /v1/charges/ch_1/refunds?
+POST /v1/charges/ch_1/refunds?
+GET /v1/charges?limit=2&starting_after=ch_2

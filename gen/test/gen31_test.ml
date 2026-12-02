@@ -74,3 +74,43 @@ let () =
 let () =
   let peek = M.peek () and poke = M.poke ~body:(Jsont.Json.object' []) () in
   Printf.printf "peek: body %b; poke: body %b\n" (peek.body <> None) (poke.body <> None)
+
+(* Stripe's shapes: names from the method and the path (operationIds such
+   as GetChargesCharge), deepObject query parameters and form fields, an
+   optional form without fields (no body), and pages whose cursor is the
+   last item's id. *)
+module C = Gen_test_m31.Charges
+
+let () =
+  let show (op : _ Openapi_runtime.op) =
+    Printf.printf "%s %s?%s%s\n"
+      (match op.meth with `GET -> "GET" | `POST -> "POST" | _ -> "?")
+      op.path
+      (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op.query))
+      (match op.body with
+      | Some (Openapi_runtime.Form_body f) -> " form: " ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) f)
+      | Some _ -> " (another body)"
+      | None -> "")
+  in
+  show (C.list ~created:(C.List_created.Int 5) ~expand:[ "customer"; "invoice" ] ~limit:2 ());
+  show (C.list ~created:(C.List_created.With_gt (C.List_created_with_gt.make ~gt:1 ~lte:9 ())) ());
+  show
+    (C.create
+       ~body:
+         (C.Create_body.make ~amount:100
+            ~metadata:(Openapi_runtime.String_map.of_list [ ("order", "42") ])
+            ~shipping:(C.Create_body_shipping.make ~address:(C.Create_body_shipping_address.make ~city:"Paris" ()) ~lines:[ "a"; "b" ] ())
+            ())
+       ());
+  show (C.get ~charge:"ch_1" ());
+  show (C.update ~charge:"ch_1" ());
+  show (C.capture ~charge:"ch_1" ());
+  show (C.list_refunds ~charge:"ch_1" ());
+  show (C.create_refund ~charge:"ch_1" ());
+  let op = C.list ~limit:2 () in
+  match Openapi_runtime.of_http op ~status:200 {|{"object":"list","data":[{"id":"ch_1"},{"id":"ch_2"}],"has_more":true}|} with
+  | Error e -> Format.printf "page: %a@." Openapi_runtime.pp_error e
+  | Ok p -> (
+      match Openapi_runtime.next_page op p with
+      | Some op' -> show op'
+      | None -> print_endline "last page?!")

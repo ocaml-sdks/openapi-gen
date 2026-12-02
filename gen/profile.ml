@@ -41,6 +41,9 @@ type list_pages = {
   backward : (string * string) option;
       (** A query parameter paging backward, and the member it takes
           (before_id, first_id): see Openapi_runtime.paging. *)
+  in_last_item : bool;
+      (** The cursor [next] is a member of the last item (Stripe's id), not
+          of the page. *)
 }
 
 (* How an environment variable gives credentials. *)
@@ -176,9 +179,53 @@ let verbs = [ "create"; "get"; "list"; "update"; "delete"; "remove"; "add"; "set
    - Of the form FUNCTION_v1_PATH_METHOD (FastAPI's): the function's name
      (list_files in group files: list).
    Anthropic's specification has the three forms, GitHub's the fourth. *)
+(* An operationId that is the method and the words of the path (Stripe's
+   GetCustomersCustomerBalanceTransactions): a name from the method and the
+   shape of the path, after the group's segment. On the group's resource:
+   list, create (a collection), get, update, delete, replace (an item); on
+   a sub-collection: list_balance_transactions, create_balance_transaction,
+   get_/update_/delete_balance_transaction (an item); a last segment that is
+   not a plural: a resource if its path has GET and other methods
+   (get_cash_balance, delete_subscription_discount), else an action, by its
+   name (confirm, search), after the resource before it if any
+   (verify_bank_account). *)
+let verb_path_name ~path ~methods ws =
+  let path, _ = split_query path in
+  let segs = List.filter (( <> ) "") (String.split_on_char '/' path) in
+  let rec after_version = function [] -> None | s :: rest when version s -> Some rest | _ :: rest -> after_version rest in
+  let segs = match after_version segs with Some rest -> rest | None -> segs in
+  let is_param s = String.length s > 1 && s.[0] = '{' in
+  let strip s = if is_param s then String.sub s 1 (String.length s - 2) else s in
+  match ws with
+  | (("get" | "post" | "put" | "patch" | "delete") as meth) :: rest
+    when segs <> [] && rest = List.concat_map (fun s -> words (strip s)) segs ->
+      let item = is_param (List.nth segs (List.length segs - 1)) in
+      (* The literal segments after the group's (the first). *)
+      let literal = List.filter (fun s -> not (is_param s)) (List.tl segs) in
+      let one s = String.concat "_" (match List.rev (words s) with w :: r -> List.rev (singular w :: r) | [] -> []) in
+      let plural s = match List.rev (words s) with w :: _ -> String.length w > 1 && w.[String.length w - 1] = 's' | [] -> false in
+      let on_item r = match meth with "get" -> "get" ^ r | "delete" -> "delete" ^ r | "put" -> "replace" ^ r | _ -> "update" ^ r in
+      let name =
+        match List.rev literal with
+        | [] -> if item then on_item "" else ( match meth with "get" -> "list" | "post" -> "create" | m -> m)
+        | r :: _ when item -> on_item ("_" ^ one r)
+        | r :: _ when plural r -> (
+            match meth with "get" -> "list_" ^ String.concat "_" (words r) | "post" -> "create_" ^ one r | m -> m ^ "_" ^ one r)
+        | r :: before when List.mem "get" methods && List.length methods > 1 ->
+            (* A resource of its own (one per parent). *)
+            on_item ("_" ^ (match before with b :: _ -> one b ^ "_" | [] -> "") ^ String.concat "_" (words r))
+        | r :: before ->
+            (* An action, on the resource before it if any. *)
+            let action = String.concat "_" (words r) in
+            (match before with b :: _ -> action ^ "_" ^ one b | [] -> action)
+      in
+      Some name
+  | _ -> None
+
 let operation_name ~group ~path ~methods o =
   match str "operationId" o with
   | None -> None
+  | Some id when verb_path_name ~path ~methods (words id) <> None -> verb_path_name ~path ~methods (words id)
   | Some id ->
       let ws = words id in
       let rec before_version = function
@@ -229,8 +276,18 @@ let default =
        last_id} with after_id, as in Anthropic's specification. *)
     pages =
       [
-        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None };
-        { items = "data"; next = "last_id"; more = Some "has_more"; param = "after_id"; backward = Some ("before_id", "first_id") };
+        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false };
+        {
+          items = "data";
+          next = "last_id";
+          more = Some "has_more";
+          param = "after_id";
+          backward = Some ("before_id", "first_id");
+          in_last_item = false;
+        };
+        (* {data, has_more} with starting_after the last item's id, as in
+           Stripe's specification. *)
+        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true };
       ];
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);

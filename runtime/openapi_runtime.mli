@@ -142,16 +142,26 @@ module Query : sig
   val opt_csv : string -> ('a -> string) -> 'a list option -> (string * string) list
   val float : float -> string
   val json : 'a Jsont.t -> 'a -> string
+
+  val deep : string -> 'a Jsont.t -> 'a -> (string * string) list
+  (** The [deepObject] style: [deep "a" t v] is [a[k]=x] for each member
+      [k] of an object, [a[0]=x], [a[1]=y], ... for an array, recursively;
+      [null] is an empty value. A scalar is [a=x]. *)
+
+  val opt_deep : string -> 'a Jsont.t -> 'a option -> (string * string) list
 end
 
 
-val list_page_jsont : items:string -> next:string -> ?more:string -> 'a Jsont.t -> 'a page Jsont.t
+val list_page_jsont :
+  items:string -> next:string -> ?more:string -> ?in_last_item:bool -> 'a Jsont.t -> 'a page Jsont.t
 (** A paginated list without envelope: its items in member [items], the
     cursor of the next page in member [next] (if [more] is given, only
     while it is true): [{data, next_page}], or [{data, has_more, first_id,
-    last_id}]; a cursor is a string or an integer (a page number). The
-    operation's [paging.cursor_param] takes the cursor.
-    [info.raw] is the whole response. *)
+    last_id}]; a cursor is a string or an integer (a page number). With
+    [in_last_item], [next] is a member of the last item: [{data, has_more}]
+    with [starting_after] the last item's [id] (Stripe's). The operation's
+    [paging.cursor_param] takes the cursor. [info.raw] is the whole
+    response. *)
 
 val next_page : 'a page op -> 'a page -> 'a page op option
 (** [next_page op p] is the request for the page after [p], [op] being the

@@ -63,6 +63,7 @@ type def =
 and part_kind =
   | Text  (** a scalar, as text *)
   | Json_part  (** any other value, as JSON *)
+  | Deep_part  (** in a urlencoded form, an object or array in the deepObject style: name[key]=v *)
   | File  (** bytes, with an optional filename and content type *)
   | Files  (** several files, in parts with the field's name *)
   | Files_by_filename  (** several files, each in a part named by its filename *)
@@ -98,6 +99,7 @@ type param = {
   pty : ty;
   prequired : bool;
   pexplode : bool;
+  pdeep : bool;  (** style: deepObject (name[key]=v) *)
   pdoc : string option;
 }
 
@@ -766,7 +768,7 @@ let is_enum_ty st = function
   | Named m -> List.exists (fun e -> e.mname = m && match e.def with Enum _ -> true | _ -> false) st.order
   | _ -> false
 
-let parts_def st ~mname ~urlencoded j =
+let parts_def st ~mname ~urlencoded ~deep j =
   let v = flatten st j in
   let fields = fields_of st ~parent:mname ~required:v.required v.props in
   let parts =
@@ -785,7 +787,7 @@ let parts_def st ~mname ~urlencoded j =
                 match f.ty with
                 | Prim (String | Int | Int64 | Float | Bool) -> Text
                 | t when is_enum_ty st t -> Text
-                | _ -> Json_part)
+                | _ -> if urlencoded && List.mem f.json_name deep then Deep_part else Json_part)
         in
         (f, kind))
       fields v.props
@@ -812,7 +814,7 @@ let parts_def st ~mname ~urlencoded j =
   in
   (Parts { urlencoded; parts; named }, v.descr)
 
-let form_body st ~hint ~urlencoded = function
+let form_body st ~hint ~urlencoded ?(deep = []) = function
   | None -> Error "request body without schema"
   | Some s -> (
       let v = flatten st s in
@@ -820,8 +822,8 @@ let form_body st ~hint ~urlencoded = function
       if v.union <> None then Error "form request body is a union"
       else if v.props = [] && not additional then Error "form request body without properties"
       else
-        let key = Printf.sprintf "parts:%b:%s" urlencoded (Yojson.Safe.to_string s) in
-        match define st ~key ~mname:hint (fun mname -> parts_def st ~mname ~urlencoded s) with
+        let key = Printf.sprintf "parts:%b:%s:%s" urlencoded (String.concat "," deep) (Yojson.Safe.to_string s) in
+        match define st ~key ~mname:hint (fun mname -> parts_def st ~mname ~urlencoded ~deep s) with
         | `Ok m -> Ok (if urlencoded then Form_body m else Multipart_body m)
         | `Cycle _ -> Error "recursive form request body")
 
@@ -863,12 +865,18 @@ let response_of st ~meth ~hint ~query_names ~link s =
       (* A paginated list: one of the profile's shapes, from an operation
          that takes its cursor. *)
       let page_style (p : Profile.list_pages) =
-        has p.next && List.mem p.param query_names
+        List.mem p.param query_names
         && (match p.more with Some m -> has m | None -> true)
         &&
         match List.assoc_opt p.items v.props with
-        | Some items -> str "type" (deref st items) = Some "array"
-        | None -> false
+        | Some items when str "type" (deref st items) = Some "array" ->
+            if p.in_last_item then
+              (* The items have the cursor member. *)
+              match member "items" (deref st items) with
+              | Some i -> List.mem_assoc p.next (flatten st i).props
+              | None -> false
+            else has p.next
+        | _ -> false
       in
       let link_param = if link then List.find_opt (fun p -> List.mem p query_names) st.profile.link_pages else None in
       (* An object around the list: its one array member (with maybe a
@@ -935,6 +943,18 @@ let operations st ~group =
                 | Some (`Assoc l) -> (
                     let media ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
                     let schema_of ct = Option.map (fun (_, c) -> member "schema" c) (List.find_opt (fun (c, _) -> media c = ct) l) in
+                    let body_required =
+                      match Option.map (deref st) (member "requestBody" o) with Some rb -> bool "required" rb | None -> false
+                    in
+                    (* Fields of a urlencoded form in the deepObject style. *)
+                    let deep =
+                      match List.find_opt (fun (c, _) -> media c = "application/x-www-form-urlencoded") l with
+                      | Some (_, c) -> (
+                          match member "encoding" c with
+                          | Some (`Assoc e) -> List.filter_map (fun (k, v) -> if str "style" v = Some "deepObject" then Some k else None) e
+                          | _ -> [])
+                      | None -> []
+                    in
                     let form =
                       match schema_of "multipart/form-data" with
                       | Some s -> Some (false, s)
@@ -970,7 +990,7 @@ let operations st ~group =
                         | Some (ct, _) -> (Ok (Some (Raw_body ct)), variant)
                         | None -> (
                             match form with
-                            | Some (urlencoded, s) -> (Ok None, Some (`Form (urlencoded, s)))
+                            | Some (urlencoded, s) -> (Ok None, Some (`Form (urlencoded, s, body_required, deep)))
                             | None -> (Error ("request body is " ^ String.concat ", " (List.map fst l)), None))))
                 | Some _ -> (Error "unexpected request body", None)
               in
@@ -1044,6 +1064,7 @@ let operations st ~group =
                                     pty = ty_of st ~hint:(hint ^ "_" ^ snake wire_name) s;
                                     prequired = bool "required" p || loc = Path;
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
+                                    pdeep = str "style" p = Some "deepObject";
                                     pdoc =
                                       (match str "description" p with
                                       | Some d -> Some d
@@ -1074,9 +1095,12 @@ let operations st ~group =
     let skip fn reason = skipped := { sk_fn = fn; sk_meth = op.meth; sk_path = op.path; reason } :: !skipped in
     match deferred with
     | None -> [ op ]
-    | Some (`Form (urlencoded, s)) -> (
-        match form_body st ~hint:(module_name op.fn ^ "_body") ~urlencoded s with
+    | Some (`Form (urlencoded, s, required, deep)) -> (
+        match form_body st ~hint:(module_name op.fn ^ "_body") ~urlencoded ~deep s with
         | Ok b -> [ { op with body = Some b } ]
+        (* An optional form without fields (Stripe's GETs declare one): no
+           body. *)
+        | Error "form request body without properties" when not required -> [ op ]
         | Error e ->
             skip op.fn e;
             [])
