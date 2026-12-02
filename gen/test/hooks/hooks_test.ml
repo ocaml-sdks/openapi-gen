@@ -27,3 +27,9 @@ let () =
     (fun name -> Printf.printf "  %s -> %s\n" name (url ~default:(Some "https://api.example/v1") (T.publish ~name ())))
     [ "projects/p/topics/t"; "a b/c?d#e%f/"; "" ];
   Printf.printf "  path_segment: %s\n" (R.path_segment "projects/p")
+
+let () =
+  print_endline "custom response:";
+  match R.of_http (T.count ()) ~status:200 {|{"count":3}|} with
+  | Ok n -> Printf.printf "  %d\n" n
+  | Error e -> Format.printf "  %a@." R.pp_error e

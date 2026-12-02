@@ -92,6 +92,11 @@ own copy of the schemas it uses. The profiles are `default`,
 - **Docs of enum values** (`x-enum-descriptions`, `x-enum-deprecated`:
   arrays as long as the enum, as Google's Discovery documents give them):
   each constructor's doc, and **Deprecated.** on deprecated values.
+- **Responses written by a front end** (`Normalise.Custom_response`): a
+  front end using the library may replace an operation's response, after
+  `Normalise.run`, by one whose OCaml type and `make` arguments
+  (`~response`, `~paging`) it writes as code (gcloud's pages and
+  long-running operations).
 - **Dates and times:** `date-time` strings are `Ptime.t`, `date` strings
   `Ptime.date` (`Profile.formats`, see below; `Openapi_runtime.date_time`
   and `date`).

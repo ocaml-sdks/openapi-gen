@@ -132,6 +132,17 @@ type response =
   | Text_response
   | Empty_response
   | Redirect_response  (** only a 3xx (a download's Location): the raw response *)
+  | Custom_response of custom
+      (** written by a front end after [run], for responses no profile
+          describes (Google's pages and long-running operations) *)
+
+and custom = {
+  custom_ty : string;  (** the OCaml type of the result *)
+  custom_args : string;
+      (** the arguments of [make] that describe the response ([~response],
+          and [~paging] if needed), as code *)
+  custom_named : string option;  (** the module of the type it decodes, for docs *)
+}
 
 type op = {
   fn : string;
@@ -1417,6 +1428,7 @@ let map_op f op =
       | Page_response ty -> Page_response (t ty)
       | List_page (ty, p) -> List_page (t ty, p)
       | Link_list (ty, p, m) -> Link_list (t ty, p, m)
+      | Custom_response c -> Custom_response { c with custom_named = Option.map f c.custom_named }
       | (Unit_envelope | Text_response | Empty_response | Redirect_response) as r -> r);
   }
 

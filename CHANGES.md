@@ -147,3 +147,5 @@ it generates.
 - Enum values may have docs and be deprecated (`x-enum-descriptions`,
   `x-enum-deprecated`); `Normalise.Enum` holds `enum_value` records
   instead of pairs.
+- `Normalise.Custom_response`: a response whose type and `make` arguments
+  a front end writes (gcloud's pages and long-running operations).

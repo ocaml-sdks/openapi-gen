@@ -1,6 +1,7 @@
 ; The generator as a library, with the hooks of other front ends
 ; (hooks_gen.ml's profile): operations with their own base URL, path
-; parameters keeping their slashes, docs of enum values. things.mli is
+; parameters keeping their slashes, docs of enum values, a response
+; written by the driver. things.mli is
 ; compared with things.mli.expected.
 (executable
  (name hooks_gen)

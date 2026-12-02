@@ -87,6 +87,27 @@
           }
         }
       }
+    },
+    "/count": {
+      "get": {
+        "tags": [
+          "things"
+        ],
+        "operationId": "things/count",
+        "x-custom": true,
+        "responses": {
+          "200": {
+            "description": "How many.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Count"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -115,6 +136,14 @@
               false,
               true
             ]
+          }
+        }
+      },
+      "Count": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
           }
         }
       }

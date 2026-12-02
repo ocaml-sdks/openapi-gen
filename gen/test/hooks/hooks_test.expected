@@ -8,3 +8,5 @@ reserved expansion:
   a b/c?d#e%f/ -> https://api.example/v1/a%20b/c%3Fd%23e%25f/:publish
    -> https://api.example/v1/:publish
   path_segment: projects%2Fp
+custom response:
+  3
