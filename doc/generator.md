@@ -100,7 +100,7 @@ own copy of the schemas it uses. The profiles are `default`,
   Stripe's bindings had 89,236 type modules across 78 groups (4.2 million
   lines, 46 minutes of CPU to build); they now have 2,930 shared ones and
   2,708 in the groups (640,000 lines, 3 minutes). GitHub's: 181,000 lines
-  and 86 s of CPU before, 147,000 lines and 72 s after.
+  and 86 s of CPU before, 147,000 lines and 68 s after.
   - The groups refer to them (`Profile.external_schema`: the module to
     refer to for a component schema), and keep an alias for each one they
     use, directly or not, as when they had their own copies:
