@@ -323,6 +323,11 @@ let run ~now ~sleep ~base_url =
           (Openapi_lwt.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (etag_op "/accept")))
   in
   let* () =
+    scase "download with a per-call Accept" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (raw "/accept/download") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  let* () =
     scase "request target sent as built" (fun () ->
         Lwt.map (Check_headers.same_target id) (Openapi_lwt.run ~base_url ~timeout:5. ~auth (Check_headers.target_op id)))
   in

@@ -289,6 +289,8 @@ let () =
   scase "per-call Accept header" (fun () ->
       Printf.sprintf "ok, server saw %d request(s)"
         (Openapi_eio.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth client (etag_op "/accept")));
+  scase "download with a per-call Accept" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth client (raw "/accept/download") read_all);
   scase "request target sent as built" (fun () ->
       Check_headers.same_target id (Openapi_eio.run ~base_url ~timeout:5. ~auth client (Check_headers.target_op id)));
   (* Review fixes: schemes, header values, upload sources, Link headers,

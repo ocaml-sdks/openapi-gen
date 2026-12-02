@@ -329,6 +329,11 @@ let main () =
           (Openapi_async.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (etag_op "/accept")))
   in
   let* () =
+    scase "download with a per-call Accept" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (raw "/accept/download") in
+        read_all d)
+  in
+  let* () =
     scase "request target sent as built" (fun () ->
         Deferred.map ~f:(Check_headers.same_target id) (Openapi_async.run ~base_url ~timeout:5. ~auth (Check_headers.target_op id)))
   in
