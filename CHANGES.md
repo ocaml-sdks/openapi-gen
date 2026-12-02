@@ -33,9 +33,9 @@ it generates.
 - Dates and times: `date-time` is `Ptime.t` and `date` is `Ptime.date`
   (`Profile.formats`, `Profile.date_formats`), with codecs and text forms
   in `openapi-runtime` (`Openapi_runtime.date_time`, `date`, `optional`...;
-  a `ptime` dependency): RFC 3339 with any offset, encoded in UTC with
-  `Z`. Their members are options even when required, except in form
-  bodies.
+  a `ptime` dependency): RFC 3339 with any offset (none: UTC), encoded
+  in UTC with `Z`. Their members are options even when required, except
+  in form bodies.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.
