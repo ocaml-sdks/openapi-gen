@@ -1,0 +1,5 @@
+; GraphQL over HTTP (GitHub's API v4), on Openapi_runtime's operations.
+(library
+ (name openapi_graphql)
+ (public_name openapi-runtime.graphql)
+ (libraries openapi_runtime jsont))

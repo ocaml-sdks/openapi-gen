@@ -1,0 +1,6 @@
+; GraphQL (Openapi_graphql): requests, replies (data, errors, partial),
+; rate limits in a 200, and a connection's pages, with a fake runner.
+(test
+ (name test_graphql)
+ (package openapi-runtime)
+ (libraries openapi_graphql openapi_runtime jsont jsont.bytesrw))
