@@ -208,7 +208,7 @@ User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01
 == Env_api
 Token tok, http://localhost:8787, 5s, app/1, log true
-default base URL: https://api.github.com
+default base URL: - (the API's: https://api.github.com)
 no credentials: Openapi_runtime.Env_api.config_from_env: set GITHUB_TOKEN
 Default_api base URL: -
 API key: Headers x-api-key=k; default headers: Headers x-api-key=k, anthropic-version=2023-06-01

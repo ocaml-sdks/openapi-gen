@@ -128,6 +128,7 @@ type response =
 type op = {
   fn : string;
   meth : string;
+  base_url : string option;  (** [Profile.base_url] *)
   path : string;
   fixed_query : (string * string) list;
       (** a query in the specification's path (/v1/messages?beta=true) *)
@@ -1126,6 +1127,7 @@ let operations st ~group =
                   ops :=
                     ( {
                         fn; meth; path; fixed_query; params; body; body_doc; response;
+                        base_url = st.profile.base_url ~spec:st.spec o;
                         summary = str "summary" o;
                         description = str "description" o;
                         deprecated = bool "deprecated" o;

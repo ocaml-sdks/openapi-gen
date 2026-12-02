@@ -479,7 +479,8 @@ let config () =
   Printf.printf "%s, %s, %.0fs, %s, log %b\n" (pp_auth c.auth) (show c.base_url) c.timeout (show c.user_agent)
     (c.log <> None);
   let c = Github.config_from_env ~getenv:(getenv [ ("GITHUB_TOKEN", "tok") ]) () in
-  Printf.printf "default base URL: %s\n" (show c.base_url);
+  (* None: the operations', else the API's. *)
+  Printf.printf "default base URL: %s (the API's: %s)\n" (show c.base_url) (show Github.base_url);
   (match Github.config_from_env ~getenv:(getenv []) () with
   | _ -> print_endline "no credentials: accepted?"
   | exception Failure m -> Printf.printf "no credentials: %s\n" m);

@@ -252,6 +252,13 @@ own copy of the schemas it uses. The profiles are `default`,
     **Integers**); `Profile.standard_formats`, both, is in all the
     profiles here and Cloudflare's. Another profile can map its own
     formats to the same codecs.
+  - **Base URLs of operations** (`base_url`): the base URL an operation
+    carries (`Openapi_runtime.make ~base_url`, `op.base_url`), from the
+    specification and the operation object, for APIs whose operations are
+    not all on one host (Google's Discovery front end: one root URL per
+    API). The runners send it to the client's base URL if it has one (an
+    emulator), else to its own, else to the API's. `None` in the profiles
+    here.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

@@ -705,6 +705,7 @@ let emit_op entries mli ml (op : op) =
   in
   Printf.bprintf ml "let %s %s =\n" op.fn params_pat;
   Printf.bprintf ml "  %s.make ~meth:`%s\n" !rt (String.uppercase_ascii op.meth);
+  Option.iter (Printf.bprintf ml "    ~base_url:%S\n") op.base_url;
   Printf.bprintf ml "    ~path:(%s)\n" (path_code entries op);
   if query_params <> [] || op.fixed_query <> [] then
     Printf.bprintf ml "    ~query:(Stdlib.List.concat [\n%s%s    ])\n"

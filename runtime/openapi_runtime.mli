@@ -111,6 +111,12 @@ val default_paging : paging
 
 type 'a op = {
   meth : meth;
+  base_url : string option;
+      (** The URL the path is relative to, for APIs whose operations are not
+          all on one host (Google's: one root URL per API): [None] for the
+          API's ({!API.base_url}). A base URL given to the runner (a
+          client's, e.g. an emulator's) overrides it
+          ({!request_base_url}). *)
   path : string;  (** Absolute path, already percent-encoded. *)
   query : (string * string) list;  (** Not encoded. *)
   headers : (string * string) list;  (** Extra request headers. *)
@@ -128,6 +134,7 @@ type 'a op = {
 
 val make :
   meth:meth ->
+  ?base_url:string ->
   path:string ->
   ?query:(string * string) list ->
   ?headers:(string * string) list ->
@@ -138,6 +145,11 @@ val make :
   unit ->
   'a op
 (** [paging] defaults to {!default_paging}. *)
+
+val request_base_url : ?override:string -> default:string option -> 'a op -> string option
+(** The base URL of an operation's request: [override] (the runner's
+    [~base_url], a client's), else the operation's own ([op.base_url]),
+    else [default] (the API's). *)
 
 val path_segment : string -> string
 (** Percent-encode a path parameter. *)
@@ -847,7 +859,9 @@ end
 module Config : sig
   type t = {
     auth : auth;
-    base_url : string option;  (** Default: the API's ({!API.base_url}). *)
+    base_url : string option;
+        (** Overrides the operations' own base URLs ([op.base_url]). Default:
+            theirs, else the API's ({!API.base_url}). *)
     timeout : float;  (** Per attempt, in seconds (default 60). *)
     retry : Retry.t;
     log : (Log.event -> unit) option;
@@ -943,7 +957,8 @@ end
 
 (** An API configured by environment variables: its credentials, the first
     of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
-    [NAME_BASE_URL] (default [base_url]) and [NAME_LOG] (see
+    [NAME_BASE_URL] (a client's base URL, overriding the operations'; without it,
+    theirs, else [base_url]) and [NAME_LOG] (see
     {!Log.from_env}), {!Openapi_runtime.Retry.default_rules},
     {!Openapi_runtime.Pacing.none} and {!Openapi_runtime.Log.default_redact}. Generated libraries
     have one, [Api]. *)

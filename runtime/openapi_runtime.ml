@@ -197,6 +197,7 @@ let default_paging = { cursor_param = Some "cursor"; page_param = Some "page"; o
 
 type 'a op = {
   meth : meth;
+  base_url : string option;
   path : string;
   query : (string * string) list;
   headers : (string * string) list;
@@ -206,8 +207,11 @@ type 'a op = {
   idempotent : bool option;
 }
 
-let make ~meth ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ~response () =
-  { meth; path; query; headers; body; response; paging; idempotent }
+let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ~response () =
+  { meth; base_url; path; query; headers; body; response; paging; idempotent }
+
+let request_base_url ?override ~default (op : _ op) =
+  match (override, op.base_url) with Some b, _ | None, Some b -> Some b | None, None -> default
 
 let path_segment s =
   let b = Buffer.create (String.length s) in
@@ -1592,7 +1596,9 @@ struct
                (String.concat " or " (List.map fst P.credentials)))
     in
     let log = match log with Some _ -> log | None -> log_from_env ~getenv () in
-    { Config.auth; base_url = (match get (var "BASE_URL") with Some u -> Some u | None -> base_url); timeout; retry; log; user_agent }
+    (* Not the API's base URL: the runners use it for operations without one
+       of their own, which a client's would override. *)
+    { Config.auth; base_url = get (var "BASE_URL"); timeout; retry; log; user_agent }
 end
 
 module Default_api = Env_api (struct

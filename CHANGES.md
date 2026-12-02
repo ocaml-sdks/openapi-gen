@@ -135,3 +135,9 @@ it generates.
   `Log.redacting`.
 - fetch: a body with a `Content-Encoding` arrives decoded while its
   `Content-Length` is the encoded size; nothing compares them (documented).
+- Operations may carry their own base URL (`op.base_url`, `make
+  ?base_url`; `Profile.base_url` in generated code), used by the runners
+  unless the client has one (`Openapi_runtime.request_base_url`: the
+  client's, the operation's, the API's). `Config.base_url` is now only
+  the client's: `Env_api.config_from_env` no longer copies the API's into
+  it. Code building `op` records literally needs the new field.

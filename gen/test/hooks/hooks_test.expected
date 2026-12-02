@@ -1,0 +1,5 @@
+base URLs:
+  own: https://things.example/things/a%2Fb
+  the API's: https://api.example/v1/things
+  overridden: http://localhost:8080/things/a, http://localhost:8080/things
+  no API default: https://things.example/things/a, no base URL

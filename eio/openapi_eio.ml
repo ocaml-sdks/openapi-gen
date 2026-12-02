@@ -113,7 +113,10 @@ let framing_headers ~length headers =
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
 (* The base URL: given, or the API's (see Make). *)
-let need_base_url = function Some u -> u | None -> invalid_arg "Openapi_eio: no base URL (pass ~base_url)"
+let need_base_url base_url op =
+  match R.request_base_url ?override:base_url ~default:None op with
+  | Some u -> u
+  | None -> invalid_arg "Openapi_eio: no base URL (pass ~base_url)"
 
 let response log ~meth ~url ~attempt ~duration ~status ~headers =
   report log (fun () -> R.Log.Response { meth; url; attempt; status; duration; headers = R.rate_limit_headers headers })
@@ -121,7 +124,7 @@ let response log ~meth ~url ~attempt ~duration ~status ~headers =
 (* An operation's request, as sent at every attempt (with its idempotency
    key), and whether it is idempotent. *)
 let prepare ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op =
-  R.Retry.prepare ~rules ?idempotent op (R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op)
+  R.Retry.prepare ~rules ?idempotent op (R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth op)
 
 module L = R.Loop (struct
   type 'a t = 'a
@@ -599,7 +602,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~limiter ~r
     | None, Some (R.Raw_body { content_type; _ }) -> content_type
     | None, _ -> "application/octet-stream"
   in
-  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
+  let request = R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
@@ -877,32 +880,33 @@ module Make (A : R.API) = struct
 
   (* The pacing of the functions without client. *)
   let limiter = make_limiter A.pacing
-  let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
+  (* An operation without a base URL of its own has the API's. *)
+  let api_op (op : _ R.op) = match op.base_url with Some _ -> op | None -> { op with base_url = A.base_url }
   let auth_of auth = R.with_headers A.headers auth
 
   let run ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
-    run_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
+    run_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t (api_op op)
 
   let exchange ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
-    exchange_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
+    exchange_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t (api_op op)
 
   let fold_pages ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t f acc op =
-    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t f acc op
+    fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t f acc (api_op op)
 
   let all ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
-    all_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
+    all_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t (api_op op)
 
   let download ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op f =
-    download_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op f
+    download_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t (api_op op) f
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~limiter ~rules ~log:(redact (A.log log)) ~agent
-      ?user_agent ~auth:(auth_of auth) t source op
+    upload_with_log ?base_url ?timeout ?content_type ?length ~limiter ~rules ~log:(redact (A.log log)) ~agent
+      ?user_agent ~auth:(auth_of auth) t source (api_op op)
 
   type conn = t
 
@@ -923,33 +927,33 @@ module Make (A : R.API) = struct
     let retry c r = Option.value r ~default:c.config.retry
 
     let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
-      run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+      run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn op
+        ~auth:(auth_of c.config.auth) c.conn (api_op op)
 
     let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
-      exchange_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+      exchange_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn op
+        ~auth:(auth_of c.config.auth) c.conn (api_op op)
 
     let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c f acc op =
-      fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+      fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn f acc op
+        ~auth:(auth_of c.config.auth) c.conn f acc (api_op op)
 
     let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
-      all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+      all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn op
+        ~auth:(auth_of c.config.auth) c.conn (api_op op)
 
     let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op f =
-      download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+      download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn op f
+        ~auth:(auth_of c.config.auth) c.conn (api_op op) f
 
     let upload ?timeout:t ?content_type ?length c source op =
-      upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~limiter:c.limiter
-        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
+      upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ~limiter:c.limiter
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source (api_op op)
   end
 
   (* For code written once for every runner. *)

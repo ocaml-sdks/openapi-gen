@@ -122,6 +122,11 @@ type t = {
           natively, but 32 with js_of_ocaml and 31 with wasm_of_ocaml), or
           an [int64]. [int32] included, as wasm_of_ocaml's ints do not hold
           it. *)
+  base_url : spec:json -> json -> string option;
+      (** The base URL an operation carries ([op.base_url]), from the
+          specification and the operation object, for APIs whose operations
+          are not all on one host (Google's: one root URL per API); [None]:
+          the API's ([Api.base_url]). *)
 }
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
@@ -379,6 +384,7 @@ let default =
     external_schema = (fun _ -> None);
     formats = standard_formats;
     integer = `Int;
+    base_url = (fun ~spec:_ _ -> None);
   }
 
 (* Anthropic's API (its specification is plain): the version header is the

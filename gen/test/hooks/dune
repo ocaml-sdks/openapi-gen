@@ -1,0 +1,24 @@
+; The generator as a library, with the hooks of other front ends
+; (hooks_gen.ml's profile): operations with their own base URL.
+(executable
+ (name hooks_gen)
+ (modules hooks_gen)
+ (libraries openapi_gen yojson))
+
+(rule
+ (targets things.ml things.mli)
+ (deps spec.json)
+ (action
+  (run %{exe:hooks_gen.exe} spec.json)))
+
+(library
+ (name gen_test_hooks)
+ (modules things)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name hooks_test)
+ (modules hooks_test)
+ (package openapi-gen)
+ (libraries gen_test_hooks openapi-runtime jsont jsont.bytesrw))
