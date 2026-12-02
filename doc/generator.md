@@ -99,9 +99,11 @@ own copy of the schemas it uses. The profiles are `default`,
     form fields take the same strings.
   - They have no zero value: their members are options even when
     required, `null`, absent and `""` being `None`
-    (`Openapi_runtime.optional`), except in types sent in requests, where
-    a required member the server does not set is required. A malformed
-    value fails decoding, with a message naming it.
+    (`Openapi_runtime.optional`); a malformed value fails decoding, with
+    a message naming it. Only a form body's required fields (never
+    decoded) are plain. Types sent in requests are no exception, as
+    responses may use them too (Cloudflare's Spectrum applications have a
+    required `created_on` there).
   - `test/dates` tests the codecs natively and with js_of_ocaml (and
     wasm_of_ocaml, by hand); `gen/test/dates` the generated code.
 - **Types sent in requests** (reachable from a request body): an optional

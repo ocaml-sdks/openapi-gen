@@ -7,7 +7,8 @@ decoding:
     round trip: true
   error: "2026-12-02" is not an RFC 3339 date-time: unexpected end of input (at .created)
   error: "02/12/2026" is not a date (YYYY-MM-DD) (at .day)
-  error: Missing member day in Event object
+  f: created -, day -, modified -, reminders [], deadlines {}, when -
+    round trip: true
 encoding:
 {"id":"g","created":"2026-12-02T09:15:40.12Z","day":"2026-12-02","modified":null,"reminders":["2026-12-03T08:00:00Z"]}
 requests:

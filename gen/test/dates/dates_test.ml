@@ -9,7 +9,7 @@ let t s = Result.get_ok (R.date_time_of_string s)
 
 let show (e : E.Event.t) =
   Printf.printf "  %s: created %s, day %s, modified %s, reminders [%s], deadlines {%s}, when %s\n" e.id (opt ts e.created)
-    (R.date_to_string e.day)
+    (opt R.date_to_string e.day)
     (match e.modified with Some (Some t) -> ts t | Some None -> "null" | None -> "-")
     (String.concat "; " (List.map ts (Option.value ~default:[] e.reminders)))
     (String.concat "; "

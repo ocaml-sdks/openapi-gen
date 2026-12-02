@@ -105,18 +105,18 @@ let zero = function
 
 (* A scalar without zero value (a date): its members are options, even
    required ones, decoded by [optional] (null and "" are None), except in
-   requests (see [plain]). *)
+   form bodies (see [plain]). *)
 let no_zero = function Prim (Scalar { zero = None; _ }) -> true | _ -> false
 
 (* A member of plain type, not an option: required and not nullable; if a
-   scalar without zero value, only in a type sent in requests ([sent]: a
-   form body's field), and not set by the server, so that a request has
-   it. *)
-let plain ?(sent = false) (f : field) =
-  f.required && (not f.nullable) && ((not (no_zero f.ty)) || ((sent || f.sent) && not f.read_only))
+   scalar without zero value, only in a form body ([form]), which is never
+   decoded. (A JSON type sent in requests may be decoded from responses
+   too: Cloudflare's Spectrum applications, created_on.) *)
+let plain ?(form = false) (f : field) =
+  f.required && (not f.nullable) && ((not (no_zero f.ty)) || (form && not f.read_only))
 
-let field_ty ?sent (f : field) =
-  if plain ?sent f then ty_s f.ty
+let field_ty ?form (f : field) =
+  if plain ?form f then ty_s f.ty
   else if f.keeps_null then ty_atom f.ty ^ " option option"
   else ty_atom f.ty ^ " option"
 
@@ -187,7 +187,7 @@ let mp () = !rt ^ ".Multipart"
 
 let part_ty ~urlencoded ((f : field), kind) =
   match kind with
-  | Text | Json_part | Deep_part -> field_ty ~sent:true f
+  | Text | Json_part | Deep_part -> field_ty ~form:true f
   | File ->
       let t = if urlencoded then "string" else mp () ^ ".file" in
       if f.required && not f.nullable then t else t ^ " option"
@@ -248,11 +248,11 @@ let part_code ~urlencoded ((f : field), kind) =
   | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" (mp ()) f.json_name r
   | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
   | Deep_part ->
-      if not (plain ~sent:true f) then
+      if not (plain ~form:true f) then
         Printf.sprintf "%s.Query.opt_deep %S %s %s" !rt f.json_name (codec f.ty) r
       else Printf.sprintf "%s.Query.deep %S %s %s" !rt f.json_name (codec f.ty) r
   | Text | Json_part | File ->
-      if not (match kind with File -> f.required && not f.nullable | _ -> plain ~sent:true f) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
+      if not (match kind with File -> f.required && not f.nullable | _ -> plain ~form:true f) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
       else Printf.sprintf "[ %s ]" (one r)
 
 let emit_parts mli ml ~urlencoded parts named =
@@ -297,8 +297,8 @@ let parts_intro ~urlencoded =
 type make_arg = Required of string | Optional of string | Defaulted of string * string
 
 let make_args (e : entry) =
-  let field ?sent (f : field) =
-    if plain ?sent f then
+  let field ?form (f : field) =
+    if plain ?form f then
       match (f.read_only, zero f.ty) with
       | true, Some z -> (f.name, Defaulted (ty_s f.ty, z))
       | _ -> (f.name, Required (ty_s f.ty))
@@ -314,7 +314,7 @@ let make_args (e : entry) =
         (List.map
            (fun (((f : field), kind) as p) ->
              match kind with
-             | Text | Json_part | Deep_part -> field ~sent:true f
+             | Text | Json_part | Deep_part -> field ~form:true f
              | File -> if f.required && not f.nullable then (f.name, Required file) else (f.name, Optional file)
              | Files | Files_by_filename -> (f.name, Defaulted (part_ty ~urlencoded p, "[]")))
            parts
