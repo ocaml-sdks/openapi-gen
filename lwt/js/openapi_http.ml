@@ -48,7 +48,11 @@ let with_abort ?(ctrl = make_abort_controller ()) init f =
           Lwt.return ()));
   p
 
-(* With [redirect: "manual"], browsers hide redirects: an opaque response
+(* fetch decodes a body with a Content-Encoding (gzip), but its
+   Content-Length is the encoded size: nothing here compares the two. A
+   body cut short fails the read (node: "terminated").
+
+   With [redirect: "manual"], browsers hide redirects: an opaque response
    of status 0 (node and Workers give the 3xx itself, which the runner
    follows). *)
 let opaque_redirect resp = Js.to_string (Js.Unsafe.get resp "type") = "opaqueredirect"

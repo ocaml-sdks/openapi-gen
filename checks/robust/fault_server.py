@@ -43,6 +43,10 @@ Redirects:
   POST /r307/ID  307 to /echo/ID; POST /echo/ID: 200 if it has 1234 bytes
   /loop/ID       302 to itself
   /moved/ID, /dl302/ID  302 to /x/ID
+Truncated bodies (the connection closed early):
+  /truncchunked/ID  200, chunked: one 1000-byte chunk, no last chunk
+  /truncshort/ID    200, Content-Length: 2000, 1000 bytes
+  /trunconce/ID     as /truncchunked, then 200 with the whole body
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
@@ -87,6 +91,27 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(30)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def truncated(self, chunked):
+        # 1000 bytes of a body, then the connection closed.
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                self.send_header("Content-Length", "2000")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            data = b"t" * 1000
+            if chunked:
+                self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+            else:
+                self.wfile.write(data)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
 
     def big(self):
         chunk = b"x" * 65536
@@ -265,6 +290,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, fail("unavailable", "retry later"), [("Retry-After", formatdate(time.time() + 2, usegmt=True))])
         elif kind == "ua" and not self.headers.get("User-Agent", "").startswith(AGENT):
             self.reply(400, fail("invalid_request", "User-Agent: " + self.headers.get("User-Agent", "")))
+        elif kind in ("truncchunked", "truncshort") or (kind == "trunconce" and n == 1):
+            self.truncated(kind != "truncshort")
+        elif kind == "trunconce":
+            self.reply(200, ok)
         elif kind == "big":
             self.big()
         elif kind == "stall":

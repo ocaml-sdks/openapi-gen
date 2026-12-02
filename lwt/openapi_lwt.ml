@@ -545,6 +545,9 @@ module Make (A : R.API) = struct
   let agent = A.user_agent
   let rules = A.retry_rules
 
+  (* Log events with the API's secrets out of their URLs. *)
+  let redact log = R.Log.redacting A.log_redact log
+
   (* The pacing of the functions without client. *)
   let limiter = make_limiter A.pacing
   let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
@@ -552,19 +555,19 @@ module Make (A : R.API) = struct
 
   let run ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth op =
     run_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let exchange ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth op =
     exchange_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let fold_pages ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth f acc op =
     fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) f acc op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) f acc op
 
   let all ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth op =
     all_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) op
 
   type nonrec download = download = {
     status : int;
@@ -575,10 +578,10 @@ module Make (A : R.API) = struct
 
   let download ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth op =
     download_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) op
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth chunks op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~limiter ~rules ~log:(A.log log) ~agent
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~limiter ~rules ~log:(redact (A.log log)) ~agent
       ?user_agent ~auth:(auth_of auth) chunks op
 
   (* For code written once for every runner. *)
@@ -611,32 +614,32 @@ module Make (A : R.API) = struct
 
     let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) op
 
     let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       exchange_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) op
 
     let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c f acc op =
       fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) f acc op
 
     let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) op
 
     let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) op
 
     let upload ?timeout:t ?content_type ?length c chunks op =
       upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~limiter:c.limiter
-        ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) chunks op
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) chunks op
   end
 
   module Runner = struct

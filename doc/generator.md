@@ -252,6 +252,16 @@ own copy of the schemas it uses. The profiles are `default`,
   base URL, `User-Agent`, logger, settings from the environment, and retry
   rules. `Env_api` makes one from environment variables (`GITHUB_TOKEN`,
   ...).
+- **Bodies cut short** (the connection ends before the end of a chunked
+  body, or before its `Content-Length`) are transport errors, retried
+  where allowed, with every backend: curl and fetch report them; the
+  cohttp backends (`openapi-lwt-cohttp`, `openapi-eio`) read responses
+  themselves to see it, as cohttp takes the end of the connection for the
+  end of the body.
+- **Secrets in logs**: log events' URLs have the values of an API's query
+  parameters replaced (`API.log_redact`, by default `Log.default_redact`:
+  `key`, `api_key`, `access_token`, `token`, `upload_id`, signatures,
+  ...). Request headers are never logged.
 - **Retries** (`Openapi_runtime.Retry`): the runtime decides, the runners
   only call it (`Retry.prepare` before the first attempt, `Retry.decode`
   or `Retry.failure` on a response, `Retry.decide` after a failure), so

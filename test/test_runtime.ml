@@ -517,6 +517,28 @@ let log () =
       R.Log.Redirect { meth; url; attempt = 1; status = 301; location = "https://api.example.com/v2/things" };
     ]
 
+(* Secrets out of logged URLs. *)
+let redact () =
+  print_endline "== Log redaction";
+  List.iter
+    (fun url -> Printf.printf "  %s\n    %s\n" url (R.Log.redact_url R.Log.default_redact url))
+    [
+      "https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=ADPycdt_secret";
+      "https://www.googleapis.com/x?KEY=AIza_secret&alt=json&key";
+      "https://s3.example.com/o?X-Amz-Credential=AKIA%2Fx&X-Amz-Signature=abc&x-id=GetObject";
+      "https://api.example.com/v1/things?api%5Fkey=s&page=2";
+      "https://api.example.com/v1/things";
+    ];
+  Printf.printf "  no names: %s\n" (R.Log.redact_url [] "https://h/?key=k");
+  let seen = ref [] in
+  let log = R.Log.redacting [ "upload_id" ] (Some (fun e -> seen := Format.asprintf "%a" R.Log.pp e :: !seen)) in
+  Option.iter
+    (fun f ->
+      f (R.Log.Redirect { meth = "PUT"; url = "https://h/u?upload_id=1"; attempt = 1; status = 308; location = "https://h/u?upload_id=2" });
+      f (R.Log.Failure { meth = "PUT"; url = "https://h/u?upload_id=1&x=y"; attempt = 1; error = R.Transport "reset" }))
+    log;
+  List.iter (Printf.printf "  %s\n") (List.rev !seen)
+
 (* decode_json: error messages on one line, with the path of the value. *)
 let decode_json () =
   print_endline "== decode_json";
@@ -677,4 +699,5 @@ let () =
   pacing ();
   errors ();
   config ();
-  log ()
+  log ();
+  redact ()

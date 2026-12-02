@@ -760,6 +760,30 @@ module Log : sig
 
   val resolve : (event -> unit) option -> (event -> unit) option
   (** The {!resolver} of {!from_env}'s default. *)
+
+  (** {2 Secrets in URLs}
+
+      URLs may hold credentials in their query (an API key, a signed URL's
+      signature, Google's resumable upload [upload_id]): the runners
+      replace the values of an API's list of query parameters
+      ({!API.log_redact}) in every event's URLs. *)
+
+  val default_redact : string list
+  (** [key], [api_key], [apikey], [access_token], [token], [upload_id],
+      [signature], [sig], [x-amz-signature], [x-amz-credential],
+      [x-amz-security-token], [x-goog-signature], [x-goog-credential],
+      [client_secret], [password]. *)
+
+  val redact_url : string list -> string -> string
+  (** [redact_url names url]: [url] with the values of the query
+      parameters named in [names] (in any case, after percent-decoding)
+      replaced by [REDACTED]. *)
+
+  val map_url : (string -> string) -> event -> event
+  (** An event with its URLs (and a redirect's [location]) mapped. *)
+
+  val redacting : string list -> (event -> unit) option -> (event -> unit) option
+  (** A logger receiving events whose URLs are redacted ({!redact_url}). *)
 end
 
 (** Settings for a runner's client ([Openapi_lwt.Client],
@@ -840,6 +864,11 @@ module type API = sig
       the functions without client share one pacing per runner instance
       ([Make (A)]). *)
 
+  val log_redact : string list
+  (** The query parameters whose values are replaced in log events' URLs
+      (see {!Openapi_runtime.Log.redact_url}):
+      {!Openapi_runtime.Log.default_redact}, or more, or [[]]. *)
+
   val retry_rules : Retry.rules
   (** How the API's failures are retried: {!Openapi_runtime.Retry.default_rules}, or e.g.
       Cloudflare's (409 and every method retried), GitHub's (60 s after a
@@ -859,8 +888,8 @@ end
 (** An API configured by environment variables: its credentials, the first
     of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
     [NAME_BASE_URL] (default [base_url]) and [NAME_LOG] (see
-    {!Log.from_env}), {!Openapi_runtime.Retry.default_rules} and
-    {!Openapi_runtime.Pacing.none}. Generated libraries
+    {!Log.from_env}), {!Openapi_runtime.Retry.default_rules},
+    {!Openapi_runtime.Pacing.none} and {!Openapi_runtime.Log.default_redact}. Generated libraries
     have one, [Api]. *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)

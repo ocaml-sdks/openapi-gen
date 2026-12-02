@@ -111,3 +111,17 @@ it generates.
   `rate_limit_delay`, so that a GitHub library generated with the
   `default` profile waits as GitHub asks (the verdict's new `minimum`);
   `Retry.t.rate_limit_delay` still overrides it.
+- A response body cut short (the connection ending in the middle of a
+  chunked body, or before its `Content-Length`) is a transport error
+  (retried where allowed) with the cohttp backends too
+  (`openapi-lwt-cohttp`, `openapi-eio`), which accepted it as the whole
+  body; they now read every response themselves (cohttp-eio's client is
+  no longer used). curl, Async and fetch already failed.
+- Log events' URLs (and a redirect's location) have secrets replaced:
+  the values of the query parameters of `API.log_redact` (new; by default
+  `Log.default_redact`: `key`, `api_key`, `apikey`, `access_token`,
+  `token`, `upload_id`, `signature`, `sig`, AWS's and Google's signed URL
+  parameters, `client_secret`, `password`); `Log.redact_url`,
+  `Log.redacting`.
+- fetch: a body with a `Content-Encoding` arrives decoded while its
+  `Content-Length` is the encoded size; nothing compares them (documented).

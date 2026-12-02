@@ -252,6 +252,32 @@ let run ~now ~sleep ~base_url =
         Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
           (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
+  (* Truncated bodies are transport errors (retried where allowed). *)
+  let bytes s = Printf.sprintf "ok, %d bytes" (String.length s) in
+  let once = Openapi_lwt.no_retry in
+  let* () = scase "truncated chunked body, run" (fun () -> Lwt.map bytes (Openapi_lwt.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/run"))) in
+  let* () = scase "short body, run" (fun () -> Lwt.map bytes (Openapi_lwt.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/run"))) in
+  let* () =
+    scase "truncated chunked body, download" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/download") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  let* () =
+    scase "short body, download" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/download") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  let* () =
+    scase "truncated chunked body, exchange" (fun () ->
+        Lwt.map (fun (r : R.raw) -> bytes r.body) (Openapi_lwt.exchange ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/exchange")))
+  in
+  let* () = scase "truncated once, then retried" (fun () -> Lwt.map bytes (Openapi_lwt.run ~base_url ~timeout:5. ~auth (raw "/trunconce"))) in
+  let* () =
+    scase "logged URL, key redacted" (fun () ->
+        let urls = ref [] in
+        let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
+        Lwt.map (fun _ -> Check_headers.redacted !urls) (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
+  in
   (* Downloads left unread (more than any thread pool), then a request. *)
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

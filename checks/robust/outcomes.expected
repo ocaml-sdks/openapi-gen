@@ -47,4 +47,11 @@ download through a 302 ok
 unread downloads, 1 at a time ok
 paced upload answered early (401) error
 then a paced request ok
+truncated chunked body, run error
+short body, run error
+truncated chunked body, download error
+short body, download error
+truncated chunked body, exchange error
+truncated once, then retried ok
+logged URL, key redacted ok
 6 unread downloads, then a request ok

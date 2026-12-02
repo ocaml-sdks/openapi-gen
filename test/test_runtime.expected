@@ -228,3 +228,17 @@ GET https://api.example.com/v1/things: 200 in 0.123s
 GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
 GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
+== Log redaction
+  https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=ADPycdt_secret
+    https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=REDACTED
+  https://www.googleapis.com/x?KEY=AIza_secret&alt=json&key
+    https://www.googleapis.com/x?KEY=REDACTED&alt=json&key
+  https://s3.example.com/o?X-Amz-Credential=AKIA%2Fx&X-Amz-Signature=abc&x-id=GetObject
+    https://s3.example.com/o?X-Amz-Credential=REDACTED&X-Amz-Signature=REDACTED&x-id=GetObject
+  https://api.example.com/v1/things?api%5Fkey=s&page=2
+    https://api.example.com/v1/things?api%5Fkey=REDACTED&page=2
+  https://api.example.com/v1/things
+    https://api.example.com/v1/things
+  no names: https://h/?key=k
+  PUT https://h/u?upload_id=REDACTED: 308, to https://h/u?upload_id=REDACTED
+  PUT https://h/u?upload_id=REDACTED&x=y: failed after 1 attempt: transport error: reset

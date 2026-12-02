@@ -219,6 +219,24 @@ let () =
   scase "then a paced request" (fun () ->
       Printf.sprintf "ok, server saw %d request(s)"
         (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())));
+  (* Truncated bodies are transport errors (retried where allowed). *)
+  let bytes s = Printf.sprintf "ok, %d bytes" (String.length s) in
+  let once = Openapi_eio.no_retry in
+  scase "truncated chunked body, run" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/run")));
+  scase "short body, run" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncshort/run")));
+  scase "truncated chunked body, download" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/download") read_all);
+  scase "short body, download" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncshort/download") read_all);
+  scase "truncated chunked body, exchange" (fun () ->
+      let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/exchange") in
+      bytes r.body);
+  scase "truncated once, then retried" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~auth client (raw "/trunconce")));
+  scase "logged URL, key redacted" (fun () ->
+      let urls = ref [] in
+      let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
+      let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ()) in
+      Check_headers.redacted !urls);
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do

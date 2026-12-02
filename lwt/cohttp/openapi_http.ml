@@ -5,13 +5,13 @@
    client (Cohttp_lwt_unix.Client), but held here, so that a request can be
    aborted (a timeout, a body left unread) by closing it.
 
-   Requests with a body go through [exchange], which writes the request
-   itself and reads the response at the same time: a server may answer
-   before reading the body (e.g. a 401 to a large upload) and close the
-   connection, and cohttp-lwt's Connection would fail the request with the
-   write error (EPIPE), losing the answer. *)
-
-module C = Cohttp_lwt_unix.Connection
+   Requests go through [exchange], which writes the request itself and
+   reads the response at the same time: a server may answer before reading
+   the body (e.g. a 401 to a large upload) and close the connection, and
+   cohttp-lwt's Connection would fail the request with the write error
+   (EPIPE), losing the answer. It also reads the response itself, to fail
+   a body cut short (cohttp takes the end of the connection for the end of
+   a chunked or sized body). *)
 
 (* The headers framing a request body, set here: given only a Content-Range
    (a ranged upload), the http library takes it for the body's length and
@@ -27,38 +27,63 @@ let ( let* ) = Lwt.bind
 
 type response = { status : int; headers : (string * string) list; body : string }
 
-(* [call ~headers ?body meth uri]: the response, and a function closing the
-   connection (idempotent). Cancelling the promise closes it too. *)
-let call ~headers ?body meth uri =
-  (* Without a body, a Content-Range would also be taken for its length. *)
-  let headers = if Cohttp.Header.mem headers "content-range" then framing headers (Some 0) else headers in
-  let conn = ref None and closed = ref false in
-  let close () =
-    if not !closed then begin
-      closed := true;
-      Option.iter C.close !conn
-    end
-  in
-  let p =
-    let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
-    let* endp = Cohttp_lwt_unix.Net.resolve ~ctx uri in
-    let* c = C.connect ~ctx ~persistent:true endp in
-    conn := Some c;
-    if !closed then C.close c;
-    C.call c ~headers ?body meth uri
-  in
-  Lwt.on_cancel p close;
-  (p, close)
+(* cohttp's IO, noting when the input ends: cohttp's body readers take the
+   end of the connection in the middle of a chunked body, or before the
+   Content-Length, for the end of the body. *)
+module Eof_io = struct
+  module IO = Cohttp_lwt_unix.Private.IO
+
+  type 'a t = 'a IO.t
+
+  let ( >>= ) = IO.( >>= )
+  let return = IO.return
+
+  type ic = { ic : IO.ic; mutable eof : bool }
+  type oc = IO.oc
+  type conn = IO.conn
+
+  let refill t =
+    IO.refill t.ic >>= function
+    | `Eof ->
+        t.eof <- true;
+        return `Eof
+    | `Ok -> return `Ok
+
+  let with_input_buffer t ~f = IO.with_input_buffer t.ic ~f
+
+  let read_line t =
+    IO.read_line t.ic >>= function
+    | None ->
+        t.eof <- true;
+        return None
+    | l -> return l
+
+  let read t n =
+    IO.read t.ic n >>= function
+    | "" when n > 0 ->
+        t.eof <- true;
+        return ""
+    | s -> return s
+
+  let write = IO.write
+  let flush = IO.flush
+end
+
+module Response_io = Cohttp.Response.Private.Make (Eof_io)
+
+let truncated = Failure "connection closed before the end of the response body"
 
 let error_message = function Failure m -> m | e -> Printexc.to_string e
 
-(* [exchange ~headers ~meth ~length uri next]: the request, its body from
-   [next] ([None] at the end), on a connection of its own; the response,
-   with its body as a stream (read as it arrives), and a function closing
-   the connection (idempotent). The response head is read while the body is
-   written: an answer stops the body and is the result, also when writing
-   failed. Cancelling the promise closes the connection. *)
-let exchange ~headers ~meth ~length uri next =
+(* [exchange ~headers ~meth ?body uri]: the request, with its body (an
+   optional length, and [next] giving the chunks, [None] at the end), on a
+   connection of its own; the response, with its body as a stream (read as
+   it arrives, failing if the connection ends before the body), and a
+   function closing the connection (idempotent). The response head is read
+   while the body is written: an answer stops the body and is the result,
+   also when writing failed. Cancelling the promise closes the
+   connection. *)
+let exchange ~headers ~meth ?body uri =
   let channels = ref None and closed = ref false in
   let close () =
     if not !closed then begin
@@ -72,13 +97,23 @@ let exchange ~headers ~meth ~length uri next =
     let* _conn, ic, oc = Cohttp_lwt_unix.Net.connect_endp ~ctx endp in
     channels := Some (ic, oc);
     if !closed then Cohttp_lwt_unix.Net.close ic oc;
-    let headers = framing (Cohttp.Header.replace headers "connection" "close") length in
-    let req =
-      match length with
-      | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) meth uri
-      | None -> Cohttp.Request.make_for_client ~headers ~chunked:true meth uri
+    let headers = Cohttp.Header.replace headers "connection" "close" in
+    let req, next =
+      match body with
+      | Some (length, next) ->
+          let headers = framing headers length in
+          ( (match length with
+            | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) meth uri
+            | None -> Cohttp.Request.make_for_client ~headers ~chunked:true meth uri),
+            next )
+      | None ->
+          (* Without a body, a Content-Range would also be taken for its
+             length. *)
+          let headers = if Cohttp.Header.mem headers "content-range" then framing headers (Some 0) else headers in
+          (Cohttp.Request.make_for_client ~headers ~chunked:false ~body_length:0L meth uri, fun () -> Lwt.return None)
     in
-    let head = Lwt.catch (fun () -> Lwt.map Result.ok (Cohttp_lwt_unix.Response.read ic)) (fun e -> Lwt.return (Error e)) in
+    let ic = { Eof_io.ic; eof = false } in
+    let head = Lwt.catch (fun () -> Lwt.map Result.ok (Response_io.read ic)) (fun e -> Lwt.return (Error e)) in
     let written =
       Lwt.catch
         (fun () ->
@@ -107,25 +142,31 @@ let exchange ~headers ~meth ~length uri next =
     let* h = head in
     match (h, w) with
     | Ok (`Ok resp), _ ->
+        let framed =
+          match Cohttp.Header.get_transfer_encoding (Cohttp.Response.headers resp) with
+          | Cohttp.Transfer.Chunked | Fixed _ -> true
+          | Unknown -> false
+        in
         let body =
           match Cohttp.Response.has_body resp with
           | `No -> Lwt_stream.of_list []
           | `Yes | `Unknown ->
-              let reader = Cohttp_lwt_unix.Response.make_body_reader resp ic in
+              ic.eof <- false;
+              let reader = Response_io.make_body_reader resp ic in
               let finished = ref false in
               Lwt_stream.from (fun () ->
                   if !finished then Lwt.return None
                   else
-                    Lwt.map
-                      (function
-                        | Cohttp.Transfer.Chunk c -> Some c
-                        | Final_chunk c ->
-                            finished := true;
-                            Some c
-                        | Done ->
-                            finished := true;
-                            None)
-                      (Cohttp_lwt_unix.Response.read_body_chunk reader))
+                    Lwt.bind (Response_io.read_body_chunk reader) (function
+                      | Cohttp.Transfer.Chunk c -> Lwt.return (Some c)
+                      | Final_chunk c ->
+                          finished := true;
+                          Lwt.return (Some c)
+                      | Done ->
+                          finished := true;
+                          (* A chunked or sized body ends before the
+                             connection does. *)
+                          if framed && ic.eof then Lwt.fail truncated else Lwt.return None))
         in
         Lwt.async (fun () -> Lwt.map close (Lwt_stream.closed body));
         Lwt.return (resp, body)
@@ -138,29 +179,24 @@ let exchange ~headers ~meth ~length uri next =
   Lwt.on_failure p (fun _ -> close ());
   (p, close)
 
+let once s =
+  let sent = ref false in
+  fun () ->
+    if !sent then Lwt.return None
+    else (
+      sent := true;
+      Lwt.return (Some s))
+
 let send (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
-  let p, close =
-    match r.body with
-    | Some b ->
-        let sent = ref false in
-        let next () =
-          if !sent then Lwt.return None
-          else (
-            sent := true;
-            Lwt.return (Some b))
-        in
-        let p, close = exchange ~headers ~meth ~length:(Some (String.length b)) uri next in
-        (Lwt.bind p (fun (resp, body) -> Lwt.map (fun l -> (resp, String.concat "" l)) (Lwt_stream.to_list body)), close)
-    | None ->
-        let p, close = call ~headers meth uri in
-        (Lwt.bind p (fun (resp, body) -> Lwt.map (fun s -> (resp, s)) (Cohttp_lwt.Body.to_string body)), close)
-  in
+  let body = Option.map (fun b -> (Some (String.length b), once b)) r.body in
+  let p, close = exchange ~headers ~meth ?body uri in
   let result =
     Lwt.catch
       (fun () ->
         let* resp, body = p in
+        let* body = Lwt.map (String.concat "") (Lwt_stream.to_list body) in
         Lwt.return
           (Ok
              {
@@ -186,30 +222,13 @@ type stream_response = {
 let send_stream ?body (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
-  let once s =
-    let sent = ref false in
-    fun () ->
-      if !sent then Lwt.return None
-      else (
-        sent := true;
-        Lwt.return (Some s))
-  in
-  let p, close =
+  let body =
     match (body, r.body) with
-    | Some (length, chunks), _ -> exchange ~headers ~meth ~length uri (fun () -> Lwt_stream.get chunks)
-    | None, Some b -> exchange ~headers ~meth ~length:(Some (String.length b)) uri (once b)
-    | None, None ->
-        let p, close = call ~headers meth uri in
-        ( Lwt.map
-            (fun (resp, body) ->
-              let chunks = Cohttp_lwt.Body.to_stream body in
-              (* The connection is closed once the body has been read, or on
-                 abort. *)
-              Lwt.async (fun () -> Lwt.map close (Lwt_stream.closed chunks));
-              (resp, chunks))
-            p,
-          close )
+    | Some (length, chunks), _ -> Some (length, fun () -> Lwt_stream.get chunks)
+    | None, Some b -> Some (Some (String.length b), once b)
+    | None, None -> None
   in
+  let p, close = exchange ~headers ~meth ?body uri in
   Lwt.catch
     (fun () ->
       let* resp, chunks = p in

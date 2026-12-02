@@ -43,7 +43,10 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** Response headers (header name casing depends on the backend;
-          compare case-insensitively). *)
+          compare case-insensitively). With fetch ([openapi-lwt-js]), a
+          body with a [Content-Encoding] (gzip) arrives decoded, while
+          [Content-Length] is its encoded size: do not compare them (the
+          runners never do). *)
   body : string Lwt_stream.t;
       (** The body, as it arrives. Reading it fails with {!Error}: with
           [Transport] if the transfer breaks off, or a timeout if nothing

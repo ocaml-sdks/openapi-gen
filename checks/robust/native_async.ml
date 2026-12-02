@@ -259,6 +259,32 @@ let main () =
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
           (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
+  (* Truncated bodies are transport errors (retried where allowed). *)
+  let bytes s = Printf.sprintf "ok, %d bytes" (String.length s) in
+  let once = Openapi_async.no_retry in
+  let* () = scase "truncated chunked body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/run"))) in
+  let* () = scase "short body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/run"))) in
+  let* () =
+    scase "truncated chunked body, download" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/download") in
+        read_all d)
+  in
+  let* () =
+    scase "short body, download" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/download") in
+        read_all d)
+  in
+  let* () =
+    scase "truncated chunked body, exchange" (fun () ->
+        Deferred.map ~f:(fun (r : R.raw) -> bytes r.body) (Openapi_async.exchange ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/exchange")))
+  in
+  let* () = scase "truncated once, then retried" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~auth (raw "/trunconce"))) in
+  let* () =
+    scase "logged URL, key redacted" (fun () ->
+        let urls = ref [] in
+        let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
+        Deferred.map ~f:(fun _ -> Check_headers.redacted !urls) (Openapi_async.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
+  in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
         let* _ds =

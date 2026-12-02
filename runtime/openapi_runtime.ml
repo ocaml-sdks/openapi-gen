@@ -1416,6 +1416,35 @@ module Log = struct
     function Some f -> Some f | None -> default ()
 
   let resolve = resolver (fun () -> from_env ())
+
+  let default_redact =
+    [ "key"; "api_key"; "apikey"; "access_token"; "token"; "upload_id"; "signature"; "sig"; "x-amz-signature";
+      "x-amz-credential"; "x-amz-security-token"; "x-goog-signature"; "x-goog-credential"; "client_secret"; "password" ]
+
+  (* The query parameters of [url] named in [names] (in any case, after
+     percent-decoding), with their values replaced. *)
+  let redact_url names url =
+    match String.index_opt url '?' with
+    | None -> url
+    | Some _ when names = [] -> url
+    | Some q ->
+        let names = List.map String.lowercase_ascii names in
+        let query = String.sub url (q + 1) (String.length url - q - 1) in
+        let param p =
+          let name, has_value = match String.index_opt p '=' with Some e -> (String.sub p 0 e, true) | None -> (p, false) in
+          if has_value && List.mem (String.lowercase_ascii (pct_decode name)) names then name ^ "=REDACTED" else p
+        in
+        String.sub url 0 (q + 1) ^ String.concat "&" (List.map param (String.split_on_char '&' query))
+
+  let map_url f = function
+    | Request r -> Request { r with url = f r.url }
+    | Response r -> Response { r with url = f r.url }
+    | Retry r -> Retry { r with url = f r.url }
+    | Failure r -> Failure { r with url = f r.url }
+    | Redirect r -> Redirect { r with url = f r.url; location = f r.location }
+
+  let redacting names log =
+    match (names, log) with [], _ | _, None -> log | _, Some f -> Some (fun e -> f (map_url (redact_url names) e))
 end
 
 module Config = struct
@@ -1511,6 +1540,7 @@ module type API = sig
   val headers : (string * string) list
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   val pacing : Pacing.t
+  val log_redact : string list
   val retry_rules : Retry.rules
 
   val config_from_env :
@@ -1539,6 +1569,7 @@ struct
   let log = Log.resolver (fun () -> log_from_env ())
   let retry_rules = Retry.default_rules
   let pacing = Pacing.none
+  let log_redact = Log.default_redact
 
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
     let get k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None in

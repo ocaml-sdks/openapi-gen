@@ -4,7 +4,6 @@ type t = {
   net : [ `Generic ] Eio.Net.ty Eio.Resource.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   tls : Tls.Config.client;
-  client : Cohttp_eio.Client.t;
 }
 
 let rng_mutex = Mutex.create ()
@@ -49,7 +48,6 @@ let make ?authenticator ~net ~clock () =
     net;
     clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t);
     tls;
-    client = Cohttp_eio.Client.make ~https:(Some (tls_wrap tls)) net;
   }
 
 type retry = R.Retry.t = {
@@ -65,7 +63,8 @@ let no_retry = R.Retry.none
 
 (* Exception messages on one line (Eio's span several). *)
 let message e =
-  String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' (Printexc.to_string e))))
+  let s = match e with Failure m -> m | e -> Printexc.to_string e in
+  String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' s)))
 
 (* [f ()] within [timeout] seconds; failures as [R.error]. *)
 let attempt t ~timeout f =
@@ -105,17 +104,6 @@ let framing_headers ~length headers =
   in
   headers
   @ [ (match length with Some n -> ("Content-Length", string_of_int n) | None -> ("Transfer-Encoding", "chunked")) ]
-
-let call t ~sw (r : R.http_request) =
-  (* Without a body, a Content-Range would also be taken for its length. *)
-  let headers =
-    if List.exists (fun (k, _) -> String.lowercase_ascii k = "content-range") r.headers then
-      framing_headers ~length:(Some 0) r.headers
-    else r.headers
-  in
-  let headers = Http.Header.of_list headers in
-  let body = Option.map Cohttp_eio.Body.of_string r.body in
-  Cohttp_eio.Client.call t.client ~sw ~headers ?body (Http.Method.of_string r.meth) (Uri.of_string r.url)
 
 (* The retry loop. [once sw] makes an attempt, on a switch that is
    finished before the next one (closing its connection). A failure of the
@@ -238,7 +226,103 @@ let with_idle t ~idle f =
 (* Uploads write the request themselves: cohttp-eio's client only sends a
    Content-Length for string bodies. *)
 module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
-module Response_io = Cohttp.Response.Private.Make (Cohttp_eio.Private.IO)
+
+(* cohttp-eio's IO, noting when the input ends: cohttp's body readers take
+   the end of the connection in the middle of a chunked body, or before the
+   Content-Length, for the end of the body. *)
+module Eof_io = struct
+  module IO = Cohttp_eio.Private.IO
+
+  type 'a t = 'a IO.t
+
+  let ( >>= ) = IO.( >>= )
+  let return = IO.return
+
+  type ic = { ic : IO.ic; mutable eof : bool }
+  type oc = IO.oc
+  type conn = IO.conn
+
+  let refill t =
+    match IO.refill t.ic with
+    | `Eof ->
+        t.eof <- true;
+        `Eof
+    | `Ok -> `Ok
+
+  let with_input_buffer t ~f = IO.with_input_buffer t.ic ~f
+
+  let read_line t =
+    match IO.read_line t.ic with
+    | None ->
+        t.eof <- true;
+        None
+    | l -> l
+
+  let read t n =
+    match IO.read t.ic n with
+    | "" when n > 0 ->
+        t.eof <- true;
+        ""
+    | s -> s
+
+  let write = IO.write
+  let flush = IO.flush
+end
+
+module Response_io = Cohttp.Response.Private.Make (Eof_io)
+
+(* The chunks of a response's body, as read: [None] at its end; a chunked
+   or sized body that the connection ends first fails. *)
+let body_reader resp (ic : Eof_io.ic) =
+  match Cohttp.Response.has_body resp with
+  | `No -> fun () -> None
+  | `Yes | `Unknown ->
+      let framed =
+        match Http.Header.get_transfer_encoding (Http.Response.headers resp) with
+        | Http.Transfer.Chunked | Fixed _ -> true
+        | Unknown -> false
+      in
+      ic.eof <- false;
+      let reader = Response_io.make_body_reader resp ic in
+      let finished = ref false in
+      fun () ->
+        if !finished then None
+        else
+          match Response_io.read_body_chunk reader with
+          | Cohttp.Transfer.Chunk s -> Some s
+          | Final_chunk s ->
+              finished := true;
+              Some s
+          | Done ->
+              finished := true;
+              if framed && ic.eof then failwith "connection closed before the end of the response body" else None
+
+(* A source of the chunks [next] gives. *)
+module Chunks_source = struct
+  type t = { next : unit -> string option; mutable pending : string; mutable off : int }
+
+  let read_methods = []
+
+  let single_read t buf =
+    let rec fill () =
+      if t.off >= String.length t.pending then
+        match t.next () with
+        | None -> raise End_of_file
+        | Some s ->
+            t.pending <- s;
+            t.off <- 0;
+            fill ()
+    in
+    fill ();
+    let n = min (Cstruct.length buf) (String.length t.pending - t.off) in
+    Cstruct.blit_from_string t.pending t.off buf 0 n;
+    t.off <- t.off + n;
+    n
+end
+
+let chunks_source =
+  let ops = Eio.Flow.Pi.source (module Chunks_source) in
+  fun next -> (Eio.Resource.T ({ Chunks_source.next; pending = ""; off = 0 }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
 let connect t ~sw uri =
   let scheme = String.lowercase_ascii (Option.value ~default:"http" (Uri.scheme uri)) in
@@ -281,7 +365,9 @@ let exchange t ~sw ~touch ~uri req source =
   let source = touching_source ~touch source in
   (* [uri], not the request's: Cohttp.Request.uri loses the scheme. *)
   let conn = connect t ~sw uri in
-  let input = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)) in
+  let input =
+    { Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int (touching_source ~touch (conn :> Eio.Flow.source_ty Eio.Resource.t)); eof = false }
+  in
   (* The response head is read while the body is written: a server
      may answer early (an error, typically) and stop reading. The
      body then stops, and the answer is what counts, also when
@@ -320,20 +406,52 @@ let exchange t ~sw ~touch ~uri req source =
   | Ok (`Invalid reason), Ok () -> failwith reason
   | Ok (`Ok resp), _ ->
       let body = Buffer.create 1024 in
-      (match Cohttp.Response.has_body resp with
-      | `No -> ()
-      | `Yes | `Unknown ->
-          let reader = Response_io.make_body_reader resp input in
-          let rec loop () =
-            match Response_io.read_body_chunk reader with
-            | Cohttp.Transfer.Chunk s ->
-                Buffer.add_string body s;
-                loop ()
-            | Final_chunk s -> Buffer.add_string body s
-            | Done -> ()
-          in
-          loop ());
+      let next = body_reader resp input in
+      let rec loop () =
+        match next () with
+        | Some s ->
+            Buffer.add_string body s;
+            loop ()
+        | None -> ()
+      in
+      loop ();
       (resp_status resp, resp_headers resp, Buffer.contents body)
+
+(* [send_request t ~sw r]: the response to [r] (its body, if any, written at
+   once), on a connection of its own (closed with [sw]), with the chunks of
+   its body, read as they arrive (see [body_reader]). *)
+let send_request t ~sw (r : R.http_request) =
+  let uri = Uri.of_string r.url in
+  let headers = List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") r.headers @ [ ("Connection", "close") ] in
+  let meth = Http.Method.of_string r.meth in
+  let req =
+    match r.body with
+    | Some b ->
+        let headers = framing_headers ~length:(Some (String.length b)) headers in
+        Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers) ~body_length:(Int64.of_int (String.length b)) meth uri
+    | None ->
+        (* Without a body, a Content-Range would also be taken for its
+           length. *)
+        let headers =
+          if List.exists (fun (k, _) -> String.lowercase_ascii k = "content-range") headers then
+            framing_headers ~length:(Some 0) headers
+          else headers
+        in
+        Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers) ~chunked:false ~body_length:0L meth uri
+  in
+  let conn = connect t ~sw uri in
+  Eio.Buf_write.with_flow conn (fun out ->
+      Request_io.write ~flush:true (fun writer -> Option.iter (Request_io.write_body writer) r.body) req out);
+  let ic = { Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int conn; eof = false } in
+  match Response_io.read ic with
+  | `Eof -> failwith "connection closed by peer"
+  | `Invalid reason -> failwith reason
+  | `Ok resp -> (resp, body_reader resp ic)
+
+(* The same, with the body as a source. *)
+let call t ~sw r =
+  let resp, next = send_request t ~sw r in
+  (resp, chunks_source next)
 
 let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
@@ -357,8 +475,16 @@ let send_once t ~sw ~timeout (request : R.http_request) =
           in
           exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
       | None ->
-          let resp, body = call t ~sw request in
-          (resp_status resp, resp_headers resp, read_all body))
+          let resp, next = send_request t ~sw request in
+          let body = Buffer.create 1024 in
+          let rec read_all () =
+            match next () with
+            | Some s ->
+                Buffer.add_string body s;
+                read_all ()
+            | None -> Buffer.contents body
+          in
+          (resp_status resp, resp_headers resp, read_all ()))
 
 let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?follow_redirects ?(on_retry = no_on_retry)
     ~limiter ~rules ~log ~agent ?user_agent ~auth t op =
@@ -746,6 +872,9 @@ module Make (A : R.API) = struct
   let agent = A.user_agent
   let rules = A.retry_rules
 
+  (* Log events with the API's secrets out of their URLs. *)
+  let redact log = R.Log.redacting A.log_redact log
+
   (* The pacing of the functions without client. *)
   let limiter = make_limiter A.pacing
   let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
@@ -753,26 +882,26 @@ module Make (A : R.API) = struct
 
   let run ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
     run_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
 
   let exchange ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
     exchange_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
 
   let fold_pages ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t f acc op =
     fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t f acc op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t f acc op
 
   let all ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op =
     all_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op
 
   let download ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ?log ?user_agent ~auth t op f =
     download_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?follow_redirects ?on_retry ~limiter ~rules
-      ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op f
+      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) t op f
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~limiter ~rules ~log:(A.log log) ~agent
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~limiter ~rules ~log:(redact (A.log log)) ~agent
       ?user_agent ~auth:(auth_of auth) t source op
 
   type conn = t
@@ -795,32 +924,32 @@ module Make (A : R.API) = struct
 
     let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) c.conn op
 
     let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       exchange_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) c.conn op
 
     let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c f acc op =
       fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) c.conn f acc op
 
     let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op =
       all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) c.conn op
 
     let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?on_retry c op f =
       download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent
+        ?follow_redirects ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
         ~auth:(auth_of c.config.auth) c.conn op f
 
     let upload ?timeout:t ?content_type ?length c source op =
       upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~limiter:c.limiter
-        ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
   end
 
   (* For code written once for every runner. *)
