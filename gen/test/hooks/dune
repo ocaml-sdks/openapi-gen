@@ -2,15 +2,15 @@
 ; (hooks_gen.ml's profile): operations with their own base URL, path
 ; parameters keeping their slashes, docs of enum values, a response
 ; written by the driver; members whose absence is their zero value; the
-; driver's doc for the module. things.mli is
-; compared with things.mli.expected.
+; driver's doc for the module; Shared.plan for a front end's groups.
+; things.mli is compared with things.mli.expected.
 (executable
  (name hooks_gen)
  (modules hooks_gen)
  (libraries openapi_gen yojson))
 
 (rule
- (targets things.ml things.mli)
+ (targets things.ml things.mli shared.txt)
  (deps spec.json)
  (action
   (run %{exe:hooks_gen.exe} spec.json)))
@@ -30,3 +30,8 @@
 (rule
  (alias runtest)
  (action (diff things.mli.expected things.mli)))
+
+; Shared.plan for a front end's groups (a schema inlined among the roots).
+(rule
+ (alias runtest)
+ (action (diff shared.txt.expected shared.txt)))

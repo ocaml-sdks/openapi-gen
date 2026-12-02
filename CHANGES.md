@@ -157,3 +157,6 @@ it generates.
   `uint64_string` (and `uint64_to_string`), `base64` (and
   `base64_encode`: read in the standard or URL-safe alphabet), for
   profiles' `formats` (Google's 64-bit integers and bytes).
+- The library mode's units of shared schemas are a library function
+  (`Shared.plan`, `Shared.emit_units`), for other front ends; `openapi-gen`
+  uses it (output unchanged).

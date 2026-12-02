@@ -173,6 +173,12 @@
             "type": "integer"
           }
         }
+      },
+      "Tags": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
       }
     }
   }

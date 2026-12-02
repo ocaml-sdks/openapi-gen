@@ -192,6 +192,11 @@ own copy of the schemas it uses. The profiles are `default`,
     a group or a unit gets a `_schema` suffix), where odoc documents it
     (`@canonical`, `Emit.canonical`): the units are hidden.
   - A schema is sent in requests (see below) if a group sends it.
+  - The units' layout is a library function (`Shared.plan`, and
+    `Shared.emit_units` for their code), for front ends with groups of
+    their own: gcloud's (Discovery resources, several path tables each,
+    schemas no method uses in `Schemas_unused`). The group aliases and
+    the main module are `openapi-gen`'s (`main.ml`).
   - `--group` and `--api`, and front ends calling `Normalise.run` with
     their own profile, are unchanged: `external_schema` is `None` in the
     profiles.

@@ -48,26 +48,9 @@ let api ~profile spec outdir lib =
   write outdir "api.ml" ml
 
 (* The library mode: the groups' modules, Api, the units of shared
-   schemas and the main module.
-
-   The component schemas the operations use are defined once, in units of
-   at most [chunk] schemas (Schemas_customers, Schemas_1a2b3c4d...), which
-   the groups refer to (Profile.external_schema), each group keeping an
-   alias for each schema it uses, directly or not, as when it had its own
-   copies (Github_api.Issues.Issue).
-   The units group the schemas by the set of groups using them (directly or
-   not), so that a program links the schemas of the groups it uses and no
-   others: a unit is named after its group if one uses it, else after a
-   digest of their names (stable when other groups are added), and cut in
-   dependency order, keeping mutually recursive schemas together. The main
-   module (the library's name) has the groups, Api and an alias for each
-   schema (Stripe_api.Customer, or Customers_schema when named like a
-   group), where odoc shows it ([@canonical]).
-
-   Not one unit for all schemas: with OCaml 5.4, a reference into a
-   submodule of a unit costs typing time quadratic in its number of
-   submodules. Not one unit each: a compiler run has a fixed cost (about
-   0.15 s), three per unit. *)
+   schemas (see Shared) and the main module. Each group keeps an alias for
+   each schema it uses, directly or not, as when it had its own copies
+   (Github_api.Issues.Issue). *)
 let chunk = ref 100
 
 let library ~(profile : Profile.t) spec outdir lib =
@@ -123,128 +106,49 @@ let library ~(profile : Profile.t) spec outdir lib =
             else Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt local m))
         in
         List.iter visit (body_modules ops);
-        (group, m, List.sort_uniq compare !refs, !sent))
+        { Shared.name = group; module_name = m; roots = List.sort_uniq compare !refs; sent = !sent })
       named
   in
   (* The schemas, once, in the specification's order. *)
   let reached = Hashtbl.create 1024 in
-  List.iter (fun (_, _, roots, _) -> List.iter (fun c -> Hashtbl.replace reached c ()) roots) runs;
+  List.iter (fun (g : Shared.group) -> List.iter (fun c -> Hashtbl.replace reached c ()) g.roots) runs;
   let names =
     match Option.bind (member "components" spec) (member "schemas") with
     | Some (`Assoc l) -> List.filter (Hashtbl.mem reached) (List.map fst l)
     | _ -> []
   in
-  let entries, modules = schemas ~profile ~spec ~prefix:"" names in
-  let module_of = Hashtbl.create 1024 in
-  List.iter (fun (c, m) -> Hashtbl.replace module_of c m) modules;
-  let module_of c =
-    match Hashtbl.find_opt module_of c with Some m -> m | None -> failwith ("schema without a module: " ^ c)
-  in
-  let entries = mark_sent entries (List.concat_map (fun (_, _, _, sent) -> List.map module_of sent) runs) in
-  (* Each schema's class: the groups using it, directly or not. *)
-  let deps_of = Hashtbl.create 1024 in
-  List.iter (fun (e : entry) -> Hashtbl.replace deps_of e.mname (deps e)) entries;
-  let users = Hashtbl.create 1024 in
-  List.iteri
-    (fun i (_, _, roots, _) ->
-      let rec visit m =
-        let l = Option.value ~default:[] (Hashtbl.find_opt users m) in
-        if not (List.mem i l) then (
-          Hashtbl.replace users m (i :: l);
-          List.iter visit (Option.value ~default:[] (Hashtbl.find_opt deps_of m)))
-      in
-      List.iter (fun c -> visit (module_of c)) roots)
-    runs;
-  let class_of (e : entry) = List.sort compare (Option.value ~default:[] (Hashtbl.find_opt users e.mname)) in
-  let group_modules = Array.of_list (List.map snd named) and group_names = Array.of_list groups in
-  let class_name = function
-    | [ i ] -> "Schemas_" ^ String.lowercase_ascii group_modules.(i)
-    | l ->
-        "Schemas_"
-        ^ String.sub (Digest.to_hex (Digest.string (String.concat "\n" (List.map (fun i -> group_names.(i)) l)))) 0 8
-  in
-  (* The units: each class's schemas, cut every [chunk], not within a group
-     of mutually recursive ones. *)
-  let cut es =
-    let rec go acc cur n = function
-      | [] -> List.rev (if cur = [] then acc else List.rev cur :: acc)
-      | (e : entry) :: rest ->
-          let cut = n >= !chunk && match e.recursive with [] -> true | first :: _ -> first = e.mname in
-          if cut then go (List.rev cur :: acc) [ e ] 1 rest else go acc (e :: cur) (n + 1) rest
-    in
-    go [] [] 0 es
-  in
-  let classes = List.fold_left (fun acc e -> let c = class_of e in if List.mem c acc then acc else c :: acc) [] entries in
-  let units =
-    List.concat_map
-      (fun c ->
-        let base = class_name c in
-        List.mapi
-          (fun i es -> (fresh (if i = 0 then base else Printf.sprintf "%s_%d" base (i + 1)), es))
-          (cut (List.filter (fun e -> class_of e = c) entries)))
-      (List.rev classes)
-  in
-  let home = Hashtbl.create 1024 in
-  List.iter (fun (u, es) -> List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es) units;
-  let path m = Hashtbl.find home m ^ "." ^ m in
-  (* The schemas' names in the main module. *)
-  let top = Hashtbl.create 1024 in
-  let taken = ref (List.map (fun (e : entry) -> e.mname) entries @ !used) in
-  List.iter
-    (fun (e : entry) ->
-      let t =
-        if List.mem e.mname !used then (
-          let t = uniq !taken (e.mname ^ "_schema") in
-          taken := t :: !taken;
-          t)
-        else e.mname
-      in
-      Hashtbl.replace top e.mname t)
-    entries;
+  let shared = Shared.plan ~chunk:!chunk ~profile ~spec ~used:!used ~names runs in
   (* The units. *)
-  Emit.rt := profile.runtime;
-  (Emit.canonical := fun m -> Option.map (fun t -> libmod ^ "." ^ t) (Hashtbl.find_opt top m));
-  let fallback = Emit.fallback_docs entries [] in
   List.iter
-    (fun (u, es) ->
-      let qualify m = match Hashtbl.find_opt home m with Some u' when u' <> u -> u' ^ "." ^ m | _ -> m in
-      let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
-      Emit.emit_entries ~fallback mli ml (List.map (map_entry qualify) es);
+    (fun (u, mli, ml) ->
       let f = String.lowercase_ascii u in
-      write outdir (f ^ ".mli")
-        (Printf.sprintf "(** Part of the schemas of %s: see {!%s}.\n\n    Generated by [%s] from %s; do not edit. *)\n\n%s"
-           profile.api libmod profile.generator profile.spec (Buffer.contents mli));
-      write outdir (f ^ ".ml")
-        (Printf.sprintf "(* Generated by %s; do not edit. *)\n\n[@@@warning \"-30\"]\n\n%s" profile.generator (Buffer.contents ml)))
-    units;
-  Emit.canonical := (fun _ -> None);
+      write outdir (f ^ ".mli") mli;
+      write outdir (f ^ ".ml") ml)
+    (Shared.emit_units ~profile ~libmod
+       ~header:(fun _ ->
+         Printf.sprintf "Part of the schemas of %s: see {!%s}.\n\n    Generated by [%s] from %s; do not edit." profile.api
+           libmod profile.generator profile.spec)
+       shared);
   (* The groups. *)
-  let enums = List.filter (fun (e : entry) -> match e.def with Enum _ -> true | _ -> false) entries in
+  let enums = List.filter (fun (e : entry) -> match e.def with Enum _ -> true | _ -> false) shared.entries in
   let total_ops = ref 0 and total_skipped = ref 0 in
   List.iter
-    (fun (group, modname, roots, _) ->
+    (fun (g : Shared.group) ->
       (* An alias for each schema the group uses, directly or not (as when
          it had its own copies), by which the group refers to them; its own
          definitions are named again, so as not to take those names. *)
-      let reached = Hashtbl.create 256 in
-      let rec visit m =
-        if not (Hashtbl.mem reached m) then (
-          Hashtbl.add reached m ();
-          List.iter visit (Option.value ~default:[] (Hashtbl.find_opt deps_of m)))
-      in
-      List.iter (fun c -> visit (module_of c)) roots;
-      let aliases = List.sort compare (Hashtbl.fold (fun m () acc -> (m, path m) :: acc) reached []) in
+      let aliases = List.map (fun m -> (m, shared.path m)) (shared.reached g.roots) in
       let gentries, ops, skipped =
-        run ~reserved:(List.map fst aliases) ~profile:gprofile ~spec ~group ~prefix:"" ()
+        run ~reserved:(List.map fst aliases) ~profile:gprofile ~spec ~group:g.name ~prefix:"" ()
       in
       let aliases_tbl = Hashtbl.create 256 in
       List.iter (fun (m, _) -> Hashtbl.replace aliases_tbl m ()) aliases;
-      let name m = if Hashtbl.mem aliases_tbl m then m else path m in
-      let resolve m = if is_placeholder m then name (module_of (schema_of m)) else m in
+      let name m = if Hashtbl.mem aliases_tbl m then m else shared.path m in
+      let resolve m = if is_placeholder m then name (shared.module_of (schema_of m)) else m in
       let gentries = List.map (map_entry resolve) gentries and ops = List.map (map_op resolve) ops in
       let externals = List.map (fun (e : entry) -> { e with mname = name e.mname }) enums in
-      let mli, ml = Emit.generate ~aliases ~externals ~profile ~title:group ~group (gentries, ops, skipped) in
-      let f = String.lowercase_ascii modname in
+      let mli, ml = Emit.generate ~aliases ~externals ~profile ~title:g.name ~group:g.name (gentries, ops, skipped) in
+      let f = String.lowercase_ascii g.module_name in
       write outdir (f ^ ".mli") mli;
       write outdir (f ^ ".ml") ml;
       total_ops := !total_ops + List.length ops;
@@ -268,15 +172,15 @@ let library ~(profile : Profile.t) spec outdir lib =
        (String.concat ""
           (List.map (fun (group, m) -> Printf.sprintf "module %s = %s\n(** Group [%s]. *)\n\n" m m group) named))
        (String.concat ""
-          (List.map (fun (e : entry) -> Printf.sprintf "module %s = %s\n" (Hashtbl.find top e.mname) (path e.mname)) entries)));
+          (List.map (fun (e : entry) -> Printf.sprintf "module %s = %s\n" (shared.top e.mname) (shared.path e.mname)) shared.entries)));
   let modules =
-    lib :: "api" :: List.map (fun (_, m) -> String.lowercase_ascii m) named @ List.map (fun (u, _) -> String.lowercase_ascii u) units
+    lib :: "api" :: List.map (fun (_, m) -> String.lowercase_ascii m) named @ List.map (fun (u, _) -> String.lowercase_ascii u) shared.units
   in
   write outdir "dune"
     (Printf.sprintf "(library\n (name %s)\n (modules %s)\n (libraries %s jsont ptime)\n (flags (:standard -w -a)))\n" lib
        (String.concat " " modules) profile.runtime_library);
   Printf.printf "%d groups, %d operations (%d skipped), %d schemas in %d units\n" (List.length groups) !total_ops
-    !total_skipped (List.length entries) (List.length units)
+    !total_skipped (List.length shared.entries) (List.length shared.units)
 
 let usage () =
   prerr_endline
