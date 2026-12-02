@@ -89,6 +89,21 @@ own copy of the schemas it uses. The profiles are `default`,
   official Go SDK. A required scalar or list member decodes `null` or
   absence to its zero value, optional members accept both absent and
   `null`, enums have an `Other` case, and unknown members are ignored.
+- **Dates and times:** `date-time` strings are `Ptime.t`, `date` strings
+  `Ptime.date` (`Profile.formats`, see below; `Openapi_runtime.date_time`
+  and `date`).
+  - Decoding takes RFC 3339 with any UTC offset (or `-00:00`), any number
+    of fractional digits (kept to the picosecond), `t`, `z` or a space;
+    encoding is in UTC with `Z` and the fractional digits needed, at most
+    9 (`2026-12-02T09:15:40.5Z`). Dates are `YYYY-MM-DD`. Parameters and
+    form fields take the same strings.
+  - They have no zero value: their members are options even when
+    required, `null`, absent and `""` being `None`
+    (`Openapi_runtime.optional`), except in types sent in requests, where
+    a required member the server does not set is required. A malformed
+    value fails decoding, with a message naming it.
+  - `test/dates` tests the codecs natively and with js_of_ocaml (and
+    wasm_of_ocaml, by hand); `gen/test/dates` the generated code.
 - **Types sent in requests** (reachable from a request body): an optional
   member that may be `null` and that the server does not set is an
   `'a option option` (`Openapi_runtime.nullable`), so that `null` can be
@@ -194,6 +209,12 @@ own copy of the schemas it uses. The profiles are `default`,
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
     schemas**).
+  - **Formats** (`formats`): OCaml types for a schema's type and format
+    (`Profile.scalar`: the type, its codec, its text form for parameters,
+    and its zero value if any). `Profile.date_formats`, in all the
+    profiles here and Cloudflare's, maps `date-time` and `date` to Ptime
+    (see **Dates and times**); another profile can map its own formats
+    to the same codecs.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

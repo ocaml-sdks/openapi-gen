@@ -7,9 +7,10 @@ Async.
 - **Typed bindings**, with their documentation: one module per group of
   operations, the schemas they share defined once, records and variants with
   [jsont](https://erratique.ch/software/jsont) codecs, tagged and
-  untagged unions, recursive types, forms (multipart and urlencoded),
-  paginated lists (cursors, page numbers, `Link` headers) and server-sent
-  events.
+  untagged unions, recursive types, dates and times as
+  [Ptime](https://erratique.ch/software/ptime) values, forms (multipart
+  and urlencoded), paginated lists (cursors, page numbers, `Link`
+  headers) and server-sent events.
 - **No I/O in generated code**: an operation describes a request and how
   to decode its response. A runner sends it, with retries (exponential
   backoff, `Retry-After`, rate limits, idempotency), timeouts, logs and

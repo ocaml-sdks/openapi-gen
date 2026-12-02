@@ -30,6 +30,11 @@ it generates.
   (`Github_api.Issue`). `Profile.external_schema`: component schemas
   defined in another module. Stripe's bindings: 640,000 lines instead of
   4.2 million, built in 3 minutes of CPU instead of 46.
+- Dates and times: `date-time` is `Ptime.t` and `date` is `Ptime.date`
+  (`Profile.formats`, `Profile.date_formats`), with codecs and text forms
+  in `openapi-runtime` (`Openapi_runtime.date_time`, `date`, `optional`...;
+  a `ptime` dependency): RFC 3339 with any offset, encoded in UTC with
+  `Z`. Their members are options even when required, except in requests.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.
