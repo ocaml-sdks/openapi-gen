@@ -36,6 +36,12 @@ it generates.
   a `ptime` dependency): RFC 3339 with any offset (none: UTC), encoded
   in UTC with `Z`. Their members are options even when required, except
   in form bodies.
+- Integers an OCaml `int` does not hold everywhere (31 bits with
+  wasm_of_ocaml): `int64` is read leniently (`Openapi_runtime.int64`: JSON
+  numbers or decimal strings), `uint32` is `Openapi_runtime.Uint32.t` (a
+  private `int64`), and Stripe's `unix-time` is `Ptime.t`
+  (`Openapi_runtime.unix_time`) (`Profile.integer_formats`,
+  `Profile.standard_formats`).
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.

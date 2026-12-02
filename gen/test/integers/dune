@@ -1,0 +1,21 @@
+; int64, uint32 (Openapi_runtime.Uint32) and unix-time (Ptime) in
+; members (required, optional, nullable), list items, map
+; values, path, query and header parameters, and a urlencoded form.
+(rule
+ (targets networks.ml networks.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json networks networks .))))
+
+(library
+ (name gen_test_integers)
+ (modules networks)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name integers_test)
+ (modules integers_test)
+ (package openapi-gen)
+ (libraries gen_test_integers openapi-runtime jsont jsont.bytesrw ptime))

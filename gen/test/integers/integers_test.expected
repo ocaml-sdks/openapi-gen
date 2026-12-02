@@ -1,0 +1,15 @@
+decoding:
+  id 5000000000, asn 4200000000, created 2024-12-02T10:55:40Z, updated -, peers [13335; 4294967295], bytes {in=9223372036854775807; out=3000000000}, port 443, count 2, big 4294967295
+    encoded: {"id":5000000000,"asn":4200000000,"created":1733136940,"peers":[13335,4294967295],"bytes":{"in":"9223372036854775807","out":3000000000},"port":443,"count":2,"big":4294967295}
+  id 123, asn 64512, created -, updated 2024-12-02T10:55:41Z, peers [], bytes {}, port -, count -, big -
+    encoded: {"id":123,"asn":64512,"updated":1733136941}
+  id 0, asn 0, created -, updated -, peers [], bytes {}, port -, count -, big -
+    encoded: {"id":0,"asn":0}
+  error: 4294967296 is not uint32 (0 to 4294967295) (at .asn)
+  error: "yesterday" is not a Unix time (seconds since 1970-01-01) (at .created)
+requests:
+  GET https://ints.example/v1/networks/4200000000?since=1733136940&after=9007199254740993
+  X-Request-Size: 4294967295
+  PUT https://ints.example/v1/networks/4200000000
+  Content-Type: application/x-www-form-urlencoded
+  | asn=4200000000&expires=1733136940&quota=5000000000

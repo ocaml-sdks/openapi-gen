@@ -108,6 +108,26 @@ own copy of the schemas it uses. The profiles are `default`,
     required `created_on` there).
   - `test/dates` tests the codecs natively and with js_of_ocaml (and
     wasm_of_ocaml, by hand); `gen/test/dates` the generated code.
+- **Integers:** `integer` is an OCaml `int`, which has 63 bits natively
+  but 32 with js_of_ocaml and 31 with wasm_of_ocaml: a larger value
+  fails decoding there (the whole response). So `int32`, and integers
+  without format, stay `int` (beyond 2^30 on wasm_of_ocaml, they fail);
+  formats that may not fit are other types:
+  - `int64` (and `uint64`, or a `maximum` beyond 2^30) is `int64`
+    (`Openapi_runtime.int64`): a JSON number or a decimal string (as some
+    APIs send them); beyond 2^53 a JSON number is not exact (jsont reads
+    numbers as floats) and decodes to the nearest float's value rather
+    than failing. Its zero is `0L`, so required members stay plain;
+  - `uint32` is `Openapi_runtime.Uint32.t`, a private `int64`
+    (`(x :> int64)`) checked to be in [0, 2^32-1], zero
+    `Uint32.zero` (`Profile.integer_formats`);
+  - `unix-time` (Stripe's, 528 members) is a `Ptime.t`
+    (`Openapi_runtime.unix_time`): seconds since the epoch, encoded back
+    as an integer (fractions of a second dropped), parameters in decimal
+    seconds; without zero value, as dates (`Profile.integer_formats`).
+
+  `test/integers` tests the codecs natively and with js_of_ocaml (and
+  wasm_of_ocaml, by hand); `gen/test/integers` the generated code.
 - **Types sent in requests** (reachable from a request body): an optional
   member that may be `null` and that the server does not set is an
   `'a option option` (`Openapi_runtime.nullable`), so that `null` can be
@@ -218,10 +238,12 @@ own copy of the schemas it uses. The profiles are `default`,
     schemas**).
   - **Formats** (`formats`): OCaml types for a schema's type and format
     (`Profile.scalar`: the type, its codec, its text form for parameters,
-    and its zero value if any). `Profile.date_formats`, in all the
-    profiles here and Cloudflare's, maps `date-time` and `date` to Ptime
-    (see **Dates and times**); another profile can map its own formats
-    to the same codecs.
+    and its zero value if any). `Profile.date_formats` maps `date-time`
+    and `date` to Ptime (see **Dates and times**),
+    `Profile.integer_formats` `uint32` and `unix-time` (see
+    **Integers**); `Profile.standard_formats`, both, is in all the
+    profiles here and Cloudflare's. Another profile can map its own
+    formats to the same codecs.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

@@ -45,16 +45,19 @@ let date_of_string s =
 let date_to_string (y, m, d) = Printf.sprintf "%04d-%02d-%02d" y m d
 (* A string codec; decoding errors name the value. *)
 let of_string ~kind ~enc of_string =
-  Jsont.map ~kind ~dec:(fun s -> match of_string s with Ok v -> v | Error e -> Jsont.Error.msg Jsont.Meta.none e) ~enc Jsont.string
+  let t = Jsont.map ~kind ~dec:(fun s -> match of_string s with Ok v -> v | Error e -> Jsont.Error.msg Jsont.Meta.none e) ~enc Jsont.string in
+  (* Other kinds of values fail with the expected kind in the message. *)
+  Jsont.any ~kind ~dec_string:t ~enc:(fun _ -> t) ()
 
 let date_time = of_string ~kind:"date-time" ~enc:date_time_to_string date_time_of_string
 let date = of_string ~kind:"date" ~enc:date_to_string date_of_string
 
 (* An optional member: absent (the member's [dec_absent]), [null] and [""]
-   are [None]. *)
+   are [None]; other values decode with [t]. *)
 let optional t =
+  let some = Jsont.map ~kind:(Jsont.kind t) ~dec:Option.some t in
   Jsont.any ~kind:(Jsont.kind t)
-    ~dec_null:(Jsont.null None)
+    ~dec_null:(Jsont.null None) ~dec_number:some ~dec_bool:some ~dec_array:some ~dec_object:some
     ~dec_string:
       (Jsont.map ~kind:(Jsont.kind t)
          ~dec:(fun s ->

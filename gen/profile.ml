@@ -135,6 +135,35 @@ let date_formats ~typ ~format =
       Some { ocaml = "Ptime.date"; codec = "Openapi_runtime.date"; to_text = "Openapi_runtime.date_to_string"; zero = None }
   | _ -> None
 
+(* Integers an OCaml int does not hold on every target (31 bits with
+   wasm_of_ocaml): [uint32] as Openapi_runtime.Uint32.t, and Unix times
+   ([unix-time], Stripe's) as Ptime values (without zero value, as dates).
+   [int64] needs no format: it is an int64 whatever the profile
+   (Openapi_runtime.int64), and [int32] stays an int. *)
+let integer_formats ~typ ~format =
+  match (typ, format) with
+  | "integer", "uint32" ->
+      Some
+        {
+          ocaml = "Openapi_runtime.Uint32.t";
+          codec = "Openapi_runtime.Uint32.jsont";
+          to_text = "Openapi_runtime.Uint32.to_string";
+          zero = Some "Openapi_runtime.Uint32.zero";
+        }
+  | "integer", "unix-time" ->
+      Some
+        {
+          ocaml = "Ptime.t";
+          codec = "Openapi_runtime.unix_time";
+          to_text = "Openapi_runtime.unix_time_to_string";
+          zero = None;
+        }
+  | _ -> None
+
+(* Both. *)
+let standard_formats ~typ ~format =
+  match date_formats ~typ ~format with Some s -> Some s | None -> integer_formats ~typ ~format
+
 (* The first segment of a path that is not a version ([v1], [v2]) or a
    parameter, after the path's query if it has one:
    /v1/messages/batches -> messages, /v1/messages?beta=true -> beta_messages. *)
@@ -342,7 +371,7 @@ let default =
     scope = path_scope;
     (* openapi-gen's library mode sets it, see main.ml. *)
     external_schema = (fun _ -> None);
-    formats = date_formats;
+    formats = standard_formats;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the
