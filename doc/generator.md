@@ -67,6 +67,14 @@ own copy of the schemas it uses. The profiles are `default`,
     recursive modules.
 - **Operations:** path, query and header parameters become labelled
   arguments.
+  - **Responses by status**: an operation answering other 2xx statuses
+    with JSON of other schemas (GitHub's statistics: 200 with a list, 202
+    `{}` while it is being computed; 9 of GitHub's operations, 6 of
+    Cloudflare's) returns a union, one constructor per status (`Success`
+    for 200, `Created`, `Accepted`, `Multi_status`, `Status_NNN`), told
+    apart by the body as untagged unions are, with an `Other` fallback.
+    Operations with a single 2xx schema are unchanged, as are responses
+    in an envelope (Cloudflare's other 6).
   - Bodies are JSON with a codec, raw bytes, or forms.
   - **Form bodies** (`multipart/form-data` and
     `application/x-www-form-urlencoded`) get a record with one field per
@@ -262,7 +270,11 @@ own copy of the schemas it uses. The profiles are `default`,
     `next_page`, `fold_pages` and `all` follow.
   - **Client headers** (`client_headers`): headers the client sends with
     every request, left out of the operations (`anthropic-version` in
-    `Profile.anthropic`).
+    `Profile.anthropic`; in `Profile.github`, as GitHub recommends,
+    `Accept: application/vnd.github+json` and `X-GitHub-Api-Version:
+    2022-11-28`, the documentation's default version, GitHub's
+    description not saying which it describes). Credentials and an
+    operation's headers take precedence.
   - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
     generated nonetheless: Anthropic's stream events, which `Sse.decode`
     decodes.
@@ -274,8 +286,12 @@ own copy of the schemas it uses. The profiles are `default`,
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
     waits at least 60 s after any rate limit without a delay, then twice
-    as long; `Profile.stripe` (`default`
-    otherwise) sends an `Idempotency-Key`.
+    as long, and takes GraphQL's rate limits (a 200 with an error of type
+    `RATE_LIMITED`: `Openapi_graphql.classify`) for rate limits;
+    `Profile.stripe` (`default` otherwise) sends an `Idempotency-Key`.
+  - **Libraries** (`libraries`): other libraries the generated code uses,
+    in generated dune files (`Profile.github`'s retry rules:
+    `openapi-runtime.graphql`).
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
     schemas**).
@@ -287,8 +303,12 @@ own copy of the schemas it uses. The profiles are `default`,
     and `date` to Ptime (see **Dates and times**),
     `Profile.integer_formats` `uint32` and `unix-time` (see
     **Integers**); `Profile.standard_formats`, both, is in all the
-    profiles here and Cloudflare's. Another profile can map its own
-    formats to the same codecs.
+    profiles here and Cloudflare's. They name the codecs in
+    `Openapi_runtime`; `date_formats_in ~runtime` (and
+    `integer_formats_in`, `standard_formats_in`) in a module including
+    it, for code that names only its own runtime (gcloud's
+    `Gcloud_runtime`). Another profile can map its own formats to the
+    same codecs.
   - **Base URLs of operations** (`base_url`): the base URL an operation
     carries (`Openapi_runtime.make ~base_url`, `op.base_url`), from the
     specification and the operation object, for APIs whose operations are

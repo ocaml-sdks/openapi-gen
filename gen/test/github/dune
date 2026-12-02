@@ -1,0 +1,28 @@
+; The github profile: operations answering other 2xx statuses with other
+; schemas (a union by status: Success, Created, Accepted), the single-2xx case
+; unchanged; the Api's headers (Accept, X-GitHub-Api-Version) and retry
+; rules (GraphQL's rate limits).
+(rule
+ (targets repos.ml repos.mli api.ml api.mli)
+ (deps spec.json)
+ (action
+  (progn
+   (with-stdout-to gen.log
+    (run %{exe:../../main.exe} --group github spec.json repos repos .))
+   (run %{exe:../../main.exe} --api github spec.json github_api .))))
+
+(rule
+ (alias runtest)
+ (action (diff repos.mli.expected repos.mli)))
+
+(library
+ (name gen_test_github)
+ (modules repos api)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.graphql jsont ptime))
+
+(test
+ (name github_test)
+ (modules github_test)
+ (package openapi-gen)
+ (libraries gen_test_github openapi-runtime openapi-runtime.graphql jsont))

@@ -655,6 +655,20 @@ and absent_value st ty target =
       | _ -> None)
   | Prim Json | Self | Nullable _ -> None
 
+(* The kind of JSON value an alternative of an untagged union takes, for
+   decoding ([vb]: its flattened view, [target]: its schema). *)
+and ukind_of st (vb : view) target =
+  if vb.props <> [] then UObject (List.map fst vb.props, List.filter (fun r -> List.mem_assoc r vb.props) vb.required)
+  else
+    match match scalar_union st target with Some k -> Some k | None -> schema_type target with
+    | Some "string" -> ( match strings "enum" target with [] -> UString | values -> UEnum values)
+    | Some "integer" -> UInteger
+    | Some "number" -> UNumber
+    | Some "boolean" -> UBool
+    | Some "array" -> UArray
+    | Some "object" -> UAny_object
+    | _ -> if vb.union <> None then UAny_object else UAny
+
 and union_def st ~mname v branches =
   let rec expand bs =
     List.concat_map
@@ -719,19 +733,7 @@ and union_def st ~mname v branches =
               | None, None -> Printf.sprintf "%s_%d" mname (i + 1)
             in
             let uty = ty_of st ~hint b in
-            let ukind =
-              if vb.props <> [] then
-                UObject (List.map fst vb.props, List.filter (fun r -> List.mem_assoc r vb.props) vb.required)
-              else
-                match match scalar_union st target with Some k -> Some k | None -> schema_type target with
-                | Some "string" -> (match strings "enum" target with [] -> UString | values -> UEnum values)
-                | Some "integer" -> UInteger
-                | Some "number" -> UNumber
-                | Some "boolean" -> UBool
-                | Some "array" -> UArray
-                | Some "object" -> UAny_object
-                | _ -> if vb.union <> None then UAny_object else UAny
-            in
+            let ukind = ukind_of st vb target in
             let base =
               match uty with
               | Named m -> ( match Hashtbl.find_opt st.externals m with Some (base, _) -> base | None -> m)
@@ -1147,7 +1149,76 @@ let operations st ~group =
                   | Ok (Json_response t) when other_empty -> Ok (Json_response (Nullable t))
                   | r -> r
                 in
+                (* Other 2xx responses with a JSON body of another schema
+                   (GitHub's 202 [{}] while statistics are computed): the
+                   response is a union of them, one constructor per status
+                   (Success, Created, Accepted...), told apart by the body as untagged
+                   unions are (runners do not pass the status to codecs). *)
+                let json_schema c =
+                  Option.bind (member c responses) (fun r ->
+                      match member "content" (deref st r) with
+                      | Some (`Assoc l) -> (
+                          match List.find_opt (fun (ct, _) -> is_json ct) l with Some (_, c) -> member "schema" c | None -> None)
+                      | _ -> None)
+                in
+                let others =
+                  match Option.bind chosen json_schema with
+                  | None -> []
+                  | Some s0 ->
+                      List.filter_map
+                        (fun c ->
+                          if success c && Some c <> chosen then
+                            match json_schema c with Some s when s <> s0 -> Some (c, s) | _ -> None
+                          else None)
+                        codes
+                in
+                let by_status = function
+                  | Ok (Json_response t0) when others <> [] -> (
+                      let name c =
+                        match c with
+                        | "200" | "2XX" -> "Success" (* not Ok: the result's *)
+                        | "201" -> "Created"
+                        | "202" -> "Accepted"
+                        | "203" -> "Non_authoritative"
+                        | "206" -> "Partial_content"
+                        | "207" -> "Multi_status"
+                        | c -> "Status_" ^ c
+                      in
+                      let code0 = Option.get chosen and s0 = Option.get (Option.bind chosen json_schema) in
+                      let alternatives =
+                        (code0, s0, t0)
+                        :: List.map (fun (c, s) -> (c, s, role_ty st ~hint:(hint ^ "_" ^ snake (name c)) s)) others
+                      in
+                      let rec untyped = function Prim Json -> true | List t | Map t -> untyped t | _ -> false in
+                      if List.for_all (fun (_, _, t) -> untyped t) alternatives then Ok (Json_response t0)
+                      else
+                        let ucases =
+                          List.map
+                            (fun (c, s, t) ->
+                              let target = deref st s in
+                              {
+                                ucons = name c;
+                                uty = t;
+                                ukind = ukind_of st (flatten st s) target;
+                                udoc =
+                                  Some
+                                    (Printf.sprintf "Status %s%s" c
+                                       (match str "description" (deref st (Option.get (member c responses))) with
+                                       | Some d when d <> "" -> ": " ^ d
+                                       | _ -> "."));
+                              })
+                            alternatives
+                        in
+                        match
+                          define st ~key:("status:" ^ hint) ~mname:(hint ^ "_response") (fun _ ->
+                              (Untagged ucases, Some "The response, by status."))
+                        with
+                        | `Ok m -> Ok (Json_response (Named m))
+                        | `Cycle _ -> Ok (Json_response t0))
+                  | r -> r
+                in
                 optional
+                @@ by_status
                 @@
                 match Option.bind chosen (fun code -> member code responses) with
                 | Some r -> (

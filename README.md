@@ -106,12 +106,33 @@ answer); `~follow_redirects` says otherwise. An API can pace its requests
 (`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
 sends at most 4 at once, mutations one at a time and a second apart.
 
+GitHub's GraphQL API (v4) is not OpenAPI: `Openapi_graphql`
+(`openapi-runtime.graphql`) makes its requests operations, which every
+runner, retry rule and pacing apply to:
+
+```ocaml
+module P = Openapi_graphql.Make (Github.Runner)
+
+let viewer_login client =
+  let data = Jsont.(Object.map Fun.id |> Object.mem "viewer" (Object.map Fun.id |> Object.mem "login" string ~enc:Fun.id |> Object.skip_unknown |> Object.finish) ~enc:Fun.id |> Object.finish) in
+  Github.Runner.run client (Openapi_graphql.op ~query:"{ viewer { login } }" data)
+```
+
+Its answer is `{ data; errors }` (a partial result if both); errors
+without data fail the operation (`Openapi_graphql.errors` gives them);
+GitHub's rate limits in a 200 are rate limits (`Openapi_graphql.classify`,
+in the `github` profile's rules); `P.fold_connection` follows a
+connection's pages (`pageInfo { hasNextPage endCursor }`, an `after`
+variable). The `github` profile also sends GitHub's recommended headers
+(`Accept: application/vnd.github+json`, `X-GitHub-Api-Version`).
+
 ## Packages
 
 | Package | Contents |
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library (`Openapi_gen`), for other front ends |
 | `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events) and what the runners share (requests, errors, retries, logs, settings) |
+| `openapi-runtime.graphql` | `Openapi_graphql`: GraphQL requests as operations (GitHub's API v4): replies, errors, rate limits, connections |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
 | `openapi-lwt-curl` | Native backend: libcurl (ocurl), each transfer in a thread of its own |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
@@ -139,12 +160,15 @@ itself.
   to an intermediate representation, `emit.ml`: `.mli`/`.ml` output,
   `overrides.ml`, `main.ml`: `openapi-gen`), and its tests (`gen/test`: a
   3.1 specification, Anthropic's, and schemas shared by two groups).
-- `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
+- `runtime/`: `Openapi_runtime` (and `runtime/graphql`: `Openapi_graphql`); `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
   redirects, pacing, timeouts and streamed bodies against a
   fault-injection server, with every runner (`run.sh`; CI runs it).
+- `checks/graphql`: GraphQL against a fake server (data, errors, rate
+  limits in a 200, a 502, a connection), with every runner (`run.sh`; CI
+  runs it).
 - `checks/anthropic`: Anthropic's API, live (needs `ANTHROPIC_API_KEY`).
 
 ## License

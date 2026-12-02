@@ -160,6 +160,22 @@ it generates.
 - The library mode's units of shared schemas are a library function
   (`Shared.plan`, `Shared.emit_units`), for other front ends; `openapi-gen`
   uses it (output unchanged).
+- GitHub:
+  - `Openapi_graphql` (`openapi-runtime.graphql`): GraphQL requests as
+    operations (`op ~query ?variables data`), replies with data and
+    errors (partial results), errors without data failing the operation
+    (`errors`), GitHub's rate limits in a 200 classified as rate limits
+    (`classify`, in the `github` profile's rules), connections followed
+    (`Make (Runner).fold_connection`). `checks/graphql`: a fake server,
+    with every runner.
+  - The `github` profile sends `Accept: application/vnd.github+json` and
+    `X-GitHub-Api-Version: 2022-11-28`.
+  - Operations answering other 2xx statuses with other schemas return a
+    union by status (`Success`, `Created`, `Accepted`...): GitHub's
+    statistics (202 while computed) and 8 more.
+  - `Profile.libraries` (other libraries of generated code), and
+    `Profile.date_formats_in ~runtime` (`integer_formats_in`,
+    `standard_formats_in`) naming the codecs in another runtime module.
 - From a review of the generator:
   - a form's fields with any names (`additionalProperties`) whose doc is
     not comment-safe made an `.mli` that did not parse;

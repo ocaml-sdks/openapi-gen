@@ -1,0 +1,11 @@
+stats 200: Ok, 2 contributor(s)
+stats 202: Accepted (being computed)
+stats 204: no content
+deployment 201: Created 42
+deployment 202: Accepted, Auto-merged main into topic-branch on deployment.
+get: x (the single-2xx case)
+accept: application/vnd.github+json
+x-github-api-version: 2022-11-28
+with the credentials' Accept: Accept: application/vnd.github.raw+json
+with the credentials' Accept: x-github-api-version: 2022-11-28
+GraphQL RATE_LIMITED: a rate limit, retry after 31s
