@@ -152,3 +152,4 @@ it generates.
 - Members whose absence stands for their zero value (`x-zero-default`,
   `Normalise.field.absent`): plain, absent or `null` decoded as the zero
   (an enum's first value), the zero not sent, `make` defaulting to it.
+- `Emit.generate ?header`: a front end's doc comment for a group's module.
