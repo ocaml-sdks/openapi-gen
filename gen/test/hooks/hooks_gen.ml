@@ -2,7 +2,8 @@
    front ends (gcloud's, from Google's Discovery documents): operations
    with a base URL of their own ([Profile.base_url], here from
    [x-base-url]); path parameters keeping their slashes
-   ([Profile.reserved_paths]). *)
+   ([Profile.reserved_paths]); enum values with docs
+   ([x-enum-descriptions], [x-enum-deprecated]). *)
 open Openapi_gen
 
 let profile =

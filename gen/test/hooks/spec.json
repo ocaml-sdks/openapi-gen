@@ -96,6 +96,25 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "Its state.",
+            "enum": [
+              "STATE_UNSPECIFIED",
+              "ACTIVE",
+              "OLD"
+            ],
+            "x-enum-descriptions": [
+              "Not set.",
+              "In `use`.",
+              ""
+            ],
+            "x-enum-deprecated": [
+              false,
+              false,
+              true
+            ]
           }
         }
       }

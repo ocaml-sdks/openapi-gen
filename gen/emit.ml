@@ -390,13 +390,23 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
       List.iter (fun f -> Buffer.add_string ml (field_mem f)) fields;
       Buffer.add_string ml "    |> Jsont.Object.skip_unknown |> Jsont.Object.finish\n"
   | Enum values ->
-      let decl =
-        String.concat "" (List.map (fun (_, c) -> "    | " ^ c ^ "\n") values)
+      let decl = String.concat "" (List.map (fun v -> "    | " ^ v.value_constr ^ "\n") values) in
+      let decl_mli =
+        String.concat ""
+          (List.map
+             (fun v ->
+               let doc =
+                 join_paragraphs
+                   (Option.to_list (md v.value_doc) @ if v.value_deprecated then [ "{b Deprecated.}" ] else [])
+               in
+               let attr, comment = field_doc doc in
+               "    | " ^ v.value_constr ^ attr ^ comment ^ "\n")
+             values)
       in
       Printf.bprintf mli
         "  type t =\n%s    | Other of string\n\
         \        (** A value that was not known when these bindings were generated. *)\n\n"
-        decl;
+        decl_mli;
       Printf.bprintf ml "  type t =\n%s    | Other of string\n\n" decl;
       Printf.bprintf mli
         "  val to_string : t -> string\n\
@@ -404,9 +414,9 @@ let emit_entry ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
         \  val of_string : string -> t\n\n%s"
         jsont_doc;
       Printf.bprintf ml "  let of_string = function\n%s    | s -> Other s\n\n"
-        (String.concat "" (List.map (fun (v, c) -> Printf.sprintf "    | %S -> %s\n" v c) values));
+        (String.concat "" (List.map (fun v -> Printf.sprintf "    | %S -> %s\n" v.value v.value_constr) values));
       Printf.bprintf ml "  let to_string = function\n%s    | Other s -> s\n\n"
-        (String.concat "" (List.map (fun (v, c) -> Printf.sprintf "    | %s -> %S\n" c v) values));
+        (String.concat "" (List.map (fun v -> Printf.sprintf "    | %s -> %S\n" v.value_constr v.value) values));
       Printf.bprintf ml "  let jsont = Jsont.map ~kind:%S ~dec:of_string ~enc:to_string Jsont.string\n" e.mname
   | Untagged cases ->
       let decl doc =

@@ -51,7 +51,7 @@ type case = {
 
 type def =
   | Record of field list
-  | Enum of (string * string) list  (** JSON value, OCaml constructor *)
+  | Enum of enum_value list
   | Union of { tag : string; tag_field : string; common : field list; cases : case list }
   | Opaque of string list  (** free-form object, or a union that could not be typed *)
   | Untagged of ucase list  (** union without a tag: tried by kind and member names *)
@@ -62,6 +62,13 @@ type def =
       (** The fields of a [multipart/form-data] (or, with [urlencoded],
           [application/x-www-form-urlencoded]) body, and the field holding
           parts with arbitrary names ([additionalProperties]), if any. *)
+
+and enum_value = {
+  value : string;  (** in JSON *)
+  value_constr : string;  (** the OCaml constructor *)
+  value_doc : string option;  (** Markdown, from [x-enum-descriptions] *)
+  value_deprecated : bool;  (** from [x-enum-deprecated] *)
+}
 
 and part_kind =
   | Text  (** a scalar, as text *)
@@ -504,7 +511,7 @@ and simple st ~hint j =
       | _ :: _ :: _ as values ->
           named st
             (define st ~key:("e:" ^ hint ^ String.concat "|" values) ~mname:hint (fun _ ->
-                 (Enum (enum_constrs values), str "description" j)))
+                 (Enum (enum_values j values), str "description" j)))
       | _ -> Prim String)
   | Some "integer" -> int_prim ~profile:st.profile ~format ~maximum
   | Some "number" -> Prim Float
@@ -531,10 +538,25 @@ and enum_constrs values =
       acc @ [ (v, uniq used (constr_name v)) ])
     [] values
 
+(* The values of an enum, with their docs and deprecation if the schema
+   lists them ([x-enum-descriptions], [x-enum-deprecated]: one per value,
+   as Google's Discovery documents do). *)
+and enum_values j values =
+  let nth k i = match member k j with Some (`List l) when List.length l = List.length values -> Some (List.nth l i) | _ -> None in
+  List.mapi
+    (fun i (value, constr) ->
+      {
+        value;
+        value_constr = constr;
+        value_doc = (match nth "x-enum-descriptions" i with Some (`String d) when d <> "" -> Some d | _ -> None);
+        value_deprecated = nth "x-enum-deprecated" i = Some (`Bool true);
+      })
+    (enum_constrs values)
+
 and def_of st ~mname j =
   let v = flatten st j in
   match (v.prim_type, v.enum) with
-  | Some "string", (_ :: _ :: _ as values) when v.union = None && v.props = [] -> (Enum (enum_constrs values), v.descr)
+  | Some "string", (_ :: _ :: _ as values) when v.union = None && v.props = [] -> (Enum (enum_values j values), v.descr)
   | _ ->
   match v.union with
   | Some branches -> union_def st ~mname v branches

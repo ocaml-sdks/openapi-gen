@@ -144,3 +144,6 @@ it generates.
 - Path parameters with `allowReserved` may keep their slashes
   (`Profile.reserved_paths`, `Openapi_runtime.path_reserved`: RFC 6570's
   `{+name}`); off in the profiles here.
+- Enum values may have docs and be deprecated (`x-enum-descriptions`,
+  `x-enum-deprecated`); `Normalise.Enum` holds `enum_value` records
+  instead of pairs.
