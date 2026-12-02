@@ -16,21 +16,45 @@ let int64_of_decimal s =
    exact in jsont (a float): the nearest one. *)
 let int64_of_number f = if f >= -9.223372036854775808e18 && f < 9.223372036854775808e18 then Some (Int64.of_float f) else None
 
-(* JSON numbers or decimal strings, decoded with [of_int64]. *)
-let integer ~kind ~of_int64 ~enc =
+(* JSON numbers or decimal strings, read with [of_number] and
+   [of_decimal] (default: as int64s), then checked by [of_int64]; written
+   with [enc]. *)
+let integer ~kind ?(of_number = int64_of_number) ?(of_decimal = int64_of_decimal) ~of_int64 ~enc () =
   Jsont.any ~kind
     ~dec_number:
       (Jsont.map ~kind
          ~dec:(fun f ->
-           match Option.bind (int64_of_number f) of_int64 with Some v -> v | None -> fail "%s is not %s" (Printf.sprintf "%.17g" f) kind)
+           match Option.bind (of_number f) of_int64 with Some v -> v | None -> fail "%s is not %s" (Printf.sprintf "%.17g" f) kind)
          Jsont.number)
     ~dec_string:
       (Jsont.map ~kind
-         ~dec:(fun s -> match Option.bind (int64_of_decimal s) of_int64 with Some v -> v | None -> fail "%S is not %s" s kind)
+         ~dec:(fun s -> match Option.bind (of_decimal s) of_int64 with Some v -> v | None -> fail "%S is not %s" s kind)
          Jsont.string)
     ~enc:(fun _ -> enc) ()
 
-let int64 = integer ~kind:"int64" ~of_int64:Option.some ~enc:Jsont.int64
+let int64 = integer ~kind:"int64" ~of_int64:Option.some ~enc:Jsont.int64 ()
+
+(* Written as strings (protobuf's JSON mapping, Google's APIs), read as
+   [int64]. *)
+let int64_string = integer ~kind:"int64" ~of_int64:Option.some ~enc:Jsont.int64_as_string ()
+
+(* Unsigned 64-bit integers in int64s (values above Int64.max_int are
+   negative), written as unsigned decimal strings. *)
+let uint64_to_string = Printf.sprintf "%Lu"
+
+let uint64_string =
+  (* Digits only: "0u" then takes the unsigned range. *)
+  let of_decimal s =
+    if s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s then Int64.of_string_opt ("0u" ^ s) else None
+  in
+  let of_number f =
+    if f >= 0. && f < 9.223372036854775808e18 then Some (Int64.of_float f)
+    else if f >= 9.223372036854775808e18 && f < 1.8446744073709551616e19 then
+      Some (Int64.of_float (f -. 1.8446744073709551616e19))
+    else None
+  in
+  integer ~kind:"uint64" ~of_number ~of_decimal ~of_int64:Option.some
+    ~enc:(Jsont.map ~kind:"uint64" ~enc:uint64_to_string Jsont.string) ()
 
 module Uint32 = struct
   type t = int64
@@ -49,7 +73,7 @@ module Uint32 = struct
   let compare = Int64.compare
   let equal = Int64.equal
   let pp ppf v = Format.pp_print_string ppf (Int64.to_string v)
-  let jsont = integer ~kind:"uint32 (0 to 4294967295)" ~of_int64 ~enc:Jsont.int64
+  let jsont = integer ~kind:"uint32 (0 to 4294967295)" ~of_int64 ~enc:Jsont.int64 ()
 end
 
 (* Unix times: seconds since the epoch, a JSON number (or a decimal string,

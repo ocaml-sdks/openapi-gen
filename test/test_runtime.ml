@@ -685,7 +685,35 @@ let sse () =
   Printf.printf "  BOM: %s\n" (events [ "\xEF\xBB\xBFdata: a\n\n" ]);
   Printf.printf "  BOM in pieces: %s\n" (events [ "\xEF"; "\xBB\xBFda"; "ta: b\n\n" ])
 
+(* Scalars carried as strings: 64-bit integers, bytes. *)
+let formats () =
+  print_endline "== Formats";
+  let dec t s = match R.decode_json t s with Ok v -> Ok v | Error e -> Error e in
+  let enc t v = Result.get_ok (Jsont_bytesrw.encode_string t v) in
+  let show_i t s =
+    match dec t s with
+    | Ok v -> Printf.printf "  %s -> %Ld -> %s\n" s v (enc t v)
+    | Error e -> Printf.printf "  %s -> error: %s\n" s e
+  in
+  print_endline "int64_string:";
+  List.iter (show_i R.int64_string) [ {|"9007199254740993"|}; "42"; {|"-9223372036854775808"|}; {|"1e3"|}; {|"x"|} ];
+  print_endline "uint64_string:";
+  List.iter (show_i R.uint64_string) [ {|"18446744073709551615"|}; {|"9223372036854775808"|}; "7"; {|"-1"|}; {|"18446744073709551616"|} ];
+  Printf.printf "  uint64_to_string (-1L): %s\n" (R.uint64_to_string (-1L));
+  print_endline "base64:";
+  let bytes = String.init 256 Char.chr in
+  List.iter
+    (fun s ->
+      match dec R.base64 s with
+      | Ok v -> Printf.printf "  %s -> %S -> %s\n" s v (enc R.base64 v)
+      | Error e -> Printf.printf "  %s -> error: %s\n" s e)
+    [ {|"aGVsbG8="|}; {|"aGVsbG8"|}; {|"-_8="|}; {|"+/8="|}; {|""|}; {|"a b"|} ];
+  Printf.printf "  256 bytes: %b; lengths 0-4: %s\n"
+    (dec R.base64 (enc R.base64 bytes) = Ok bytes)
+    (String.concat " " (List.map (fun n -> R.base64_encode (String.sub "abcd" 0 n)) [ 0; 1; 2; 3; 4 ]))
+
 let () =
+  formats ();
   pages ();
   sse ();
   decode_json ();

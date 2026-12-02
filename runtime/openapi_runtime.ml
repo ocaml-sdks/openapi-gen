@@ -304,6 +304,52 @@ let decode_json codec s =
 let nullable t =
   Jsont.map ~kind:"nullable" ~dec:Option.some ~enc:(function Some v -> v | None -> None) (Jsont.option t)
 
+(* Integers carried as strings: see Integers. *)
+let int64_string = Integers.int64_string
+let uint64_to_string = Integers.uint64_to_string
+let uint64_string = Integers.uint64_string
+
+let b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let base64_encode s =
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let get i = if i < n then Char.code s.[i] else 0 in
+  let rec go i =
+    if i < n then (
+      let x = (get i lsl 16) lor (get (i + 1) lsl 8) lor get (i + 2) in
+      for k = 0 to 3 do
+        Buffer.add_char b (if i + k - 1 < n then b64.[(x lsr (18 - (6 * k))) land 63] else '=')
+      done;
+      go (i + 3))
+  in
+  go 0;
+  Buffer.contents b
+
+let base64_decode s =
+  let value = function
+    | 'A' .. 'Z' as c -> Char.code c - 65
+    | 'a' .. 'z' as c -> Char.code c - 71
+    | '0' .. '9' as c -> Char.code c + 4
+    | '+' | '-' -> 62
+    | '/' | '_' -> 63
+    | c -> Jsont.Error.msgf Jsont.Meta.none "Invalid base64 character %C" c
+  in
+  let b = Buffer.create (String.length s * 3 / 4) in
+  let acc = ref 0 and bits = ref 0 in
+  String.iter
+    (fun c ->
+      if c <> '=' && c <> '\n' && c <> '\r' then (
+        acc := ((!acc lsl 6) lor value c) land 0xffffff;
+        bits := !bits + 6;
+        if !bits >= 8 then (
+          bits := !bits - 8;
+          Buffer.add_char b (Char.chr ((!acc lsr !bits) land 0xff)))))
+    s;
+  Buffer.contents b
+
+let base64 = Jsont.map ~kind:"base64" ~dec:base64_decode ~enc:base64_encode Jsont.string
+
 
 let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 

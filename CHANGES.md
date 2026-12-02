@@ -153,3 +153,7 @@ it generates.
   `Normalise.field.absent`): plain, absent or `null` decoded as the zero
   (an enum's first value), the zero not sent, `make` defaulting to it.
 - `Emit.generate ?header`: a front end's doc comment for a group's module.
+- Codecs for scalars carried as strings: `Openapi_runtime.int64_string`,
+  `uint64_string` (and `uint64_to_string`), `base64` (and
+  `base64_encode`: read in the standard or URL-safe alphabet), for
+  profiles' `formats` (Google's 64-bit integers and bytes).

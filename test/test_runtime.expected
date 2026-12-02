@@ -1,3 +1,25 @@
+== Formats
+int64_string:
+  "9007199254740993" -> 9007199254740993 -> "9007199254740993"
+  42 -> 42 -> "42"
+  "-9223372036854775808" -> -9223372036854775808 -> "-9223372036854775808"
+  "1e3" -> error: "1e3" is not int64
+  "x" -> error: "x" is not int64
+uint64_string:
+  "18446744073709551615" -> -1 -> "18446744073709551615"
+  "9223372036854775808" -> -9223372036854775808 -> "9223372036854775808"
+  7 -> 7 -> "7"
+  "-1" -> error: "-1" is not uint64
+  "18446744073709551616" -> error: "18446744073709551616" is not uint64
+  uint64_to_string (-1L): 18446744073709551615
+base64:
+  "aGVsbG8=" -> "hello" -> "aGVsbG8="
+  "aGVsbG8" -> "hello" -> "aGVsbG8="
+  "-_8=" -> "\251\255" -> "+/8="
+  "+/8=" -> "\251\255" -> "+/8="
+  "" -> "" -> ""
+  "a b" -> error: Invalid base64 character ' '
+  256 bytes: true; lengths 0-4:  YQ== YWI= YWJj YWJjZA==
 == Pages
   forward: next after_id=4
   backward: next before_id=3

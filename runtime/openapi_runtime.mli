@@ -293,6 +293,30 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
     member is absent when the value is [None] (with [~dec_absent:None]
     and [~enc_omit:Option.is_none]). *)
 
+(** {1 Formats}
+
+    Codecs for scalars that JSON carries as strings: OpenAPI's [byte]
+    format, and 64-bit integers as protobuf's JSON mapping writes them
+    (Google's APIs). Profiles map formats to them ([Profile.formats]). *)
+
+val int64_string : int64 Jsont.t
+(** An [int64] written as a JSON string; read from a string or a number. *)
+
+val uint64_string : int64 Jsont.t
+(** A [uint64] held in an [int64] (values above [Int64.max_int] are
+    negative), written as an unsigned decimal string; read from a string or
+    a number. *)
+
+val uint64_to_string : int64 -> string
+(** The unsigned decimal form of a {!uint64_string} value. *)
+
+val base64 : string Jsont.t
+(** Bytes, written in base64 (standard alphabet, padded); read in the
+    standard or the URL-safe alphabet, padded or not. *)
+
+val base64_encode : string -> string
+(** The standard, padded base64 form of bytes. *)
+
 (** {1 Dates and times}
 
     OpenAPI's [date-time] and [date] formats, as Ptime values: RFC 3339
