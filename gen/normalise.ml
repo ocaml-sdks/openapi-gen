@@ -415,13 +415,15 @@ let scalar_union st j =
       else None
   | _ -> None
 
-let int_prim ~format ~maximum =
+(* An integer: int64 for formats int64 and uint64, or a maximum beyond
+   2^30, else as the profile says ([Profile.integer]). *)
+let int_prim ~(profile : Profile.t) ~format ~maximum =
   match format with
   | Some ("int64" | "uint64") -> Prim Int64
   | _ -> (
       match maximum with
       | Some m when m > 1073741823. -> Prim Int64
-      | _ -> Prim Int)
+      | _ -> ( match profile.integer with `Int64 -> Prim Int64 | `Int -> Prim Int))
 
 let is_simple st j =
   let j = deref st j in
@@ -502,7 +504,7 @@ and simple st ~hint j =
             (define st ~key:("e:" ^ hint ^ String.concat "|" values) ~mname:hint (fun _ ->
                  (Enum (enum_constrs values), str "description" j)))
       | _ -> Prim String)
-  | Some "integer" -> int_prim ~format ~maximum
+  | Some "integer" -> int_prim ~profile:st.profile ~format ~maximum
   | Some "number" -> Prim Float
   | Some "boolean" -> Prim Bool
   | Some "array" when bool "x-bytes" j -> Prim Bytes

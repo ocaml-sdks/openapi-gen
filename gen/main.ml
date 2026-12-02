@@ -1,6 +1,6 @@
-(* openapi-gen [--overrides FILE] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
-   openapi-gen [--overrides FILE] --group PROFILE SPEC GROUP MODULE OUTDIR
-   openapi-gen [--overrides FILE] --api PROFILE SPEC LIBRARY OUTDIR
+(* openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
+   openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR
+   openapi-gen [--overrides FILE] [--int64] --api PROFILE SPEC LIBRARY OUTDIR
 
    Bindings for an OpenAPI specification (3.0 or 3.1): one module per
    group of operations (from tags or paths, see Profile), the schemas they
@@ -8,8 +8,10 @@
    (see Api_emit) and the main module, in one library; with --group, the
    module of one group, with its own copy of the schemas it uses; with
    --api, the Api module of library LIBRARY. PROFILE is default,
-   anthropic, github or stripe; overrides (see Overrides) are corrections to the
-   specification. *)
+   anthropic, github or stripe; overrides (see Overrides) are corrections
+   to the specification. With --int64, integers without a format saying
+   otherwise are int64s whatever the profile (Profile.integer): for
+   js_of_ocaml (32-bit ints) and wasm_of_ocaml (31-bit ones). *)
 
 open Openapi_gen
 
@@ -278,16 +280,31 @@ let library ~(profile : Profile.t) spec outdir lib =
 
 let usage () =
   prerr_endline
-    "usage: openapi-gen [--overrides FILE] [--chunk N] PROFILE SPEC OUTDIR LIBRARY\n\
-    \       openapi-gen [--overrides FILE] --group PROFILE SPEC GROUP MODULE OUTDIR\n\
-    \       openapi-gen [--overrides FILE] --api PROFILE SPEC LIBRARY OUTDIR";
+    "usage: openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY\n\
+    \       openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR\n\
+    \       openapi-gen [--overrides FILE] [--int64] --api PROFILE SPEC LIBRARY OUTDIR";
   exit 2
 
 let () =
-  let overrides, args =
-    match List.tl (Array.to_list Sys.argv) with "--overrides" :: file :: rest -> (Some file, rest) | args -> (None, args)
+  let overrides = ref None and int64 = ref false in
+  let rec options = function
+    | "--overrides" :: file :: rest ->
+        overrides := Some file;
+        options rest
+    | "--chunk" :: n :: rest ->
+        chunk := int_of_string n;
+        options rest
+    | "--int64" :: rest ->
+        int64 := true;
+        options rest
+    | args -> args
   in
-  let args = match args with "--chunk" :: n :: rest -> (chunk := int_of_string n; rest) | args -> args in
+  let args = options (List.tl (Array.to_list Sys.argv)) in
+  let overrides = !overrides in
+  let profile_of_name name =
+    let p = profile_of_name name in
+    if !int64 then { p with integer = `Int64 } else p
+  in
   match args with
   | [ "--group"; profile; spec; g; modname; outdir ] ->
       group ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir

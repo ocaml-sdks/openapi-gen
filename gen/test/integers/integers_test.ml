@@ -41,3 +41,13 @@ let () =
   let t = Result.get_ok (R.date_time_of_string "2024-12-02T10:55:40.9Z") in
   show_req (N.get ~asn ~since:t ~after:9_007_199_254_740_993L ~x_request_size:(R.Uint32.of_int64_exn 4_294_967_295L) ());
   show_req (N.update ~asn ~body:(N.Update_body.make ~asn ~expires:t ~quota:5_000_000_000L ()) ())
+
+(* With --int64: port (int32) and count (no format) are int64s. *)
+let () =
+  let module N = Gen_test_integers.Networks64 in
+  print_endline "with --int64:";
+  match R.decode_json N.Network.jsont {|{"id":1,"asn":1,"port":443,"count":3000000000,"big":4294967295}|} with
+  | Ok { port; count; big; _ } ->
+      let show = function Some (v : int64) -> Int64.to_string v | None -> "-" in
+      Printf.printf "  port %s, count %s, big %s\n" (show port) (show count) (show big)
+  | Error e -> Printf.printf "  error: %s\n" e

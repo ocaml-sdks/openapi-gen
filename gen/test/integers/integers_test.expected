@@ -13,3 +13,5 @@ requests:
   PUT https://ints.example/v1/networks/4200000000
   Content-Type: application/x-www-form-urlencoded
   | asn=4200000000&expires=1733136940&quota=5000000000
+with --int64:
+  port 443, count 3000000000, big 4294967295

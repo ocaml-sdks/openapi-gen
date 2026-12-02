@@ -116,6 +116,12 @@ type t = {
   formats : typ:string -> format:string -> scalar option;
       (** Scalars for schemas of a type ([string], [integer]...) and format
           ([date-time], [int64]...); [None]: the type's usual one. *)
+  integer : [ `Int | `Int64 ];
+      (** What an [integer] is when neither its format ([int64], or one
+          [formats] maps) nor its [maximum] says: an OCaml [int] (63 bits
+          natively, but 32 with js_of_ocaml and 31 with wasm_of_ocaml), or
+          an [int64]. [int32] included, as wasm_of_ocaml's ints do not hold
+          it. *)
 }
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
@@ -372,6 +378,7 @@ let default =
     (* openapi-gen's library mode sets it, see main.ml. *)
     external_schema = (fun _ -> None);
     formats = standard_formats;
+    integer = `Int;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the
@@ -401,6 +408,8 @@ let github =
     default with
     api = "GitHub's REST API";
     spec = "GitHub's OpenAPI description";
+    (* Its ids are integers without format, beyond 2^30 already. *)
+    integer = `Int64;
     retry_rules = Some "{ Retry.default_rules with rate_limit_delay = 60. }";
     pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
   }

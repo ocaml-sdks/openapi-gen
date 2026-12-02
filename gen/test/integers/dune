@@ -8,9 +8,17 @@
   (with-stdout-to gen.log
    (run %{exe:../../main.exe} --group default spec.json networks networks .))))
 
+; The same with --int64: integers without format, and int32, are int64s.
+(rule
+ (targets networks64.ml networks64.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen64.log
+   (run %{exe:../../main.exe} --int64 --group default spec.json networks networks64 .))))
+
 (library
  (name gen_test_integers)
- (modules networks)
+ (modules networks networks64)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont ptime))
 
