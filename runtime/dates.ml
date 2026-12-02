@@ -5,10 +5,12 @@
 (* An error message on one line. *)
 let one_line s = String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' (String.map (function '\n' -> ' ' | c -> c) s)))
 
+(* Without a UTC offset (2021-03-09T00:58:59.045655, in Cloudflare Pages'
+   examples), a date-time is read as UTC. *)
 let date_time_of_string s =
-  match Ptime.of_rfc3339 ~strict:false s with
-  | Ok (t, _, _) -> Ok t
-  | Error (`RFC3339 (_, e)) ->
+  match (Ptime.of_rfc3339 ~strict:false s, lazy (Ptime.of_rfc3339 ~strict:false (s ^ "Z"))) with
+  | Ok (t, _, _), _ | Error _, (lazy (Ok (t, _, _))) -> Ok t
+  | Error (`RFC3339 (_, e)), _ ->
       Error (Printf.sprintf "%S is not an RFC 3339 date-time: %s" s (one_line (Format.asprintf "%a" Ptime.pp_rfc3339_error e)))
 
 (* The fractional digits needed, at most 9 (nanoseconds; finer is

@@ -93,7 +93,9 @@ own copy of the schemas it uses. The profiles are `default`,
   `Ptime.date` (`Profile.formats`, see below; `Openapi_runtime.date_time`
   and `date`).
   - Decoding takes RFC 3339 with any UTC offset (or `-00:00`), any number
-    of fractional digits (kept to the picosecond), `t`, `z` or a space;
+    of fractional digits (kept to the picosecond), `t`, `z` or a space,
+    and, leniently, no offset, read as UTC (Cloudflare Pages' examples:
+    `2021-03-09T00:58:59.045655`);
     encoding is in UTC with `Z` and the fractional digits needed, at most
     9 (`2026-12-02T09:15:40.5Z`). Dates are `YYYY-MM-DD`. Parameters and
     form fields take the same strings.

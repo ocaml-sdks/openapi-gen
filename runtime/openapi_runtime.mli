@@ -286,7 +286,8 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
 val date_time : Ptime.t Jsont.t
 (** An RFC 3339 date-time ([2026-12-02T10:15:40.5+01:00]): any UTC offset
     (or [-00:00]), any number of fractional digits (kept to the picosecond),
-    [t], [z] or a space accepted. Encoded in UTC with [Z] and the fractional
+    [t], [z] or a space accepted; leniently, a date-time without offset
+    ([2021-03-09T00:58:59.045655]) is read as UTC. Encoded in UTC with [Z] and the fractional
     digits needed, at most 9 (finer is truncated):
     [2026-12-02T09:15:40.5Z]. A malformed value fails decoding, with a
     message naming it. *)

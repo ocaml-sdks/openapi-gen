@@ -13,7 +13,11 @@ date-time:
   9999-12-31T23:59:59.999999999Z         -> 9999-12-31T23:59:59.999999999Z   frac 999999999000 ps, same instant back: true
   2016-12-31T23:59:60Z                   -> 2017-01-01T00:00:00Z             frac 000000000000 ps, same instant back: true
   2038-01-19T03:14:08Z                   -> 2038-01-19T03:14:08Z             frac 000000000000 ps, same instant back: true
-  2026-12-02T10:15:40                    -> error: "2026-12-02T10:15:40" is not an RFC 3339 date-time: unexpected end of input
+  2026-12-02T10:15:40                    -> 2026-12-02T10:15:40Z             frac 000000000000 ps, same instant back: true
+  2021-03-09T00:58:59.045655             -> 2021-03-09T00:58:59.045655Z      frac 045655000000 ps, same instant back: true
+  2021-03-09 00:58:59                    -> 2021-03-09T00:58:59Z             frac 000000000000 ps, same instant back: true
+  2026-12-02T10:15                       -> error: "2026-12-02T10:15" is not an RFC 3339 date-time: unexpected end of input
+  2026-12-02T10:15:40.                   -> error: "2026-12-02T10:15:40." is not an RFC 3339 date-time: unexpected end of input
   2026-12-02                             -> error: "2026-12-02" is not an RFC 3339 date-time: unexpected end of input
   2026-13-02T10:15:40Z                   -> error: "2026-13-02T10:15:40Z" is not an RFC 3339 date-time: invalid time stamp
                                          -> error: "" is not an RFC 3339 date-time: unexpected end of input
