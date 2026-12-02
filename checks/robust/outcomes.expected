@@ -34,4 +34,5 @@ request body with Content-Range ok
 upload with Content-Range ok
 exchange: 400 as a response ok
 Log.Response: rate-limit headers ok
+download, secondary limit, retried ok
 6 unread downloads, then a request ok

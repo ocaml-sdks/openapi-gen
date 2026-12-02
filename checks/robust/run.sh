@@ -23,6 +23,10 @@ for v in "$@"; do
   cat "$TMP/$v.txt"
   grep -q "timed out after 1s" "$TMP/$v.txt"
   test "$(grep -c 'ok, server saw' "$TMP/$v.txt")" -ge 6
+  # A reset beyond max_retry_after: an error at once, saying when.
+  awk '/^primary limit, reset in an hour/ { found = 1; ok = /resets at/; next }
+       found == 1 { if (/^    retry/) ok = 0; found = 2 }
+       END { exit !ok }' "$TMP/$v.txt"
   # Each case's outcome (ok or error), without timings.
   grep -v '^ ' "$TMP/$v.txt" | sed -E 's/ (ok|error)(,|:) .*/ \1/; s/ +/ /g' > "$TMP/$v.outcomes"
   diff checks/robust/outcomes.expected "$TMP/$v.outcomes"

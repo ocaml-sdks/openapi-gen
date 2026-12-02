@@ -174,8 +174,13 @@ let main () =
         let seen = ref [] in
         let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
         Deferred.map
-          ~f:(fun _ -> "ok, " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") !seen)))
+          ~f:(fun _ -> Check_headers.rate_limit_headers !seen)
           (Openapi_async.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "download, secondary limit, retried" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
+        read_all d)
   in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

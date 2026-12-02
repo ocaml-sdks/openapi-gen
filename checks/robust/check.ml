@@ -165,8 +165,13 @@ let run ~now ~sleep ~base_url =
         let seen = ref [] in
         let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
         Lwt.map
-          (fun _ -> "ok, " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") !seen)))
+          (fun _ -> Check_headers.rate_limit_headers !seen)
           (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "download, secondary limit, retried" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
   in
   (* Downloads left unread (more than any thread pool), then a request. *)
   let* () =

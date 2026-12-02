@@ -151,7 +151,9 @@ let () =
       let seen = ref [] in
       let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
       let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ()) in
-      "ok, " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") !seen)));
+      Check_headers.rate_limit_headers !seen);
+  scase "download, secondary limit, retried" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/secondary/download") read_all);
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do
