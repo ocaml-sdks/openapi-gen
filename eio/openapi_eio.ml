@@ -229,6 +229,20 @@ let with_idle t ~idle f =
 
 (* Uploads write the request themselves: cohttp-eio's client only sends a
    Content-Length for string bodies. *)
+(* The request target of an absolute URL, exactly as built (its path and
+   query): not Uri's re-serialisation, which decodes escapes ("%41",
+   "%2B", "%3A", ...) and so names another resource. *)
+let target url =
+  let after_scheme = match String.index_opt url ':' with Some i when i + 2 < String.length url && String.sub url i 3 = "://" -> i + 3 | _ -> 0 in
+  let n = String.length url in
+  let rec first i = if i >= n || url.[i] = '/' || url.[i] = '?' then i else first (i + 1) in
+  let start = first after_scheme in
+  let rest = String.sub url start (n - start) in
+  let rest = match String.index_opt rest '#' with Some f -> String.sub rest 0 f | None -> rest in
+  if rest = "" then "/" else if rest.[0] = '?' then "/" ^ rest else rest
+
+let with_target url (req : Cohttp.Request.t) = { req with Http.Request.resource = target url }
+
 module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
 
 (* cohttp-eio's IO, noting when the input ends: cohttp's body readers take
@@ -456,6 +470,8 @@ let send_request t ~sw (r : R.http_request) =
   let headers = List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") r.headers @ [ ("Connection", "close") ] in
   let meth = Http.Method.of_string r.meth in
   let req =
+    with_target r.url
+    @@
     match r.body with
     | Some b ->
         let headers = framing_headers ~length:(Some (String.length b)) headers in
@@ -500,9 +516,10 @@ let send_once t ~sw ~timeout (request : R.http_request) =
             @ [ ("Connection", "close") ]
           in
           let req =
-            Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
-              ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
-              (Uri.of_string request.url)
+            with_target request.url
+              (Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
+                 ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
+                 (Uri.of_string request.url))
           in
           exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
       | None ->
@@ -645,6 +662,8 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers =
   let uri = Uri.of_string request.url in
   let headers = Http.Header.of_list (framing_headers ~length (with_upload_headers request.headers content_type)) in
   let req =
+    with_target request.url
+    @@
     match length with
     | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) (Http.Method.of_string request.meth) uri
     | None -> Cohttp.Request.make_for_client ~headers ~chunked:true (Http.Method.of_string request.meth) uri

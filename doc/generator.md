@@ -297,9 +297,12 @@ own copy of the schemas it uses. The profiles are `default`,
     emulator), else to its own, else to the API's. `None` in the profiles
     here.
   - **Reserved expansion** (`reserved_paths`): a path parameter with
-    `allowReserved` keeps its slashes (`Openapi_runtime.path_reserved`,
-    RFC 6570's `{+name}`: Google's resource names,
-    `projects/p/topics/t`); other characters are encoded as in a segment.
+    `allowReserved` keeps its slashes (`Openapi_runtime.path_reserved`:
+    Google's resource names, `projects/p/topics/t`), and the characters a
+    segment may hold (RFC 3986's pchar: `!$&'()*+,;=:@` besides the
+    unreserved ones); everything else is encoded, `%` included, as
+    Google's Go client does (Pub/Sub takes `%2B` literally). Not RFC
+    6570's `{+name}`, which also keeps `?`, `#`, `[`, `]` and `%XX`.
     Off in the profiles here (Cloudflare's R2 object keys declare
     `allowReserved`, and their encoding would change).
 
@@ -347,9 +350,11 @@ own copy of the schemas it uses. The profiles are `default`,
   or `Retry.failure` on a response, `Retry.decide` after a failure), so
   that all runners, and their `download`, behave the same.
   - The API's rules classify a failed response from its status, headers
-    and body (`classify`, a `Retry.verdict`): `Rate_limit` (429; 403 with
+    and body (`classify`, a `Retry.verdict`): `Rate_limit` (429; with
+    GitHub's rules, `Retry.github_rules`, also a 403 with
     `x-ratelimit-remaining: 0`, a `Retry-After` or a message about a
-    secondary rate limit, GitHub's), `Retry` (408, 5xx; 409 if the API
+    secondary rate limit: elsewhere a 403 is a permission error),
+    `Retry` (408, 5xx; 409 if the API
     says so, Cloudflare's), or `Fail`. An API can read a delay elsewhere
     (Google's `RetryInfo` in the error body) by wrapping
     `Retry.classify`.

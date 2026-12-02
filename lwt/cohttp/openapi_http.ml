@@ -23,6 +23,20 @@ let framing headers length =
   | Some n -> Cohttp.Header.add headers "Content-Length" (string_of_int n)
   | None -> Cohttp.Header.add headers "Transfer-Encoding" "chunked"
 
+(* The request target of an absolute URL, exactly as built (its path and
+   query): not Uri's re-serialisation, which decodes escapes ("%41",
+   "%2B", "%3A", ...) and so names another resource. *)
+let target url =
+  let after_scheme = match String.index_opt url ':' with Some i when i + 2 < String.length url && String.sub url i 3 = "://" -> i + 3 | _ -> 0 in
+  let n = String.length url in
+  let rec first i = if i >= n || url.[i] = '/' || url.[i] = '?' then i else first (i + 1) in
+  let start = first after_scheme in
+  let rest = String.sub url start (n - start) in
+  let rest = match String.index_opt rest '#' with Some f -> String.sub rest 0 f | None -> rest in
+  if rest = "" then "/" else if rest.[0] = '?' then "/" ^ rest else rest
+
+let with_target url (req : Cohttp.Request.t) = { req with Http.Request.resource = target url }
+
 let ( let* ) = Lwt.bind
 
 type response = { status : int; headers : (string * string) list; body : string }
@@ -83,7 +97,7 @@ let error_message = function Failure m -> m | e -> Printexc.to_string e
    while the body is written: an answer stops the body and is the result,
    also when writing failed. Cancelling the promise closes the
    connection. *)
-let exchange ~headers ~meth ?body uri =
+let exchange ~headers ~meth ?body ~url uri =
   let channels = ref None and closed = ref false in
   let close () =
     if not !closed then begin
@@ -107,15 +121,16 @@ let exchange ~headers ~meth ?body uri =
       match body with
       | Some (length, next) ->
           let headers = framing headers length in
-          ( (match length with
-            | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) meth uri
-            | None -> Cohttp.Request.make_for_client ~headers ~chunked:true meth uri),
+          ( with_target url
+              (match length with
+              | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) meth uri
+              | None -> Cohttp.Request.make_for_client ~headers ~chunked:true meth uri),
             next )
       | None ->
           (* Without a body, a Content-Range would also be taken for its
              length. *)
           let headers = if Cohttp.Header.mem headers "content-range" then framing headers (Some 0) else headers in
-          (Cohttp.Request.make_for_client ~headers ~chunked:false ~body_length:0L meth uri, fun () -> Lwt.return None)
+          (with_target url (Cohttp.Request.make_for_client ~headers ~chunked:false ~body_length:0L meth uri), fun () -> Lwt.return None)
     in
     let ic = { Eof_io.ic; eof = false } in
     let head = Lwt.catch (fun () -> Lwt.map Result.ok (Response_io.read ic)) (fun e -> Lwt.return (Error e)) in
@@ -230,7 +245,7 @@ let send (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let body = Option.map (fun b -> (Some (String.length b), once b)) r.body in
-  let p, close = exchange ~headers ~meth ?body uri in
+  let p, close = exchange ~headers ~meth ?body ~url:r.url uri in
   let result =
     Lwt.catch
       (fun () ->
@@ -267,7 +282,7 @@ let send_stream ?body (r : Openapi_runtime.http_request) =
     | None, Some b -> Some (Some (String.length b), once b)
     | None, None -> None
   in
-  let p, close = exchange ~headers ~meth ?body uri in
+  let p, close = exchange ~headers ~meth ?body ~url:r.url uri in
   Lwt.catch
     (fun () ->
       let* resp, chunks = p in

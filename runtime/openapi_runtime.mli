@@ -156,9 +156,14 @@ val path_segment : string -> string
 
 val path_reserved : string -> string
 (** Percent-encode a path parameter that may span several segments
-    (reserved expansion, [{+name}] in RFC 6570, Google's resource names): as
-    {!path_segment}, but slashes are kept ([projects/p/topics/t]). Other
-    reserved characters are encoded ([?] and [#] would change the URL). *)
+    (Google's resource names, [projects/p/topics/t]): the characters a
+    path segment may hold as they are (RFC 3986's pchar: letters, digits,
+    [-._~], [!$&'()*+,;=], [:], [@]) and slashes kept, everything else
+    encoded, [%] included (a value is not taken for already encoded).
+    That is how Google's Go client sends them: Pub/Sub, for one, takes
+    [%2B] literally, so [+] must be sent as such. Not RFC 6570's reserved
+    expansion ([{+name}]), which also keeps [?], [#], [\[], [\]] and
+    [%XX] triplets: [?] and [#] would change the URL. *)
 
 (** Query string helpers used by the generated code. *)
 module Query : sig
@@ -367,7 +372,9 @@ val optional : 'a Jsont.t -> 'a option Jsont.t
 
 val int64 : int64 Jsont.t
 (** A JSON number, or a decimal string (as some APIs send 64-bit
-    integers), truncated. Beyond 2{^53}, a JSON number is not exact (jsont
+    integers). A number with a fraction ([1.5]) fails decoding, as with
+    {!int64_string}, {!uint64_string} and {!Uint32.jsont} ({!unix_time}
+    keeps fractions). Beyond 2{^53}, a JSON number is not exact (jsont
     reads numbers as floats): it decodes to the nearest float's value
     rather than failing. Encoded as a JSON number, or as a decimal string
     beyond 2{^53} ([Jsont.int64]). *)
@@ -383,6 +390,11 @@ module Uint32 : sig
   (** Raises [Invalid_argument] outside \[0;2{^32}-1\]. *)
 
   val of_int : int -> t option
+
+  val of_int_exn : int -> t
+  (** Raises [Invalid_argument] outside \[0;2{^32}-1\]: for literals
+      ([Uint32.of_int_exn 3]). *)
+
   val to_int64 : t -> int64
 
   val to_string : t -> string
@@ -563,8 +575,9 @@ exception Error of error
     {!Retry.val-classify} by default) and retried, or not, by the retry policy
     ({!Retry.t}) and the request's idempotency:
 
-    - rate limits (429; GitHub's 403s with [x-ratelimit-remaining: 0], a
-      [Retry-After] or a message about a secondary rate limit) are
+    - rate limits (429; with GitHub's rules, its 403s with
+      [x-ratelimit-remaining: 0], a [Retry-After] or a message about a
+      secondary rate limit) are
       retried, whatever the method (the request was not performed), after
       the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
       without one after a minimum delay, doubling (60 s after a message
@@ -653,12 +666,10 @@ module Retry : sig
   }
   (** An API's retry rules ({!API.retry_rules}). *)
 
-  val classify :
-    ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  val classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
   (** The default classification:
-      - {!Rate_limit}: 429, and 403 with [x-ratelimit-remaining: 0], a
-        [Retry-After] or a message about a secondary rate limit
-        (GitHub's), with the server's delay: [Retry-After] or
+      - {!Rate_limit}: 429 (not 403: in most APIs a permission error; see
+        {!github_classify}). The server's delay: [Retry-After] or
         [retry-after-ms], else a second after [x-ratelimit-reset] if the
         remaining count is 0 (epoch seconds; values before 2001 are
         seconds from now); without either, a message about a secondary
@@ -670,8 +681,18 @@ module Retry : sig
         it);
       - {!Fail}: anything else. *)
 
+  val github_classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  (** {!val-classify}, with GitHub's 403 rate limits: a 403 with
+      [x-ratelimit-remaining: 0], a [Retry-After], or a message about a
+      secondary rate limit is a {!Rate_limit} too. *)
+
+  val github_rules : rules
+  (** GitHub's: {!github_classify}, 60 s at least after a rate limit
+      without a delay. *)
+
   val default_rules : rules
-  (** {!val-classify}, no minimum delay for rate limits (backoff), only
+  (** {!val-classify} (a 403 is not a rate limit), no minimum delay for
+      rate limits (backoff), only
       idempotent requests retried after a failure that may have been
       performed, no idempotency key. *)
 

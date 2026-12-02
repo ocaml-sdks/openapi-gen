@@ -12,6 +12,23 @@ uint64_string:
   "-1" -> error: "-1" is not uint64
   "18446744073709551616" -> error: "18446744073709551616" is not uint64
   uint64_to_string (-1L): 18446744073709551615
+fractions:
+  1.5 -> error: 1.5 is not int64
+  -2.5 -> error: -2.5 is not int64
+  3.0 -> 3 -> 3
+  1e3 -> 1000 -> 1000
+  1.5 -> error: 1.5 is not int64
+  2.25 -> error: 2.25 is not uint64
+  uint32 7 -> 7
+  uint32 7.5 -> error: 7.5 is not uint32 (0 to 4294967295)
+  uint32 4294967296 -> error: 4294967296 is not uint32 (0 to 4294967295)
+  unix_time 1.5 -> 1970-01-01T00:00:01.5-00:00 (kept)
+  Uint32.of_int_exn 3: 3; -1: Uint32.of_int_exn: -1 is not in [0, 4294967295]
+  path_reserved "projects/p/topics/r+s~t%41" -> projects/p/topics/r+s~t%2541
+  path_reserved "a b?c#d[e]f" -> a%20b%3Fc%23d%5Be%5Df
+  path_reserved "users/sa@p.iam.gserviceaccount.com:x" -> users/sa@p.iam.gserviceaccount.com:x
+  path_reserved "!$&'()*,;=" -> !$&'()*,;=
+  path_reserved "\195\169" -> %C3%A9
 base64:
   "aGVsbG8=" -> "hello" -> "aGVsbG8="
   "aGVsbG8" -> "hello" -> "aGVsbG8="
@@ -81,14 +98,14 @@ http_date "Thu, 01 Jan 1970 00:00:00 GMT" -> 0
 http_date "Tue, 29 Feb 2028 23:59:59 GMT" -> 1835481599
 http_date "06 Nov 1994" -> none
 == Retry predicates
-200: default ok; retrying 409 ok
-400: default fail; retrying 409 fail
-403: default rate limit 2.000; retrying 409 rate limit 2.000
-408: default retry 2.000; retrying 409 retry 2.000
-409: default fail; retrying 409 retry 2.000 (safe)
-429: default rate limit 2.000; retrying 409 rate limit 2.000
-500: default retry 2.000; retrying 409 retry 2.000
-503: default retry 2.000; retrying 409 retry 2.000
+200: default ok; retrying 409 ok; GitHub's ok
+400: default fail; retrying 409 fail; GitHub's fail
+403: default fail; retrying 409 fail; GitHub's rate limit 2.000
+408: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
+409: default fail; retrying 409 retry 2.000 (safe); GitHub's fail
+429: default rate limit 2.000; retrying 409 rate limit 2.000; GitHub's rate limit 2.000
+500: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
+503: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
 make: 5 retries, 0.5s, 8.0s, rate limits 2.000
 default, Retry-After 2s: retry after 2.0s
 default, Retry-After 30s: retry after 30.0s
@@ -134,7 +151,7 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   no delay, GitHub's rules: 60.0s, give up, give up (max_retry_after 300: 120.0s, 240.0s; 3 retries: give up)
   no delay, rate_limit_delay 1 in the policy: 1.0s, 2.0s
   no delay, default rules: backoff true
-  secondary message, default rules: 60.0s, 120.0s, give up; policy's 1s: 1.0s; 0 (backoff): true
+  secondary message (429), default rules: 60.0s, 120.0s, give up; policy's 1s: 1.0s; 0 (backoff): true
   rate limit, not idempotent: 2.0s; no_retry: give up
 == Idempotency
   GET: true (503: retry, transport: retry, 429: retry)

@@ -78,8 +78,9 @@ from the library's name). Profiles can say otherwise: Anthropic's reads
 
 Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
 
-- rate limits (429, and GitHub's 403s: `x-ratelimit-remaining: 0`, or a
-  secondary limit), whatever the method, after `Retry-After` or until
+- rate limits (429; with GitHub's rules, `Retry.github_rules`, also its
+  403s: `x-ratelimit-remaining: 0`, or a secondary limit), whatever the
+  method, after `Retry-After` or until
   `x-ratelimit-reset`, or after a secondary limit without either, a
   minute (then twice as long), as GitHub asks, whatever the API; when
   that is further away than `max_retry_after`

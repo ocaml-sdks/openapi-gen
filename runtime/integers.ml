@@ -4,6 +4,11 @@
 
 let fail fmt = Printf.ksprintf (fun e -> Jsont.Error.msg Jsont.Meta.none e) fmt
 
+(* A number as written: the shortest form that reads back the same. *)
+let number_text f =
+  let short = Printf.sprintf "%.15g" f in
+  if float_of_string_opt short = Some f then short else Printf.sprintf "%.17g" f
+
 (* A decimal integer, with an optional sign: no other syntax (hex,
    underscores), unlike Int64.of_string. *)
 let int64_of_decimal s =
@@ -12,9 +17,12 @@ let int64_of_decimal s =
   let rec digits i = i >= n || (match s.[i] with '0' .. '9' -> digits (i + 1) | _ -> false) in
   if n > start && digits start then Int64.of_string_opt (if s.[0] = '+' then String.sub s 1 (n - 1) else s) else None
 
-(* A JSON number as an int64, truncated; beyond 2^53 a JSON number is not
-   exact in jsont (a float): the nearest one. *)
-let int64_of_number f = if f >= -9.223372036854775808e18 && f < 9.223372036854775808e18 then Some (Int64.of_float f) else None
+(* A JSON number as an int64: an integral one only (1.5 is not an
+   integer); beyond 2^53 a JSON number is not exact in jsont (a float): the
+   nearest one. *)
+let int64_of_number f =
+  if Float.is_integer f && f >= -9.223372036854775808e18 && f < 9.223372036854775808e18 then Some (Int64.of_float f)
+  else None
 
 (* JSON numbers or decimal strings, read with [of_number] and
    [of_decimal] (default: as int64s), then checked by [of_int64]; written
@@ -24,7 +32,7 @@ let integer ~kind ?(of_number = int64_of_number) ?(of_decimal = int64_of_decimal
     ~dec_number:
       (Jsont.map ~kind
          ~dec:(fun f ->
-           match Option.bind (of_number f) of_int64 with Some v -> v | None -> fail "%s is not %s" (Printf.sprintf "%.17g" f) kind)
+           match Option.bind (of_number f) of_int64 with Some v -> v | None -> fail "%s is not %s" (number_text f) kind)
          Jsont.number)
     ~dec_string:
       (Jsont.map ~kind
@@ -48,7 +56,8 @@ let uint64_string =
     if s <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) s then Int64.of_string_opt ("0u" ^ s) else None
   in
   let of_number f =
-    if f >= 0. && f < 9.223372036854775808e18 then Some (Int64.of_float f)
+    if not (Float.is_integer f) then None
+    else if f >= 0. && f < 9.223372036854775808e18 then Some (Int64.of_float f)
     else if f >= 9.223372036854775808e18 && f < 1.8446744073709551616e19 then
       Some (Int64.of_float (f -. 1.8446744073709551616e19))
     else None
@@ -66,6 +75,9 @@ module Uint32 = struct
     match of_int64 v with Some v -> v | None -> invalid_arg (Printf.sprintf "Uint32.of_int64_exn: %Ld is not in [0, 4294967295]" v)
 
   let of_int i = of_int64 (Int64.of_int i)
+
+  let of_int_exn i =
+    match of_int i with Some v -> v | None -> invalid_arg (Printf.sprintf "Uint32.of_int_exn: %d is not in [0, 4294967295]" i)
   let to_int64 v = v
   let to_string = Int64.to_string
   let of_string s = Option.bind (int64_of_decimal s) of_int64

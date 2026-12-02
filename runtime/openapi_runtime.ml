@@ -225,7 +225,19 @@ let percent_encode ~slash s =
   Buffer.contents b
 
 let path_segment s = percent_encode ~slash:false s
-let path_reserved s = percent_encode ~slash:true s
+(* RFC 3986's pchar and '/' kept, everything else ('%' too) encoded: as
+   Google's Go client (Pub/Sub takes "%2B" literally). *)
+let path_reserved s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ','
+      | ';' | '=' | ':' | '@' | '/' ->
+          Buffer.add_char b c
+      | c -> Printf.bprintf b "%%%02X" (Char.code c))
+    s;
+  Buffer.contents b
 
 module Query = struct
   let opt name f = function None -> [] | Some v -> [ (name, f v) ]
@@ -1148,13 +1160,13 @@ module Retry = struct
   (* GitHub's guidance after a secondary limit without Retry-After. *)
   let secondary_limit_delay = 60.
 
-  let rate_limited ~now ~status ~headers body =
+  let rate_limited ~forbidden ~now ~status ~headers body =
     let exhausted =
       match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false
     in
     let server_delay = retry_after ~now headers in
     let secondary = secondary_limit body in
-    if status = 429 || (status = 403 && (exhausted || server_delay <> None || secondary)) then
+    if status = 429 || (forbidden && status = 403 && (exhausted || server_delay <> None || secondary)) then
       let reset = if exhausted then reset_time ~now headers else None in
       let delay =
         match (server_delay, reset) with
@@ -1166,13 +1178,18 @@ module Retry = struct
       Some (Rate_limit { delay; reset; minimum })
     else None
 
-  let classify ?(conflict = false) ~now ~status ~headers body =
-    match rate_limited ~now ~status ~headers body with
+  let classify_with ~forbidden ~conflict ~now ~status ~headers body =
+    match rate_limited ~forbidden ~now ~status ~headers body with
     | Some v -> v
     | None ->
         if status = 408 || status >= 500 then Retry { delay = retry_after ~now headers; safe = false }
         else if status = 409 && conflict then Retry { delay = retry_after ~now headers; safe = true }
         else Fail
+
+  let classify ?(conflict = false) ~now ~status ~headers body = classify_with ~forbidden:false ~conflict ~now ~status ~headers body
+
+  let github_classify ?(conflict = false) ~now ~status ~headers body =
+    classify_with ~forbidden:true ~conflict ~now ~status ~headers body
 
   type rules = {
     classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
@@ -1184,6 +1201,13 @@ module Retry = struct
   let default_rules =
     { classify = (fun ~now ~status ~headers body -> classify ~now ~status ~headers body); rate_limit_delay = 0.;
       retry_all_methods = false; idempotency_key = None }
+
+  let github_rules =
+    {
+      default_rules with
+      classify = (fun ~now ~status ~headers body -> github_classify ~now ~status ~headers body);
+      rate_limit_delay = 60.;
+    }
 
   let transport = Retry { delay = None; safe = false }
 

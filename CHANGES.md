@@ -219,3 +219,18 @@ it generates.
     response; `Openapi_runtime.poll_interval` reads `X-Poll-Interval`.
   - README: GitHub's advice on failing requests, and 404s for private
     resources.
+- From the gcloud SDK's review:
+  - The cohttp backends (`openapi-lwt-cohttp`, `openapi-eio`) send the
+    request target as built (`to_http`'s URL): `Uri` decoded escapes on
+    the wire (`%41`, `%2B`, `%3A`, `%40`, `%21`...), naming another
+    resource than curl and fetch did.
+  - `path_reserved` keeps RFC 3986's pchar (`!$&'()*+,;=:@` and the
+    unreserved characters) and `/`, and encodes everything else, `%`
+    included, as Google's Go client (Pub/Sub takes `%2B` literally).
+  - A 403 is a rate limit only with GitHub's rules
+    (`Retry.github_classify`, `Retry.github_rules`); `Retry.classify`
+    (the default) no longer takes one for a rate limit.
+  - `Uint32.of_int_exn`.
+  - `int64`, `int64_string`, `uint64_string` and `Uint32.jsont` reject a
+    number with a fraction (`1.5` read as `1` before); `unix_time` keeps
+    fractions.

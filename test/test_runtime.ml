@@ -118,9 +118,11 @@ let retryable () =
     | `Error (_, R.Retry.Fail) -> "fail"
   in
   let conflict = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true } in
+  let github = R.Retry.github_rules in
   List.iter
     (fun status ->
-      Printf.printf "%d: default %s; retrying 409 %s\n" status (decode status) (decode ~rules:conflict status))
+      Printf.printf "%d: default %s; retrying 409 %s; GitHub's %s\n" status (decode status) (decode ~rules:conflict status)
+        (decode ~rules:github status))
     [ 200; 400; 403; 408; 409; 429; 500; 503 ];
   let r = R.Retry.make ~max_retries:5 ~rate_limit_delay:2. () in
   Printf.printf "make: %d retries, %.1fs, %.1fs, rate limits %s\n" r.max_retries r.initial_delay r.max_delay
@@ -163,7 +165,7 @@ let rate_limits () =
   in
   List.iter
     (fun (name, status, headers, body) ->
-      match R.Retry.decode ~now ~headers (op ()) ~status body with
+      match R.Retry.decode ~rules:R.Retry.github_rules ~now ~headers (op ()) ~status body with
       | `Ok () -> Printf.printf "  %s: ok?!\n" name
       | `Error (e, v) ->
           Format.printf "  %s: %s@.    %a@." name (show_verdict v) R.pp_error e;
@@ -211,9 +213,9 @@ let rate_limits () =
   (* GitHub's secondary limit without Retry-After: 60 s, then 120 s, with
      the default rules too; the policy's minimum still wins. *)
   let secondary_verdict =
-    R.Retry.classify ~now ~status:403 ~headers:[] secondary
+    R.Retry.classify ~now ~status:429 ~headers:[] secondary
   in
-  Printf.printf "  secondary message, default rules: %s, %s, %s; policy's 1s: %s; 0 (backoff): %b\n"
+  Printf.printf "  secondary message (429), default rules: %s, %s, %s; policy's 1s: %s; 0 (backoff): %b\n"
     (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 1 secondary_verdict)
     (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 2 secondary_verdict)
     (decide 2 secondary_verdict)
@@ -817,6 +819,27 @@ let formats () =
   print_endline "uint64_string:";
   List.iter (show_i R.uint64_string) [ {|"18446744073709551615"|}; {|"9223372036854775808"|}; "7"; {|"-1"|}; {|"18446744073709551616"|} ];
   Printf.printf "  uint64_to_string (-1L): %s\n" (R.uint64_to_string (-1L));
+  (* Numbers with a fraction are not integers (they were truncated). *)
+  print_endline "fractions:";
+  List.iter (show_i R.int64) [ "1.5"; "-2.5"; "3.0"; "1e3" ];
+  List.iter (show_i R.int64_string) [ "1.5" ];
+  List.iter (show_i R.uint64_string) [ "2.25" ];
+  List.iter
+    (fun s ->
+      match dec R.Uint32.jsont s with
+      | Ok v -> Printf.printf "  uint32 %s -> %Ld\n" s (R.Uint32.to_int64 v)
+      | Error e -> Printf.printf "  uint32 %s -> error: %s\n" s e)
+    [ "7"; "7.5"; "4294967296" ];
+  (match dec R.unix_time "1.5" with
+  | Ok t -> Printf.printf "  unix_time 1.5 -> %s (kept)\n" (Format.asprintf "%a" (Ptime.pp_rfc3339 ~frac_s:1 ()) t)
+  | Error e -> Printf.printf "  unix_time 1.5 -> error: %s\n" e);
+  Printf.printf "  Uint32.of_int_exn 3: %Ld; -1: %s\n"
+    (R.Uint32.to_int64 (R.Uint32.of_int_exn 3))
+    (match R.Uint32.of_int_exn (-1) with _ -> "accepted?!" | exception Invalid_argument m -> m);
+  (* Reserved paths: pchar and '/' kept, the rest ('%' too) encoded. *)
+  List.iter
+    (fun s -> Printf.printf "  path_reserved %S -> %s\n" s (R.path_reserved s))
+    [ "projects/p/topics/r+s~t%41"; "a b?c#d[e]f"; "users/sa@p.iam.gserviceaccount.com:x"; "!$&'()*,;="; "\xC3\xA9" ];
   print_endline "base64:";
   let bytes = String.init 256 Char.chr in
   List.iter
