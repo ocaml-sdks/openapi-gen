@@ -1,0 +1,31 @@
+; Library mode: schemas shared by two groups, in units of one schema
+; (--chunk 1, a recursive pair kept together), the main module with
+; groups and schemas (Pets_schema: named like a group); shared.dune is the
+; generated dune file.
+(rule
+ (targets shared_test_api.ml api.ml api.mli pets.ml pets.mli owners.ml owners.mli
+  schemas_pets.ml schemas_pets.mli schemas_owners.ml schemas_owners.mli
+  schemas_3b746829.ml schemas_3b746829.mli schemas_3b746829_2.ml schemas_3b746829_2.mli
+  schemas_3b746829_3.ml schemas_3b746829_3.mli shared.dune)
+ (deps spec.json)
+ (action
+  (progn
+   (with-stdout-to gen.log
+    (run %{exe:../../main.exe} --chunk 1 default spec.json lib shared_test_api))
+   (system "for f in lib/*.ml*; do mv $f .; done; mv lib/dune shared.dune"))))
+
+(rule
+ (alias runtest)
+ (action (diff shared.dune.expected shared.dune)))
+
+(library
+ (name shared_test_api)
+ (modules shared_test_api api pets owners schemas_pets schemas_owners schemas_3b746829 schemas_3b746829_2 schemas_3b746829_3)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name shared_test)
+ (modules shared_test)
+ (package openapi-gen)
+ (libraries shared_test_api openapi-runtime jsont))

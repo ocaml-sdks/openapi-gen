@@ -7,15 +7,16 @@ then checked on Anthropic's and GitHub's specifications; the numbers below
 are Cloudflare's.
 
 ```
-openapi-gen [--overrides FILE] PROFILE SPEC OUTDIR LIBRARY
+openapi-gen [--overrides FILE] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
 openapi-gen [--overrides FILE] --group PROFILE SPEC GROUP MODULE OUTDIR
 ```
 
 The first form generates one library, with one module per group of
-operations, and its `dune` file; the second generates the module of one
-group. The profiles are `default`, `anthropic`, `github` and `stripe`;
-other front ends (such as `cloudflare-gen`) use the `openapi-gen` library
-with their own.
+operations, the schemas they share, and its `dune` file (see **Shared
+schemas** below); the second generates the module of one group, with its
+own copy of the schemas it uses. The profiles are `default`,
+`anthropic`, `github` and `stripe`; other front ends (such as
+`cloudflare-gen`) use the `openapi-gen` library with their own.
 
 - **Docs:** descriptions are Markdown, converted to odoc
   (`Markdown_odoc`). All 49,865 descriptions and summaries of Cloudflare's
@@ -94,6 +95,36 @@ with their own.
   sent and a value read is sent back as it was; a required member the
   server sets (`readOnly`) is optional in `make`, and left out of the JSON
   while it holds the zero value `make` gives it.
+- **Shared schemas** (library mode): the component schemas that the
+  operations use are generated once, not in each group using them
+  (Stripe's 1,538 schemas gave 76,084 type modules across 78 groups, 4.2
+  million lines).
+  - The groups refer to them (`Profile.external_schema`: the module to
+    refer to for a component schema), and keep an alias for each one they
+    refer to directly, so that `Github_api.Issues.Issue.t` is still there.
+    Inline types (bodies, responses, parameters defined in place) stay in
+    the groups.
+  - The schemas (with the types they define inline) are in units of at
+    most 100 (`--chunk N`), grouped by the set of groups using them
+    (directly or not), so that a program links the schemas of the groups
+    it uses and no others. A unit used by one group is named after it
+    (`Schemas_issues`), else after a digest of the groups' names
+    (`Schemas_2aaa9c09`): adding a group renames only the units of the
+    schemas it uses. Units are cut in dependency order, keeping mutually
+    recursive schemas together, and the next one of a class is `_2`, `_3`...
+    Not one unit for all: with OCaml 5.4, a reference into a submodule of
+    a unit costs typing time quadratic in its number of submodules. Not one
+    unit each: each compiler run has a fixed cost.
+  - The library's main module (`github_api.ml`) has the groups, `Api`,
+    and an alias for each schema (`Github_api.Issue`; a schema named like
+    a group or a unit gets a `_schema` suffix), where odoc documents it
+    (`@canonical`, `Emit.canonical`): the units are hidden.
+  - A schema is sent in requests (see below) if a group sends it.
+  - `--group` and `--api`, and front ends calling `Normalise.run` with
+    their own profile, are unchanged: `external_schema` is `None` in the
+    profiles.
+  - `gen/test/shared` tests two groups sharing schemas (with a recursive
+    pair and an enum), in units of one schema.
 - **Overrides** (`--overrides FILE`, `Overrides`): corrections to the
   specification, e.g. found against the live API. Each is a JSON Merge
   Patch (RFC 7386) at a JSON pointer (with RFC 6901 escapes: `~1` for `/`
@@ -148,6 +179,9 @@ with their own.
     waits at least 60 s after a secondary rate limit without
     `Retry-After`, then twice as long; `Profile.stripe` (`default`
     otherwise) sends an `Idempotency-Key`.
+  - **External schemas** (`external_schema`): component schemas defined
+    in another module, and the module to refer to (see **Shared
+    schemas**).
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

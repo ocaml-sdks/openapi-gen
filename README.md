@@ -5,7 +5,7 @@ the runtime to run them with Lwt (natively and in JavaScript), Eio or
 Async.
 
 - **Typed bindings**, with their documentation: one module per group of
-  operations, records and variants with
+  operations, the schemas they share defined once, records and variants with
   [jsont](https://erratique.ch/software/jsont) codecs, tagged and
   untagged unions, recursive types, forms (multipart and urlencoded),
   paginated lists (cursors, page numbers, `Link` headers) and server-sent
@@ -118,7 +118,7 @@ no default base URL).
   `profile.ml`, `openapi31.ml`: 3.1 to 3.0 forms, `normalise.ml`: OpenAPI
   to an intermediate representation, `emit.ml`: `.mli`/`.ml` output,
   `overrides.ml`, `main.ml`: `openapi-gen`), and its tests (`gen/test`: a
-  3.1 specification, and Anthropic's).
+  3.1 specification, Anthropic's, and schemas shared by two groups).
 - `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.

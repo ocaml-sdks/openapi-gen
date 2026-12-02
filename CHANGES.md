@@ -23,6 +23,12 @@ it generates.
   specification's servers, credentials from environment variables (from
   its security schemes, or the profile's), and the profile's client
   headers (`anthropic-version`).
+- Library mode: the schemas the groups use are generated once, in units of
+  about 100 grouped by the groups using them (`--chunk`), not in each
+  group; the groups keep an alias for each schema they refer to, and the
+  library's main module has the groups, `Api` and each schema
+  (`Github_api.Issue`). `Profile.external_schema`: component schemas
+  defined in another module. Stripe's bindings: TODO.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.

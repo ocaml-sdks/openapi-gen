@@ -1,0 +1,17 @@
+Ann: Rex (sold), Fido (lost)
+Bob, of team Core: Bob, Cy
+favourite: owner Ann
+GET https://pets.example/v1/pets?status=pending
+POST https://pets.example/v1/pets
+{"name":"Rex","tag":null}
+POST https://pets.example/v1/owners/1/photo
+--ocaml-cloudflare-ead1a548a3943f53de9f7d60dc32bf4d
+Content-Disposition: form-data; name="status"
+
+available
+--ocaml-cloudflare-ead1a548a3943f53de9f7d60dc32bf4d
+Content-Disposition: form-data; name="photo"
+
+jpeg
+--ocaml-cloudflare-ead1a548a3943f53de9f7d60dc32bf4d--
+

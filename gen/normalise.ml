@@ -230,6 +230,10 @@ type state = {
   in_progress : (string, unit) Hashtbl.t;
   mutable defining : string list;  (** the modules being defined, innermost first *)
   profile : Profile.t;
+  externals : (string, string * bool) Hashtbl.t;
+      (** the modules of component schemas defined elsewhere
+          ([Profile.external_schema]): the name of the schema's module
+          here, and whether it is an enum *)
 }
 
 let component st kind name =
@@ -462,6 +466,12 @@ let named st = function
 
 let rec ty_of st ~hint j : ty =
   match schema_ref_name j with
+  | Some cname when (not (is_simple st j)) && st.profile.external_schema cname <> None ->
+      let m = Option.get (st.profile.external_schema cname) in
+      let v = flatten st j in
+      let enum = v.prim_type = Some "string" && List.length v.enum >= 2 && v.union = None && v.props = [] in
+      Hashtbl.replace st.externals m (module_name (strip_prefix st cname), enum);
+      Named m
   | Some cname when not (is_simple st j) ->
       named st
         (define st ~key:("c:" ^ cname) ~mname:(module_name (strip_prefix st cname)) (fun mname ->
@@ -625,7 +635,7 @@ and union_def st ~mname v branches =
             in
             let base =
               match uty with
-              | Named m -> m
+              | Named m -> ( match Hashtbl.find_opt st.externals m with Some (base, _) -> base | None -> m)
               | Prim String -> "String"
               | Prim Int | Prim Int64 -> "Int"
               | Prim Float -> "Number"
@@ -766,7 +776,10 @@ let curl_file st s =
      | _ -> false)
 
 let is_enum_ty st = function
-  | Named m -> List.exists (fun e -> e.mname = m && match e.def with Enum _ -> true | _ -> false) st.order
+  | Named m -> (
+      match Hashtbl.find_opt st.externals m with
+      | Some (_, enum) -> enum
+      | None -> List.exists (fun e -> e.mname = m && match e.def with Enum _ -> true | _ -> false) st.order)
   | _ -> false
 
 let parts_def st ~mname ~urlencoded ~deep j =
@@ -1270,37 +1283,44 @@ let entries st =
   done;
   List.rev !out
 
-(* In the types reachable from a request body, the members that are
-   optional, nullable and not set by the server keep [null] apart from
-   absent ([keeps_null]), so that a request can send [null] (to clear a
-   setting) and a value read can be sent back as it was. *)
-let mark_nulls entries ops =
-  let tbl = Hashtbl.create 64 in
-  List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
+(* The modules a definition refers to. *)
+let deps e =
   let rec names acc = function Named m -> m :: acc | List t | Map t | Nullable t -> names acc t | Prim _ | Self -> acc in
   let fields acc = List.fold_left (fun acc (f : field) -> names acc f.ty) acc in
-  let deps e =
-    match e.def with
-    | Record fs -> fields [] fs
-    | Union u -> fields (List.filter_map (fun c -> c.case_module) u.cases) u.common
-    | Untagged cs -> List.fold_left (fun acc c -> names acc c.uty) [] cs
-    | Alias m -> [ m ]
-    | Parts p -> fields [] (List.map fst p.parts)
-    | Enum _ | Opaque _ -> []
-  in
+  match e.def with
+  | Record fs -> fields [] fs
+  | Union u -> fields (List.filter_map (fun c -> c.case_module) u.cases) u.common
+  | Untagged cs -> List.fold_left (fun acc c -> names acc c.uty) [] cs
+  | Alias m -> [ m ]
+  | Parts p -> fields [] (List.map fst p.parts)
+  | Enum _ | Opaque _ -> []
+
+(* The modules of the types of operations' request bodies. *)
+let body_modules ops =
+  let rec names acc = function Named m -> m :: acc | List t | Map t | Nullable t -> names acc t | Prim _ | Self -> acc in
+  List.concat_map
+    (fun op ->
+      match op.body with
+      | Some (Json_body t) -> names [] t
+      | Some (Multipart_body m | Form_body m) -> [ m ]
+      | Some (Raw_body _) | None -> [])
+    ops
+
+(* The definitions reachable from modules [roots] are sent in requests:
+   their members that are optional, nullable and not set by the server
+   keep [null] apart from absent ([keeps_null]), so that a request can send
+   [null] (to clear a setting) and a value read can be sent back as it
+   was. *)
+let mark_sent entries roots =
+  let tbl = Hashtbl.create 64 in
+  List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
   let sent = Hashtbl.create 64 in
   let rec visit m =
     if not (Hashtbl.mem sent m) then (
       Hashtbl.add sent m ();
       Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt tbl m))
   in
-  List.iter
-    (fun op ->
-      match op.body with
-      | Some (Json_body t) -> List.iter visit (names [] t)
-      | Some (Multipart_body m | Form_body m) -> visit m
-      | Some (Raw_body _) | None -> ())
-    ops;
+  List.iter visit roots;
   let mark (f : field) = { f with keeps_null = (not f.required) && f.nullable && not f.read_only; sent = true } in
   List.map
     (fun e ->
@@ -1312,8 +1332,62 @@ let mark_nulls entries ops =
         | _ -> e)
     entries
 
+(* In the types reachable from a request body, see [mark_sent]. *)
+let mark_nulls entries ops = mark_sent entries (body_modules ops)
+
+(* The modules named in a type, a definition or an operation, renamed by
+   [f] (for a front end placing definitions in other modules). *)
+let rec map_ty f = function
+  | Named m -> Named (f m)
+  | List t -> List (map_ty f t)
+  | Map t -> Map (map_ty f t)
+  | Nullable t -> Nullable (map_ty f t)
+  | (Prim _ | Self) as t -> t
+
+let map_entry f e =
+  let field (x : field) = { x with ty = map_ty f x.ty } in
+  let def =
+    match e.def with
+    | Record fs -> Record (List.map field fs)
+    | Union u ->
+        Union
+          {
+            u with
+            common = List.map field u.common;
+            cases = List.map (fun c -> { c with case_module = Option.map f c.case_module }) u.cases;
+          }
+    | Untagged cs -> Untagged (List.map (fun c -> { c with uty = map_ty f c.uty }) cs)
+    | Alias m -> Alias (f m)
+    | Parts p -> Parts { p with parts = List.map (fun (x, k) -> (field x, k)) p.parts; named = Option.map field p.named }
+    | (Enum _ | Opaque _) as d -> d
+  in
+  { e with def }
+
+let map_op f op =
+  let t = map_ty f in
+  {
+    op with
+    params = List.map (fun p -> { p with pty = t p.pty }) op.params;
+    body =
+      Option.map
+        (function
+          | Json_body ty -> Json_body (t ty)
+          | Multipart_body m -> Multipart_body (f m)
+          | Form_body m -> Form_body (f m)
+          | Raw_body _ as b -> b)
+        op.body;
+    response =
+      (match op.response with
+      | Json_response ty -> Json_response (t ty)
+      | Result_response (ty, n) -> Result_response (t ty, n)
+      | Page_response ty -> Page_response (t ty)
+      | List_page (ty, p) -> List_page (t ty, p)
+      | Link_list (ty, p, m) -> Link_list (t ty, p, m)
+      | (Unit_envelope | Text_response | Empty_response | Redirect_response) as r -> r);
+  }
+
 let run ~(profile : Profile.t) ~spec ~group ~prefix () =
-  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile } in
+  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
   let ops, skipped = operations st ~group in
   List.iter
     (fun name ->
@@ -1325,5 +1399,20 @@ let run ~(profile : Profile.t) ~spec ~group ~prefix () =
 (* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
 let make_state ~(profile : Profile.t) ~spec ~prefix () =
-  { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile }
+  { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 }
 
+(* The definitions of component schemas [names] (and of the types they
+   define inline), for a front end placing them in modules of their own
+   (see [Profile.external_schema]): the definitions, in dependency order, and
+   each schema's module (none for a schema inlined at its uses: a scalar, a
+   list). No definition is sent in requests: see [mark_sent]. *)
+let schemas ~(profile : Profile.t) ~spec ~prefix names =
+  let st = make_state ~profile ~spec ~prefix () in
+  let modules =
+    List.filter_map
+      (fun name ->
+        let r = `Assoc [ ("$ref", `String ("#/components/schemas/" ^ name)) ] in
+        match ty_of st ~hint:(module_name (strip_prefix st name)) r with Named m -> Some (name, m) | _ -> None)
+      names
+  in
+  (entries st, modules)

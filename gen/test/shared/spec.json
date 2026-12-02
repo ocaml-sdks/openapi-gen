@@ -1,0 +1,121 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Shared schemas", "version": "1" },
+  "servers": [ { "url": "https://pets.example/v1" } ],
+  "paths": {
+    "/pets": {
+      "get": {
+        "tags": [ "pets" ],
+        "operationId": "pets/list",
+        "parameters": [ { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/Status" } } ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } } } } } }
+      },
+      "post": {
+        "tags": [ "pets" ],
+        "operationId": "pets/create",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pet" } } } },
+        "responses": { "201": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pet" } } } } }
+      }
+    },
+    "/pets/count": {
+      "get": {
+        "tags": [ "pets" ],
+        "operationId": "pets/count",
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pets" } } } } }
+      }
+    },
+    "/pets/{id}/keeper": {
+      "get": {
+        "tags": [ "pets" ],
+        "operationId": "pets/get-keeper",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Person" } } } } }
+      }
+    },
+    "/owners/{id}": {
+      "get": {
+        "tags": [ "owners" ],
+        "operationId": "owners/get",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Owner" } } } } }
+      }
+    },
+    "/owners/{id}/team": {
+      "get": {
+        "tags": [ "owners" ],
+        "operationId": "owners/get-team",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Team" } } } } }
+      }
+    },
+    "/owners/{id}/favourite": {
+      "get": {
+        "tags": [ "owners" ],
+        "operationId": "owners/get-favourite",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": { "application/json": { "schema": { "oneOf": [ { "$ref": "#/components/schemas/Pet" }, { "$ref": "#/components/schemas/Owner" } ] } } }
+          }
+        }
+      }
+    },
+    "/owners/{id}/photo": {
+      "post": {
+        "tags": [ "owners" ],
+        "operationId": "owners/upload-photo",
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [ "photo" ],
+                "properties": { "photo": { "type": "string", "format": "binary" }, "status": { "$ref": "#/components/schemas/Status" } }
+              }
+            }
+          }
+        },
+        "responses": { "204": { "description": "" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Status": { "type": "string", "description": "A pet's status.", "enum": [ "available", "pending", "sold" ] },
+      "Pet": {
+        "type": "object",
+        "description": "A pet.",
+        "required": [ "id", "name" ],
+        "properties": {
+          "id": { "type": "integer", "readOnly": true },
+          "name": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/Status" },
+          "tag": { "type": "string", "nullable": true }
+        }
+      },
+      "Pets": { "type": "object", "description": "How many pets.", "properties": { "count": { "type": "integer" } } },
+      "Owner": {
+        "type": "object",
+        "description": "An owner, and their pets.",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "pets": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } } }
+      },
+      "Person": {
+        "type": "object",
+        "description": "Someone in a team.",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "team": { "$ref": "#/components/schemas/Team" } }
+      },
+      "Team": {
+        "type": "object",
+        "description": "A team of people.",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "members": { "type": "array", "items": { "$ref": "#/components/schemas/Person" } } }
+      },
+      "Unused": { "type": "object", "properties": { "x": { "type": "integer" } } }
+    }
+  }
+}

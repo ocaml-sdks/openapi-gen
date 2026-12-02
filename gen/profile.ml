@@ -96,6 +96,10 @@ type t = {
   scope : name:string -> string -> string;
       (** A suffix telling apart operations of a group with the same name,
           from the name and the path ("" for none). *)
+  external_schema : string -> string option;
+      (** Component schemas defined in another module (shared by several
+          groups): the module to refer to, instead of a definition in the
+          group's. *)
 }
 
 (* The first segment of a path that is not a version ([v1], [v2]) or a
@@ -302,6 +306,8 @@ let default =
     retry_rules = None;
     docs = (fun _ -> []);
     scope = path_scope;
+    (* openapi-gen's library mode sets it, see main.ml. *)
+    external_schema = (fun _ -> None);
   }
 
 (* Anthropic's API (its specification is plain): the version header is the
