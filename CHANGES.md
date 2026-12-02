@@ -205,3 +205,17 @@ it generates.
     copied into `openapi-lwt-curl` and `openapi-async` (no new package).
   - Docs: libcurl transfers run in threads of their own (not a pool);
     native backends do not reuse connections.
+- GitHub support in the runners:
+  - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
+    an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or
+    `If-Modified-Since` with a `GET` answered before (with an `ETag` or
+    `Last-Modified`), and decodes the stored response on a `304`
+    (`Log.Response` has a new field `cached`). Keyed by method, URL and a
+    digest of all request headers; not for `download`, `exchange`,
+    `upload`.
+  - Per-call `?headers` (every runner function and `Client.*`), replacing
+    the operation's of the same names (`Openapi_runtime.add_headers`).
+  - Per-call `?on_response`, called with the status and headers of every
+    response; `Openapi_runtime.poll_interval` reads `X-Poll-Interval`.
+  - README: GitHub's advice on failing requests, and 404s for private
+    resources.

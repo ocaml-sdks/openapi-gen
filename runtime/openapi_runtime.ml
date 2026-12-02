@@ -1460,6 +1460,7 @@ module Log = struct
         status : int;
         duration : float;
         headers : (string * string) list;
+        cached : bool;
       }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }
@@ -1469,7 +1470,8 @@ module Log = struct
     | Redirect { meth; url; status; location; _ } -> Format.fprintf ppf "%s %s: %d, to %s" meth url status location
     | Request { meth; url; attempt } ->
         Format.fprintf ppf "%s %s%s" meth url (if attempt > 1 then Printf.sprintf " (attempt %d)" attempt else "")
-    | Response { meth; url; status; duration; _ } -> Format.fprintf ppf "%s %s: %d in %.3fs" meth url status duration
+    | Response { meth; url; status; duration; cached; _ } ->
+        Format.fprintf ppf "%s %s: %d in %.3fs%s" meth url status duration (if cached then ", cached response" else "")
     | Retry { meth; url; attempt; delay; error } ->
         Format.fprintf ppf "%s %s: attempt %d failed (%a), retrying in %.2fs" meth url attempt pp_error error delay
     | Failure { meth; url; attempt; error } ->
@@ -1543,6 +1545,118 @@ module Config = struct
     { auth; base_url; timeout; retry; log; user_agent }
 end
 
+(* GitHub support: per-call headers, poll intervals, conditional requests. *)
+
+let add_headers headers (op : _ op) =
+  match headers with
+  | [] -> op
+  | hs ->
+      let names = List.map (fun (k, _) -> String.lowercase_ascii k) hs in
+      { op with headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) op.headers @ hs }
+
+let poll_interval headers =
+  Option.bind
+    (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-poll-interval" then Some v else None) headers)
+    (fun v -> match float_of_string_opt (String.trim v) with Some d when Float.is_finite d && d >= 0. -> Some d | _ -> None)
+
+module Cache = struct
+  type entry = { status : int; headers : (string * string) list; body : string }
+  type t = { find : string -> entry option; add : string -> entry -> unit }
+
+  let lru ?(size = 256) ?(max_body = 1_048_576) () =
+    let table = Hashtbl.create 64 and clock = ref 0 and lock = Mutex.create () in
+    let locked f =
+      Mutex.lock lock;
+      Fun.protect ~finally:(fun () -> Mutex.unlock lock) f
+    in
+    let find key =
+      locked (fun () ->
+          match Hashtbl.find_opt table key with
+          | Some (e, _) ->
+              incr clock;
+              Hashtbl.replace table key (e, !clock);
+              Some e
+          | None -> None)
+    in
+    let add key (e : entry) =
+      if String.length e.body <= max_body && size > 0 then
+        locked (fun () ->
+            incr clock;
+            Hashtbl.replace table key (e, !clock);
+            if Hashtbl.length table > size then
+              (* Out with the least recently used. *)
+              let oldest =
+                Hashtbl.fold
+                  (fun k (_, t) acc -> match acc with Some (_, t') when t' <= t -> acc | _ -> Some (k, t))
+                  table None
+              in
+              Option.iter (fun (k, _) -> Hashtbl.remove table k) oldest)
+    in
+    { find; add }
+
+  let header name headers =
+    List.find_map (fun (k, v) -> if String.lowercase_ascii k = name then Some v else None) headers
+
+  (* Method, URL and every header as sent (credentials, Accept, ...), the
+     headers digested: different users or representations never share an
+     entry, and no credential is kept in a key. *)
+  let key (r : http_request) =
+    let hs = List.sort compare (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) r.headers) in
+    let digest = Digest.to_hex (Digest.string (String.concat "\n" (List.map (fun (k, v) -> k ^ ": " ^ v) hs))) in
+    r.meth ^ " " ^ r.url ^ " " ^ digest
+
+  let validators = [ "if-none-match"; "if-modified-since" ]
+
+  let prepare cache (r : http_request) =
+    let plain = (r, fun ~status ~headers body -> ((status, headers, body), false)) in
+    match cache with
+    | None -> plain
+    | Some _ when r.meth <> "GET" -> plain
+    | Some _ when List.exists (fun (k, _) -> List.mem (String.lowercase_ascii k) validators) r.headers -> plain
+    | Some cache ->
+        let key = key r in
+        let entry = cache.find key in
+        let sent =
+          match entry with
+          | None -> r
+          | Some e ->
+              let v =
+                match (header "etag" e.headers, header "last-modified" e.headers) with
+                | Some etag, _ -> [ ("If-None-Match", etag) ]
+                | None, Some date -> [ ("If-Modified-Since", date) ]
+                | None, None -> []
+              in
+              { r with headers = r.headers @ v }
+        in
+        let received ~status ~headers body =
+          match entry with
+          | Some e when status = 304 ->
+              (* The stored response, its headers refreshed by the 304's. *)
+              let names = List.map (fun (k, _) -> String.lowercase_ascii k) headers in
+              let refreshed =
+                List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) e.headers
+                @ List.filter
+                    (fun (k, _) -> not (List.mem (String.lowercase_ascii k) [ "content-length"; "transfer-encoding" ]))
+                    headers
+              in
+              let e = { e with headers = refreshed } in
+              cache.add key e;
+              ((e.status, e.headers, e.body), true)
+          | _ ->
+              let no_store =
+                match header "cache-control" headers with
+                | Some cc -> List.exists (fun d -> String.trim (String.lowercase_ascii d) = "no-store") (String.split_on_char ',' cc)
+                | None -> false
+              in
+              if
+                status >= 200 && status < 300 && (not no_store)
+                && (header "etag" headers <> None || header "last-modified" headers <> None)
+              then cache.add key { status; headers; body };
+              ((status, headers, body), false)
+        in
+        (sent, received)
+end
+
 (* The retry and redirect loop of every runner, over its I/O monad. *)
 module Loop (M : sig
   type 'a t
@@ -1556,7 +1670,8 @@ struct
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
-  let run ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials
+      ~now ~sleep ~pace (request : http_request) once =
     let fail ~meth ~url ~attempt error =
       report log (fun () -> Log.Failure { meth; url; attempt; error });
       M.fail (Error error)
@@ -1567,11 +1682,22 @@ struct
       let attempt_once () =
         report log (fun () -> Log.Request { meth; url; attempt });
         let started = now () in
-        let response ~status ~headers =
+        let report_response ~cached ~status ~headers =
           report log (fun () ->
-              Log.Response { meth; url; attempt; status; duration = now () -. started; headers = rate_limit_headers headers })
+              Log.Response
+                { meth; url; attempt; status; duration = now () -. started; headers = rate_limit_headers headers; cached });
+          on_response ~status ~headers
         in
-        once ~attempt ~response ~redirect request
+        let response ~status ~headers = report_response ~cached:false ~status ~headers in
+        (* Validators go in the request sent, not in [request] (redirects,
+           retries). *)
+        let sent, from_cache = Cache.prepare cache request in
+        let received ~status ~headers body =
+          let effective, cached = from_cache ~status ~headers body in
+          report_response ~cached ~status ~headers;
+          effective
+        in
+        once ~attempt ~response ~received ~redirect sent
       in
       M.bind (pace ~meth attempt_once) (function
         | Done v -> M.return v

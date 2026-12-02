@@ -293,6 +293,32 @@ let run ~now ~sleep ~base_url =
         Lwt.map (fun _ -> Check_headers.redacted !urls) (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
   in
   (* Downloads left unread (more than the threads of a pool), then a request. *)
+  (* GitHub: conditional requests, per-call headers. *)
+  let etag_op path = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
+  let* () =
+    scase "conditional GET: 304, cached body" (fun () ->
+        let cache = R.Cache.lru () in
+        let c = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache auth in
+        let poll = ref None in
+        let on_response ~status:_ ~headers = poll := R.poll_interval headers in
+        let* a = Openapi_lwt.Client.run c (etag_op "/etag") in
+        let* b = Openapi_lwt.Client.run ~on_response c (etag_op "/etag") in
+        Lwt.return (Check_headers.conditional a b !poll))
+  in
+  let* () =
+    scase "cache: another token, a fresh 200" (fun () ->
+        let cache = R.Cache.lru () in
+        let c1 = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache (R.Token "a")
+        and c2 = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache (R.Token "b") in
+        let* a = Openapi_lwt.Client.run c1 (etag_op "/etagauth") in
+        let* b = Openapi_lwt.Client.run c2 (etag_op "/etagauth") in
+        Lwt.return (Check_headers.fresh a b))
+  in
+  let* () =
+    scase "per-call Accept header" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_lwt.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (etag_op "/accept")))
+  in
   (* Review fixes: schemes, header values, upload sources, Link headers,
      URLs without host. *)
   let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in

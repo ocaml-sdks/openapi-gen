@@ -216,6 +216,42 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     GET https://api.example.com/v1/again
     GET https://api.example.com/v1/again: 302 in 0.000s
     GET https://api.example.com/v1/again: failed after 1 attempt: HTTP 302, unexpected response: too many redirects (more than 5)
+    on_response: 200, poll interval -
+  GET, an ETag: done: first, sent with no validator
+    GET https://api.github.com/notifications
+    GET https://api.github.com/notifications: 200 in 0.000s
+    on_response: 304, poll interval 60s
+  GET again, 304: done: 200 first, Link kept true, sent with If-None-Match "v1"
+    GET https://api.github.com/notifications
+    GET https://api.github.com/notifications: 304 in 0.000s, cached response
+  GET again, redirected: done: after the redirect: no validator
+    GET https://api.github.com/notifications
+    GET https://api.github.com/notifications: 302 in 0.000s
+    GET https://api.github.com/notifications: 302, to https://api.github.com/elsewhere
+    GET https://api.github.com/elsewhere
+== Cache
+  first: sent [], got 200 "one"
+  then 304: sent [If-None-Match: W/"1"], got 200 "one" (cached)
+  another token: sent [], got 304 ""
+  another Accept: sent [], got 200 "raw"
+  headers in another order: sent [If-None-Match: W/"1"], got 200 "one" (cached)
+  the caller's own validator: sent [If-None-Match: x], got 304 ""
+  a POST: sent [], got 200 "posted"
+  a 304 without entry: sent [], got 304 ""
+  Last-Modified: sent [], got 200 "issues"
+  then 304: sent [If-Modified-Since: Tue, 01 Dec 2026 10:00:00 GMT], got 200 "issues" (cached)
+  no-store: sent [], got 200 "ns"
+  then: sent [], got 304 ""
+  a 404 with an ETag: sent [], got 404 "missing"
+  then: sent [], got 304 ""
+  size 1: a: sent [], got 200 "aaa"
+  size 1: b: sent [], got 200 "bbb"
+  size 1: a again (evicted): sent [], got 304 ""
+  a body over max_body: sent [], got 200 "cccc"
+  then: sent [], got 304 ""
+  no cache: 2 headers sent, 304, hit false
+  add_headers: X-A: 1; accept: application/vnd.github.raw
+  poll_interval: 60., -, -
 == Pacing
   waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
   4 domains, 1000 reservations: distinct true, last 999
@@ -258,6 +294,7 @@ GITHUB_LOG=debug: true
 GET https://api.example.com/v1/things
 GET https://api.example.com/v1/things (attempt 2)
 GET https://api.example.com/v1/things: 200 in 0.123s
+GET https://api.example.com/v1/things: 304 in 0.123s, cached response
 GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
 GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
