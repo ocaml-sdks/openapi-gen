@@ -51,7 +51,8 @@ let api ~profile spec outdir lib =
    The component schemas the operations use are defined once, in units of
    at most [chunk] schemas (Schemas_customers, Schemas_1a2b3c4d...), which
    the groups refer to (Profile.external_schema), each group keeping an
-   alias for each schema it refers to directly (Github_api.Issues.Issue).
+   alias for each schema it uses, directly or not, as when it had its own
+   copies (Github_api.Issues.Issue).
    The units group the schemas by the set of groups using them (directly or
    not), so that a program links the schemas of the groups it uses and no
    others: a unit is named after its group if one uses it, else after a
@@ -219,14 +220,25 @@ let library ~(profile : Profile.t) spec outdir lib =
   let total_ops = ref 0 and total_skipped = ref 0 in
   List.iter
     (fun (group, modname, (gentries, ops, skipped), roots, _) ->
-      (* The group refers to the schemas by their aliases, unless named like
-         one of its own definitions. *)
-      let local = List.map (fun (e : entry) -> e.mname) gentries in
-      let aliases =
-        List.sort_uniq compare
-          (List.filter_map (fun c -> let m = module_of c in if List.mem m local then None else Some (m, path m)) roots)
+      (* An alias for each schema the group uses, directly or not (as when
+         it had its own copies), unless named like one of its own
+         definitions; the group refers to the schemas by these aliases. *)
+      let local = Hashtbl.create 64 in
+      List.iter (fun (e : entry) -> Hashtbl.replace local e.mname ()) gentries;
+      let reached = Hashtbl.create 256 in
+      let rec visit m =
+        if not (Hashtbl.mem reached m) then (
+          Hashtbl.add reached m ();
+          List.iter visit (Option.value ~default:[] (Hashtbl.find_opt deps_of m)))
       in
-      let name m = if List.mem_assoc m aliases then m else path m in
+      List.iter (fun c -> visit (module_of c)) roots;
+      let aliases =
+        List.sort compare
+          (Hashtbl.fold (fun m () acc -> if Hashtbl.mem local m then acc else (m, path m) :: acc) reached [])
+      in
+      let aliases_tbl = Hashtbl.create 256 in
+      List.iter (fun (m, _) -> Hashtbl.replace aliases_tbl m ()) aliases;
+      let name m = if Hashtbl.mem aliases_tbl m then m else path m in
       let resolve m = if is_placeholder m then name (module_of (schema_of m)) else m in
       let gentries = List.map (map_entry resolve) gentries and ops = List.map (map_op resolve) ops in
       let externals = List.map (fun (e : entry) -> { e with mname = name e.mname }) enums in

@@ -101,9 +101,12 @@ own copy of the schemas it uses. The profiles are `default`,
   million lines).
   - The groups refer to them (`Profile.external_schema`: the module to
     refer to for a component schema), and keep an alias for each one they
-    refer to directly, so that `Github_api.Issues.Issue.t` is still there.
-    Inline types (bodies, responses, parameters defined in place) stay in
-    the groups.
+    use, directly or not, as when they had their own copies:
+    `Github_api.Issues.Issue.t` is still there. Inline types (bodies,
+    responses, parameters defined in place) stay in the groups. Inline
+    types that schemas define identically are now one type, named after
+    the first in the specification's order, so a few names change (49 of
+    GitHub's, in 95 places out of 2,830 names in its groups).
   - The schemas (with the types they define inline) are in units of at
     most 100 (`--chunk N`), grouped by the set of groups using them
     (directly or not), so that a program links the schemas of the groups

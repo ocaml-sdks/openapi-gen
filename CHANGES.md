@@ -25,7 +25,7 @@ it generates.
   headers (`anthropic-version`).
 - Library mode: the schemas the groups use are generated once, in units of
   about 100 grouped by the groups using them (`--chunk`), not in each
-  group; the groups keep an alias for each schema they refer to, and the
+  group; the groups keep an alias for each schema they use, and the
   library's main module has the groups, `Api` and each schema
   (`Github_api.Issue`). `Profile.external_schema`: component schemas
   defined in another module. Stripe's bindings: TODO.
