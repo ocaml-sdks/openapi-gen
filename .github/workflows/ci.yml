@@ -28,6 +28,12 @@ jobs:
           @install
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       - run: opam exec -- dune test
+      # The API documentation, with no odoc warning.
+      - run: opam install odoc
+      - run: |
+          set -o pipefail
+          opam exec -- dune build @doc 2>&1 | tee doc.log
+          ! grep -q -i warning doc.log
       # Retries, Retry-After, timeouts and streamed bodies against a
       # fault-injection server: the same outcomes with every native runner.
       - run: opam install eio_main
