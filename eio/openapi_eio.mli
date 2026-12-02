@@ -12,8 +12,16 @@
     and the API's rules ({!Openapi_runtime.API.retry_rules}). [?idempotent]
     says whether a request may be sent again after a failure that may have
     been performed (default: the operation's, else by method, idempotency
-    key and API). Each request uses its own connection, closed when the
-    request is over.
+    key and API).
+
+    Redirects are followed, as {!Openapi_runtime.Redirect} says:
+    [?follow_redirects] (default: [run], [fold_pages] and [all] unless the
+    operation's response is [Raw]; [download] yes; [exchange] no; [upload]
+    never). Requests are paced as the API says
+    ({!Openapi_runtime.API.pacing}; nothing by default): each {!S.Client.t}
+    has its own pacing, the functions without client share one. A
+    [download] holds its slot while its function reads the body. Each
+    request uses its own connection, closed when the request is over.
 
     The functions are those of an API ({!Openapi_runtime.API}): its default
     base URL, environment variables and [User-Agent]. [Make (A)] gives
@@ -83,6 +91,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -100,6 +109,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -118,6 +128,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -134,6 +145,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -158,6 +170,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -251,6 +264,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -260,6 +274,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -269,6 +284,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc) ->
@@ -280,6 +296,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
@@ -289,6 +306,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->

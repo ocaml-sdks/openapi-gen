@@ -141,6 +141,9 @@ with their own.
   - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
     generated nonetheless: Anthropic's stream events, which `Sse.decode`
     decodes.
+  - **Pacing** (`pacing`): the `Api`'s (`Openapi_runtime.Pacing.t`), an
+    OCaml expression; by default `Pacing.none`. `Profile.github`: at most
+    4 requests at once, mutations one at a time and a second apart.
   - **Retry rules** (`retry_rules`): the `Api`'s
     (`Openapi_runtime.Retry.rules`), an OCaml expression; by default
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
@@ -165,7 +168,8 @@ with their own.
   - it sends the profile's client headers (with their values) unless the
     credentials or the operation set them;
   - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs;
-  - its retry rules are the profile's (`retry_rules`).
+  - its retry rules and pacing are the profile's (`retry_rules`,
+    `pacing`).
 
   `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
 - **The runtime** (`openapi-runtime`): `Openapi_runtime` is what generated
@@ -206,6 +210,25 @@ with their own.
   - Errors: a rate limit is `Rate_limited { error; retry_after; reset;
     headers }`, around the response's error, with its rate-limit headers
     and request ids (`rate_limit_headers`); `Log.Response` has them too.
+- **The runners' loop** (`Openapi_runtime.Loop`, a functor over each
+  runner's monad): attempts, retries, redirects, pacing and logs, the
+  runners only making one attempt (an exchange with their backend).
+  - **Redirects** (`Openapi_runtime.Redirect`; the backends never follow
+    them): 301, 302, 307 and 308 keep the method and body, 303 becomes a
+    `GET` without body; the `Location` is resolved against the request's
+    URL (RFC 3986); credentials (`Authorization`, `Cookie`, the headers of
+    `Headers` credentials) are dropped on a redirect to another origin
+    (scheme, host, port); more than 5 in a row fail; each is logged
+    (`Log.Redirect`) and is not a retry. A 303 after a `POST` makes the
+    request idempotent. By default `run` follows them unless the
+    operation's response is `Raw`, `download` follows them, `exchange`
+    does not, `upload` never does (`?follow_redirects`).
+  - **Pacing** (`Openapi_runtime.Pacing`, `API.pacing`): a cap on requests
+    in flight, another on mutations in flight, and a minimum interval
+    between the starts of mutations, with each runner's primitives
+    (`Lwt_pool`, `Eio.Semaphore`, Async's `Throttle`). Every attempt is
+    paced, outside its timeout; each `Client.t` has its own pacing, the
+    functions without client share one per `Make` instance.
 - **OpenAPI 3.1** (`Openapi31`): 3.1 schemas are rewritten into the 3.0
   forms the generator reads:
   - `anyOf`/`oneOf` with `{"type": "null"}` becomes `nullable`;

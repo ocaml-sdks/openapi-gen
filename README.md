@@ -12,8 +12,8 @@ Async.
   events.
 - **No I/O in generated code**: an operation describes a request and how
   to decode its response. A runner sends it, with retries (exponential
-  backoff, `Retry-After`, rate limits, idempotency), timeouts, logs and
-  streaming.
+  backoff, `Retry-After`, rate limits, idempotency), redirects, pacing,
+  timeouts, logs and streaming.
 - **Profiles** for what a specification does not say: how an API groups
   and names its operations, wraps its responses, or paginates.
 
@@ -88,6 +88,14 @@ Anthropic's and Cloudflare's retry every method, and 409, as their SDKs
 do. Successful responses report their rate-limit headers to the logger
 (`Log.Response`), e.g. to pace requests on `x-ratelimit-remaining`.
 
+Redirects (301, 302, 307, 308; 303 as a `GET`) are followed by the
+runners, up to 5, keeping credentials only on the same origin
+(`Openapi_runtime.Redirect`), except for operations that only redirect
+(their response is `Raw`, e.g. GitHub's downloads: the `Location` is the
+answer); `~follow_redirects` says otherwise. An API can pace its requests
+(`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
+sends at most 4 at once, mutations one at a time and a second apart.
+
 ## Packages
 
 | Package | Contents |
@@ -123,8 +131,8 @@ no default base URL).
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
-  timeouts and streamed bodies against a fault-injection server, with
-  every runner (`run.sh`; CI runs it).
+  redirects, pacing, timeouts and streamed bodies against a
+  fault-injection server, with every runner (`run.sh`; CI runs it).
 - `checks/anthropic`: Anthropic's API, live (needs `ANTHROPIC_API_KEY`).
 
 ## License

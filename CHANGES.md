@@ -72,3 +72,22 @@ it generates.
 - `list_page_jsont ~in_last_item:true` (Stripe's lists) read `has_more`
   in the last item instead of the page: every page seemed to have a next
   one.
+- Redirects are followed by the runners (`Openapi_runtime.Redirect`), the
+  same way with every backend: 301, 302, 307, 308 with the same method and
+  body, 303 as a `GET`; at most 5; credentials (`Authorization`, `Cookie`,
+  `Headers` credentials) only on the same origin; logged (a new
+  `Log.Redirect` event). Not for operations whose response is `Raw` (they
+  return the redirect), nor `exchange` and `upload`; `?follow_redirects`
+  (`run`, `fold_pages`, `all`, `download`, `exchange`, and the `Client`
+  functions). In a browser, fetch hides redirects: they fail with a
+  transport error.
+- Pacing, per API (`API.pacing`, `Openapi_runtime.Pacing`; none by
+  default): requests and mutations in flight at most, and an interval
+  between mutations, per `Client.t` (now a record in every runner) and per
+  `Make` instance for the functions without client. The `github` profile:
+  4 requests at once, mutations one at a time and a second apart.
+- `Status` errors have the error object's `code` (a string, or an integer
+  in decimal), `param` and its other string members (`details`: Stripe's
+  `decline_code`, `doc_url`, ...); `pp_error` prints the code and the
+  parameter.
+- The runners share their retry and redirect loop (`Openapi_runtime.Loop`).

@@ -90,6 +90,10 @@ type t = {
           [Openapi_runtime.Retry.rules]): an OCaml expression, in the scope
           of the runtime module (e.g. ["{ Retry.default_rules with
           rate_limit_delay = 60. }"]); default: [Retry.default_rules]. *)
+  pacing : string option;
+      (** The generated [Api]'s pacing ([pacing], an
+          [Openapi_runtime.Pacing.t]): an OCaml expression, in the scope of
+          the runtime module; default: [Pacing.none]. *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -300,6 +304,7 @@ let default =
     env = None;
     credentials = None;
     retry_rules = None;
+    pacing = None;
     docs = (fun _ -> []);
     scope = path_scope;
   }
@@ -324,13 +329,15 @@ let anthropic =
   }
 
 (* GitHub's REST API (its specification is plain): at least a minute
-   after a secondary rate limit without Retry-After, as GitHub asks. *)
+   after a secondary rate limit without Retry-After, a few requests at
+   once, mutations one at a time and a second apart, as GitHub asks. *)
 let github =
   {
     default with
     api = "GitHub's REST API";
     spec = "GitHub's OpenAPI description";
     retry_rules = Some "{ Retry.default_rules with rate_limit_delay = 60. }";
+    pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
   }
 
 (* Stripe's API: an Idempotency-Key with each POST, which may then be

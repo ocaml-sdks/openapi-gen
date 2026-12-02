@@ -261,6 +261,84 @@ let idempotency () =
   in
   Printf.printf "  409: default %s, Cloudflare's %s\n" (conflict R.Retry.default_rules) (conflict cloudflare)
 
+(* Redirects: Location resolution, origins, methods, bodies and
+   credentials. *)
+let redirects () =
+  print_endline "== Redirects";
+  let base = "https://api.example.com/v1/repos/o/r?x=1" in
+  List.iter
+    (fun l -> Printf.printf "  %-40s %s\n" l (show (R.Redirect.resolve ~base l)))
+    [
+      "https://codeload.example.com/o/r/zip/main#frag";
+      "//other.example.com/a/b";
+      "/v2/repos/o/r";
+      "../r2";
+      "./a/./b/../c";
+      "r3?y=2";
+      "?y=2";
+      "";
+      "#top";
+      "HTTP://Example.COM";
+    ];
+  List.iter
+    (fun (a, b) -> Printf.printf "  same origin %s %s: %b\n" a b (R.Redirect.same_origin a b))
+    [
+      ("https://API.example.com/a", "https://api.example.com:443/b");
+      ("http://h/a", "http://h:80/b");
+      ("https://h/a", "http://h/a");
+      ("http://127.0.0.1:8797/a", "http://127.0.0.1:8798/a");
+      ("http://[::1]:8797/a", "http://[::1]:8797/b");
+      ("https://user@h/a", "https://h/a");
+    ];
+  let request ?(meth = "POST") ?(body = Some "{}") headers =
+    { R.meth; url = "https://api.example.com/v1/things"; headers; body }
+  in
+  let show_request = function
+    | None -> "not followed"
+    | Some (r : R.http_request) ->
+        Printf.sprintf "%s %s [%s]%s" r.meth r.url
+          (String.concat "; " (List.map fst r.headers))
+          (match r.body with Some b -> " body " ^ b | None -> "")
+  in
+  let headers = [ ("Authorization", "Bearer t"); ("x-api-key", "k"); ("Content-Type", "application/json"); ("User-Agent", "u") ] in
+  let credentials = R.Redirect.credentials (R.Headers [ ("x-api-key", "k") ]) in
+  List.iter
+    (fun (name, status, location) ->
+      Printf.printf "  %s: %s\n" name
+        (show_request
+           (R.Redirect.next ~credentials (request headers) ~status
+              ~headers:(match location with Some l -> [ ("Location", l) ] | None -> []))))
+    [
+      ("301, same host", 301, Some "/v1/things2");
+      ("302, other host", 302, Some "https://elsewhere.example.com/things");
+      ("307, other scheme", 307, Some "http://api.example.com/v1/things");
+      ("303", 303, Some "/v1/status/1");
+      ("308", 308, Some "things3");
+      ("308 without Location", 308, None);
+      ("304", 304, Some "/x");
+    ];
+  Printf.printf "  303 from a GET: %s\n"
+    (show_request (R.Redirect.next (request ~meth:"GET" ~body:None []) ~status:303 ~headers:[ ("location", "/y") ]));
+  Printf.printf "  token credentials: %s\n" (String.concat ", " (R.Redirect.credentials (R.Token "t")));
+  Format.printf "  too many: %a@." R.pp_error (R.Redirect.too_many ~status:302);
+  let raw = R.make ~meth:`GET ~path:"/zipball" ~response:R.Raw () and json = R.make ~meth:`GET ~path:"/x" ~response:R.Empty () in
+  Printf.printf "  follows: Raw %b, other %b\n" (R.Redirect.follows raw) (R.Redirect.follows json)
+
+(* Pacing: mutations reserve their start, an interval apart. *)
+let pacing () =
+  print_endline "== Pacing";
+  let t = R.Pacing.make ~mutation_interval:1. () in
+  let s = R.Pacing.schedule () in
+  Printf.printf "  waits at 0, 0, 0.5, 5: %s\n"
+    (String.concat ", "
+       (List.map (fun now -> Printf.sprintf "%.1f" (R.Pacing.reserve t s ~now)) [ 0.; 0.; 0.5; 5. ]));
+  Printf.printf "  none: %.1f\n" (R.Pacing.reserve R.Pacing.none (R.Pacing.schedule ()) ~now:0.);
+  Printf.printf "  mutating: %s\n"
+    (String.concat ", " (List.map (fun m -> Printf.sprintf "%s %b" m (R.Pacing.mutating m)) [ "GET"; "HEAD"; "POST"; "PUT"; "PATCH"; "DELETE" ]));
+  match R.Pacing.make ~max_concurrent:0 () with
+  | _ -> print_endline "  max_concurrent 0 accepted?!"
+  | exception Invalid_argument m -> Printf.printf "  %s\n" m
+
 (* Decoding errors: plain text (no ANSI escapes), and the start of a large
    body only. *)
 let op_get () = R.make ~meth:`GET ~path:"/v1/models" ~response:R.Empty ()
@@ -372,6 +450,7 @@ let log () =
       R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234; headers = [] };
       R.Log.Retry { meth; url; attempt = 1; delay = 0.5; error };
       R.Log.Failure { meth; url; attempt = 3; error };
+      R.Log.Redirect { meth; url; attempt = 1; status = 301; location = "https://api.example.com/v2/things" };
     ]
 
 (* decode_json: error messages on one line, with the path of the value. *)
@@ -529,6 +608,8 @@ let () =
   retryable ();
   rate_limits ();
   idempotency ();
+  redirects ();
+  pacing ();
   errors ();
   config ();
   log ()

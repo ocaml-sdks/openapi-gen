@@ -1184,6 +1184,171 @@ module Retry = struct
   let timed_out timeout = Transport (Printf.sprintf "timed out after %gs" timeout)
 end
 
+(* Redirects: where to, and what is kept. *)
+module Redirect = struct
+  let max = 5
+
+  (* scheme, authority, path, query (without "?"), of an absolute URL. *)
+  let split url =
+    match String.index_opt url ':' with
+    | None -> None
+    | Some i ->
+        let scheme = String.lowercase_ascii (String.sub url 0 i) in
+        let rest = String.sub url (i + 1) (String.length url - i - 1) in
+        let rest = match String.index_opt rest '#' with Some j -> String.sub rest 0 j | None -> rest in
+        if not (String.starts_with ~prefix:"//" rest) then None
+        else
+          let rest = String.sub rest 2 (String.length rest - 2) in
+          let n = String.length rest in
+          let auth_end =
+            let rec go k = if k >= n || rest.[k] = '/' || rest.[k] = '?' then k else go (k + 1) in
+            go 0
+          in
+          let authority = String.sub rest 0 auth_end in
+          let tail = String.sub rest auth_end (n - auth_end) in
+          let path, query =
+            match String.index_opt tail '?' with
+            | Some q -> (String.sub tail 0 q, Some (String.sub tail (q + 1) (String.length tail - q - 1)))
+            | None -> (tail, None)
+          in
+          Some (scheme, authority, path, query)
+
+  (* RFC 3986, 5.2.4. *)
+  let remove_dot_segments path =
+    let absolute = String.starts_with ~prefix:"/" path in
+    let segs = String.split_on_char '/' path in
+    let segs = if absolute then List.tl segs else segs in
+    let last = match List.rev segs with ("." | "..") :: _ -> true | _ -> false in
+    let out =
+      List.fold_left
+        (fun acc s -> match s with "." -> acc | ".." -> (match acc with _ :: r -> r | [] -> []) | s -> s :: acc)
+        [] segs
+    in
+    let out = List.rev (if last then "" :: out else out) in
+    (if absolute then "/" else "") ^ String.concat "/" out
+
+  let compose scheme authority path query =
+    let path = if path = "" then "/" else path in
+    scheme ^ "://" ^ authority ^ path ^ match query with Some q -> "?" ^ q | None -> ""
+
+  (* RFC 3986, 5.2.2 (without fragments, which are not sent). *)
+  let resolve ~base reference =
+    let reference = match String.index_opt reference '#' with Some j -> String.sub reference 0 j | None -> reference in
+    let reference = String.trim reference in
+    let has_scheme =
+      match String.index_opt reference ':' with
+      | Some i ->
+          i > 0
+          && String.for_all
+               (function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '+' | '-' | '.' -> true | _ -> false)
+               (String.sub reference 0 i)
+      | None -> false
+    in
+    if has_scheme then
+      Option.map (fun (s, a, p, q) -> compose s a (remove_dot_segments p) q) (split reference)
+    else
+      match split base with
+      | None -> None
+      | Some (scheme, authority, bpath, bquery) ->
+          if String.starts_with ~prefix:"//" reference then
+            Option.map (fun (s, a, p, q) -> compose s a (remove_dot_segments p) q) (split (scheme ^ ":" ^ reference))
+          else
+            let rpath, rquery =
+              match String.index_opt reference '?' with
+              | Some q -> (String.sub reference 0 q, Some (String.sub reference (q + 1) (String.length reference - q - 1)))
+              | None -> (reference, None)
+            in
+            if rpath = "" then Some (compose scheme authority bpath (match rquery with Some _ -> rquery | None -> bquery))
+            else if String.starts_with ~prefix:"/" rpath then Some (compose scheme authority (remove_dot_segments rpath) rquery)
+            else
+              let merged =
+                if authority <> "" && bpath = "" then "/" ^ rpath
+                else match String.rindex_opt bpath '/' with Some k -> String.sub bpath 0 (k + 1) ^ rpath | None -> rpath
+              in
+              Some (compose scheme authority (remove_dot_segments merged) rquery)
+
+  (* Scheme, host (lowercase) and port (with the scheme's default). *)
+  let origin url =
+    match split url with
+    | None -> None
+    | Some (scheme, authority, _, _) ->
+        let hostport = match String.rindex_opt authority '@' with Some k -> String.sub authority (k + 1) (String.length authority - k - 1) | None -> authority in
+        let host, port =
+          let n = String.length hostport in
+          let colon =
+            if n > 0 && hostport.[0] = '[' then
+              match String.index_opt hostport ']' with
+              | Some k when k + 1 < n && hostport.[k + 1] = ':' -> Some (k + 1)
+              | _ -> None
+            else String.rindex_opt hostport ':'
+          in
+          match colon with
+          | Some k -> (String.sub hostport 0 k, String.sub hostport (k + 1) (n - k - 1))
+          | None -> (hostport, "")
+        in
+        let port = match (port, scheme) with "", "https" -> "443" | "", "http" -> "80" | p, _ -> p in
+        Some (scheme, String.lowercase_ascii host, port)
+
+  let same_origin a b = match (origin a, origin b) with Some x, Some y -> x = y | _ -> false
+
+  let credentials auth =
+    let names = match auth with Token _ -> [] | Headers h -> List.map (fun (k, _) -> String.lowercase_ascii k) h in
+    [ "authorization"; "proxy-authorization"; "cookie" ] @ names
+
+  let header headers name =
+    Option.map snd (List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers)
+
+  let without names headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) headers
+
+  let next ?(credentials = credentials (Headers [])) (r : http_request) ~status ~headers =
+    if not (List.mem status [ 301; 302; 303; 307; 308 ]) then None
+    else
+      match Option.bind (header headers "location") (fun l -> resolve ~base:r.url l) with
+      | None -> None
+      | Some url ->
+          let see_other = status = 303 && r.meth <> "GET" && r.meth <> "HEAD" in
+          let hs =
+            if see_other then
+              without
+                [ "content-type"; "content-length"; "content-encoding"; "content-language"; "content-location"; "content-range"; "transfer-encoding" ]
+                r.headers
+            else r.headers
+          in
+          let hs = if same_origin r.url url then hs else without credentials hs in
+          Some { meth = (if see_other then "GET" else r.meth); url; headers = hs; body = (if see_other then None else r.body) }
+
+  let too_many ~status = Unexpected { status; reason = Printf.sprintf "too many redirects (more than %d)" max; body = "" }
+
+  let follows (type a) (op : a op) = match op.response with Raw -> false | _ -> true
+end
+
+(* Pacing: a cap on concurrent requests, and an interval between mutations. *)
+module Pacing = struct
+  type t = { max_concurrent : int option; max_concurrent_mutations : int option; mutation_interval : float }
+
+  let none = { max_concurrent = None; max_concurrent_mutations = None; mutation_interval = 0. }
+
+  let make ?max_concurrent ?max_concurrent_mutations ?(mutation_interval = 0.) () =
+    let check what = function Some n when n < 1 -> invalid_arg ("Openapi_runtime.Pacing.make: " ^ what ^ " < 1") | _ -> () in
+    check "max_concurrent" max_concurrent;
+    check "max_concurrent_mutations" max_concurrent_mutations;
+    if not (mutation_interval >= 0.) then invalid_arg "Openapi_runtime.Pacing.make: mutation_interval < 0";
+    { max_concurrent; max_concurrent_mutations; mutation_interval }
+
+  let mutating meth = match String.uppercase_ascii meth with "GET" | "HEAD" | "OPTIONS" -> false | _ -> true
+
+  type schedule = { mutable next : float }
+
+  let schedule () = { next = neg_infinity }
+
+  let reserve t s ~now =
+    if t.mutation_interval <= 0. then 0.
+    else
+      let start = Float.max now s.next in
+      s.next <- start +. t.mutation_interval;
+      start -. now
+end
+
 module Log = struct
   type event =
     | Request of { meth : string; url : string; attempt : int }
@@ -1197,8 +1362,10 @@ module Log = struct
       }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }
+    | Redirect of { meth : string; url : string; attempt : int; status : int; location : string }
 
   let pp ppf = function
+    | Redirect { meth; url; status; location; _ } -> Format.fprintf ppf "%s %s: %d, to %s" meth url status location
     | Request { meth; url; attempt } ->
         Format.fprintf ppf "%s %s%s" meth url (if attempt > 1 then Printf.sprintf " (attempt %d)" attempt else "")
     | Response { meth; url; status; duration; _ } -> Format.fprintf ppf "%s %s: %d in %.3fs" meth url status duration
@@ -1213,7 +1380,8 @@ module Log = struct
   let from_env ?(var = "OPENAPI_LOG") ?name ?(getenv = Sys.getenv_opt) () =
     match Option.map (fun s -> String.lowercase_ascii (String.trim s)) (getenv var) with
     | Some "debug" -> Some (to_stderr ?name)
-    | Some "info" -> Some (function (Retry _ | Failure _) as e -> to_stderr ?name e | Request _ | Response _ -> ())
+    | Some "info" ->
+        Some (function (Retry _ | Failure _) as e -> to_stderr ?name e | Request _ | Response _ | Redirect _ -> ())
     | _ -> None
 
   let resolver from_env =
@@ -1245,6 +1413,56 @@ module Config = struct
     { auth; base_url; timeout; retry; log; user_agent }
 end
 
+(* The retry and redirect loop of every runner, over its I/O monad. *)
+module Loop (M : sig
+  type 'a t
+
+  val return : 'a -> 'a t
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val fail : exn -> 'a t
+end) =
+struct
+  type 'a outcome = Done of 'a | Failed of error * Retry.verdict | Redirect of int * http_request
+
+  let report log event = match log with Some f -> f (event ()) | None -> ()
+
+  let run ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+    let fail ~meth ~url ~attempt error =
+      report log (fun () -> Log.Failure { meth; url; attempt; error });
+      M.fail (Error error)
+    in
+    let rec loop ~attempt ~hops ~idempotent (request : http_request) =
+      let meth = request.meth and url = request.url in
+      let redirect ~status ~headers = if follow then Redirect.next ~credentials request ~status ~headers else None in
+      let attempt_once () =
+        report log (fun () -> Log.Request { meth; url; attempt });
+        let started = now () in
+        let response ~status ~headers =
+          report log (fun () ->
+              Log.Response { meth; url; attempt; status; duration = now () -. started; headers = rate_limit_headers headers })
+        in
+        once ~attempt ~response ~redirect request
+      in
+      M.bind (pace ~meth attempt_once) (function
+        | Done v -> M.return v
+        | Redirect (status, next) ->
+            if hops >= Redirect.max then fail ~meth ~url ~attempt (Redirect.too_many ~status)
+            else (
+              report log (fun () -> Log.Redirect { meth; url; attempt; status; location = next.url });
+              (* A 303 turns a POST into a GET, which may be sent again. *)
+              let idempotent = idempotent || (next.meth <> meth && not (Pacing.mutating next.meth)) in
+              loop ~attempt ~hops:(hops + 1) ~idempotent next)
+        | Failed (error, verdict) -> (
+            match Retry.decide retry rules ~idempotent ~attempt verdict with
+            | Some delay ->
+                report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
+                on_retry ~attempt ~delay error;
+                M.bind (sleep delay) (fun () -> loop ~attempt:(attempt + 1) ~hops ~idempotent request)
+            | None -> fail ~meth ~url ~attempt error))
+    in
+    loop ~attempt:1 ~hops:0 ~idempotent request
+end
+
 module type IO = sig
   type 'a t
 
@@ -1273,6 +1491,7 @@ module type API = sig
   val user_agent : string
   val headers : (string * string) list
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
+  val pacing : Pacing.t
   val retry_rules : Retry.rules
 
   val config_from_env :
@@ -1300,6 +1519,7 @@ struct
   let log_from_env ?getenv () = Log.from_env ~var:(var "LOG") ~name:log_name ?getenv ()
   let log = Log.resolver (fun () -> log_from_env ())
   let retry_rules = Retry.default_rules
+  let pacing = Pacing.none
 
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
     let get k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None in

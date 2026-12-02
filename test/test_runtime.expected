@@ -124,6 +124,39 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   POST, the op's key, no rules: false (503: fail, transport: fail, 429: retry), key mine
   two requests, two keys: true
   409: default fail, Cloudflare's retry (safe true)
+== Redirects
+  https://codeload.example.com/o/r/zip/main#frag https://codeload.example.com/o/r/zip/main
+  //other.example.com/a/b                  https://other.example.com/a/b
+  /v2/repos/o/r                            https://api.example.com/v2/repos/o/r
+  ../r2                                    https://api.example.com/v1/repos/r2
+  ./a/./b/../c                             https://api.example.com/v1/repos/o/a/c
+  r3?y=2                                   https://api.example.com/v1/repos/o/r3?y=2
+  ?y=2                                     https://api.example.com/v1/repos/o/r?y=2
+                                           https://api.example.com/v1/repos/o/r?x=1
+  #top                                     https://api.example.com/v1/repos/o/r?x=1
+  HTTP://Example.COM                       http://Example.COM/
+  same origin https://API.example.com/a https://api.example.com:443/b: true
+  same origin http://h/a http://h:80/b: true
+  same origin https://h/a http://h/a: false
+  same origin http://127.0.0.1:8797/a http://127.0.0.1:8798/a: false
+  same origin http://[::1]:8797/a http://[::1]:8797/b: true
+  same origin https://user@h/a https://h/a: true
+  301, same host: POST https://api.example.com/v1/things2 [Authorization; x-api-key; Content-Type; User-Agent] body {}
+  302, other host: POST https://elsewhere.example.com/things [Content-Type; User-Agent] body {}
+  307, other scheme: POST http://api.example.com/v1/things [Content-Type; User-Agent] body {}
+  303: GET https://api.example.com/v1/status/1 [Authorization; x-api-key; User-Agent]
+  308: POST https://api.example.com/v1/things3 [Authorization; x-api-key; Content-Type; User-Agent] body {}
+  308 without Location: not followed
+  304: not followed
+  303 from a GET: GET https://api.example.com/y []
+  token credentials: authorization, proxy-authorization, cookie
+  too many: HTTP 302, unexpected response: too many redirects (more than 5)
+  follows: Raw false, other true
+== Pacing
+  waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
+  none: 0.0
+  mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true
+  Openapi_runtime.Pacing.make: max_concurrent < 1
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes
@@ -162,3 +195,4 @@ GET https://api.example.com/v1/things (attempt 2)
 GET https://api.example.com/v1/things: 200 in 0.123s
 GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
+GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things

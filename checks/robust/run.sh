@@ -1,6 +1,6 @@
 #!/bin/sh
 # run.sh [PORT] VARIANT...: run the robustness checks against
-# fault_server.py, after `dune build` of the variants (native, native_cohttp,
+# fault_server.py (on PORT and PORT+1), after `dune build` of the variants (native, native_cohttp,
 # native_eio, native_async: .exe; node: node.bc.js, run with node). Prints
 # each output, and fails unless every variant has the outcome (ok or error)
 # of checks/robust/outcomes.expected for each case.
@@ -25,6 +25,10 @@ for v in "$@"; do
   test "$(grep -c 'ok, server saw' "$TMP/$v.txt")" -ge 6
   # A reset beyond max_retry_after: an error at once, saying when.
   awk '/^primary limit, reset in an hour/ { found = 1; ok = /resets at/; next }
+       found == 1 { if (/^    retry/) ok = 0; found = 2 }
+       END { exit !ok }' "$TMP/$v.txt"
+  # A redirect loop: an error at the limit, not retried.
+  awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }
        END { exit !ok }' "$TMP/$v.txt"
   # Each case's outcome (ok or error), without timings.
