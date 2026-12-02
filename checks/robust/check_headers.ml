@@ -42,3 +42,24 @@ let links_op id =
     ~response:(R.Link_page (Jsont.int, None)) ()
 
 let pages l = if l = [ 1; 2 ] then "ok, 2 pages" else "error: " ^ String.concat "," (List.map string_of_int l)
+
+(* Two GETs of /etag through a cache: the second a 304, answered with the
+   first's body, its X-Poll-Interval seen by the hook. *)
+let conditional a b poll =
+  if a = 1 && b = 1 && poll = Some 60. then "ok, the first body twice, poll 60s"
+  else Printf.sprintf "error: %d then %d, poll %s" a b (match poll with Some p -> string_of_float p | None -> "-")
+
+(* Two tokens, one cache: the second gets its own 200. *)
+let fresh a b = if a = 1 && b = 2 then "ok, 1 then 2" else Printf.sprintf "error: %d then %d" a b
+
+(* A request target with escapes of unreserved characters, sub-delimiters,
+   ':', '@', '/' and '%': sent as is, the server sees it as is. *)
+let target_path id = "/target/a%41b%2Bc%3Ad%40e%21f%2Fg%25h~i/" ^ id
+
+let target_op id =
+  let module R = Openapi_runtime in
+  R.make ~meth:`GET ~path:(target_path id) ~query:[ ("q", "+A") ] ~response:R.Text ()
+
+(* What to_http makes of it (the query value encoded: "%2BA"). *)
+let same_target id got =
+  if got = target_path id ^ "?q=%2BA" then "ok, sent as built" else "error: the server saw " ^ got

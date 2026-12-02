@@ -12,6 +12,7 @@ closed port (transport error) error
 primary limit, reset in 2s ok
 primary limit, reset in an hour error
 secondary limit, Retry-After: 1 ok
+403 with Retry-After, by default error
 secondary limit, 1s minimum ok
 secondary limit, backoff too soon error
 POST 503, not retried error
@@ -56,6 +57,11 @@ truncated chunked body, exchange error
 truncated body after a POST error
 truncated once, then retried ok
 logged URL, key redacted ok
+conditional GET: 304, cached body ok
+cache: another token, a fresh 200 ok
+per-call Accept header ok
+download with a per-call Accept ok
+request target sent as built ok
 exchange on a file:// URL error
 redirect to file://, not followed ok
 upload, CR LF in the content type ok

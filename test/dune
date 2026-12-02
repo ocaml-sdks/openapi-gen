@@ -3,4 +3,4 @@
 (test
  (name test_runtime)
  (package openapi-runtime)
- (libraries openapi_runtime jsont jsont.bytesrw))
+ (libraries openapi_runtime jsont jsont.bytesrw ptime))

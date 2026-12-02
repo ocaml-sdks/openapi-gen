@@ -15,6 +15,7 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
+module Github = Openapi_lwt.Make (Api (struct let rules = R.Retry.github_rules end))
 module Stripe = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
 
 (* APIs with pacing: mutations 0.5 s apart, at most 2 requests at once;
@@ -48,7 +49,7 @@ let run ~now ~sleep ~base_url =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -64,6 +65,7 @@ let run ~now ~sleep ~base_url =
                   (Openapi_lwt.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                   op
             | `Default -> Openapi_lwt.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
+            | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
             | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op))
         (function Openapi_lwt.Error e -> Lwt.return (Format.asprintf "error: %a" R.pp_error e) | e -> Lwt.fail e)
@@ -84,11 +86,12 @@ let run ~now ~sleep ~base_url =
   let* () = case "Client.from_env, User-Agent" ~via_client:true ~user_agent:"robust-check/1" "/ua" in
   let* () = case "closed port (transport error)" ~base_url:"http://127.0.0.1:1" ~retry:{ Openapi_lwt.default_retry with initial_delay = 0.2 } "/x" in
   (* Rate limits, idempotency, 409. *)
-  let* () = case "primary limit, reset in 2s" "/primary" in
-  let* () = case "primary limit, reset in an hour" "/primaryfar" in
-  let* () = case "secondary limit, Retry-After: 1" "/secondary" in
-  let* () = case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
-  let* () = case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
+  let* () = case "primary limit, reset in 2s" ~api:`Github "/primary" in
+  let* () = case "primary limit, reset in an hour" ~api:`Github "/primaryfar" in
+  let* () = case "secondary limit, Retry-After: 1" ~api:`Github "/secondary" in
+  let* () = case "403 with Retry-After, by default" "/secondary/default" in
+  let* () = case "secondary limit, 1s minimum" ~api:`Github ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" ~api:`Github ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
   let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
   let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
   let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in
@@ -189,7 +192,7 @@ let run ~now ~sleep ~base_url =
   in
   let* () =
     scase "download, secondary limit, retried" (fun () ->
-        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
+        let* d = Github.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
   in
   (* Redirects. *)
@@ -293,6 +296,41 @@ let run ~now ~sleep ~base_url =
         Lwt.map (fun _ -> Check_headers.redacted !urls) (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
   in
   (* Downloads left unread (more than the threads of a pool), then a request. *)
+  (* GitHub: conditional requests, per-call headers. *)
+  let etag_op path = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
+  let* () =
+    scase "conditional GET: 304, cached body" (fun () ->
+        let cache = R.Cache.lru () in
+        let c = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache auth in
+        let poll = ref None in
+        let on_response ~status:_ ~headers = poll := R.poll_interval headers in
+        let* a = Openapi_lwt.Client.run c (etag_op "/etag") in
+        let* b = Openapi_lwt.Client.run ~on_response c (etag_op "/etag") in
+        Lwt.return (Check_headers.conditional a b !poll))
+  in
+  let* () =
+    scase "cache: another token, a fresh 200" (fun () ->
+        let cache = R.Cache.lru () in
+        let c1 = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache (R.Token "a")
+        and c2 = Openapi_lwt.Client.make ~base_url ~timeout:5. ~cache (R.Token "b") in
+        let* a = Openapi_lwt.Client.run c1 (etag_op "/etagauth") in
+        let* b = Openapi_lwt.Client.run c2 (etag_op "/etagauth") in
+        Lwt.return (Check_headers.fresh a b))
+  in
+  let* () =
+    scase "per-call Accept header" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_lwt.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (etag_op "/accept")))
+  in
+  let* () =
+    scase "download with a per-call Accept" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (raw "/accept/download") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  let* () =
+    scase "request target sent as built" (fun () ->
+        Lwt.map (Check_headers.same_target id) (Openapi_lwt.run ~base_url ~timeout:5. ~auth (Check_headers.target_op id)))
+  in
   (* Review fixes: schemes, header values, upload sources, Link headers,
      URLs without host. *)
   let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in

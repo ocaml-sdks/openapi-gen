@@ -78,10 +78,12 @@ from the library's name). Profiles can say otherwise: Anthropic's reads
 
 Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
 
-- rate limits (429, and GitHub's 403s: `x-ratelimit-remaining: 0`, or a
-  secondary limit), whatever the method, after `Retry-After` or until
+- rate limits (429; with GitHub's rules, `Retry.github_rules`, also its
+  403s: `x-ratelimit-remaining: 0`, or a secondary limit), whatever the
+  method, after `Retry-After` or until
   `x-ratelimit-reset`, or after a secondary limit without either, a
-  minute (then twice as long), as GitHub asks, whatever the API; when
+  minute (then twice as long), as GitHub asks (on a 429 with any API's
+  rules, on a 403 with GitHub's); when
   that is further away than `max_retry_after`
   (60 s), the request fails at once with `Rate_limited`, which says when
   the limit resets and keeps the rate-limit headers and request ids;
@@ -125,6 +127,27 @@ in the `github` profile's rules); `P.fold_connection` follows a
 connection's pages (`pageInfo { hasNextPage endCursor }`, an `after`
 variable). The `github` profile also sends GitHub's recommended headers
 (`Accept: application/vnd.github+json`, `X-GitHub-Api-Version`).
+
+For GitHub, also:
+
+- **Conditional requests**: a client made with a cache
+  (`Github.Client.make ~cache:(Openapi_runtime.Cache.lru ()) auth`) sends
+  `If-None-Match` (or `If-Modified-Since`) with a `GET` it has answered
+  before, and decodes the stored response on a `304`, which GitHub does
+  not count against its primary rate limit. Entries are per URL and
+  request headers (so per token and `Accept`); only `run`, `fold_pages`
+  and `all` use them.
+- **Per-call headers**: `~headers:[ ("Accept",
+  "application/vnd.github.raw") ]` (file contents),
+  `application/vnd.github.star+json` (dated stargazers): they replace the
+  operation's headers of the same names.
+- **Response headers**: `~on_response:(fun ~status ~headers -> ...)` sees
+  every response, e.g. `X-Poll-Interval` (`Openapi_runtime.poll_interval`)
+  when polling notifications or events.
+- **Errors must not be ignored**: GitHub may restrict or suspend an
+  integration that keeps sending requests that fail (4xx or 5xx, rate
+  limits included); stop or slow down instead of retrying blindly. A
+  private resource the credentials cannot see is a `404`, not a `403`.
 
 ## Packages
 

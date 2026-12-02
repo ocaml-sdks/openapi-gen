@@ -118,9 +118,11 @@ let retryable () =
     | `Error (_, R.Retry.Fail) -> "fail"
   in
   let conflict = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true } in
+  let github = R.Retry.github_rules in
   List.iter
     (fun status ->
-      Printf.printf "%d: default %s; retrying 409 %s\n" status (decode status) (decode ~rules:conflict status))
+      Printf.printf "%d: default %s; retrying 409 %s; GitHub's %s\n" status (decode status) (decode ~rules:conflict status)
+        (decode ~rules:github status))
     [ 200; 400; 403; 408; 409; 429; 500; 503 ];
   let r = R.Retry.make ~max_retries:5 ~rate_limit_delay:2. () in
   Printf.printf "make: %d retries, %.1fs, %.1fs, rate limits %s\n" r.max_retries r.initial_delay r.max_delay
@@ -163,7 +165,7 @@ let rate_limits () =
   in
   List.iter
     (fun (name, status, headers, body) ->
-      match R.Retry.decode ~now ~headers (op ()) ~status body with
+      match R.Retry.decode ~rules:R.Retry.github_rules ~now ~headers (op ()) ~status body with
       | `Ok () -> Printf.printf "  %s: ok?!\n" name
       | `Error (e, v) ->
           Format.printf "  %s: %s@.    %a@." name (show_verdict v) R.pp_error e;
@@ -211,9 +213,9 @@ let rate_limits () =
   (* GitHub's secondary limit without Retry-After: 60 s, then 120 s, with
      the default rules too; the policy's minimum still wins. *)
   let secondary_verdict =
-    R.Retry.classify ~now ~status:403 ~headers:[] secondary
+    R.Retry.classify ~now ~status:429 ~headers:[] secondary
   in
-  Printf.printf "  secondary message, default rules: %s, %s, %s; policy's 1s: %s; 0 (backoff): %b\n"
+  Printf.printf "  secondary message (429), default rules: %s, %s, %s; policy's 1s: %s; 0 (backoff): %b\n"
     (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 1 secondary_verdict)
     (decide ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 2 secondary_verdict)
     (decide 2 secondary_verdict)
@@ -355,19 +357,19 @@ let loop () =
   print_endline "== Loop";
   let events = ref [] in
   let log e = events := Format.asprintf "%a" R.Log.pp e :: !events in
-  let run ?(idempotent = false) name script (request : R.http_request) =
+  let run ?(idempotent = false) ?cache ?on_response name script (request : R.http_request) =
     events := [];
     let script = ref script in
-    let once ~attempt:_ ~response ~redirect (r : R.http_request) =
+    let once ~attempt:_ ~response ~received ~redirect (r : R.http_request) =
       match !script with
       | [] -> L.Done "out of script"
       | step :: rest ->
           script := rest;
-          step ~response ~redirect r
+          step ~response ~received ~redirect r
     in
     let result =
       match
-        L.run ~log:(Some log) ~retry:(R.Retry.make ~initial_delay:0. ()) ~rules:R.Retry.default_rules ~idempotent
+        L.run ?cache ?on_response ~log:(Some log) ~retry:(R.Retry.make ~initial_delay:0. ()) ~rules:R.Retry.default_rules ~idempotent
           ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
           ~follow:true ~credentials:[] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~meth:_ f -> f ()) request once
       with
@@ -377,20 +379,99 @@ let loop () =
     Printf.printf "  %s: %s\n" name result;
     List.iter (fun e -> Printf.printf "    %s\n" e) (List.rev !events)
   in
-  let redirect_to status location ~response ~redirect (_ : R.http_request) =
+  let redirect_to status location ~response ~received:_ ~redirect (_ : R.http_request) =
     let headers = [ ("Location", location) ] in
     response ~status ~headers;
     match redirect ~status ~headers with Some next -> L.Redirect (status, next) | None -> L.Done "not followed"
   in
-  let transport ~response:_ ~redirect:_ (_ : R.http_request) = L.Failed (R.Transport "connection reset", R.Retry.transport) in
-  let ok ~response ~redirect:_ (r : R.http_request) =
+  let transport ~response:_ ~received:_ ~redirect:_ (_ : R.http_request) = L.Failed (R.Transport "connection reset", R.Retry.transport) in
+  let ok ~response ~received:_ ~redirect:_ (r : R.http_request) =
     response ~status:200 ~headers:[];
     L.Done (r.meth ^ " " ^ r.url)
   in
   let post = { R.meth = "POST"; url = "https://api.example.com/v1/jobs"; headers = []; body = Some "{}" } in
   run "POST, 303, then a transport error" [ redirect_to 303 "/v1/jobs/1"; transport; ok ] post;
   run "POST, a transport error" [ transport; ok ] post;
-  run "302 six times" (List.init 6 (fun _ -> redirect_to 302 "/v1/again")) { post with meth = "GET"; body = None }
+  run "302 six times" (List.init 6 (fun _ -> redirect_to 302 "/v1/again")) { post with meth = "GET"; body = None };
+  (* Conditional requests: a 304 answered from the cache, with the hook
+     seeing the 304's headers; validators never follow a redirect. *)
+  let validator (r : R.http_request) =
+    match List.assoc_opt "If-None-Match" r.headers with Some v -> "If-None-Match " ^ v | None -> "no validator"
+  in
+  let fresh tag body ~response:_ ~received ~redirect:_ (r : R.http_request) =
+    let _, _, b = received ~status:200 ~headers:[ ("ETag", tag); ("Link", {|<https://h/?page=2>; rel="next"|}) ] body in
+    L.Done (Printf.sprintf "%s, sent with %s" b (validator r))
+  in
+  let not_modified ~response:_ ~received ~redirect:_ (r : R.http_request) =
+    let status, headers, b = received ~status:304 ~headers:[ ("ETag", {|"v1"|}); ("X-Poll-Interval", "60") ] "" in
+    L.Done
+      (Printf.sprintf "%d %s, Link kept %b, sent with %s" status b (List.mem_assoc "Link" headers) (validator r))
+  in
+  let seen ~response:_ ~received:_ ~redirect:_ (r : R.http_request) = L.Done ("after the redirect: " ^ validator r) in
+  let cache = R.Cache.lru () in
+  let get = { R.meth = "GET"; url = "https://api.github.com/notifications"; headers = [ ("Authorization", "Bearer a") ]; body = None } in
+  let on_response ~status ~headers =
+    Printf.printf "    on_response: %d, poll interval %s\n" status
+      (match R.poll_interval headers with Some d -> Printf.sprintf "%.0fs" d | None -> "-")
+  in
+  run ~cache ~on_response "GET, an ETag" [ fresh {|"v1"|} "first" ] get;
+  run ~cache ~on_response "GET again, 304" [ not_modified ] get;
+  run ~cache "GET again, redirected" [ redirect_to 302 "/elsewhere"; seen ] get
+
+(* The cache's rules, request by request. *)
+let cache () =
+  print_endline "== Cache";
+  let get ?(headers = [ ("Authorization", "Bearer a"); ("Accept", "application/json") ]) ?(meth = "GET") url =
+    { R.meth; url; headers; body = None }
+  in
+  (* [exchange c r ~status ~headers body]: what is sent, and what is
+     decoded. *)
+  let exchange c r ~status ~headers body =
+    let sent, received = R.Cache.prepare (Some c) r in
+    let (status, _, body), hit = received ~status ~headers body in
+    let v =
+      List.filter_map
+        (fun (k, v) -> if List.mem (String.lowercase_ascii k) [ "if-none-match"; "if-modified-since" ] then Some (k ^ ": " ^ v) else None)
+        sent.headers
+    in
+    Printf.sprintf "sent [%s], got %d %S%s" (String.concat "; " v) status body (if hit then " (cached)" else "")
+  in
+  let show name s = Printf.printf "  %s: %s\n" name s in
+  let c = R.Cache.lru () in
+  let u = "https://api.github.com/repos/o/r" in
+  show "first" (exchange c (get u) ~status:200 ~headers:[ ("ETag", {|W/"1"|}) ] "one");
+  show "then 304" (exchange c (get u) ~status:304 ~headers:[] "");
+  show "another token" (exchange c (get ~headers:[ ("Authorization", "Bearer b"); ("Accept", "application/json") ] u) ~status:304 ~headers:[] "");
+  show "another Accept" (exchange c (get ~headers:[ ("Authorization", "Bearer a"); ("Accept", "application/vnd.github.raw") ] u) ~status:200 ~headers:[] "raw");
+  show "headers in another order" (exchange c (get ~headers:[ ("Accept", "application/json"); ("Authorization", "Bearer a") ] u) ~status:304 ~headers:[] "");
+  show "the caller's own validator" (exchange c (get ~headers:[ ("Authorization", "Bearer a"); ("Accept", "application/json"); ("If-None-Match", "x") ] u) ~status:304 ~headers:[] "");
+  show "a POST" (exchange c (get ~meth:"POST" u) ~status:200 ~headers:[ ("ETag", "p") ] "posted");
+  show "a 304 without entry" (exchange c (get (u ^ "/x")) ~status:304 ~headers:[] "");
+  let u2 = u ^ "/issues" in
+  show "Last-Modified" (exchange c (get u2) ~status:200 ~headers:[ ("Last-Modified", "Tue, 01 Dec 2026 10:00:00 GMT") ] "issues");
+  show "then 304" (exchange c (get u2) ~status:304 ~headers:[] "");
+  show "no-store" (exchange c (get (u ^ "/ns")) ~status:200 ~headers:[ ("ETag", "n"); ("Cache-Control", "private, no-store") ] "ns");
+  show "then" (exchange c (get (u ^ "/ns")) ~status:304 ~headers:[] "");
+  show "a 404 with an ETag" (exchange c (get (u ^ "/404")) ~status:404 ~headers:[ ("ETag", "e") ] "missing");
+  show "then" (exchange c (get (u ^ "/404")) ~status:304 ~headers:[] "");
+  let small = R.Cache.lru ~size:1 ~max_body:3 () in
+  show "size 1: a" (exchange small (get (u ^ "/a")) ~status:200 ~headers:[ ("ETag", "a") ] "aaa");
+  show "size 1: b" (exchange small (get (u ^ "/b")) ~status:200 ~headers:[ ("ETag", "b") ] "bbb");
+  show "size 1: a again (evicted)" (exchange small (get (u ^ "/a")) ~status:304 ~headers:[] "");
+  show "a body over max_body" (exchange small (get (u ^ "/c")) ~status:200 ~headers:[ ("ETag", "c") ] "cccc");
+  show "then" (exchange small (get (u ^ "/c")) ~status:304 ~headers:[] "");
+  Printf.printf "  no cache: %s\n"
+    (let sent, received = R.Cache.prepare None (get u) in
+     let (status, _, _), hit = received ~status:304 ~headers:[] "" in
+     Printf.sprintf "%d headers sent, %d, hit %b" (List.length sent.headers) status hit);
+  (* Per-call headers: the call's replace the op's. *)
+  let op = R.make ~meth:`GET ~path:"/x" ~headers:[ ("Accept", "application/json"); ("X-A", "1") ] ~response:R.Empty () in
+  Printf.printf "  add_headers: %s\n"
+    (String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) (R.add_headers [ ("accept", "application/vnd.github.raw") ] op).headers));
+  Printf.printf "  poll_interval: %s, %s, %s\n"
+    (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval [ ("X-Poll-Interval", "60") ]))
+    (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval [ ("x-poll-interval", "soon") ]))
+    (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval []))
 
 (* Pacing: mutations reserve their start, an interval apart. *)
 let pacing () =
@@ -523,7 +604,8 @@ let log () =
     [
       R.Log.Request { meth; url; attempt = 1 };
       R.Log.Request { meth; url; attempt = 2 };
-      R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234; headers = [] };
+      R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234; headers = []; cached = false };
+      R.Log.Response { meth; url; attempt = 1; status = 304; duration = 0.1234; headers = []; cached = true };
       R.Log.Retry { meth; url; attempt = 1; delay = 0.5; error };
       R.Log.Failure { meth; url; attempt = 3; error };
       R.Log.Redirect { meth; url; attempt = 1; status = 301; location = "https://api.example.com/v2/things" };
@@ -737,6 +819,27 @@ let formats () =
   print_endline "uint64_string:";
   List.iter (show_i R.uint64_string) [ {|"18446744073709551615"|}; {|"9223372036854775808"|}; "7"; {|"-1"|}; {|"18446744073709551616"|} ];
   Printf.printf "  uint64_to_string (-1L): %s\n" (R.uint64_to_string (-1L));
+  (* Numbers with a fraction are not integers (they were truncated). *)
+  print_endline "fractions:";
+  List.iter (show_i R.int64) [ "1.5"; "-2.5"; "3.0"; "1e3" ];
+  List.iter (show_i R.int64_string) [ "1.5" ];
+  List.iter (show_i R.uint64_string) [ "2.25" ];
+  List.iter
+    (fun s ->
+      match dec R.Uint32.jsont s with
+      | Ok v -> Printf.printf "  uint32 %s -> %Ld\n" s (R.Uint32.to_int64 v)
+      | Error e -> Printf.printf "  uint32 %s -> error: %s\n" s e)
+    [ "7"; "7.5"; "4294967296" ];
+  (match dec R.unix_time "1.5" with
+  | Ok t -> Printf.printf "  unix_time 1.5 -> %s (kept)\n" (Format.asprintf "%a" (Ptime.pp_rfc3339 ~frac_s:1 ()) t)
+  | Error e -> Printf.printf "  unix_time 1.5 -> error: %s\n" e);
+  Printf.printf "  Uint32.of_int_exn 3: %Ld; -1: %s\n"
+    (R.Uint32.to_int64 (R.Uint32.of_int_exn 3))
+    (match R.Uint32.of_int_exn (-1) with _ -> "accepted?!" | exception Invalid_argument m -> m);
+  (* Reserved paths: pchar and '/' kept, the rest ('%' too) encoded. *)
+  List.iter
+    (fun s -> Printf.printf "  path_reserved %S -> %s\n" s (R.path_reserved s))
+    [ "projects/p/topics/r+s~t%41"; "a b?c#d[e]f"; "users/sa@p.iam.gserviceaccount.com:x"; "!$&'()*,;="; "\xC3\xA9" ];
   print_endline "base64:";
   let bytes = String.init 256 Char.chr in
   List.iter
@@ -762,6 +865,7 @@ let () =
   idempotency ();
   redirects ();
   loop ();
+  cache ();
   pacing ();
   errors ();
   config ();

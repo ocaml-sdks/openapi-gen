@@ -53,7 +53,7 @@ let () =
 
 let () =
   print_endline "classification (the github profile's rules: Graphql.classify):";
-  let rules = { R.Retry.default_rules with rate_limit_delay = 60.; classify = G.classify R.Retry.default_rules.classify } in
+  let rules = { R.Retry.github_rules with classify = G.classify R.Retry.github_rules.classify } in
   let now = 1_700_000_000. in
   let case name ~status ~headers body =
     let op = G.op ~query data_jsont in

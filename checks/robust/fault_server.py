@@ -52,6 +52,13 @@ Review fixes:
   /tofile/ID     302 to file://CWD/checks/robust/outcomes.expected
   /links/ID      ?page=1 (or none): [1], with two Link headers, rel="prev"
                  then REL="NEXT" (to ?page=2, with a fragment); ?page=2: [2]
+GitHub:
+  /etag/ID       200 {"hits": N} with ETag "v-PATH" and X-Poll-Interval: 60;
+                 304 (with a Content-Length, no body) if If-None-Match is it
+  /etagauth/ID   the same, the ETag naming the request's token; a
+                 validator from another token is a 400
+  /accept/ID     200 if Accept is application/vnd.github.raw, else 415
+  /target/...    200, the request target as received (text)
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
@@ -226,6 +233,35 @@ class Handler(BaseHTTPRequestHandler):
         n = self.count()
         now = time.time()
         kind = self.path.strip("/").split("/")[0]
+        if kind == "target":
+            data = self.path.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if kind in ("etag", "etagauth"):
+            token = (self.headers.get("Authorization") or "").split(" ")[-1]
+            tag = '"v-%s%s"' % (self.path, "-" + token if kind == "etagauth" else "")
+            inm = self.headers.get("If-None-Match")
+            if inm is not None and inm != tag:
+                return self.reply(400, {"error": {"type": "invalid_request", "message": "If-None-Match " + inm}})
+            if inm == tag:
+                try:
+                    self.send_response(304)
+                    self.send_header("ETag", tag)
+                    self.send_header("X-Poll-Interval", "60")
+                    self.send_header("Content-Length", "11")
+                    self.end_headers()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+            return self.reply(200, {"hits": n}, [("ETag", tag), ("X-Poll-Interval", "60")])
+        if kind == "accept":
+            if self.headers.get("Accept") == "application/vnd.github.raw":
+                return self.reply(200, {"hits": n})
+            return self.reply(415, {"error": {"type": "invalid_request", "message": "Accept: " + str(self.headers.get("Accept"))}})
         if kind == "tofile":
             return self.redirect(302, "file://" + os.getcwd() + "/checks/robust/outcomes.expected")
         if kind == "links":

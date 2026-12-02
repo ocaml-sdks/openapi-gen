@@ -56,7 +56,8 @@ it generates.
     gives `Retry.default_rules`) classify a failed response from its
     status, headers and body (`classify`, a `Retry.verdict`), which
     replaces `Retry.t.retryable` (and `Retry.retryable_status`).
-  - Rate limits are recognised: 429, and GitHub's 403 with
+  - Rate limits are recognised: 429, and, with GitHub's rules
+    (`Retry.github_rules`, see below), GitHub's 403 with
     `x-ratelimit-remaining: 0`, a `Retry-After` or a secondary-limit
     message. They are retried whatever the method, after `Retry-After`, or
     a second after `x-ratelimit-reset` when the remaining count is 0, or
@@ -118,9 +119,9 @@ it generates.
 - A message about a secondary rate limit (GitHub's "secondary rate limit",
   or the older "abuse detection") without `Retry-After` now means waiting
   at least 60 s (then twice as long) whatever the API's
-  `rate_limit_delay`, so that a GitHub library generated with the
-  `default` profile waits as GitHub asks (the verdict's new `minimum`);
-  `Retry.t.rate_limit_delay` still overrides it.
+  `rate_limit_delay` (the verdict's new `minimum`); with the default rules
+  this applies to a 429 only, a 403 being a rate limit with GitHub's rules
+  only (see below); `Retry.t.rate_limit_delay` still overrides it.
 - A response body cut short (the connection ending in the middle of a
   chunked body, or before its `Content-Length`) is a transport error
   (retried where allowed) with the cohttp backends too
@@ -221,3 +222,32 @@ it generates.
     copied into `openapi-lwt-curl` and `openapi-async` (no new package).
   - Docs: libcurl transfers run in threads of their own (not a pool);
     native backends do not reuse connections.
+- GitHub support in the runners:
+  - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
+    an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or
+    `If-Modified-Since` with a `GET` answered before (with an `ETag` or
+    `Last-Modified`), and decodes the stored response on a `304`
+    (`Log.Response` has a new field `cached`). Keyed by method, URL and a
+    digest of all request headers; not for `download`, `exchange`,
+    `upload`.
+  - Per-call `?headers` (every runner function and `Client.*`), replacing
+    the operation's of the same names (`Openapi_runtime.add_headers`).
+  - Per-call `?on_response`, called with the status and headers of every
+    response; `Openapi_runtime.poll_interval` reads `X-Poll-Interval`.
+  - README: GitHub's advice on failing requests, and 404s for private
+    resources.
+- From the gcloud SDK's review:
+  - The cohttp backends (`openapi-lwt-cohttp`, `openapi-eio`) send the
+    request target as built (`to_http`'s URL): `Uri` decoded escapes on
+    the wire (`%41`, `%2B`, `%3A`, `%40`, `%21`...), naming another
+    resource than curl and fetch did.
+  - `path_reserved` keeps RFC 3986's pchar (`!$&'()*+,;=:@` and the
+    unreserved characters) and `/`, and encodes everything else, `%`
+    included, as Google's Go client (Pub/Sub takes `%2B` literally).
+  - A 403 is a rate limit only with GitHub's rules
+    (`Retry.github_classify`, `Retry.github_rules`); `Retry.classify`
+    (the default) no longer takes one for a rate limit.
+  - `Uint32.of_int_exn`.
+  - `int64`, `int64_string`, `uint64_string` and `Uint32.jsont` reject a
+    number with a fraction (`1.5` read as `1` before); `unix_time` keeps
+    fractions.

@@ -6,7 +6,7 @@ module R = Openapi_runtime
 module G = Openapi_graphql
 
 (* GitHub's rules (the github profile's Api): GraphQL's rate limits. *)
-let rules = { R.Retry.default_rules with rate_limit_delay = 60.; classify = G.classify R.Retry.default_rules.classify }
+let rules = { R.Retry.github_rules with classify = G.classify R.Retry.github_rules.classify }
 
 type user = { login : string }
 

@@ -22,6 +22,14 @@
     has its own pacing, the functions without client share one. A
     [download] holds its slot until the response's head comes.
 
+    Each call takes [?headers] (added to the operation's, replacing those
+    of the same names: e.g. GitHub's [Accept:
+    application/vnd.github.raw]; see {!Openapi_runtime.add_headers}) and
+    [?on_response] (called with the status and headers of every response,
+    e.g. for GitHub's [X-Poll-Interval], {!Openapi_runtime.poll_interval}).
+    A client made with [?cache] sends conditional requests
+    ({!Openapi_runtime.Cache}).
+
     Every function takes [?log], which receives
     {!Openapi_runtime.Log.event}s (default: the API's, from an environment
     variable), and [?user_agent] (an application's name, prepended to the
@@ -99,6 +107,8 @@ module type S = sig
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -116,6 +126,8 @@ module type S = sig
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -134,6 +146,8 @@ module type S = sig
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -150,6 +164,8 @@ module type S = sig
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -176,6 +192,8 @@ module type S = sig
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -196,6 +214,8 @@ module type S = sig
     ?timeout:float ->
     ?content_type:string ->
     ?length:int ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
     auth:Openapi_runtime.auth ->
@@ -233,10 +253,13 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runtime.Log.event -> unit) ->
       ?user_agent:string ->
+      ?cache:Openapi_runtime.Cache.t ->
       Openapi_runtime.auth ->
       t
     (** See {!Openapi_runtime.Config.make}. Without [log], the API's
-        ({!Openapi_runtime.API.log}). *)
+        ({!Openapi_runtime.API.log}). With [cache] (e.g.
+        [Openapi_runtime.Cache.lru ()]), [run], [fold_pages] and [all] make
+        conditional requests ({!Openapi_runtime.Cache}). *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -244,6 +267,7 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runtime.Log.event -> unit) ->
       ?user_agent:string ->
+      ?cache:Openapi_runtime.Cache.t ->
       unit ->
       t
     (** Settings from environment variables, the API's
@@ -252,7 +276,7 @@ module type S = sig
         {!Openapi_runtime.Default_api}. Raises [Failure] without
         credentials. In a Worker, pass [~getenv:(Cloudflare_worker.var env)]. *)
 
-    val of_config : Openapi_runtime.Config.t -> t
+    val of_config : ?cache:Openapi_runtime.Cache.t -> Openapi_runtime.Config.t -> t
     val config : t -> Openapi_runtime.Config.t
 
     (** As the functions above, with the client's settings ([timeout] and
@@ -263,6 +287,8 @@ module type S = sig
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -273,6 +299,8 @@ module type S = sig
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -283,6 +311,8 @@ module type S = sig
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
@@ -295,6 +325,8 @@ module type S = sig
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
@@ -305,13 +337,23 @@ module type S = sig
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
       download Lwt.t
 
     val upload :
-      ?timeout:float -> ?content_type:string -> ?length:int -> t -> string Lwt_stream.t -> 'a Openapi_runtime.op -> 'a Lwt.t
+      ?timeout:float ->
+      ?content_type:string ->
+      ?length:int ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      t ->
+      string Lwt_stream.t ->
+      'a Openapi_runtime.op ->
+      'a Lwt.t
   end
 
   module Runner : Openapi_runtime.RUNNER with module Io = Io and type client = Client.t

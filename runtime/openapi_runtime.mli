@@ -156,9 +156,14 @@ val path_segment : string -> string
 
 val path_reserved : string -> string
 (** Percent-encode a path parameter that may span several segments
-    (reserved expansion, [{+name}] in RFC 6570, Google's resource names): as
-    {!path_segment}, but slashes are kept ([projects/p/topics/t]). Other
-    reserved characters are encoded ([?] and [#] would change the URL). *)
+    (Google's resource names, [projects/p/topics/t]): the characters a
+    path segment may hold as they are (RFC 3986's pchar: letters, digits,
+    [-._~], [!$&'()*+,;=], [:], [@]) and slashes kept, everything else
+    encoded, [%] included (a value is not taken for already encoded).
+    That is how Google's Go client sends them: Pub/Sub, for one, takes
+    [%2B] literally, so [+] must be sent as such. Not RFC 6570's reserved
+    expansion ([{+name}]), which also keeps [?], [#], [\[], [\]] and
+    [%XX] triplets: [?] and [#] would change the URL. *)
 
 (** Query string helpers used by the generated code. *)
 module Query : sig
@@ -367,7 +372,9 @@ val optional : 'a Jsont.t -> 'a option Jsont.t
 
 val int64 : int64 Jsont.t
 (** A JSON number, or a decimal string (as some APIs send 64-bit
-    integers), truncated. Beyond 2{^53}, a JSON number is not exact (jsont
+    integers). A number with a fraction ([1.5]) fails decoding, as with
+    {!int64_string}, {!uint64_string} and {!Uint32.jsont} ({!unix_time}
+    keeps fractions). Beyond 2{^53}, a JSON number is not exact (jsont
     reads numbers as floats): it decodes to the nearest float's value
     rather than failing. Encoded as a JSON number, or as a decimal string
     beyond 2{^53} ([Jsont.int64]). *)
@@ -383,6 +390,11 @@ module Uint32 : sig
   (** Raises [Invalid_argument] outside \[0;2{^32}-1\]. *)
 
   val of_int : int -> t option
+
+  val of_int_exn : int -> t
+  (** Raises [Invalid_argument] outside \[0;2{^32}-1\]: for literals
+      ([Uint32.of_int_exn 3]). *)
+
   val to_int64 : t -> int64
 
   val to_string : t -> string
@@ -563,8 +575,9 @@ exception Error of error
     {!Retry.val-classify} by default) and retried, or not, by the retry policy
     ({!Retry.t}) and the request's idempotency:
 
-    - rate limits (429; GitHub's 403s with [x-ratelimit-remaining: 0], a
-      [Retry-After] or a message about a secondary rate limit) are
+    - rate limits (429; with GitHub's rules, its 403s with
+      [x-ratelimit-remaining: 0], a [Retry-After] or a message about a
+      secondary rate limit) are
       retried, whatever the method (the request was not performed), after
       the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
       without one after a minimum delay, doubling (60 s after a message
@@ -653,12 +666,10 @@ module Retry : sig
   }
   (** An API's retry rules ({!API.retry_rules}). *)
 
-  val classify :
-    ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  val classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
   (** The default classification:
-      - {!Rate_limit}: 429, and 403 with [x-ratelimit-remaining: 0], a
-        [Retry-After] or a message about a secondary rate limit
-        (GitHub's), with the server's delay: [Retry-After] or
+      - {!Rate_limit}: 429 (not 403: in most APIs a permission error; see
+        {!github_classify}). The server's delay: [Retry-After] or
         [retry-after-ms], else a second after [x-ratelimit-reset] if the
         remaining count is 0 (epoch seconds; values before 2001 are
         seconds from now); without either, a message about a secondary
@@ -670,8 +681,18 @@ module Retry : sig
         it);
       - {!Fail}: anything else. *)
 
+  val github_classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  (** {!val-classify}, with GitHub's 403 rate limits: a 403 with
+      [x-ratelimit-remaining: 0], a [Retry-After], or a message about a
+      secondary rate limit is a {!Rate_limit} too. *)
+
+  val github_rules : rules
+  (** GitHub's: {!github_classify}, 60 s at least after a rate limit
+      without a delay. *)
+
   val default_rules : rules
-  (** {!val-classify}, no minimum delay for rate limits (backoff), only
+  (** {!val-classify} (a 403 is not a rate limit), no minimum delay for
+      rate limits (backoff), only
       idempotent requests retried after a failure that may have been
       performed, no idempotency key. *)
 
@@ -819,6 +840,58 @@ module Pacing : sig
       start being reserved (the next one comes [mutation_interval] later). *)
 end
 
+(** {1 Per-call headers, poll intervals and conditional requests} *)
+
+val add_headers : (string * string) list -> 'a op -> 'a op
+(** [add_headers hs op]: [op] with the headers [hs] (a call's [?headers]),
+    replacing the operation's of the same names (in any case). A request's
+    headers are then, by precedence: the call's, the operation's, the
+    credentials', the API's defaults (so a call's [Authorization] replaces
+    the client's). *)
+
+val poll_interval : (string * string) list -> float option
+(** GitHub's [X-Poll-Interval] (seconds): how long to wait before polling
+    again (notifications, events), from a response's headers (see the
+    runners' [?on_response]). *)
+
+(** Conditional requests, for a client's cache ([Client.make ?cache]):
+    a [GET] whose earlier answer had an [ETag] (or [Last-Modified]) is sent
+    with [If-None-Match] (or [If-Modified-Since]); a [304] then gives the
+    stored response, decoded as if it had been received (logged as a
+    {!Log.Response} with [cached]). GitHub does not count such [304]s
+    against its primary rate limit (with credentials).
+
+    Entries are keyed by method, URL and a digest of every request header
+    (credentials, [Accept], ...): different users or representations do
+    not share them. Only [2xx] responses with an [ETag] or [Last-Modified]
+    are stored, not those with [Cache-Control: no-store]; a request whose
+    caller set [If-None-Match] or [If-Modified-Since] is left alone; the
+    cache is never used without a [304]. [run], [fold_pages] and [all]
+    use it, not [download], [exchange] nor [upload]. *)
+module Cache : sig
+  type entry = { status : int; headers : (string * string) list; body : string }
+
+  type t = { find : string -> entry option; add : string -> entry -> unit }
+  (** A store (keys are opaque strings); it must be safe to share between
+      the client's users (domains, with Eio). *)
+
+  val lru : ?size:int -> ?max_body:int -> unit -> t
+  (** In memory: at most [size] entries (default 256), the least recently
+      used going first, of at most [max_body] bytes each (default 1 MiB);
+      protected by a mutex. *)
+
+  val key : http_request -> string
+  (** An entry's key: the method, the URL and a digest of the headers. *)
+
+  val prepare :
+    t option ->
+    http_request ->
+    http_request * (status:int -> headers:(string * string) list -> string -> (int * (string * string) list * string) * bool)
+  (** [prepare cache r]: the request to send (with validators), and what
+      to make of its response: the response to decode (the stored one on a
+      [304]), and whether it came from the cache. Stores what it may. *)
+end
+
 (** {1 Logging and settings} *)
 
 (** What the runners report, to a [log] function: requests, responses,
@@ -838,6 +911,7 @@ module Log : sig
             (** The response's rate-limit headers and request ids
                 ({!rate_limit_headers}): e.g. to pace requests on
                 [x-ratelimit-remaining]. *)
+        cached : bool;  (** A 304 answered from the client's cache ({!Cache}). *)
       }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }  (** Given up. *)
@@ -1032,6 +1106,8 @@ end) : sig
   type 'a outcome = Done of 'a | Failed of error * Retry.verdict | Redirect of int * http_request
 
   val run :
+    ?cache:Cache.t ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->
     rules:Retry.rules ->
@@ -1045,6 +1121,7 @@ end) : sig
     http_request ->
     (attempt:int ->
     response:(status:int -> headers:(string * string) list -> unit) ->
+    received:(status:int -> headers:(string * string) list -> string -> int * (string * string) list * string) ->
     redirect:(status:int -> headers:(string * string) list -> http_request option) ->
     http_request ->
     'a outcome M.t) ->

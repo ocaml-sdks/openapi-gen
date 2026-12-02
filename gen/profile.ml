@@ -434,11 +434,12 @@ let github =
     spec = "GitHub's OpenAPI description";
     (* Its ids are integers without format, beyond 2^30 already. *)
     integer = `Int64;
-    (* GraphQL's rate limits too (a 200 with errors: Openapi_graphql). *)
+    (* GitHub's rules (its 403 rate limits, at least a minute after a
+       secondary limit without Retry-After), and GraphQL's rate limits too
+       (a 200 with errors: Openapi_graphql). *)
     retry_rules =
       Some
-        "{ Retry.default_rules with rate_limit_delay = 60.; classify = Openapi_graphql.classify \
-         Retry.default_rules.classify }";
+        "{ Retry.github_rules with classify = Openapi_graphql.classify Retry.github_rules.classify }";
     libraries = [ "openapi-runtime.graphql" ];
     pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
     (* As GitHub recommends: its media type and the API version (that of
