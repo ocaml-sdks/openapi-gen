@@ -167,6 +167,14 @@ let run ~now ~sleep ~base_url =
           (Openapi_lwt.upload ~base_url ~timeout:5. ~length:5000 ~auth (chunks ~every:0. ~n:5)
              (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())))
   in
+  (* A client without base URL, on an API with one: the API's. *)
+  let* () =
+    scase "client upload, the API's base URL" (fun () ->
+        let api_base_url = Some base_url in
+        let module M = Openapi_lwt.Make (struct include R.Default_api let base_url = api_base_url end) in
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (M.Client.upload ~timeout:5. (M.Client.make auth) (chunks ~every:0. ~n:3) upload_op))
+  in
   let* () =
     scase "exchange: 400 as a response" (fun () ->
         Lwt.map (fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status) (Openapi_lwt.exchange ~base_url ~timeout:5. ~auth (raw "/bad")))

@@ -155,6 +155,12 @@ let () =
       Printf.sprintf "ok, server saw %d bytes"
         (Openapi_eio.upload ~base_url ~timeout:5. ~length:5000 ~auth client (slow_source ~clock ~every:0. ~n:5)
            (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())));
+  (* A client without base URL, on an API with one: the API's. *)
+  scase "client upload, the API's base URL" (fun () ->
+      let api_base_url = Some base_url in
+      let module M = Openapi_eio.Make (struct include R.Default_api let base_url = api_base_url end) in
+      Printf.sprintf "ok, server saw %d bytes"
+        (M.Client.upload ~timeout:5. (M.Client.make auth client) (slow_source ~clock ~every:0. ~n:3) upload_op));
   scase "exchange: 400 as a response" (fun () ->
       let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~auth client (raw "/bad") in
       Printf.sprintf "ok, status %d" r.status);

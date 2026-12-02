@@ -32,6 +32,7 @@ request body, accepted ok
 request body answered early (401) error
 request body with Content-Range ok
 upload with Content-Range ok
+client upload, the API's base URL ok
 exchange: 400 as a response ok
 Log.Response: rate-limit headers ok
 download, secondary limit, retried ok
