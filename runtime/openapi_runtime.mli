@@ -338,7 +338,7 @@ module Uint32 : sig
   (** [None] outside \[0;2{^32}-1\]. *)
 
   val of_int64_exn : int64 -> t
-  (** @raise Invalid_argument outside \[0;2{^32}-1\]. *)
+  (** Raises [Invalid_argument] outside \[0;2{^32}-1\]. *)
 
   val of_int : int -> t option
   val to_int64 : t -> int64
