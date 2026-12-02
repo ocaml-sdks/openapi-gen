@@ -52,9 +52,16 @@ let () =
   let client = Github.Client.from_env () in
   Lwt_main.run
     (let open Lwt.Syntax in
-     let+ issues = Github.Client.run client (Github_api.Issues.list_for_repo ~owner:"ocaml" ~repo:"ocaml" ~per_page:3 ()) in
-     List.iter (fun (i : Github_api.Issues.Issue.t) -> Printf.printf "#%d %s\n" i.number i.title) issues.items)
+     let+ issues = Github.Client.run client (Github_api.Issues.list_for_repo ~owner:"ocaml" ~repo:"ocaml" ~per_page:3L ()) in
+     List.iter (fun (i : Github_api.Issues.Issue.t) -> Printf.printf "#%Ld %s\n" i.number i.title) issues.items)
 ```
+
+GitHub's integers are `int64`s (its profile says so: its ids are beyond
+2^30): an OCaml `int` has 63 bits natively, but 32 with js_of_ocaml and
+31 with wasm_of_ocaml, where larger values would fail to decode. Other
+profiles keep `int` for integers whose format does not say otherwise;
+`openapi-gen --int64` makes them `int64`s, for programs compiled to
+JavaScript or WebAssembly.
 
 `Github.Client.all` and `fold_pages` follow the pages. Credentials can
 also be given to a client (`Github.Client.make (Openapi_runtime.Token t)`;

@@ -42,6 +42,10 @@ it generates.
   private `int64`), and Stripe's `unix-time` is `Ptime.t`
   (`Openapi_runtime.unix_time`) (`Profile.integer_formats`,
   `Profile.standard_formats`).
+- Integers without a format saying otherwise (and `int32`) are what the
+  profile says (`Profile.integer`): `int` by default, `int64` in GitHub's
+  profile (its ids are beyond 2^30); `openapi-gen --int64` makes them
+  `int64`s whatever the profile, for js_of_ocaml and wasm_of_ocaml.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.

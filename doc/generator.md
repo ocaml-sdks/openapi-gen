@@ -7,8 +7,8 @@ then checked on Anthropic's and GitHub's specifications; the numbers below
 are Cloudflare's.
 
 ```
-openapi-gen [--overrides FILE] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
-openapi-gen [--overrides FILE] --group PROFILE SPEC GROUP MODULE OUTDIR
+openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
+openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR
 ```
 
 The first form generates one library, with one module per group of
@@ -108,11 +108,16 @@ own copy of the schemas it uses. The profiles are `default`,
     required `created_on` there).
   - `test/dates` tests the codecs natively and with js_of_ocaml (and
     wasm_of_ocaml, by hand); `gen/test/dates` the generated code.
-- **Integers:** `integer` is an OCaml `int`, which has 63 bits natively
-  but 32 with js_of_ocaml and 31 with wasm_of_ocaml: a larger value
-  fails decoding there (the whole response). So `int32`, and integers
-  without format, stay `int` (beyond 2^30 on wasm_of_ocaml, they fail);
-  formats that may not fit are other types:
+- **Integers:** an OCaml `int` has 63 bits natively, but 32 with
+  js_of_ocaml and 31 with wasm_of_ocaml: a larger value fails decoding
+  there (the whole response). An `integer` without a format saying
+  otherwise (`int32` included, which wasm_of_ocaml's ints do not hold)
+  is what the profile says (`Profile.integer`): an `int` in the default
+  profile (and Anthropic's, Stripe's, Cloudflare's), an `int64` in
+  GitHub's, whose ids are beyond 2^30 already (1,085 id members without
+  format). `openapi-gen --int64` makes them `int64`s whatever the
+  profile, for programs compiled with js_of_ocaml or wasm_of_ocaml.
+  Formats that may not fit are other types in any case:
   - `int64` (and `uint64`, or a `maximum` beyond 2^30) is `int64`
     (`Openapi_runtime.int64`): a JSON number or a decimal string (as some
     APIs send them); beyond 2^53 a JSON number is not exact (jsont reads
@@ -127,7 +132,8 @@ own copy of the schemas it uses. The profiles are `default`,
     seconds; without zero value, as dates (`Profile.integer_formats`).
 
   `test/integers` tests the codecs natively and with js_of_ocaml (and
-  wasm_of_ocaml, by hand); `gen/test/integers` the generated code.
+  wasm_of_ocaml, by hand); `gen/test/integers` the generated code, with
+  and without `--int64`.
 - **Types sent in requests** (reachable from a request body): an optional
   member that may be `null` and that the server does not set is an
   `'a option option` (`Openapi_runtime.nullable`), so that `null` can be
@@ -236,6 +242,8 @@ own copy of the schemas it uses. The profiles are `default`,
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
     schemas**).
+  - **Integers** (`integer`): what an `integer` without format is, `int`
+    or `int64` (see **Integers**).
   - **Formats** (`formats`): OCaml types for a schema's type and format
     (`Profile.scalar`: the type, its codec, its text form for parameters,
     and its zero value if any). `Profile.date_formats` maps `date-time`
