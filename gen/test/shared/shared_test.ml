@@ -10,6 +10,8 @@ let _ : S.Pets.Pet.t -> S.Owners.Pet.t = Fun.id
 let _ : S.Pet.t -> S.Pets.Pet.t = Fun.id
 let _ : S.Owners.Team.t -> S.Team.t = Fun.id
 let _ : S.Pets.Person.t -> S.Person.t = Fun.id
+(* Owners uses Person only through Team. *)
+let _ : S.Owners.Person.t -> S.Pets.Person.t = Fun.id
 let _ : S.Pets_schema.t -> S.Pets.Pets.t = Fun.id
 
 let () =

@@ -91,7 +91,8 @@ let library ~(profile : Profile.t) spec outdir lib =
   in
   let named = List.map (fun group -> (group, fresh (module_name group))) groups in
   (* The groups, referring to each component schema they use by a
-     placeholder: the schemas each refers to, and those it sends. *)
+     placeholder: the schemas each refers to, and those it sends. They are
+     normalised again below, once the names of the schemas are known. *)
   let placeholder = "\000" in
   let is_placeholder m = String.length m > 0 && m.[0] = '\000' in
   let schema_of m = String.sub m 1 (String.length m - 1) in
@@ -109,7 +110,7 @@ let library ~(profile : Profile.t) spec outdir lib =
     List.map
       (fun (group, m) ->
         refs := [];
-        let ((entries, ops, _) as ir) = run ~profile:gprofile ~spec ~group ~prefix:"" () in
+        let entries, ops, _ = run ~profile:gprofile ~spec ~group ~prefix:"" () in
         let local = Hashtbl.create 64 in
         List.iter (fun (e : entry) -> Hashtbl.replace local e.mname e) entries;
         let seen = Hashtbl.create 64 and sent = ref [] in
@@ -120,12 +121,12 @@ let library ~(profile : Profile.t) spec outdir lib =
             else Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt local m))
         in
         List.iter visit (body_modules ops);
-        (group, m, ir, List.sort_uniq compare !refs, !sent))
+        (group, m, List.sort_uniq compare !refs, !sent))
       named
   in
   (* The schemas, once, in the specification's order. *)
   let reached = Hashtbl.create 1024 in
-  List.iter (fun (_, _, _, roots, _) -> List.iter (fun c -> Hashtbl.replace reached c ()) roots) runs;
+  List.iter (fun (_, _, roots, _) -> List.iter (fun c -> Hashtbl.replace reached c ()) roots) runs;
   let names =
     match Option.bind (member "components" spec) (member "schemas") with
     | Some (`Assoc l) -> List.filter (Hashtbl.mem reached) (List.map fst l)
@@ -137,13 +138,13 @@ let library ~(profile : Profile.t) spec outdir lib =
   let module_of c =
     match Hashtbl.find_opt module_of c with Some m -> m | None -> failwith ("schema without a module: " ^ c)
   in
-  let entries = mark_sent entries (List.concat_map (fun (_, _, _, _, sent) -> List.map module_of sent) runs) in
+  let entries = mark_sent entries (List.concat_map (fun (_, _, _, sent) -> List.map module_of sent) runs) in
   (* Each schema's class: the groups using it, directly or not. *)
   let deps_of = Hashtbl.create 1024 in
   List.iter (fun (e : entry) -> Hashtbl.replace deps_of e.mname (deps e)) entries;
   let users = Hashtbl.create 1024 in
   List.iteri
-    (fun i (_, _, _, roots, _) ->
+    (fun i (_, _, roots, _) ->
       let rec visit m =
         let l = Option.value ~default:[] (Hashtbl.find_opt users m) in
         if not (List.mem i l) then (
@@ -219,12 +220,10 @@ let library ~(profile : Profile.t) spec outdir lib =
   let enums = List.filter (fun (e : entry) -> match e.def with Enum _ -> true | _ -> false) entries in
   let total_ops = ref 0 and total_skipped = ref 0 in
   List.iter
-    (fun (group, modname, (gentries, ops, skipped), roots, _) ->
+    (fun (group, modname, roots, _) ->
       (* An alias for each schema the group uses, directly or not (as when
-         it had its own copies), unless named like one of its own
-         definitions; the group refers to the schemas by these aliases. *)
-      let local = Hashtbl.create 64 in
-      List.iter (fun (e : entry) -> Hashtbl.replace local e.mname ()) gentries;
+         it had its own copies), by which the group refers to them; its own
+         definitions are named again, so as not to take those names. *)
       let reached = Hashtbl.create 256 in
       let rec visit m =
         if not (Hashtbl.mem reached m) then (
@@ -232,9 +231,9 @@ let library ~(profile : Profile.t) spec outdir lib =
           List.iter visit (Option.value ~default:[] (Hashtbl.find_opt deps_of m)))
       in
       List.iter (fun c -> visit (module_of c)) roots;
-      let aliases =
-        List.sort compare
-          (Hashtbl.fold (fun m () acc -> if Hashtbl.mem local m then acc else (m, path m) :: acc) reached [])
+      let aliases = List.sort compare (Hashtbl.fold (fun m () acc -> (m, path m) :: acc) reached []) in
+      let gentries, ops, skipped =
+        run ~reserved:(List.map fst aliases) ~profile:gprofile ~spec ~group ~prefix:"" ()
       in
       let aliases_tbl = Hashtbl.create 256 in
       List.iter (fun (m, _) -> Hashtbl.replace aliases_tbl m ()) aliases;

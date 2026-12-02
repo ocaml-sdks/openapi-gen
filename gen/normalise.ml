@@ -1386,8 +1386,11 @@ let map_op f op =
       | (Unit_envelope | Text_response | Empty_response | Redirect_response) as r -> r);
   }
 
-let run ~(profile : Profile.t) ~spec ~group ~prefix () =
-  let st = { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
+(* The definitions and operations of a group. [reserved]: module names its
+   definitions must not take (those of modules a front end adds to the
+   group, such as aliases of schemas defined elsewhere). *)
+let run ?(reserved = []) ~(profile : Profile.t) ~spec ~group ~prefix () =
+  let st = { spec; prefix; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
   let ops, skipped = operations st ~group in
   List.iter
     (fun name ->

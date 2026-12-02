@@ -105,10 +105,16 @@ own copy of the schemas it uses. The profiles are `default`,
     refer to for a component schema), and keep an alias for each one they
     use, directly or not, as when they had their own copies:
     `Github_api.Issues.Issue.t` is still there. Inline types (bodies,
-    responses, parameters defined in place) stay in the groups. Inline
-    types that schemas define identically are now one type, named after
-    the first in the specification's order, so a few names change (49 of
-    GitHub's, in 95 places out of 2,830 names in its groups).
+    responses, parameters defined in place) stay in the groups, named so
+    as not to take the aliases' names. Names are now unique in the
+    library, so some change: inline types that schemas define identically
+    are one type, named after the first in the specification's order, and
+    names numbered apart (`Balance_3`: the default profile drops a
+    component name's first word, so `cash_balance` and `balance` meet) are
+    numbered library-wide. Of the names in GitHub's groups, 95 of 2,830
+    are gone and 2 name other types; of Stripe's, 1,458 of 89,244 are gone
+    and 1,399 name other types (`Customers.Balance` is now
+    `Customers.Balance_3`).
   - The schemas (with the types they define inline) are in units of at
     most 100 (`--chunk N`), grouped by the set of groups using them
     (directly or not), so that a program links the schemas of the groups
