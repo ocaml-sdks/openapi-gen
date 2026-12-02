@@ -112,12 +112,15 @@ let generate ~(profile : Profile.t) ~spec ~library =
       | [] -> "none"
       | _ -> String.concat "; or " (List.map (fun (v, c) -> Printf.sprintf "[%s], %s" v (describe c)) creds))
       name name
-      (match profile.client_headers with
+      ((match profile.client_headers with
       | [] -> ""
       | hs ->
           " Every request has "
           ^ String.concat ", " (List.map (fun (k, v) -> Printf.sprintf "[%s: %s]" k v) hs)
           ^ ", unless the credentials or the operation set it.")
+      ^ (match profile.retry_rules with
+        | None -> ""
+        | Some e -> Printf.sprintf "\n\n    Its retry rules ([retry_rules]): [%s]." e))
       profile.generator profile.spec rt
   in
   let cred (v, c) =
@@ -133,10 +136,13 @@ let generate ~(profile : Profile.t) ~spec ~library =
       \  let base_url = %s\n\
       \  let credentials = %s\n\
       \  let headers = %s\n\
-       end)\n"
+       end)\n%s"
       profile.generator rt name
       (match base with Some u -> Printf.sprintf "Some %S" u | None -> "None")
       (list (List.map cred creds))
       (list (List.map (fun (k, v) -> Printf.sprintf "(%S, %S)" k v) profile.client_headers))
+      (match profile.retry_rules with
+      | None -> ""
+      | Some e -> Printf.sprintf "\nlet retry_rules = %s.(%s)\n" rt e)
   in
   (mli, ml)

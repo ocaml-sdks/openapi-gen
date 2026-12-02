@@ -85,6 +85,11 @@ type t = {
       (** Environment variables holding credentials, by preference; default:
           from the specification's security schemes, else NAME_TOKEN (a
           bearer token). *)
+  retry_rules : string option;
+      (** The generated [Api]'s retry rules ([retry_rules], an
+          [Openapi_runtime.Retry.rules]): an OCaml expression, in the scope
+          of the runtime module (e.g. ["{ Retry.default_rules with
+          rate_limit_delay = 60. }"]); default: [Retry.default_rules]. *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -294,6 +299,7 @@ let default =
     client_headers = [];
     env = None;
     credentials = None;
+    retry_rules = None;
     docs = (fun _ -> []);
     scope = path_scope;
   }
@@ -312,6 +318,34 @@ let anthropic =
        specification describes but no operation returns. *)
     extra_schemas =
       (function "messages" -> [ "MessageStreamEvent" ] | "beta_messages" -> [ "BetaMessageStreamEvent" ] | _ -> []);
+    (* As its official SDKs: 409 retried, and every method. *)
+    retry_rules =
+      Some "{ Retry.default_rules with classify = Retry.classify ~conflict:true; retry_all_methods = true }";
   }
 
-let of_name = function "default" -> Some default | "anthropic" -> Some anthropic | _ -> None
+(* GitHub's REST API (its specification is plain): at least a minute
+   after a secondary rate limit without Retry-After, as GitHub asks. *)
+let github =
+  {
+    default with
+    api = "GitHub's REST API";
+    spec = "GitHub's OpenAPI description";
+    retry_rules = Some "{ Retry.default_rules with rate_limit_delay = 60. }";
+  }
+
+(* Stripe's API: an Idempotency-Key with each POST, which may then be
+   retried (as its SDKs do). *)
+let stripe =
+  {
+    default with
+    api = "the Stripe API";
+    spec = "Stripe's OpenAPI specification";
+    retry_rules = Some "{ Retry.default_rules with idempotency_key = Some \"Idempotency-Key\" }";
+  }
+
+let of_name = function
+  | "default" -> Some default
+  | "anthropic" -> Some anthropic
+  | "github" -> Some github
+  | "stripe" -> Some stripe
+  | _ -> None

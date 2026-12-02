@@ -26,3 +26,49 @@ it generates.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.
+- Rate limits and retries (`Openapi_runtime.Retry`), after GitHub's
+  guidance; every runner (`run`, `download`, ...) behaves the same, the
+  decisions being the runtime's:
+  - The API's rules (`Retry.rules`, a new `API.retry_rules`; `Env_api`
+    gives `Retry.default_rules`) classify a failed response from its
+    status, headers and body (`classify`, a `Retry.verdict`), which
+    replaces `Retry.t.retryable` (and `Retry.retryable_status`).
+  - Rate limits are recognised: 429, and GitHub's 403 with
+    `x-ratelimit-remaining: 0`, a `Retry-After` or a secondary-limit
+    message. They are retried whatever the method, after `Retry-After`, or
+    a second after `x-ratelimit-reset` when the remaining count is 0, or
+    else after the API's `rate_limit_delay` (GitHub: 60 s), doubling, or
+    backoff (`Retry.t.rate_limit_delay` overrides the API's). A wait longer
+    than `max_retry_after` fails at once.
+  - New error `Rate_limited { error; retry_after; reset; headers }`, around
+    the response's error: when the limit resets, and the rate-limit
+    headers and request ids (`rate_limit_headers`). A 429 that was
+    `Api`/`Status { status = 429 }` is now inside it.
+  - Requests that are not idempotent (`POST`, `PATCH`) are no longer
+    retried after a 408, a 5xx or a transport error (they may have been
+    performed), unless the call (`run ~idempotent`, also
+    `Client.run`, `fold_pages`, `all`, `download`) or the operation
+    (`make ~idempotent`, a new `op.idempotent`) says they are idempotent,
+    or the API retries every method (`retry_all_methods`: Cloudflare's,
+    Anthropic's) or takes an idempotency key (`idempotency_key`: Stripe's
+    `Idempotency-Key`, one per request, the same at each attempt; an
+    operation's own key is kept).
+  - 409 is retried only by APIs that say so (`Retry.classify
+    ~conflict:true`: Cloudflare's, Anthropic's).
+  - `Retry.decode` returns the verdict with the error, and takes `~now`
+    and `?rules`; `Retry.failure` too; new `Retry.prepare`,
+    `Retry.decide`, `Retry.transport`.
+  - `Log.Response` has the response's rate-limit headers and request ids
+    (`headers`), e.g. to pace requests on `x-ratelimit-remaining`.
+  - Profiles `github` (60 s after a secondary limit) and `stripe`
+    (`Idempotency-Key`); `anthropic` retries 409 and every method; a
+    profile's `retry_rules` is the generated `Api`'s.
+- Runners: `exchange` (the whole response, whatever its status; only
+  transport errors and timeouts are retried), `sleep` and `now`.
+- cohttp (`openapi-lwt-cohttp`, `openapi-eio`): a request with a
+  `Content-Range` header (a ranged upload) was sent without
+  `Content-Length`, its body lost (the http library took the range for the
+  body's length); the framing headers are now set explicitly.
+- `list_page_jsont ~in_last_item:true` (Stripe's lists) read `has_more`
+  in the last item instead of the page: every page seemed to have a next
+  one.

@@ -117,6 +117,12 @@ type 'a op = {
   body : body option;
   response : 'a response;
   paging : paging;  (** For paginated lists. *)
+  idempotent : bool option;
+      (** Whether the request may be sent again after a failure that may
+          have been performed (a 5xx, a 408, a transport error): [None]
+          for the default, by method and API (see {!Retry.prepare}).
+          Generated operations leave it to [None]; code may say that a
+          [POST] is safe (a search, a poll). *)
 }
 (** A request returning a value of type ['a] on success. *)
 
@@ -127,6 +133,7 @@ val make :
   ?headers:(string * string) list ->
   ?body:body ->
   ?paging:paging ->
+  ?idempotent:bool ->
   response:'a response ->
   unit ->
   'a op
@@ -322,6 +329,34 @@ type error =
           a Cloudflare Worker binding (KV, R2, ...) failed (the message of
           the JavaScript exception), or a service reported a partial
           failure of an operation otherwise performed. *)
+  | Rate_limited of {
+      error : error;  (** The response's error ([Api], [Status] or [Unexpected], with its status). *)
+      retry_after : float option;
+          (** The wait the server asked for, in seconds, when the response
+              came: from [Retry-After] ([retry-after-ms]), or until
+              [reset]. *)
+      reset : float option;
+          (** When the limit resets (seconds since the epoch), from
+              [x-ratelimit-reset] when [x-ratelimit-remaining] is 0. *)
+      headers : (string * string) list;
+          (** The response's rate-limit headers and request ids (see
+              {!rate_limit_headers}). *)
+    }
+      (** The API rejected the request because of a rate limit, without
+          performing it (see {!Retry.val-classify}): a 429, or GitHub's 403s.
+          Reported once retries are spent, or at once when the wait is
+          longer than the retry policy accepts ([max_retry_after]). *)
+
+val rate_limit_headers : (string * string) list -> (string * string) list
+(** The headers saying how a client is rate limited, or identifying a
+    request, with names in lowercase: those with [ratelimit] or
+    [rate-limit] in their name ([x-ratelimit-remaining],
+    [anthropic-ratelimit-requests-remaining], ...), [retry-after] and
+    [retry-after-ms], request ids ([x-github-request-id], [request-id],
+    [x-request-id], ...) and [cf-ray]. *)
+
+val utc : float -> string
+(** A time (seconds since the epoch) in UTC, as [2026-12-02T10:15:40Z]. *)
 
 val failure_jsont : (message list * message list) Jsont.t
 (** An error list ([errors], [messages]), as in the body of a failed
@@ -370,27 +405,47 @@ val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -
 
 exception Error of error
 (** How the runners report failures: an API error, an undecodable response,
-    a transport failure (including a timeout), or a failed Worker binding
-    call. *)
+    a transport failure (including a timeout), a rate limit, or a failed
+    Worker binding call. *)
 
-(** Retries, as in the official SDKs of Cloudflare and Anthropic: on transport errors
-    (including timeouts) and on HTTP statuses 408, 409, 429 and 5xx, with
-    exponential backoff and jitter, honouring [Retry-After]. *)
+(** Retries. A failed attempt is classified by the API's rules ({!Retry.rules}:
+    {!Retry.val-classify} by default) and retried, or not, by the retry policy
+    ({!Retry.t}) and the request's idempotency:
+
+    - rate limits (429; GitHub's 403s with [x-ratelimit-remaining: 0], a
+      [Retry-After] or a message about a secondary rate limit) are
+      retried, whatever the method (the request was not performed), after
+      the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
+      without one after the API's minimum delay (GitHub: 60 s), doubling,
+      or else exponential backoff; when the wait is longer than
+      [max_retry_after], the request fails at once, with a {!Rate_limited}
+      error saying when the limit resets;
+    - 408, 5xx and transport errors (including timeouts), which may have
+      been performed, are retried for idempotent requests only (by
+      default [GET], [PUT] and [DELETE], or with an idempotency key; some
+      APIs retry every method, as Cloudflare's and Anthropic's SDKs do);
+    - 409 only for APIs that say so (Cloudflare's);
+    - nothing else. *)
 module Retry : sig
   type t = {
     max_retries : int;  (** Retries after the first attempt. *)
     initial_delay : float;  (** Seconds before the first retry. *)
     max_delay : float;  (** Cap on the delay between attempts (backoff). *)
     max_retry_after : float;
-        (** The longest delay the server may ask for ([Retry-After]), which
-            is then waited for exactly; beyond it, the request fails
-            instead (default 60 s). *)
-    retryable : int -> bool;  (** Which HTTP statuses are retried (default {!retryable_status}). *)
+        (** The longest wait for a server's delay ([Retry-After], a rate
+            limit's reset) or a rate limit's minimum delay, which is then
+            waited for exactly; beyond it, the request fails instead
+            (default 60 s). *)
+    rate_limit_delay : float option;
+        (** The minimum delay after a rate limit for which the server gives
+            no delay, doubling at each attempt: [None] for the API's
+            ({!rules}[.rate_limit_delay]). *)
   }
+  (** A retry policy: the client's choice (see {!rules} for the API's). *)
 
   val default : t
-  (** 2 retries, 0.5 s doubling up to 8 s, on {!retryable_status};
-      [Retry-After] honoured up to 60 s. *)
+  (** 2 retries, 0.5 s doubling up to 8 s; a server's delay honoured up
+      to 60 s; the API's rate-limit delay. *)
 
   val none : t
 
@@ -399,14 +454,106 @@ module Retry : sig
     ?initial_delay:float ->
     ?max_delay:float ->
     ?max_retry_after:float ->
-    ?retryable:(int -> bool) ->
+    ?rate_limit_delay:float ->
     unit ->
     t
   (** A policy, from {!default}'s values. *)
 
-  val retryable_status : int -> bool
-  (** 408, 409, 429 and 5xx, as Cloudflare's and Anthropic's official SDKs. (Transport
-      errors and timeouts are always retryable.) *)
+  (** {2 What the API says} *)
+
+  type verdict =
+    | Fail  (** Not retried. *)
+    | Retry of { delay : float option; safe : bool }
+        (** Retried after [delay] (the server's), else after backoff.
+            [safe]: the request was not performed, so it is retried
+            whatever its method; otherwise only if it is idempotent. *)
+    | Rate_limit of { delay : float option; reset : float option }
+        (** A rate limit (the request was not performed): retried after
+            [delay] (the server's), or without one after the minimum
+            delay; [reset]: when the limit resets (seconds since the
+            epoch). The error is a {!Rate_limited}. *)
+  (** How a failed response is retried. *)
+
+  type rules = {
+    classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
+        (** The verdict on an error response: its status, headers and body
+            ([now]: the current time, in seconds since the epoch).
+            Successful responses that fail to decode are classified too
+            (with their 2xx status). *)
+    rate_limit_delay : float;
+        (** The minimum delay after a rate limit for which the server gives
+            no delay, doubling at each attempt (GitHub's secondary limits:
+            60 s); 0 for exponential backoff. *)
+    retry_all_methods : bool;
+        (** Retry every request after a failure that may have been
+            performed, not only idempotent ones (Cloudflare's and
+            Anthropic's SDKs do). *)
+    idempotency_key : string option;
+        (** A header taking an idempotency key (Stripe's
+            [Idempotency-Key]): runners send a new key with each [POST] and
+            [PATCH] (the same for all its attempts), unless the operation
+            sets one, and retry them as idempotent requests. *)
+  }
+  (** An API's retry rules ({!API.retry_rules}). *)
+
+  val classify :
+    ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  (** The default classification:
+      - {!Rate_limit}: 429, and 403 with [x-ratelimit-remaining: 0], a
+        [Retry-After] or a message about a secondary rate limit
+        (GitHub's), with the server's delay: [Retry-After] or
+        [retry-after-ms], else a second after [x-ratelimit-reset] if the
+        remaining count is 0 (epoch seconds; values before 2001 are
+        seconds from now);
+      - [Retry { safe = false }]: 408 and 5xx, with [Retry-After];
+      - [Retry { safe = true }]: 409, with [conflict] (default [false]:
+        a conflict, e.g. GitHub's or Google's; Cloudflare's SDKs retry
+        it);
+      - {!Fail}: anything else. *)
+
+  val default_rules : rules
+  (** {!val-classify}, no minimum delay for rate limits (backoff), only
+      idempotent requests retried after a failure that may have been
+      performed, no idempotency key. *)
+
+  val transport : verdict
+  (** The verdict on a transport error or a timeout: [Retry { delay = None;
+      safe = false }] (the request may have been performed). *)
+
+  val idempotent_method : meth -> bool
+  (** [GET], [PUT] and [DELETE] (also [HEAD] and [OPTIONS] in HTTP); not
+      [POST] and [PATCH]. *)
+
+  val prepare : ?rules:rules -> ?idempotent:bool -> 'a op -> http_request -> http_request * bool
+  (** Before the first attempt of an operation's request (from
+      {!to_http}): the request to send at every attempt, with a new
+      idempotency key if the rules take one, and whether it is
+      idempotent: [idempotent] if given (the caller's), else the
+      operation's, else [true] if it has an idempotency key, the rules
+      retry every method or its method is idempotent. *)
+
+  val decode :
+    ?rules:rules ->
+    now:float ->
+    headers:(string * string) list ->
+    'a op ->
+    status:int ->
+    string ->
+    [ `Ok of 'a | `Error of error * verdict ]
+  (** {!of_http}, and the rules' verdict on a failure (whose error is a
+      {!Rate_limited} for a rate limit). [rules] defaults to
+      {!default_rules}. *)
+
+  val failure :
+    ?rules:rules -> now:float -> headers:(string * string) list -> status:int -> string -> error * verdict
+  (** The error for a non-2xx response with this body, and the verdict. *)
+
+  val decide : t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option
+  (** The delay before retrying after attempt number [attempt] (from 1)
+      failed with this verdict, or [None] to give up: after the last retry;
+      after a failure that may have been performed, for a request that is
+      not idempotent; when the server's delay or the rate limit's minimum
+      delay is longer than [max_retry_after]. *)
 
   val retry_after : ?now:float -> (string * string) list -> float option
   (** The delay the server asks for, in seconds: [retry-after-ms]
@@ -423,31 +570,29 @@ module Retry : sig
       delay ([retry_after]) if it asked for one, up to [max_retry_after]
       (beyond it, [None]), else exponential backoff with jitter. *)
 
-  val decode :
-    ?retryable:(int -> bool) ->
-    ?now:float ->
-    headers:(string * string) list ->
-    'a op ->
-    status:int ->
-    string ->
-    [ `Ok of 'a | `Retry of error * float option | `Fail of error ]
-  (** {!of_http}, and whether a failure is retryable (with the delay the
-      server asks for). *)
-
-  val failure : headers:(string * string) list -> status:int -> string -> error
-  (** The error for a non-2xx response with this body. *)
-
   val timed_out : float -> error
 end
 
 (** {1 Logging and settings} *)
 
 (** What the runners report, to a [log] function: requests, responses,
-    retries and failures. Headers (credentials) are never reported. *)
+    retries and failures. Request headers (credentials) are never
+    reported; of response headers, only rate-limit headers and request
+    ids. *)
 module Log : sig
   type event =
     | Request of { meth : string; url : string; attempt : int }  (** About to be sent. *)
-    | Response of { meth : string; url : string; attempt : int; status : int; duration : float  (** seconds *) }
+    | Response of {
+        meth : string;
+        url : string;
+        attempt : int;
+        status : int;
+        duration : float;  (** seconds *)
+        headers : (string * string) list;
+            (** The response's rate-limit headers and request ids
+                ({!rate_limit_headers}): e.g. to pace requests on
+                [x-ratelimit-remaining]. *)
+      }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }  (** Given up. *)
 
@@ -539,6 +684,11 @@ module type API = sig
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)
 
+  val retry_rules : Retry.rules
+  (** How the API's failures are retried: {!Openapi_runtime.Retry.default_rules}, or e.g.
+      Cloudflare's (409 and every method retried), GitHub's (60 s after a
+      secondary rate limit), Stripe's (an [Idempotency-Key]). *)
+
   val config_from_env :
     ?getenv:(string -> string option) ->
     ?timeout:float ->
@@ -553,7 +703,8 @@ end
 (** An API configured by environment variables: its credentials, the first
     of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
     [NAME_BASE_URL] (default [base_url]) and [NAME_LOG] (see
-    {!Log.from_env}). Generated libraries have one, [Api]. *)
+    {!Log.from_env}), and {!Openapi_runtime.Retry.default_rules}. Generated libraries
+    have one, [Api]. *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)
 

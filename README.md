@@ -12,7 +12,8 @@ Async.
   events.
 - **No I/O in generated code**: an operation describes a request and how
   to decode its response. A runner sends it, with retries (exponential
-  backoff, `Retry-After`), timeouts, logs and streaming.
+  backoff, `Retry-After`, rate limits, idempotency), timeouts, logs and
+  streaming.
 - **Profiles** for what a specification does not say: how an API groups
   and names its operations, wraps its responses, or paginates.
 
@@ -35,7 +36,7 @@ In a dune project, generate bindings for a specification, here GitHub's
 as library `github_api` in directory `github/`:
 
 ```sh
-openapi-gen default api.github.com.json github github_api
+openapi-gen github api.github.com.json github github_api
 ```
 
 and call them (`dune`: `(libraries github_api openapi-lwt openapi-lwt-curl
@@ -66,6 +67,26 @@ token, or an API key in a header), else a bearer token (`GITHUB_TOKEN`,
 from the library's name). Profiles can say otherwise: Anthropic's reads
 `ANTHROPIC_API_KEY` into the `x-api-key` header, and sends
 `anthropic-version` with every request.
+
+Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
+
+- rate limits (429, and GitHub's 403s: `x-ratelimit-remaining: 0`, or a
+  secondary limit), whatever the method, after `Retry-After` or until
+  `x-ratelimit-reset`; when that is further away than `max_retry_after`
+  (60 s), the request fails at once with `Rate_limited`, which says when
+  the limit resets and keeps the rate-limit headers and request ids;
+- 408, 5xx and transport errors (timeouts included) only for idempotent
+  requests: `GET`, `PUT` and `DELETE`, or what the call
+  (`run ~idempotent:true`) or the operation (`Openapi_runtime.make
+  ~idempotent`) says; a `POST` may have been performed.
+
+The rest is the API's (`Api.retry_rules`, from the profile): GitHub's
+waits at least a minute after a secondary limit without `Retry-After`
+(then twice as long); Stripe's sends an `Idempotency-Key` with each `POST`
+and `PATCH`, the same for all its attempts, and retries them;
+Anthropic's and Cloudflare's retry every method, and 409, as their SDKs
+do. Successful responses report their rate-limit headers to the logger
+(`Log.Response`), e.g. to pace requests on `x-ratelimit-remaining`.
 
 ## Packages
 
@@ -101,9 +122,9 @@ no default base URL).
 - `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
 - `test/`: the runtime's tests.
-- `checks/robust`: retries, `Retry-After`, timeouts and streamed bodies
-  against a fault-injection server, with every runner (`run.sh`; CI runs
-  it).
+- `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
+  timeouts and streamed bodies against a fault-injection server, with
+  every runner (`run.sh`; CI runs it).
 - `checks/anthropic`: Anthropic's API, live (needs `ANTHROPIC_API_KEY`).
 
 ## License

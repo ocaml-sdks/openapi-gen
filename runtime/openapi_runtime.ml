@@ -203,10 +203,11 @@ type 'a op = {
   body : body option;
   response : 'a response;
   paging : paging;
+  idempotent : bool option;
 }
 
-let make ~meth ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ~response () =
-  { meth; path; query; headers; body; response; paging }
+let make ~meth ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ~response () =
+  { meth; path; query; headers; body; response; paging; idempotent }
 
 let path_segment s =
   let b = Buffer.create (String.length s) in
@@ -312,11 +313,12 @@ let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
       | None | Some (Jsont.Null _) -> []
       | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
     in
+    (* [more]: a member of the page. *)
+    let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
     (* The cursor: a member of the page, or of its last item. *)
     let mem k =
       if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
     in
-    let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
     (match j with
     | Jsont.Object _ | Jsont.Null _ -> ()
     | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
@@ -621,6 +623,65 @@ type error =
   | Unexpected of { status : int; reason : string; body : string }
   | Transport of string
   | Runtime of string
+  | Rate_limited of {
+      error : error;
+      retry_after : float option;
+      reset : float option;
+      headers : (string * string) list;
+    }
+
+(* The headers that say how a client is rate limited, or identify a
+   request: x-ratelimit-*, anthropic-ratelimit-*, ratelimit-*,
+   retry-after(-ms), request ids (x-github-request-id, request-id, ...),
+   cf-ray. Names in lowercase. *)
+let rate_limit_headers headers =
+  let contains ~sub s =
+    let n = String.length sub and m = String.length s in
+    let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+    go 0
+  in
+  List.filter_map
+    (fun (k, v) ->
+      let k = String.lowercase_ascii k in
+      if
+        contains ~sub:"ratelimit" k || contains ~sub:"rate-limit" k
+        || String.starts_with ~prefix:"retry-after" k
+        || contains ~sub:"request-id" k || contains ~sub:"requestid" k || k = "cf-ray"
+      then Some (k, v)
+      else None)
+    headers
+
+(* Days since 1970-01-01 of a date of the proleptic Gregorian calendar, and
+   back (H. Hinnant's days_from_civil and civil_from_days). *)
+let days_from_civil y m d =
+  let y = if m <= 2 then y - 1 else y in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (m + 9) mod 12 in
+  let doy = (((153 * mp) + 2) / 5) + d - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146097) + doe - 719468
+
+let civil_from_days z =
+  let z = z + 719468 in
+  let era = (if z >= 0 then z else z - 146096) / 146097 in
+  let doe = z - (era * 146097) in
+  let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365 in
+  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
+  let mp = ((5 * doy) + 2) / 153 in
+  let d = doy - (((153 * mp) + 2) / 5) + 1 in
+  let m = if mp < 10 then mp + 3 else mp - 9 in
+  ((yoe + (era * 400)) + (if m <= 2 then 1 else 0), m, d)
+
+(* A time (seconds since the epoch) in UTC, ISO 8601. Floats: wasm_of_ocaml's
+   ints are 31-bit. *)
+let utc t =
+  if not (Float.is_finite t) || t < 0. || t > 253402300799. then Printf.sprintf "%.0f" t
+  else
+    let days = Float.to_int (Float.floor (t /. 86400.)) in
+    let secs = Float.to_int (t -. (Float.of_int days *. 86400.)) in
+    let y, m, d = civil_from_days days in
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" y m d (secs / 3600) (secs / 60 mod 60) (secs mod 60)
 
 let message_jsont =
   Jsont.Object.map ~kind:"message" (fun code message documentation_url ->
@@ -650,7 +711,7 @@ let failure_jsont =
     ~enc:(fun (errors, messages) -> (Some false, Some errors, Some messages))
     raw
 
-let pp_error ppf = function
+let rec pp_error ppf = function
   | Api { status; errors; _ } ->
       Format.fprintf ppf "HTTP %d" status;
       List.iter (fun m -> Format.fprintf ppf "; error %d: %s" m.code m.message) errors
@@ -659,6 +720,10 @@ let pp_error ppf = function
   | Unexpected { status; reason; _ } -> Format.fprintf ppf "HTTP %d, unexpected response: %s" status reason
   | Transport msg -> Format.fprintf ppf "transport error: %s" msg
   | Runtime msg -> Format.fprintf ppf "%s" msg
+  | Rate_limited { error; retry_after; reset; _ } ->
+      Format.fprintf ppf "%a (rate limited%s%s)" pp_error error
+        (match reset with Some r -> "; resets at " ^ utc r | None -> "")
+        (match retry_after with Some d -> Printf.sprintf "; retry after %.0fs" (Float.ceil d) | None -> "")
 
 (* Transports *)
 
@@ -868,38 +933,27 @@ let () =
 let make_op = make
 
 module Retry = struct
-  let retryable_status s = s = 408 || s = 409 || s = 429 || s >= 500
-
   type t = {
     max_retries : int;
     initial_delay : float;
     max_delay : float;
     max_retry_after : float;
-    retryable : int -> bool;
+    rate_limit_delay : float option;
   }
 
-  let default =
-    { max_retries = 2; initial_delay = 0.5; max_delay = 8.; max_retry_after = 60.; retryable = retryable_status }
+  let default = { max_retries = 2; initial_delay = 0.5; max_delay = 8.; max_retry_after = 60.; rate_limit_delay = None }
   let none = { default with max_retries = 0 }
 
   let make ?(max_retries = default.max_retries) ?(initial_delay = default.initial_delay) ?(max_delay = default.max_delay)
-      ?(max_retry_after = default.max_retry_after) ?(retryable = retryable_status) () =
+      ?(max_retry_after = default.max_retry_after) ?rate_limit_delay () =
     if max_retries < 0 then invalid_arg "Openapi_runtime.Retry.make: max_retries < 0";
     if not (initial_delay >= 0.) then invalid_arg "Openapi_runtime.Retry.make: initial_delay < 0";
     if not (max_delay >= 0.) then invalid_arg "Openapi_runtime.Retry.make: max_delay < 0";
     if not (max_retry_after >= 0.) then invalid_arg "Openapi_runtime.Retry.make: max_retry_after < 0";
-    { max_retries; initial_delay; max_delay; max_retry_after; retryable }
-
-  (* Days since 1970-01-01 of a date of the proleptic Gregorian calendar
-     (H. Hinnant's days_from_civil). *)
-  let days_from_civil y m d =
-    let y = if m <= 2 then y - 1 else y in
-    let era = (if y >= 0 then y else y - 399) / 400 in
-    let yoe = y - (era * 400) in
-    let mp = (m + 9) mod 12 in
-    let doy = (((153 * mp) + 2) / 5) + d - 1 in
-    let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
-    (era * 146097) + doe - 719468
+    (match rate_limit_delay with
+    | Some d when not (d >= 0.) -> invalid_arg "Openapi_runtime.Retry.make: rate_limit_delay < 0"
+    | _ -> ());
+    { max_retries; initial_delay; max_delay; max_retry_after; rate_limit_delay }
 
   let months = [ "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" ]
 
@@ -927,17 +981,18 @@ module Retry = struct
   let header headers name =
     Option.map snd (List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers)
 
+  (* Decimal numbers only (not "0x10" or "1e3", which float_of_string
+     takes). *)
+  let number v =
+    let v = String.trim v in
+    let digits_or_dot = String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') v in
+    if v <> "" && v.[0] <> '.' && digits_or_dot then float_of_string_opt v else None
+
+  let non_negative d = if Float.is_finite d && d >= 0. then Some d else None
+
   (* retry-after-ms (milliseconds), then Retry-After: seconds, or an HTTP
      date (with [now]). *)
   let retry_after ?now headers =
-    let non_negative d = if Float.is_finite d && d >= 0. then Some d else None in
-    (* Decimal numbers only (not "0x10" or "1e3", which float_of_string
-       takes). *)
-    let number v =
-      let v = String.trim v in
-      let digits_or_dot = String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') v in
-      if v <> "" && v.[0] <> '.' && digits_or_dot then float_of_string_opt v else None
-    in
     let from_ms =
       Option.bind (Option.bind (header headers "retry-after-ms") number) (fun ms -> non_negative (ms /. 1000.))
     in
@@ -953,6 +1008,100 @@ module Retry = struct
                 match (now, http_date v) with
                 | Some now, Some t -> Some (Float.max 0. (t -. now))
                 | _ -> None)))
+
+  type verdict =
+    | Fail
+    | Retry of { delay : float option; safe : bool }
+    | Rate_limit of { delay : float option; reset : float option }
+
+  (* GitHub's secondary limits say so in their message. *)
+  let secondary_limit body =
+    let body = String.lowercase_ascii body in
+    let contains sub =
+      let n = String.length sub and m = String.length body in
+      let rec go i = i + n <= m && (String.sub body i n = sub || go (i + 1)) in
+      go 0
+    in
+    contains "secondary rate limit" || contains "abuse detection"
+
+  (* x-ratelimit-reset: epoch seconds (GitHub's); small values (before
+     2001) are seconds from now, as some APIs send. *)
+  let reset_time ~now headers =
+    Option.bind (Option.bind (header headers "x-ratelimit-reset") number) (fun r ->
+        if r < 1e9 then Some (now +. r) else Some r)
+
+  (* A second after the reset: the reset is in whole seconds, and clocks
+     differ. *)
+  let reset_margin = 1.
+
+  let rate_limited ~now ~status ~headers body =
+    let exhausted =
+      match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false
+    in
+    let server_delay = retry_after ~now headers in
+    if status = 429 || (status = 403 && (exhausted || server_delay <> None || secondary_limit body)) then
+      let reset = if exhausted then reset_time ~now headers else None in
+      let delay =
+        match (server_delay, reset) with
+        | Some _, _ -> server_delay
+        | None, Some r -> Some (Float.max 0. (r -. now) +. reset_margin)
+        | None, None -> None
+      in
+      Some (Rate_limit { delay; reset })
+    else None
+
+  let classify ?(conflict = false) ~now ~status ~headers body =
+    match rate_limited ~now ~status ~headers body with
+    | Some v -> v
+    | None ->
+        if status = 408 || status >= 500 then Retry { delay = retry_after ~now headers; safe = false }
+        else if status = 409 && conflict then Retry { delay = retry_after ~now headers; safe = true }
+        else Fail
+
+  type rules = {
+    classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
+    rate_limit_delay : float;
+    retry_all_methods : bool;
+    idempotency_key : string option;
+  }
+
+  let default_rules =
+    { classify = (fun ~now ~status ~headers body -> classify ~now ~status ~headers body); rate_limit_delay = 0.;
+      retry_all_methods = false; idempotency_key = None }
+
+  let transport = Retry { delay = None; safe = false }
+
+  let idempotent_method = function `GET | `PUT | `DELETE -> true | `POST | `PATCH -> false
+
+  let has_header name headers =
+    let name = String.lowercase_ascii name in
+    List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
+
+  (* A version 4 UUID. *)
+  let new_key () =
+    let st = Domain.DLS.get rng in
+    let b = Bytes.init 16 (fun _ -> Char.chr (Random.State.int st 256)) in
+    Bytes.set b 6 (Char.chr (0x40 lor (Char.code (Bytes.get b 6) land 0x0f)));
+    Bytes.set b 8 (Char.chr (0x80 lor (Char.code (Bytes.get b 8) land 0x3f)));
+    let h i = Printf.sprintf "%02x" (Char.code (Bytes.get b i)) in
+    let r a z = String.concat "" (List.init (z - a) (fun i -> h (a + i))) in
+    String.concat "-" [ r 0 4; r 4 6; r 6 8; r 8 10; r 10 16 ]
+
+  let prepare ?(rules = default_rules) ?idempotent (op : _ op) (r : http_request) =
+    let by_method = idempotent_method op.meth in
+    let r =
+      match rules.idempotency_key with
+      | Some name when (not by_method) && not (has_header name r.headers) ->
+          { r with headers = r.headers @ [ (name, new_key ()) ] }
+      | _ -> r
+    in
+    let keyed = match rules.idempotency_key with Some name -> has_header name r.headers | None -> false in
+    let idempotent =
+      match (idempotent, op.idempotent) with
+      | Some b, _ | None, Some b -> b
+      | None, None -> by_method || keyed || rules.retry_all_methods
+    in
+    (r, idempotent)
 
   (* Exponential backoff with jitter (between 75% and 100% of the delay). *)
   let backoff t attempt =
@@ -972,18 +1121,38 @@ module Retry = struct
       | Some _ -> None
       | None -> Some (backoff t attempt)
 
-  let decode ?(retryable = retryable_status) ?now ~headers op ~status body =
+  let decide t rules ~idempotent ~attempt verdict =
+    if attempt < 1 || attempt > t.max_retries then None
+    else
+      match verdict with
+      | Fail -> None
+      | Retry { safe = false; _ } when not idempotent -> None
+      | Retry { delay = d; _ } | Rate_limit { delay = Some _ as d; _ } -> delay t ~attempt ~retry_after:d
+      | Rate_limit { delay = None; _ } ->
+          let minimum = Option.value t.rate_limit_delay ~default:rules.rate_limit_delay in
+          if minimum <= 0. then Some (backoff t attempt)
+          else
+            (* The minimum, then doubling; no jitter below the minimum. *)
+            let d = if attempt > 60 then infinity else ldexp minimum (attempt - 1) in
+            if d <= t.max_retry_after then Some d else None
+
+  let with_verdict ~headers error = function
+    | Rate_limit { delay; reset } -> Rate_limited { error; retry_after = delay; reset; headers = rate_limit_headers headers }
+    | Fail | Retry _ -> error
+
+  let decode ?(rules = default_rules) ~now ~headers op ~status body =
     match of_http ~headers op ~status body with
     | Ok v -> `Ok v
-    | Error e when retryable status -> `Retry (e, retry_after ?now headers)
-    | Error e -> `Fail e
+    | Error e ->
+        let verdict = rules.classify ~now ~status ~headers body in
+        `Error (with_verdict ~headers e verdict, verdict)
 
   let raw_op = make_op ~meth:`GET ~path:"" ~response:Raw ()
 
-  let failure ~headers ~status body =
-    match of_http ~headers raw_op ~status body with
-    | Error e -> e
-    | Ok _ -> unexpected ~status ~reason:"unexpected status" body
+  let failure ?rules ~now ~headers ~status body =
+    match decode ?rules ~now ~headers raw_op ~status body with
+    | `Error (e, v) -> (e, v)
+    | `Ok _ -> (unexpected ~status ~reason:"unexpected status" body, Fail)
 
   let timed_out timeout = Transport (Printf.sprintf "timed out after %gs" timeout)
 end
@@ -991,7 +1160,14 @@ end
 module Log = struct
   type event =
     | Request of { meth : string; url : string; attempt : int }
-    | Response of { meth : string; url : string; attempt : int; status : int; duration : float }
+    | Response of {
+        meth : string;
+        url : string;
+        attempt : int;
+        status : int;
+        duration : float;
+        headers : (string * string) list;
+      }
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
     | Failure of { meth : string; url : string; attempt : int; error : error }
 
@@ -1070,6 +1246,7 @@ module type API = sig
   val user_agent : string
   val headers : (string * string) list
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
+  val retry_rules : Retry.rules
 
   val config_from_env :
     ?getenv:(string -> string option) ->
@@ -1095,6 +1272,7 @@ struct
   let log_name = String.lowercase_ascii P.name
   let log_from_env ?getenv () = Log.from_env ~var:(var "LOG") ~name:log_name ?getenv ()
   let log = Log.resolver (fun () -> log_from_env ())
+  let retry_rules = Retry.default_rules
 
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
     let get k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None in

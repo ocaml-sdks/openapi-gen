@@ -5,10 +5,14 @@
     js_of_ocaml or wasm_of_ocaml (link with [openapi-lwt-js]). Failures are
     Lwt failures with exception {!Error}.
 
-    Requests are retried on transport errors (including timeouts) and on
-    HTTP statuses 408, 409, 429 and 5xx, with exponential backoff and
-    jitter, honouring [Retry-After] (as the official SDKs of Cloudflare and
-    Anthropic do).
+    Requests are retried on rate limits (whatever their method), and on
+    transport errors (including timeouts), 408 and 5xx when they are
+    idempotent, with exponential backoff and jitter, honouring
+    [Retry-After] and [x-ratelimit-reset]: see {!Openapi_runtime.Retry}
+    and the API's rules ({!Openapi_runtime.API.retry_rules}). [?idempotent]
+    says whether a request may be sent again after a failure that may have
+    been performed (default: the operation's, else by method, idempotency
+    key and API).
 
     Every function takes [?log], which receives
     {!Openapi_runtime.Log.event}s (default: the API's, from an environment
@@ -56,19 +60,32 @@ module type S = sig
     max_retries : int;  (** Retries after the first attempt. *)
     initial_delay : float;  (** Seconds before the first retry. *)
     max_delay : float;  (** Cap on the delay between attempts (backoff). *)
-    max_retry_after : float;  (** The longest [Retry-After] waited for; beyond it, the request fails. *)
-    retryable : int -> bool;  (** Which HTTP statuses are retried. *)
+    max_retry_after : float;
+        (** The longest wait for a server's delay ([Retry-After], a rate
+            limit's reset) or a rate limit's minimum delay; beyond it, the
+            request fails at once. *)
+    rate_limit_delay : float option;
+        (** The minimum delay after a rate limit without a server's delay
+            (default: the API's, {!Openapi_runtime.API.retry_rules}). *)
   }
 
   val default_retry : retry
-  (** 2 retries, 0.5 s doubling up to 8 s. *)
+  (** 2 retries, 0.5 s doubling up to 8 s; a server's delay honoured up to
+      60 s. *)
 
   val no_retry : retry
+
+  val sleep : float -> unit Lwt.t
+  (** [sleep s] waits for [s] seconds (the backend's timer). *)
+
+  val now : unit -> float
+  (** The backend's current time, in seconds since the epoch. *)
 
   val run :
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -80,10 +97,28 @@ module type S = sig
       [on_retry]: called before each retry with the attempt number (from 1),
       the delay, and the error that caused it (e.g. for logging). *)
 
+  val exchange :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?idempotent:bool ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
+    ?log:(Openapi_runtime.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:Openapi_runtime.auth ->
+    'a Openapi_runtime.op ->
+    Openapi_runtime.raw Lwt.t
+  (** Send the request of an operation and return the whole response,
+      whatever its status (header names in lowercase): for protocols where
+      a status other than 2xx is an answer, not an error (e.g. 308 in
+      Google's resumable uploads). The operation's [response] is ignored.
+      Only transport errors and timeouts are retried. *)
+
   val fold_pages :
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -98,6 +133,7 @@ module type S = sig
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -122,6 +158,7 @@ module type S = sig
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -207,14 +244,25 @@ module type S = sig
     val run :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
       'a Lwt.t
 
+    val exchange :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
+      t ->
+      'a Openapi_runtime.op ->
+      Openapi_runtime.raw Lwt.t
+
     val fold_pages :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
@@ -225,6 +273,7 @@ module type S = sig
     val all :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
@@ -233,6 +282,7 @@ module type S = sig
     val download :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->

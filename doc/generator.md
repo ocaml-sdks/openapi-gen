@@ -13,8 +13,9 @@ openapi-gen [--overrides FILE] --group PROFILE SPEC GROUP MODULE OUTDIR
 
 The first form generates one library, with one module per group of
 operations, and its `dune` file; the second generates the module of one
-group. The profiles are `default` and `anthropic`; other front ends (such
-as `cloudflare-gen`) use the `openapi-gen` library with their own.
+group. The profiles are `default`, `anthropic`, `github` and `stripe`;
+other front ends (such as `cloudflare-gen`) use the `openapi-gen` library
+with their own.
 
 - **Docs:** descriptions are Markdown, converted to odoc
   (`Markdown_odoc`). All 49,865 descriptions and summaries of Cloudflare's
@@ -101,7 +102,8 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
   beyond its specification. That is how operations are grouped and named,
   whether responses come in an envelope (and its members), extra
   documentation for operations, how operations with the same name are
-  told apart, and the runtime module the generated code calls.
+  told apart, the retry rules of the generated `Api`, and the runtime
+  module the generated code calls.
 
   `Profile.default` is for a plain OpenAPI specification. It takes groups
   from tags or, without tags, from the first path segment after the
@@ -139,6 +141,13 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
   - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
     generated nonetheless: Anthropic's stream events, which `Sse.decode`
     decodes.
+  - **Retry rules** (`retry_rules`): the `Api`'s
+    (`Openapi_runtime.Retry.rules`), an OCaml expression; by default
+    `Retry.default_rules`. `Profile.anthropic` retries 409 and every
+    method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
+    waits at least 60 s after a secondary rate limit without
+    `Retry-After`, then twice as long; `Profile.stripe` (`default`
+    otherwise) sends an `Idempotency-Key`.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,
@@ -155,7 +164,8 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
     the library's name without `_api`;
   - it sends the profile's client headers (with their values) unless the
     credentials or the operation set them;
-  - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs.
+  - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs;
+  - its retry rules are the profile's (`retry_rules`).
 
   `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
 - **The runtime** (`openapi-runtime`): `Openapi_runtime` is what generated
@@ -164,8 +174,38 @@ as `cloudflare-gen`) use the `openapi-gen` library with their own.
   and what the runners share (requests and responses, errors, retries,
   logs, settings). The runners (`openapi-lwt`, `openapi-eio`,
   `openapi-async`) are functors over an `Openapi_runtime.API`: its default
-  base URL, `User-Agent`, logger and settings from the environment.
-  `Env_api` makes one from environment variables (`GITHUB_TOKEN`, ...).
+  base URL, `User-Agent`, logger, settings from the environment, and retry
+  rules. `Env_api` makes one from environment variables (`GITHUB_TOKEN`,
+  ...).
+- **Retries** (`Openapi_runtime.Retry`): the runtime decides, the runners
+  only call it (`Retry.prepare` before the first attempt, `Retry.decode`
+  or `Retry.failure` on a response, `Retry.decide` after a failure), so
+  that all runners, and their `download`, behave the same.
+  - The API's rules classify a failed response from its status, headers
+    and body (`classify`, a `Retry.verdict`): `Rate_limit` (429; 403 with
+    `x-ratelimit-remaining: 0`, a `Retry-After` or a message about a
+    secondary rate limit, GitHub's), `Retry` (408, 5xx; 409 if the API
+    says so, Cloudflare's), or `Fail`. An API can read a delay elsewhere
+    (Google's `RetryInfo` in the error body) by wrapping
+    `Retry.classify`.
+  - Delays: `Retry-After` (or `retry-after-ms`); for a rate limit with
+    `x-ratelimit-remaining: 0`, a second after `x-ratelimit-reset` (epoch
+    seconds; small values are seconds from now); without either, the
+    rules' `rate_limit_delay` (GitHub: 60 s) doubling at each attempt, or
+    exponential backoff with jitter. A wait longer than the policy's
+    `max_retry_after` (60 s) fails at once.
+  - A rate-limited request was not performed: it is retried whatever its
+    method. After a 408, a 5xx or a transport error (which may have been
+    performed), only idempotent requests are: the caller's `~idempotent`,
+    else the operation's (`make ~idempotent`), else `true` with an
+    idempotency key, for APIs retrying every method (Cloudflare's,
+    Anthropic's), and for `GET`, `PUT` and `DELETE`.
+  - With `idempotency_key` (Stripe's `Idempotency-Key`), `Retry.prepare`
+    adds a new key (a UUID) to each `POST` and `PATCH` that does not set
+    one, and the runners send the same request at every attempt.
+  - Errors: a rate limit is `Rate_limited { error; retry_after; reset;
+    headers }`, around the response's error, with its rate-limit headers
+    and request ids (`rate_limit_headers`); `Log.Response` has them too.
 - **OpenAPI 3.1** (`Openapi31`): 3.1 schemas are rewritten into the 3.0
   forms the generator reads:
   - `anyOf`/`oneOf` with `{"type": "null"}` becomes `nullable`;

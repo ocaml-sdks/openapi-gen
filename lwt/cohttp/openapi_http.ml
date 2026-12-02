@@ -13,6 +13,16 @@
 
 module C = Cohttp_lwt_unix.Connection
 
+(* The headers framing a request body, set here: given only a Content-Range
+   (a ranged upload), the http library takes it for the body's length and
+   sends no Content-Length. [length]: [Some n] for a body of [n] bytes,
+   [None] for a chunked one. *)
+let framing headers length =
+  let headers = Cohttp.Header.remove (Cohttp.Header.remove headers "content-length") "transfer-encoding" in
+  match length with
+  | Some n -> Cohttp.Header.add headers "Content-Length" (string_of_int n)
+  | None -> Cohttp.Header.add headers "Transfer-Encoding" "chunked"
+
 let ( let* ) = Lwt.bind
 
 type response = { status : int; headers : (string * string) list; body : string }
@@ -20,6 +30,8 @@ type response = { status : int; headers : (string * string) list; body : string 
 (* [call ~headers ?body meth uri]: the response, and a function closing the
    connection (idempotent). Cancelling the promise closes it too. *)
 let call ~headers ?body meth uri =
+  (* Without a body, a Content-Range would also be taken for its length. *)
+  let headers = if Cohttp.Header.mem headers "content-range" then framing headers (Some 0) else headers in
   let conn = ref None and closed = ref false in
   let close () =
     if not !closed then begin
@@ -60,7 +72,7 @@ let exchange ~headers ~meth ~length uri next =
     let* _conn, ic, oc = Cohttp_lwt_unix.Net.connect_endp ~ctx endp in
     channels := Some (ic, oc);
     if !closed then Cohttp_lwt_unix.Net.close ic oc;
-    let headers = Cohttp.Header.replace headers "connection" "close" in
+    let headers = framing (Cohttp.Header.replace headers "connection" "close") length in
     let req =
       match length with
       | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) meth uri

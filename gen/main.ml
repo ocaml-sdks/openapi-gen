@@ -5,8 +5,8 @@
    Bindings for an OpenAPI specification (3.0 or 3.1): one module per
    group of operations (from tags or paths, see Profile), and Api (see
    Api_emit), in one library; with --group, the module of one group; with
-   --api, the Api module of library LIBRARY. PROFILE is default or
-   anthropic; overrides (see Overrides) are corrections to the
+   --api, the Api module of library LIBRARY. PROFILE is default,
+   anthropic, github or stripe; overrides (see Overrides) are corrections to the
    specification. *)
 
 open Openapi_gen

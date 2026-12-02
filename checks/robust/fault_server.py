@@ -13,17 +13,37 @@ Paths end with a per-run id, so that runs do not share counters:
   /big/ID        200 with a 64 MiB body
   /stall/ID      200, then 10 bytes of a 1,000-byte body, then nothing for 30 s
   /stallerr/ID   503, then 10 bytes of a 1,000-byte body, then nothing for 30 s
+  /primary/ID    403 with x-ratelimit-remaining: 0 and x-ratelimit-reset 2 s
+                 ahead (GitHub's primary limit) until then, then 200
+  /primaryfar/ID 403, x-ratelimit-remaining: 0, reset in an hour
+  /secondary/ID  403 with a secondary-limit message and Retry-After: 1,
+                 then 200
+  /secondarymin/ID 403 with a secondary-limit message, no Retry-After, then
+                 200 if the next request comes at least 0.9 s later, else
+                 403 for good (retried too early)
+  /conflict/ID   409, then 200
+  /x/ID          200, with x-ratelimit-remaining: 59 and a request id
   PUT /upload/ID reads the body (Content-Length or chunked); 200 with
                  {"hits": number of bytes received}
+  PUT /range/ID  as /upload, with a Content-Range header (bytes A-B/T): 200
+                 if B-A+1 bytes were received, else 400
   PUT /early/ID  401 at once, without reading the body, then closes
+  POST /post503/ID   503, then 200
+  POST /postlimit/ID 429 with Retry-After: 1, then 200
+  POST /idem/ID      needs an Idempotency-Key: 503, then 200 if the key is
+                     the first request's, else 400
+  POST /idemfixed/ID as /idem, the key being "caller-key"
 Successful responses are {"hits": N}, N being the number of requests seen
-on that path; errors are {"error": {"type": T, "message": M}}."""
+on that path; errors are {"error": {"type": T, "message": M}} (GitHub's
+{"message": M} for rate limits)."""
 import json, sys, threading, time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 hits = {}
+state = {}
 lock = threading.Lock()
+SECONDARY = "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -79,7 +99,52 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.readline()
         return len(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
 
+    def count(self):
+        with lock:
+            n = hits[self.path] = hits.get(self.path, 0) + 1
+        return n
+
+    def do_POST(self):
+        n = self.count()
+        kind = self.path.strip("/").split("/")[0]
+        try:
+            self.read_body()
+        except (BrokenPipeError, ConnectionResetError, ValueError):
+            return
+        fail = lambda kind, msg: {"error": {"type": kind, "message": msg}}
+        key = self.headers.get("Idempotency-Key")
+        if kind == "post503" and n == 1:
+            self.reply(503, fail("unavailable", "try again"))
+        elif kind == "postlimit" and n == 1:
+            self.reply(429, fail("rate_limited", "rate limited"), [("Retry-After", "1")])
+        elif kind in ("idem", "idemfixed"):
+            with lock:
+                first = state.setdefault(self.path, key)
+            if not key or (kind == "idemfixed" and key != "caller-key"):
+                self.reply(400, fail("invalid_request", "Idempotency-Key: " + str(key)))
+            elif n == 1:
+                self.reply(503, fail("unavailable", "try again"))
+            elif key != first:
+                self.reply(400, fail("invalid_request", "another Idempotency-Key: " + key))
+            else:
+                self.reply(200, {"hits": n})
+        else:
+            self.reply(200, {"hits": n})
+
     def do_PUT(self):
+        if self.path.strip("/").split("/")[0] == "range":
+            try:
+                n = self.read_body()
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                return
+            a, b = self.headers.get("Content-Range", "bytes 0-0/1").split(" ")[1].split("/")[0].split("-")
+            expected = int(b) - int(a) + 1
+            if n == expected:
+                self.reply(200, {"hits": n})
+            else:
+                self.reply(400, {"error": {"type": "invalid_request",
+                                           "message": "%d bytes received, %d expected" % (n, expected)}})
+            return
         if self.path.strip("/").split("/")[0] == "early":
             self.close_connection = True
             self.reply(401, {"error": {"type": "authentication_error", "message": "Authentication error"}},
@@ -92,15 +157,43 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"hits": n})
 
     def do_GET(self):
-        with lock:
-            n = hits[self.path] = hits.get(self.path, 0) + 1
+        n = self.count()
+        now = time.time()
         kind = self.path.strip("/").split("/")[0]
+        limited = lambda msg, headers: self.reply(403, {"message": msg, "documentation_url": "https://docs.github.com/rest"},
+                                                  headers + [("X-GitHub-Request-Id", "C0DE:%d" % n)])
         ok = {"hits": n}
         fail = lambda kind, msg: {"error": {"type": kind, "message": msg}}
         if kind == "flaky" and n <= 2:
             self.reply(503, fail("unavailable", "flaky"))
         elif kind == "ratelimit" and n == 1:
             self.reply(429, fail("rate_limited", "rate limited"), [("Retry-After", "1")])
+        elif kind in ("primary", "primaryfar"):
+            with lock:
+                reset = state.setdefault(self.path, int(now) + (2 if kind == "primary" else 3600))
+            if now < reset:
+                limited("API rate limit exceeded for 127.0.0.1.",
+                        [("X-RateLimit-Limit", "60"), ("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", str(reset))])
+            else:
+                self.reply(200, ok)
+        elif kind == "secondary" and n == 1:
+            limited(SECONDARY, [("X-RateLimit-Remaining", "4999"), ("Retry-After", "1")])
+        elif kind == "secondarymin":
+            with lock:
+                last = state.get(self.path)
+                state[self.path] = now
+                banned = state.get(self.path + "/banned", False)
+                if n == 2 and now - last < 0.9:
+                    banned = state[self.path + "/banned"] = True
+            if n == 1 or banned:
+                limited(SECONDARY, [("X-RateLimit-Remaining", "4999")])
+            else:
+                self.reply(200, ok)
+        elif kind == "conflict" and n == 1:
+            self.reply(409, fail("conflict", "conflict"))
+        elif kind == "x":
+            self.reply(200, ok, [("X-RateLimit-Remaining", "59"), ("X-GitHub-Request-Id", "C0DE:%d" % n),
+                                 ("Set-Cookie", "session=secret")])
         elif kind == "always503":
             self.reply(503, fail("unavailable", "unavailable"))
         elif kind == "bad":

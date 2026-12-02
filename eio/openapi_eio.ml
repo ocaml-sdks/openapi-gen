@@ -57,7 +57,7 @@ type retry = R.Retry.t = {
   initial_delay : float;
   max_delay : float;
   max_retry_after : float;
-  retryable : int -> bool;
+  rate_limit_delay : float option;
 }
 
 let default_retry = R.Retry.default
@@ -91,8 +91,29 @@ let resp_status resp = Cohttp.Code.code_of_status (Http.Response.status resp)
 let resp_headers resp = Http.Header.to_list (Http.Response.headers resp)
 let read_all body = Eio.Buf_read.(parse_exn take_all) body ~max_size:max_int
 
+(* The headers framing a request body, set here: given only a
+   Content-Range (a ranged upload), the http library takes it for the
+   body's length and sends no Content-Length. [length]: [Some n] for a
+   body of [n] bytes, [None] for a chunked one. *)
+let framing_headers ~length headers =
+  let headers =
+    List.filter
+      (fun (k, _) ->
+        let k = String.lowercase_ascii k in
+        k <> "content-length" && k <> "transfer-encoding")
+      headers
+  in
+  headers
+  @ [ (match length with Some n -> ("Content-Length", string_of_int n) | None -> ("Transfer-Encoding", "chunked")) ]
+
 let call t ~sw (r : R.http_request) =
-  let headers = Http.Header.of_list r.headers in
+  (* Without a body, a Content-Range would also be taken for its length. *)
+  let headers =
+    if List.exists (fun (k, _) -> String.lowercase_ascii k = "content-range") r.headers then
+      framing_headers ~length:(Some 0) r.headers
+    else r.headers
+  in
+  let headers = Http.Header.of_list headers in
   let body = Option.map Cohttp_eio.Body.of_string r.body in
   Cohttp_eio.Client.call t.client ~sw ~headers ?body (Http.Method.of_string r.meth) (Uri.of_string r.url)
 
@@ -106,13 +127,21 @@ let report log event = match log with Some f -> f (event ()) | None -> ()
 (* The base URL: given, or the API's (see Make). *)
 let need_base_url = function Some u -> u | None -> invalid_arg "Openapi_eio: no base URL (pass ~base_url)"
 
-let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_retry once =
+let response log ~meth ~url ~attempt ~duration ~status ~headers =
+  report log (fun () -> R.Log.Response { meth; url; attempt; status; duration; headers = R.rate_limit_headers headers })
+
+(* An operation's request, as sent at every attempt (with its idempotency
+   key), and whether it is idempotent. *)
+let prepare ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op =
+  R.Retry.prepare ~rules ?idempotent op (R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op)
+
+let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~rules ~idempotent ~on_retry once =
   let rec loop attempt =
     report log (fun () -> R.Log.Request { meth; url; attempt });
     let started = Eio.Time.now t.clock in
-    (* [response status] reports a response to this attempt *)
-    let response status =
-      report log (fun () -> R.Log.Response { meth; url; attempt; status; duration = Eio.Time.now t.clock -. started })
+    (* [response status headers] reports a response to this attempt *)
+    let response status headers =
+      response log ~meth ~url ~attempt ~duration:(Eio.Time.now t.clock -. started) ~status ~headers
     in
     let r =
       try Eio.Switch.run (once ~started ~response) with
@@ -126,16 +155,13 @@ let with_retries ?(committed = fun () -> false) ~log ~meth ~url t ~retry ~on_ret
           report log (fun () -> R.Log.Failure { meth; url; attempt; error });
           raise (R.Error error)
       | (Eio.Io _ | End_of_file | Unix.Unix_error _ | Tls_eio.Tls_alert _ | Tls_eio.Tls_failure _) as e ->
-          `Retry (R.Transport (message e), None)
+          `Failed (R.Transport (message e), R.Retry.transport)
     in
     match r with
     | `Done v -> v
     | `Raise (e, bt) -> Printexc.raise_with_backtrace e bt
-    | `Fail error ->
-        report log (fun () -> R.Log.Failure { meth; url; attempt; error });
-        raise (R.Error error)
-    | `Retry (error, retry_after) -> (
-        match R.Retry.delay retry ~attempt ~retry_after with
+    | `Failed (error, verdict) -> (
+        match R.Retry.decide retry rules ~idempotent ~attempt verdict with
         | Some delay ->
             report log (fun () -> R.Log.Retry { meth; url; attempt; delay; error });
             on_retry ~attempt ~delay error;
@@ -280,50 +306,65 @@ let exchange t ~sw ~touch ~uri req source =
           loop ());
       (resp_status resp, resp_headers resp, Buffer.contents body)
 
-let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~log ~agent
-    ?user_agent ~auth t op =
-  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
-  with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry (fun ~started:_ ~response sw ->
-      match
-        attempt t ~timeout (fun () ->
-            match request.body with
-            | Some b ->
-                (* Through [exchange], which reads the response while it
-                   sends the body: an early answer (e.g. 401, 413) is the
-                   result, not a broken pipe. *)
-                let headers =
-                  List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") request.headers
-                  @ [ ("Connection", "close") ]
-                in
-                let req =
-                  Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
-                    ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
-                    (Uri.of_string request.url)
-                in
-                exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
-            | None ->
-                let resp, body = call t ~sw request in
-                (resp_status resp, resp_headers resp, read_all body))
-      with
-      | Error e -> `Retry (e, None)
-      | Ok (status, headers, body) -> (
-          response status;
-          match R.Retry.decode ~retryable:retry.retryable ~now:(Eio.Time.now t.clock) ~headers op ~status body with
-          | `Ok v -> `Done v
-          | (`Retry _ | `Fail _) as r -> r))
+let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
-let fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t f acc op =
+(* One attempt's exchange: the status, headers and body. *)
+let send_once t ~sw ~timeout (request : R.http_request) =
+  attempt t ~timeout (fun () ->
+      match request.body with
+      | Some b ->
+          (* Through [exchange], which reads the response while it sends
+             the body: an early answer (e.g. 401, 413) is the result, not a
+             broken pipe. *)
+          let headers =
+            framing_headers ~length:(Some (String.length b))
+              (List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") request.headers)
+            @ [ ("Connection", "close") ]
+          in
+          let req =
+            Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
+              ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
+              (Uri.of_string request.url)
+          in
+          exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
+      | None ->
+          let resp, body = call t ~sw request in
+          (resp_status resp, resp_headers resp, read_all body))
+
+let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(on_retry = no_on_retry) ~rules ~log
+    ~agent ?user_agent ~auth t op =
+  let request, idempotent = prepare ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
+  with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~rules ~idempotent ~on_retry (fun ~started:_ ~response sw ->
+      match send_once t ~sw ~timeout request with
+      | Error e -> `Failed (e, R.Retry.transport)
+      | Ok (status, headers, body) -> (
+          response status headers;
+          match R.Retry.decode ~rules ~now:(Eio.Time.now t.clock) ~headers op ~status body with
+          | `Ok v -> `Done v
+          | `Error (e, verdict) -> `Failed (e, verdict)))
+
+let exchange_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(on_retry = no_on_retry) ~rules
+    ~log ~agent ?user_agent ~auth t op =
+  let request, idempotent = prepare ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
+  with_retries ~log ~meth:request.meth ~url:request.url t ~retry ~rules ~idempotent ~on_retry (fun ~started:_ ~response sw ->
+      match send_once t ~sw ~timeout request with
+      | Error e -> `Failed (e, R.Retry.transport)
+      | Ok (status, headers, body) ->
+          response status headers;
+          `Done { R.status; headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v)) headers; body })
+
+let fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?on_retry ~rules ~log ~agent ?user_agent ~auth t f acc op =
   let rec loop acc op =
-    let page = run_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t op in
+    let page = run_with_log ?base_url ?timeout ?retry ?idempotent ?on_retry ~rules ~log ~agent ?user_agent ~auth t op in
     let acc = f acc page in
     match R.next_page op page with Some op -> loop acc op | None -> acc
   in
   loop acc op
 
-let all_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t op =
+let all_with_log ?base_url ?timeout ?retry ?idempotent ?on_retry ~rules ~log ~agent ?user_agent ~auth t op =
   List.concat
     (List.rev
-       (fold_pages_with_log ?base_url ?timeout ?retry ?on_retry ~log ~agent ?user_agent ~auth t
+       (fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?on_retry ~rules ~log ~agent ?user_agent ~auth t
           (fun acc (p : _ R.page) -> p.items :: acc)
           [] op))
 
@@ -348,18 +389,18 @@ let checked_source =
   fun s -> (Eio.Resource.T (s, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
 
-let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
+let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(on_retry = no_on_retry) ~rules
     ~log ~agent ?user_agent ~auth t op f =
-  let request = R.to_http ~base_url:(need_base_url base_url) ~agent ?user_agent ~auth op in
+  let request, idempotent = prepare ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let committed = ref false in
-  with_retries ~committed:(fun () -> !committed) ~log ~meth:request.meth ~url:request.url t ~retry ~on_retry
-    (fun ~started:_ ~response sw ->
+  with_retries ~committed:(fun () -> !committed) ~log ~meth:request.meth ~url:request.url t ~retry ~rules ~idempotent
+    ~on_retry (fun ~started:_ ~response sw ->
       match attempt t ~timeout (fun () -> call t ~sw request) with
-      | Error e -> `Retry (e, None)
+      | Error e -> `Failed (e, R.Retry.transport)
       | Ok (resp, body) ->
           let s = resp_status resp and hs = resp_headers resp in
           if s >= 200 && s < 300 then (
-            response s;
+            response s hs;
             committed := true;
             (* The body under the idle timeout: [f] is cancelled, with a
                timeout error, if nothing moves for [timeout] seconds. *)
@@ -376,13 +417,12 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?(on_r
               guarded (fun () ->
                   with_idle t ~idle:timeout (fun touch -> read_all (touching_source ~touch body)))
             with
-            | Error e -> `Retry (e, None)
+            | Error e -> `Failed (e, R.Retry.transport)
             | Ok body ->
-                response s;
-                let e = R.Retry.failure ~headers:hs ~status:s body in
-                if retry.retryable s then `Retry (e, R.Retry.retry_after ~now:(Eio.Time.now t.clock) hs) else `Fail e)
+                response s hs;
+                `Failed (R.Retry.failure ~rules ~now:(Eio.Time.now t.clock) ~headers:hs ~status:s body))
 
-let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ~agent ?user_agent ~auth t source op =
+let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~rules ~log ~agent ?user_agent ~auth t source op =
   let content_type =
     match (content_type, (op : _ R.op).body) with
     | Some ct, _ -> ct
@@ -398,7 +438,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ~agent
     raise (R.Error error)
   in
   let uri = Uri.of_string request.url in
-  let headers = Http.Header.of_list (with_upload_headers request.headers content_type) in
+  let headers = Http.Header.of_list (framing_headers ~length (with_upload_headers request.headers content_type)) in
   let req =
     match length with
     | Some n -> Cohttp.Request.make_for_client ~headers ~body_length:(Int64.of_int n) (Http.Method.of_string request.meth) uri
@@ -420,8 +460,10 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ~log ~agent
   match result with
   | Error e -> fail e
   | Ok (status, headers, body) -> (
-      report log (fun () -> R.Log.Response { meth; url; attempt = 1; status; duration = Eio.Time.now t.clock -. started });
-      match R.of_http ~headers op ~status body with Ok v -> v | Error e -> fail e)
+      response log ~meth ~url ~attempt:1 ~duration:(Eio.Time.now t.clock -. started) ~status ~headers;
+      match R.Retry.decode ~rules ~now:(Eio.Time.now t.clock) ~headers op ~status body with
+      | `Ok v -> v
+      | `Error (e, _) -> fail e)
 
 module type S = sig
   type nonrec t = t
@@ -438,17 +480,20 @@ module type S = sig
     initial_delay : float;
     max_delay : float;
     max_retry_after : float;
-    retryable : int -> bool;
+    rate_limit_delay : float option;
   }
 
   val default_retry : retry
 
   val no_retry : retry
+  val now : t -> float
+  val sleep : t -> float -> unit
 
   val run :
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
     ?log:(R.Log.event -> unit) ->
     ?user_agent:string ->
@@ -457,10 +502,24 @@ module type S = sig
     'a R.op ->
     'a
 
+  val exchange :
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:retry ->
+    ?idempotent:bool ->
+    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+    ?log:(R.Log.event -> unit) ->
+    ?user_agent:string ->
+    auth:R.auth ->
+    t ->
+    'a R.op ->
+    R.raw
+
   val fold_pages :
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
     ?log:(R.Log.event -> unit) ->
     ?user_agent:string ->
@@ -475,6 +534,7 @@ module type S = sig
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
     ?log:(R.Log.event -> unit) ->
     ?user_agent:string ->
@@ -493,6 +553,7 @@ module type S = sig
     ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
+    ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
     ?log:(R.Log.event -> unit) ->
     ?user_agent:string ->
@@ -547,14 +608,25 @@ module type S = sig
     val run :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
       t ->
       'a R.op ->
       'a
 
+    val exchange :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      t ->
+      'a R.op ->
+      R.raw
+
     val fold_pages :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
       t ->
       ('acc -> 'a R.page -> 'acc) ->
@@ -565,6 +637,7 @@ module type S = sig
     val all :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
       t ->
       'a R.page R.op ->
@@ -573,6 +646,7 @@ module type S = sig
     val download :
       ?timeout:float ->
       ?retry:retry ->
+      ?idempotent:bool ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
       t ->
       'a R.op ->
@@ -598,11 +672,13 @@ module Make (A : R.API) = struct
     initial_delay : float;
     max_delay : float;
     max_retry_after : float;
-    retryable : int -> bool;
+    rate_limit_delay : float option;
   }
 
   let default_retry = default_retry
   let no_retry = no_retry
+  let now t = Eio.Time.now t.clock
+  let sleep t d = Eio.Time.sleep t.clock d
 
   type nonrec download = download = {
     status : int;
@@ -611,23 +687,33 @@ module Make (A : R.API) = struct
   }
 
   let agent = A.user_agent
+  let rules = A.retry_rules
   let base base_url = match base_url with Some _ -> base_url | None -> A.base_url
   let auth_of auth = R.with_headers A.headers auth
 
-  let run ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-    run_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
+  let run ?base_url ?timeout ?retry ?idempotent ?on_retry ?log ?user_agent ~auth t op =
+    run_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?on_retry ~rules ~log:(A.log log) ~agent ?user_agent
+      ~auth:(auth_of auth) t op
 
-  let fold_pages ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t f acc op =
-    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t f acc op
+  let exchange ?base_url ?timeout ?retry ?idempotent ?on_retry ?log ?user_agent ~auth t op =
+    exchange_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?on_retry ~rules ~log:(A.log log) ~agent
+      ?user_agent ~auth:(auth_of auth) t op
 
-  let all ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op =
-    all_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op
+  let fold_pages ?base_url ?timeout ?retry ?idempotent ?on_retry ?log ?user_agent ~auth t f acc op =
+    fold_pages_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?on_retry ~rules ~log:(A.log log) ~agent
+      ?user_agent ~auth:(auth_of auth) t f acc op
 
-  let download ?base_url ?timeout ?retry ?on_retry ?log ?user_agent ~auth t op f =
-    download_with_log ?base_url:(base base_url) ?timeout ?retry ?on_retry ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t op f
+  let all ?base_url ?timeout ?retry ?idempotent ?on_retry ?log ?user_agent ~auth t op =
+    all_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?on_retry ~rules ~log:(A.log log) ~agent ?user_agent
+      ~auth:(auth_of auth) t op
+
+  let download ?base_url ?timeout ?retry ?idempotent ?on_retry ?log ?user_agent ~auth t op f =
+    download_with_log ?base_url:(base base_url) ?timeout ?retry ?idempotent ?on_retry ~rules ~log:(A.log log) ~agent
+      ?user_agent ~auth:(auth_of auth) t op f
 
   let upload ?base_url ?timeout ?content_type ?length ?log ?user_agent ~auth t source op =
-    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~log:(A.log log) ~agent ?user_agent ~auth:(auth_of auth) t source op
+    upload_with_log ?base_url:(base base_url) ?timeout ?content_type ?length ~rules ~log:(A.log log) ~agent ?user_agent
+      ~auth:(auth_of auth) t source op
 
   type conn = t
 
@@ -645,25 +731,29 @@ module Make (A : R.API) = struct
     let timeout c t = Option.value t ~default:c.config.timeout
     let retry c r = Option.value r ~default:c.config.retry
 
-    let run ?timeout:t ?retry:r ?on_retry c op =
-      run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
+    let run ?timeout:t ?retry:r ?idempotent ?on_retry c op =
+      run_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent ?on_retry ~rules
+        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
 
-    let fold_pages ?timeout:t ?retry:r ?on_retry c f acc op =
-      fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry
-        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn f acc op
+    let exchange ?timeout:t ?retry:r ?idempotent ?on_retry c op =
+      exchange_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent ?on_retry
+        ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
 
-    let all ?timeout:t ?retry:r ?on_retry c op =
-      all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
+    let fold_pages ?timeout:t ?retry:r ?idempotent ?on_retry c f acc op =
+      fold_pages_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent ?on_retry
+        ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn f acc op
 
-    let download ?timeout:t ?retry:r ?on_retry c op f =
-      download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?on_retry ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op f
+    let all ?timeout:t ?retry:r ?idempotent ?on_retry c op =
+      all_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent ?on_retry ~rules
+        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op
+
+    let download ?timeout:t ?retry:r ?idempotent ?on_retry c op f =
+      download_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent ?on_retry
+        ~rules ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn op f
 
     let upload ?timeout:t ?content_type ?length c source op =
-      upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~log:c.config.log ~agent
-        ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
+      upload_with_log ?base_url:(base c.config.base_url) ~timeout:(timeout c t) ?content_type ?length ~rules
+        ~log:c.config.log ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source op
   end
 
   (* For code written once for every runner. *)

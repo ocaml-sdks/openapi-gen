@@ -3,6 +3,20 @@ module R = Openapi_runtime
 
 let hits_jsont = Jsont.Object.map Fun.id |> Jsont.Object.mem "hits" Jsont.int ~enc:Fun.id |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
+(* APIs with other retry rules (as in check.ml). *)
+module Api (Rules : sig val rules : R.Retry.rules end) = struct
+  include R.Default_api
+
+  let retry_rules = Rules.rules
+end
+
+module Github = Openapi_eio.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
+module Stripe = Openapi_eio.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
+
+module Cloudflare = Openapi_eio.Make (Api (struct
+  let rules = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true }
+end))
+
 (* A source giving [n] chunks of 1,000 bytes, one every [every] seconds. *)
 module Slow_source = struct
   type t = { clock : float Eio.Time.clock_ty Eio.Resource.t; every : float; mutable left : int; mutable pending : int }
@@ -41,13 +55,24 @@ let () =
     | "OPENAPI_BASE_URL" -> Some base_url
     | _ -> None
   in
-  let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) name path =
-    let op = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
+  let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
+      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+    let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
     let t0 = now () in
     let outcome =
-      try Printf.sprintf "ok, server saw %d request(s)" ((if via_client then Openapi_eio.Client.run ~on_retry (Openapi_eio.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent client) op else Openapi_eio.run ~base_url ?timeout ?retry ~on_retry ?user_agent ~auth client op))
+      try
+        Printf.sprintf "ok, server saw %d request(s)"
+          (match api with
+          | _ when via_client ->
+              Openapi_eio.Client.run ?idempotent ~on_retry
+                (Openapi_eio.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent client)
+                op
+          | `Default -> Openapi_eio.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
+          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
+          | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
+          | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op)
       with R.Error e -> Format.asprintf "error: %a" R.pp_error e
     in
     Printf.printf "%-34s %-45s %.1fs\n%!" name outcome (now () -. t0);
@@ -60,10 +85,24 @@ let () =
   case "slow (3s), timeout 1s, no retry" ~timeout:1. ~retry:Openapi_eio.no_retry "/slow";
   case "slow (3s), timeout 5s" ~timeout:5. "/slow";
   case "503, Retry-After as an HTTP date" "/retrydate";
-  case "always 503, retrying only 429" ~retry:{ Openapi_eio.default_retry with retryable = ( = ) 429 } "/always503";
+  case "always 503, no retry" ~retry:Openapi_eio.no_retry "/always503";
   case "User-Agent" ~user_agent:"robust-check/1" "/ua";
   case "Client.from_env, User-Agent" ~via_client:true ~user_agent:"robust-check/1" "/ua";
   case "closed port (transport error)" ~base_url:"http://127.0.0.1:1" ~retry:{ Openapi_eio.default_retry with initial_delay = 0.2 } "/x";
+  (* Rate limits, idempotency, 409. *)
+  case "primary limit, reset in 2s" "/primary";
+  case "primary limit, reset in an hour" "/primaryfar";
+  case "secondary limit, Retry-After: 1" "/secondary";
+  case "secondary limit, 1s minimum" ~api:`Github "/secondarymin";
+  case "secondary limit, backoff too soon" "/secondarymin/backoff";
+  case "POST 503, not retried" ~meth:`POST "/post503/a";
+  case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b";
+  case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c";
+  case "POST 429, Retry-After: 1" ~meth:`POST "/postlimit";
+  case "POST 503, idempotency key" ~meth:`POST ~api:`Stripe "/idem";
+  case "POST 503, the caller's key" ~meth:`POST ~api:`Stripe ~headers:[ ("Idempotency-Key", "caller-key") ] "/idemfixed";
+  case "409, not retried" "/conflict/a";
+  case "409, retried (Cloudflare's)" ~api:`Cloudflare "/conflict/b";
   (* Streamed bodies (as in check.ml). *)
   let clock = Eio.Stdenv.clock env in
   let scase name f =
@@ -99,6 +138,20 @@ let () =
       Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/upload/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
   scase "request body answered early (401)" (fun () ->
       Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())));
+  scase "request body with Content-Range" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
+  scase "upload with Content-Range" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes"
+        (Openapi_eio.upload ~base_url ~timeout:5. ~length:5000 ~auth client (slow_source ~clock ~every:0. ~n:5)
+           (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())));
+  scase "exchange: 400 as a response" (fun () ->
+      let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~auth client (raw "/bad") in
+      Printf.sprintf "ok, status %d" r.status);
+  scase "Log.Response: rate-limit headers" (fun () ->
+      let seen = ref [] in
+      let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
+      let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ()) in
+      "ok, " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") !seen)));
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do

@@ -7,6 +7,22 @@ module R = Openapi_runtime
 
 let hits_jsont = Jsont.Object.map Fun.id |> Jsont.Object.mem "hits" Jsont.int ~enc:Fun.id |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
+(* APIs with other retry rules: GitHub's (with a minimum delay of 1 s after
+   a secondary limit, instead of 60 s), Stripe's (an idempotency key),
+   Cloudflare's (409 and every method retried). *)
+module Api (Rules : sig val rules : R.Retry.rules end) = struct
+  include R.Default_api
+
+  let retry_rules = Rules.rules
+end
+
+module Github = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
+module Stripe = Openapi_lwt.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
+
+module Cloudflare = Openapi_lwt.Make (Api (struct
+  let rules = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true }
+end))
+
 let run ~now ~sleep ~base_url =
   Random.self_init ();
   let id = Printf.sprintf "%08x" (Random.bits ()) in
@@ -19,14 +35,26 @@ let run ~now ~sleep ~base_url =
     | "OPENAPI_BASE_URL" -> Some base_url
     | _ -> None
   in
-  let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) name path =
-    let op = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
+  let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
+      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+    let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
     let t0 = now () in
     let* outcome =
       Lwt.catch
-        (fun () -> Lwt.map (fun h -> Printf.sprintf "ok, server saw %d request(s)" h) ((if via_client then Openapi_lwt.Client.run ~on_retry (Openapi_lwt.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ()) op else Openapi_lwt.run ~base_url ?timeout ?retry ~on_retry ?user_agent ~auth op)))
+        (fun () ->
+          Lwt.map
+            (fun h -> Printf.sprintf "ok, server saw %d request(s)" h)
+            (match api with
+            | _ when via_client ->
+                Openapi_lwt.Client.run ?idempotent ~on_retry
+                  (Openapi_lwt.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
+                  op
+            | `Default -> Openapi_lwt.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
+            | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
+            | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
+            | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op))
         (function Openapi_lwt.Error e -> Lwt.return (Format.asprintf "error: %a" R.pp_error e) | e -> Lwt.fail e)
     in
     line "%-34s %-45s %.1fs" name outcome (now () -. t0);
@@ -40,10 +68,24 @@ let run ~now ~sleep ~base_url =
   let* () = case "slow (3s), timeout 1s, no retry" ~timeout:1. ~retry:Openapi_lwt.no_retry "/slow" in
   let* () = case "slow (3s), timeout 5s" ~timeout:5. "/slow" in
   let* () = case "503, Retry-After as an HTTP date" "/retrydate" in
-  let* () = case "always 503, retrying only 429" ~retry:{ Openapi_lwt.default_retry with retryable = ( = ) 429 } "/always503" in
+  let* () = case "always 503, no retry" ~retry:Openapi_lwt.no_retry "/always503" in
   let* () = case "User-Agent" ~user_agent:"robust-check/1" "/ua" in
   let* () = case "Client.from_env, User-Agent" ~via_client:true ~user_agent:"robust-check/1" "/ua" in
   let* () = case "closed port (transport error)" ~base_url:"http://127.0.0.1:1" ~retry:{ Openapi_lwt.default_retry with initial_delay = 0.2 } "/x" in
+  (* Rate limits, idempotency, 409. *)
+  let* () = case "primary limit, reset in 2s" "/primary" in
+  let* () = case "primary limit, reset in an hour" "/primaryfar" in
+  let* () = case "secondary limit, Retry-After: 1" "/secondary" in
+  let* () = case "secondary limit, 1s minimum" ~api:`Github "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" "/secondarymin/backoff" in
+  let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
+  let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
+  let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in
+  let* () = case "POST 429, Retry-After: 1" ~meth:`POST "/postlimit" in
+  let* () = case "POST 503, idempotency key" ~meth:`POST ~api:`Stripe "/idem" in
+  let* () = case "POST 503, the caller's key" ~meth:`POST ~api:`Stripe ~headers:[ ("Idempotency-Key", "caller-key") ] "/idemfixed" in
+  let* () = case "409, not retried" "/conflict/a" in
+  let* () = case "409, retried (Cloudflare's)" ~api:`Cloudflare "/conflict/b" in
   (* Streamed bodies: abandoned, stalled or slow transfers must neither hang
      nor starve later requests. *)
   let scase name f =
@@ -103,6 +145,28 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "request body answered early (401)" (fun () ->
         Lwt.map (Printf.sprintf "ok, server saw %d bytes") (Openapi_lwt.run ~base_url ~timeout:5. ~auth (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "request body with Content-Range" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes") (Openapi_lwt.run ~base_url ~timeout:5. ~auth (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "upload with Content-Range" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (Openapi_lwt.upload ~base_url ~timeout:5. ~length:5000 ~auth (chunks ~every:0. ~n:5)
+             (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "exchange: 400 as a response" (fun () ->
+        Lwt.map (fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status) (Openapi_lwt.exchange ~base_url ~timeout:5. ~auth (raw "/bad")))
+  in
+  let* () =
+    scase "Log.Response: rate-limit headers" (fun () ->
+        let seen = ref [] in
+        let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
+        Lwt.map
+          (fun _ -> "ok, " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") !seen)))
+          (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   (* Downloads left unread (more than any thread pool), then a request. *)
   let* () =

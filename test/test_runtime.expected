@@ -3,6 +3,8 @@
   backward: next before_id=3
   not an object: HTTP 200, unexpected response: a page of a list is an object with "data"
   integer cursor: next page=2
+  last item, has_more false: last page
+  last item, has_more true: next limit=2&starting_after=cus_2
   link: 2 items, next per_page=2&page=3
   link, no next: last page
   wrapped: 1,2, total 7, next 2
@@ -51,17 +53,77 @@ http_date "Thu, 01 Jan 1970 00:00:00 GMT" -> 0
 http_date "Tue, 29 Feb 2028 23:59:59 GMT" -> 1835481599
 http_date "06 Nov 1994" -> none
 == Retry predicates
-400: default fail; only 503 fail
-409: default retry 2.000; only 503 fail
-429: default retry 2.000; only 503 fail
-500: default retry 2.000; only 503 fail
-503: default retry 2.000; only 503 retry 2.000
-make: 5 retries, 0.5s, 8.0s, 429 true, 500 false
+200: default ok; retrying 409 ok
+400: default fail; retrying 409 fail
+403: default rate limit 2.000; retrying 409 rate limit 2.000
+408: default retry 2.000; retrying 409 retry 2.000
+409: default fail; retrying 409 retry 2.000 (safe)
+429: default rate limit 2.000; retrying 409 rate limit 2.000
+500: default retry 2.000; retrying 409 retry 2.000
+503: default retry 2.000; retrying 409 retry 2.000
+make: 5 retries, 0.5s, 8.0s, rate limits 2.000
 default, Retry-After 2s: retry after 2.0s
 default, Retry-After 30s: retry after 30.0s
 default, Retry-After 120s: give up
 default, Retry-After none: retry after backoff (true)
 max_retry_after 300, Retry-After 120s: retry after 120.0s
+== Rate limits
+  primary, 403: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+    HTTP 403: API rate limit exceeded for 192.0.2.1. (rate limited; resets at 2025-12-02T10:07:10Z; retry after 31s)
+    headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=0, x-ratelimit-reset=1764670030
+  primary, 429: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+    HTTP 429: API rate limit exceeded for 192.0.2.1. (rate limited; resets at 2025-12-02T10:07:10Z; retry after 31s)
+    headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=0, x-ratelimit-reset=1764670030
+  primary, reset passed: rate limit, delay 1.000, reset 2025-12-02T10:06:35Z
+    HTTP 403: API rate limit exceeded for 192.0.2.1. (rate limited; resets at 2025-12-02T10:06:35Z; retry after 1s)
+    headers: x-ratelimit-remaining=0, x-ratelimit-reset=1764669995
+  primary, reset in seconds: rate limit, delay 13.000, reset 2025-12-02T10:06:52Z
+    HTTP 429: API rate limit exceeded for 192.0.2.1. (rate limited; resets at 2025-12-02T10:06:52Z; retry after 13s)
+    headers: x-ratelimit-remaining=0, x-ratelimit-reset=12
+  primary and Retry-After: rate limit, delay 7.000, reset 2025-12-02T10:07:10Z
+    HTTP 403: API rate limit exceeded for 192.0.2.1. (rate limited; resets at 2025-12-02T10:07:10Z; retry after 7s)
+    headers: x-ratelimit-remaining=0, x-ratelimit-reset=1764670030, retry-after=7
+  secondary, Retry-After: rate limit, delay 5.000, reset -
+    HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (rate limited; retry after 5s)
+    headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=4990, retry-after=5
+  secondary, no delay: rate limit, delay none, reset -
+    HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (rate limited)
+    headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=4990, x-ratelimit-reset=1764670030
+  abuse detection (older): rate limit, delay none, reset -
+    HTTP 403: You have triggered an abuse detection mechanism. (rate limited)
+    headers: 
+  429, nothing else: rate limit, delay none, reset -
+    HTTP 429, rate_limit_error: slow down (rate limited)
+    headers: 
+  429, Cloudflare's: rate limit, delay none, reset -
+    HTTP 429; error 10000: Rate limited (rate limited)
+    headers: cf-ray=8f00-AMS
+  403, forbidden: fail
+    HTTP 403: Resource not accessible by integration
+  403, remaining 0 elsewhere: fail
+    HTTP 404: Not Found
+  reset in 30s: 31.0s; in 3600s: give up; with max_retry_after 4000: 3601.0s
+  no delay, GitHub's rules: 60.0s, give up, give up (max_retry_after 300: 120.0s, 240.0s; 3 retries: give up)
+  no delay, rate_limit_delay 1 in the policy: 1.0s, 2.0s
+  no delay, default rules: backoff true
+  rate limit, not idempotent: 2.0s; no_retry: give up
+== Idempotency
+  GET: true (503: retry, transport: retry, 429: retry)
+  PUT: true (503: retry, transport: retry, 429: retry)
+  DELETE: true (503: retry, transport: retry, 429: retry)
+  POST: false (503: fail, transport: fail, 429: retry)
+  PATCH: false (503: fail, transport: fail, 429: retry)
+  POST, retrying all methods: true (503: retry, transport: retry, 429: retry)
+  POST, op idempotent: true (503: retry, transport: retry, 429: retry)
+  POST, caller idempotent: true (503: retry, transport: retry, 429: retry)
+  GET, caller not idempotent: false (503: fail, transport: fail, 429: retry)
+  PUT, op not idempotent, caller idempotent: true (503: retry, transport: retry, 429: retry)
+  POST, idempotency key: true (503: retry, transport: retry, 429: retry), a new key
+  GET, idempotency key: true (503: retry, transport: retry, 429: retry)
+  POST, the op's key: true (503: retry, transport: retry, 429: retry), key mine
+  POST, the op's key, no rules: false (503: fail, transport: fail, 429: retry), key mine
+  two requests, two keys: true
+  409: default fail, Cloudflare's retry (safe true)
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes

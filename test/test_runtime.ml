@@ -106,24 +106,25 @@ let retry_after () =
 let retryable () =
   print_endline "== Retry predicates";
   let body = {|{"error":{"type":"overloaded","message":"no"}}|} in
-  let decode ?retryable status =
+  let decode ?rules status =
     match
-      R.Retry.decode ?retryable
+      R.Retry.decode ?rules ~now:0.
         ~headers:[ ("Retry-After", "2") ]
         (op ()) ~status body
     with
     | `Ok () -> "ok"
-    | `Retry (_, d) -> "retry " ^ pp_delay d
-    | `Fail _ -> "fail"
+    | `Error (_, R.Retry.Retry { delay; safe }) -> Printf.sprintf "retry %s%s" (pp_delay delay) (if safe then " (safe)" else "")
+    | `Error (_, R.Retry.Rate_limit { delay; _ }) -> "rate limit " ^ pp_delay delay
+    | `Error (_, R.Retry.Fail) -> "fail"
   in
+  let conflict = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true } in
   List.iter
     (fun status ->
-      Printf.printf "%d: default %s; only 503 %s\n" status (decode status)
-        (decode ~retryable:(( = ) 503) status))
-    [ 400; 409; 429; 500; 503 ];
-  let r = R.Retry.make ~max_retries:5 ~retryable:(fun s -> s = 429) () in
-  Printf.printf "make: %d retries, %.1fs, %.1fs, 429 %b, 500 %b\n" r.max_retries
-    r.initial_delay r.max_delay (r.retryable 429) (r.retryable 500);
+      Printf.printf "%d: default %s; retrying 409 %s\n" status (decode status) (decode ~rules:conflict status))
+    [ 200; 400; 403; 408; 409; 429; 500; 503 ];
+  let r = R.Retry.make ~max_retries:5 ~rate_limit_delay:2. () in
+  Printf.printf "make: %d retries, %.1fs, %.1fs, rate limits %s\n" r.max_retries r.initial_delay r.max_delay
+    (pp_delay r.rate_limit_delay);
   (* Retry-After: waited for exactly, up to max_retry_after (not capped by
      max_delay); beyond it, give up rather than retry inside the window. *)
   List.iter
@@ -141,6 +142,124 @@ let retryable () =
       (R.Retry.default, "default", None);
       (R.Retry.make ~max_retry_after:300. (), "max_retry_after 300", Some 120.);
     ]
+
+(* Rate limits: GitHub's primary (403 or 429 with x-ratelimit-remaining: 0
+   and x-ratelimit-reset) and secondary limits (a message, maybe a
+   Retry-After), other 429s. *)
+let rate_limits () =
+  print_endline "== Rate limits";
+  let now = 1_764_670_000. in
+  let reset = Printf.sprintf "%.0f" (now +. 30.) in
+  let primary = {|{"message":"API rate limit exceeded for 192.0.2.1.","documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}|} in
+  let secondary = {|{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.","documentation_url":"https://docs.github.com/"}|} in
+  let gh = [ ("x-ratelimit-limit", "60"); ("x-ratelimit-used", "60"); ("x-github-request-id", "C0DE:1234"); ("Server", "github.com"); ("Set-Cookie", "secret") ] in
+  let show_verdict = function
+    | R.Retry.Fail -> "fail"
+    | R.Retry.Retry { delay; safe } -> Printf.sprintf "retry %s, safe %b" (pp_delay delay) safe
+    | R.Retry.Rate_limit { delay; reset } ->
+        Printf.sprintf "rate limit, delay %s, reset %s" (pp_delay delay) (match reset with Some r -> R.utc r | None -> "-")
+  in
+  List.iter
+    (fun (name, status, headers, body) ->
+      match R.Retry.decode ~now ~headers (op ()) ~status body with
+      | `Ok () -> Printf.printf "  %s: ok?!\n" name
+      | `Error (e, v) ->
+          Format.printf "  %s: %s@.    %a@." name (show_verdict v) R.pp_error e;
+          (match e with
+          | R.Rate_limited { headers; _ } ->
+              Printf.printf "    headers: %s\n" (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) headers))
+          | _ -> ()))
+    [
+      ("primary, 403", 403, gh @ [ ("X-RateLimit-Remaining", "0"); ("X-RateLimit-Reset", reset) ], primary);
+      ("primary, 429", 429, gh @ [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ], primary);
+      ("primary, reset passed", 403, [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", Printf.sprintf "%.0f" (now -. 5.)) ], primary);
+      ("primary, reset in seconds", 429, [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "12") ], primary);
+      ("primary and Retry-After", 403, [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset); ("retry-after", "7") ], primary);
+      ("secondary, Retry-After", 403, gh @ [ ("x-ratelimit-remaining", "4990"); ("retry-after", "5") ], secondary);
+      ("secondary, no delay", 403, gh @ [ ("x-ratelimit-remaining", "4990"); ("x-ratelimit-reset", reset) ], secondary);
+      ("abuse detection (older)", 403, [], {|{"message":"You have triggered an abuse detection mechanism."}|});
+      ("429, nothing else", 429, [], {|{"error":{"type":"rate_limit_error","message":"slow down"}}|});
+      ("429, Cloudflare's", 429, [ ("cf-ray", "8f00-AMS") ], {|{"success":false,"errors":[{"code":10000,"message":"Rate limited"}],"messages":[]}|});
+      ("403, forbidden", 403, gh @ [ ("x-ratelimit-remaining", "4990") ], {|{"message":"Resource not accessible by integration"}|});
+      ("403, remaining 0 elsewhere", 404, [ ("x-ratelimit-remaining", "0") ], {|{"message":"Not Found"}|});
+    ];
+  (* Delays: the server's (up to max_retry_after, else fail at once), else
+     the minimum delay doubling (GitHub's 60 s), else backoff. *)
+  let github = { R.Retry.default_rules with rate_limit_delay = 60. } in
+  let decide ?(policy = R.Retry.default) ?(rules = R.Retry.default_rules) ?(idempotent = true) attempt v =
+    match R.Retry.decide policy rules ~idempotent ~attempt v with
+    | None -> "give up"
+    | Some d -> Printf.sprintf "%.1fs" d
+  in
+  let limit delay = R.Retry.Rate_limit { delay; reset = None } in
+  Printf.printf "  reset in 30s: %s; in 3600s: %s; with max_retry_after 4000: %s\n"
+    (decide 1 (limit (Some 31.))) (decide 1 (limit (Some 3601.)))
+    (decide ~policy:(R.Retry.make ~max_retry_after:4000. ()) 1 (limit (Some 3601.)));
+  Printf.printf "  no delay, GitHub's rules: %s, %s, %s (max_retry_after 300: %s, %s; 3 retries: %s)\n"
+    (decide ~rules:github 1 (limit None)) (decide ~rules:github 2 (limit None)) (decide ~rules:github 3 (limit None))
+    (decide ~rules:github ~policy:(R.Retry.make ~max_retry_after:300. ()) 2 (limit None))
+    (decide ~rules:github ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 3 (limit None))
+    (decide ~rules:github ~policy:(R.Retry.make ~max_retry_after:300. ~max_retries:3 ()) 4 (limit None));
+  Printf.printf "  no delay, rate_limit_delay 1 in the policy: %s, %s\n"
+    (decide ~rules:github ~policy:(R.Retry.make ~rate_limit_delay:1. ()) 1 (limit None))
+    (decide ~rules:github ~policy:(R.Retry.make ~rate_limit_delay:1. ()) 2 (limit None));
+  let backoff d = match d with Some d -> d >= 0. && d <= 8. | None -> false in
+  Printf.printf "  no delay, default rules: backoff %b\n"
+    (backoff (R.Retry.decide R.Retry.default R.Retry.default_rules ~idempotent:true ~attempt:1 (limit None)));
+  Printf.printf "  rate limit, not idempotent: %s; no_retry: %s\n"
+    (decide ~idempotent:false 1 (limit (Some 2.))) (decide ~policy:R.Retry.none 1 (limit (Some 2.)))
+
+(* Idempotency: by method, the API's rules, the op, the caller; an
+   idempotency key, made once per request and kept by every attempt. *)
+let idempotency () =
+  print_endline "== Idempotency";
+  let stripe = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } in
+  let cloudflare = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true } in
+  let auth = R.Token "t" in
+  let show ?rules ?idempotent ?op_idempotent ?(headers = []) meth =
+    let op = R.make ~meth ~path:"/x" ~headers ?idempotent:op_idempotent ~response:R.Empty () in
+    let r, idem = R.Retry.prepare ?rules ?idempotent op (R.to_http ~base_url ~auth op) in
+    let key = List.find_map (fun (k, v) -> if String.lowercase_ascii k = "idempotency-key" then Some v else None) r.headers in
+    let after verdict =
+      match R.Retry.decide R.Retry.default (Option.value rules ~default:R.Retry.default_rules) ~idempotent:idem ~attempt:1 verdict with
+      | Some _ -> "retry"
+      | None -> "fail"
+    in
+    Printf.sprintf "%b (503: %s, transport: %s, 429: %s)%s" idem
+      (after (R.Retry.Retry { delay = None; safe = false }))
+      (after R.Retry.transport)
+      (after (R.Retry.Rate_limit { delay = Some 1.; reset = None }))
+      (match key with
+      | None -> ""
+      | Some k when String.length k = 36 && k.[14] = '4' -> ", a new key"
+      | Some k -> ", key " ^ k)
+  in
+  List.iter
+    (fun (name, m) -> Printf.printf "  %s: %s\n" name (show m))
+    [ ("GET", `GET); ("PUT", `PUT); ("DELETE", `DELETE); ("POST", `POST); ("PATCH", `PATCH) ];
+  Printf.printf "  POST, retrying all methods: %s\n" (show ~rules:cloudflare `POST);
+  Printf.printf "  POST, op idempotent: %s\n" (show ~op_idempotent:true `POST);
+  Printf.printf "  POST, caller idempotent: %s\n" (show ~idempotent:true `POST);
+  Printf.printf "  GET, caller not idempotent: %s\n" (show ~idempotent:false `GET);
+  Printf.printf "  PUT, op not idempotent, caller idempotent: %s\n" (show ~op_idempotent:false ~idempotent:true `PUT);
+  Printf.printf "  POST, idempotency key: %s\n" (show ~rules:stripe `POST);
+  Printf.printf "  GET, idempotency key: %s\n" (show ~rules:stripe `GET);
+  Printf.printf "  POST, the op's key: %s\n" (show ~rules:stripe ~headers:[ ("idempotency-key", "mine") ] `POST);
+  Printf.printf "  POST, the op's key, no rules: %s\n" (show ~headers:[ ("Idempotency-Key", "mine") ] `POST);
+  (* One key per request: the same for every attempt (the runners send
+     the prepared request), another for the next request. *)
+  let op = R.make ~meth:`POST ~path:"/charges" ~response:R.Empty () in
+  let r1, _ = R.Retry.prepare ~rules:stripe op (R.to_http ~base_url ~auth op) in
+  let r2, _ = R.Retry.prepare ~rules:stripe op (R.to_http ~base_url ~auth op) in
+  let key (r : R.http_request) = List.assoc "Idempotency-Key" r.headers in
+  Printf.printf "  two requests, two keys: %b\n" (key r1 <> key r2);
+  (* 409, per API. *)
+  let conflict rules = match R.Retry.decode ~rules ~now:0. ~headers:[] op ~status:409 "{}" with
+    | `Error (_, R.Retry.Fail) -> "fail"
+    | `Error (_, R.Retry.Retry { safe; _ }) -> Printf.sprintf "retry (safe %b)" safe
+    | _ -> "?"
+  in
+  Printf.printf "  409: default %s, Cloudflare's %s\n" (conflict R.Retry.default_rules) (conflict cloudflare)
 
 (* Decoding errors: plain text (no ANSI escapes), and the start of a large
    body only. *)
@@ -238,7 +357,7 @@ let log () =
     [
       R.Log.Request { meth; url; attempt = 1 };
       R.Log.Request { meth; url; attempt = 2 };
-      R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234 };
+      R.Log.Response { meth; url; attempt = 1; status = 200; duration = 0.1234; headers = [] };
       R.Log.Retry { meth; url; attempt = 1; delay = 0.5; error };
       R.Log.Failure { meth; url; attempt = 3; error };
     ]
@@ -288,6 +407,19 @@ let pages () =
       ()
   in
   next "integer cursor" token_op {|{"data":[1],"next_page":2}|};
+  (* Stripe's: has_more in the page, the cursor (id) in its last item. *)
+  let stripe_op =
+    R.make ~meth:`GET ~path:"/v1/customers" ~query:[ ("limit", "2") ]
+      ~paging:{ R.default_paging with cursor_param = Some "starting_after"; page_param = None; offset_param = None }
+      ~response:
+        (R.Json
+           (R.list_page_jsont ~items:"data" ~next:"id" ~more:"has_more" ~in_last_item:true
+              (Jsont.Object.map Fun.id |> Jsont.Object.mem "id" Jsont.string ~enc:Fun.id |> Jsont.Object.skip_unknown
+             |> Jsont.Object.finish)))
+      ()
+  in
+  next "last item, has_more false" stripe_op {|{"object":"list","data":[{"id":"cus_1"},{"id":"cus_2"}],"has_more":false}|};
+  next "last item, has_more true" stripe_op {|{"object":"list","data":[{"id":"cus_1"},{"id":"cus_2"}],"has_more":true}|};
   let link_op =
     R.make ~meth:`GET ~path:"/repos/o/r/issues" ~query:[ ("per_page", "2") ]
       ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
@@ -383,6 +515,8 @@ let () =
   auth_headers ();
   retry_after ();
   retryable ();
+  rate_limits ();
+  idempotency ();
   errors ();
   config ();
   log ()
