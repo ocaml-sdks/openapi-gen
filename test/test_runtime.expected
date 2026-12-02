@@ -86,10 +86,10 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   secondary, Retry-After: rate limit, delay 5.000, reset -
     HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (rate limited; retry after 5s)
     headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=4990, retry-after=5
-  secondary, no delay: rate limit, delay none, reset -
+  secondary, no delay: rate limit, delay none, reset -, minimum 60
     HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (rate limited)
     headers: x-ratelimit-limit=60, x-ratelimit-used=60, x-github-request-id=C0DE:1234, x-ratelimit-remaining=4990, x-ratelimit-reset=1764670030
-  abuse detection (older): rate limit, delay none, reset -
+  abuse detection (older): rate limit, delay none, reset -, minimum 60
     HTTP 403: You have triggered an abuse detection mechanism. (rate limited)
     headers: 
   429, nothing else: rate limit, delay none, reset -
@@ -106,6 +106,7 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   no delay, GitHub's rules: 60.0s, give up, give up (max_retry_after 300: 120.0s, 240.0s; 3 retries: give up)
   no delay, rate_limit_delay 1 in the policy: 1.0s, 2.0s
   no delay, default rules: backoff true
+  secondary message, default rules: 60.0s, 120.0s, give up; policy's 1s: 1.0s; 0 (backoff): true
   rate limit, not idempotent: 2.0s; no_retry: give up
 == Idempotency
   GET: true (503: retry, transport: retry, 429: retry)
@@ -124,6 +125,70 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   POST, the op's key, no rules: false (503: fail, transport: fail, 429: retry), key mine
   two requests, two keys: true
   409: default fail, Cloudflare's retry (safe true)
+== Redirects
+  https://codeload.example.com/o/r/zip/main#frag https://codeload.example.com/o/r/zip/main
+  //other.example.com/a/b                  https://other.example.com/a/b
+  /v2/repos/o/r                            https://api.example.com/v2/repos/o/r
+  ../r2                                    https://api.example.com/v1/repos/r2
+  ./a/./b/../c                             https://api.example.com/v1/repos/o/a/c
+  r3?y=2                                   https://api.example.com/v1/repos/o/r3?y=2
+  ?y=2                                     https://api.example.com/v1/repos/o/r?y=2
+                                           https://api.example.com/v1/repos/o/r?x=1
+  #top                                     https://api.example.com/v1/repos/o/r?x=1
+  HTTP://Example.COM                       http://Example.COM/
+  same origin https://API.example.com/a https://api.example.com:443/b: true
+  same origin http://h/a http://h:80/b: true
+  same origin https://h/a http://h/a: false
+  same origin http://127.0.0.1:8797/a http://127.0.0.1:8798/a: false
+  same origin http://[::1]:8797/a http://[::1]:8797/b: true
+  same origin https://user@h/a https://h/a: true
+  301, same host: POST https://api.example.com/v1/things2 [Authorization; x-api-key; Content-Type; User-Agent] body {}
+  302, other host: POST https://elsewhere.example.com/things [Content-Type; User-Agent] body {}
+  307, other scheme: POST http://api.example.com/v1/things [Content-Type; User-Agent] body {}
+  303: GET https://api.example.com/v1/status/1 [Authorization; x-api-key; User-Agent]
+  308: POST https://api.example.com/v1/things3 [Authorization; x-api-key; Content-Type; User-Agent] body {}
+  308 without Location: not followed
+  304: not followed
+  303 from a GET: GET https://api.example.com/y []
+  token credentials: authorization, proxy-authorization, cookie
+  too many: HTTP 302, unexpected response: too many redirects (more than 5)
+  follows: Raw false, other true
+== Loop
+  POST, 303, then a transport error: done: GET https://api.example.com/v1/jobs/1
+    POST https://api.example.com/v1/jobs
+    POST https://api.example.com/v1/jobs: 303 in 0.000s
+    POST https://api.example.com/v1/jobs: 303, to https://api.example.com/v1/jobs/1
+    GET https://api.example.com/v1/jobs/1
+    GET https://api.example.com/v1/jobs/1: attempt 1 failed (transport error: connection reset), retrying in 0.00s
+    GET https://api.example.com/v1/jobs/1 (attempt 2)
+    GET https://api.example.com/v1/jobs/1: 200 in 0.000s
+  POST, a transport error: error: transport error: connection reset
+    POST https://api.example.com/v1/jobs
+    POST https://api.example.com/v1/jobs: failed after 1 attempt: transport error: connection reset
+  302 six times: error: HTTP 302, unexpected response: too many redirects (more than 5)
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 302 in 0.000s
+    GET https://api.example.com/v1/jobs: 302, to https://api.example.com/v1/again
+    GET https://api.example.com/v1/again
+    GET https://api.example.com/v1/again: 302 in 0.000s
+    GET https://api.example.com/v1/again: 302, to https://api.example.com/v1/again
+    GET https://api.example.com/v1/again
+    GET https://api.example.com/v1/again: 302 in 0.000s
+    GET https://api.example.com/v1/again: 302, to https://api.example.com/v1/again
+    GET https://api.example.com/v1/again
+    GET https://api.example.com/v1/again: 302 in 0.000s
+    GET https://api.example.com/v1/again: 302, to https://api.example.com/v1/again
+    GET https://api.example.com/v1/again
+    GET https://api.example.com/v1/again: 302 in 0.000s
+    GET https://api.example.com/v1/again: 302, to https://api.example.com/v1/again
+    GET https://api.example.com/v1/again
+    GET https://api.example.com/v1/again: 302 in 0.000s
+    GET https://api.example.com/v1/again: failed after 1 attempt: HTTP 302, unexpected response: too many redirects (more than 5)
+== Pacing
+  waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
+  none: 0.0
+  mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true
+  Openapi_runtime.Pacing.make: max_concurrent < 1
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes
@@ -135,6 +200,10 @@ error body kept: 65536 of 200000 bytes
 422 {"detail":"Unprocessable"}                                             HTTP 422: Unprocessable
 400 {"error":{"type":"invalid"},"message":"top-level message"}             HTTP 400, invalid: top-level message
 502 <html>Bad Gateway</html>                                               HTTP 502, unexpected response: Expected JSON value but found <
+402 {"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","charge":"ch_1"}} HTTP 402, card_error, code card_declined, param source: Your card was declined.
+404 {"error":{"code":404,"message":"Not found","status":"NOT_FOUND","details":[]}} HTTP 404, code 404: Not found
+400 {"error":{"type":"invalid_request_error","code":null,"param":null,"message":"Missing"}} HTTP 400, invalid_request_error: Missing
+code card_declined, param source, details: decline_code=insufficient_funds, doc_url=https://stripe.com/docs/error-codes/card-declined
 User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01
 == Env_api
@@ -158,3 +227,4 @@ GET https://api.example.com/v1/things (attempt 2)
 GET https://api.example.com/v1/things: 200 in 0.123s
 GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
+GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things

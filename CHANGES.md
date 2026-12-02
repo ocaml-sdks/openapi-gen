@@ -50,8 +50,9 @@ it generates.
     `x-ratelimit-remaining: 0`, a `Retry-After` or a secondary-limit
     message. They are retried whatever the method, after `Retry-After`, or
     a second after `x-ratelimit-reset` when the remaining count is 0, or
-    else after the API's `rate_limit_delay` (GitHub: 60 s), doubling, or
-    backoff (`Retry.t.rate_limit_delay` overrides the API's). A wait longer
+    else after a minimum delay, doubling (60 s after GitHub's
+    secondary-limit message, else the API's `rate_limit_delay`), or
+    backoff (`Retry.t.rate_limit_delay` overrides both). A wait longer
     than `max_retry_after` fails at once.
   - New error `Rate_limited { error; retry_after; reset; headers }`, around
     the response's error: when the limit resets, and the rate-limit
@@ -73,7 +74,7 @@ it generates.
     `Retry.decide`, `Retry.transport`.
   - `Log.Response` has the response's rate-limit headers and request ids
     (`headers`), e.g. to pace requests on `x-ratelimit-remaining`.
-  - Profiles `github` (60 s after a secondary limit) and `stripe`
+  - Profiles `github` (60 s after any rate limit without a delay) and `stripe`
     (`Idempotency-Key`); `anthropic` retries 409 and every method; a
     profile's `retry_rules` is the generated `Api`'s.
 - Runners: `exchange` (the whole response, whatever its status; only
@@ -85,3 +86,28 @@ it generates.
 - `list_page_jsont ~in_last_item:true` (Stripe's lists) read `has_more`
   in the last item instead of the page: every page seemed to have a next
   one.
+- Redirects are followed by the runners (`Openapi_runtime.Redirect`), the
+  same way with every backend: 301, 302, 307, 308 with the same method and
+  body, 303 as a `GET`; at most 5; credentials (`Authorization`, `Cookie`,
+  `Headers` credentials) only on the same origin; logged (a new
+  `Log.Redirect` event). Not for operations whose response is `Raw` (they
+  return the redirect), nor `exchange` and `upload`; `?follow_redirects`
+  (`run`, `fold_pages`, `all`, `download`, `exchange`, and the `Client`
+  functions). In a browser, fetch hides redirects: they fail with a
+  transport error.
+- Pacing, per API (`API.pacing`, `Openapi_runtime.Pacing`; none by
+  default): requests and mutations in flight at most, and an interval
+  between mutations, per `Client.t` (now a record in every runner) and per
+  `Make` instance for the functions without client. The `github` profile:
+  4 requests at once, mutations one at a time and a second apart.
+- `Status` errors have the error object's `code` (a string, or an integer
+  in decimal), `param` and its other string members (`details`: Stripe's
+  `decline_code`, `doc_url`, ...); `pp_error` prints the code and the
+  parameter.
+- The runners share their retry and redirect loop (`Openapi_runtime.Loop`).
+- A message about a secondary rate limit (GitHub's "secondary rate limit",
+  or the older "abuse detection") without `Retry-After` now means waiting
+  at least 60 s (then twice as long) whatever the API's
+  `rate_limit_delay`, so that a GitHub library generated with the
+  `default` profile waits as GitHub asks (the verdict's new `minimum`);
+  `Retry.t.rate_limit_delay` still overrides it.

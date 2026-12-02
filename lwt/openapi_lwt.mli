@@ -14,6 +14,14 @@
     been performed (default: the operation's, else by method, idempotency
     key and API).
 
+    Redirects are followed, as {!Openapi_runtime.Redirect} says:
+    [?follow_redirects] (default: [run], [fold_pages] and [all] unless the
+    operation's response is [Raw]; [download] yes; [exchange] no; [upload]
+    never). Requests are paced as the API says
+    ({!Openapi_runtime.API.pacing}; nothing by default): each {!S.Client.t}
+    has its own pacing, the functions without client share one. A
+    [download] holds its slot until the response's head comes.
+
     Every function takes [?log], which receives
     {!Openapi_runtime.Log.event}s (default: the API's, from an environment
     variable), and [?user_agent] (an application's name, prepended to the
@@ -66,7 +74,8 @@ module type S = sig
             request fails at once. *)
     rate_limit_delay : float option;
         (** The minimum delay after a rate limit without a server's delay
-            (default: the API's, {!Openapi_runtime.API.retry_rules}). *)
+            (default: the response's, 60 s for GitHub's secondary limits,
+            else the API's, {!Openapi_runtime.API.retry_rules}). *)
   }
 
   val default_retry : retry
@@ -86,6 +95,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -102,6 +112,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -119,6 +130,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -134,6 +146,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -159,6 +172,7 @@ module type S = sig
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
+    ?follow_redirects:bool ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
     ?log:(Openapi_runtime.Log.event -> unit) ->
     ?user_agent:string ->
@@ -245,6 +259,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -254,6 +269,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->
@@ -263,6 +279,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
@@ -274,6 +291,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
@@ -283,6 +301,7 @@ module type S = sig
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
+      ?follow_redirects:bool ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runtime.error -> unit) ->
       t ->
       'a Openapi_runtime.op ->

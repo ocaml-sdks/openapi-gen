@@ -10,8 +10,20 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
-module Github = Openapi_eio.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
 module Stripe = Openapi_eio.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
+
+(* APIs with pacing (as in check.ml). *)
+module Paced_api (P : sig val pacing : R.Pacing.t end) = struct
+  include R.Default_api
+
+  let pacing = P.pacing
+end
+
+module Paced = Openapi_eio.Make (Paced_api (struct
+  let pacing = R.Pacing.make ~max_concurrent:2 ~max_concurrent_mutations:1 ~mutation_interval:0.5 ()
+end))
+
+module Serial = Openapi_eio.Make (Paced_api (struct let pacing = R.Pacing.make ~max_concurrent:1 () end))
 
 module Cloudflare = Openapi_eio.Make (Api (struct
   let rules = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true }
@@ -56,7 +68,7 @@ let () =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -70,7 +82,6 @@ let () =
                 (Openapi_eio.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent client)
                 op
           | `Default -> Openapi_eio.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
-          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
           | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
           | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op)
       with R.Error e -> Format.asprintf "error: %a" R.pp_error e
@@ -93,8 +104,8 @@ let () =
   case "primary limit, reset in 2s" "/primary";
   case "primary limit, reset in an hour" "/primaryfar";
   case "secondary limit, Retry-After: 1" "/secondary";
-  case "secondary limit, 1s minimum" ~api:`Github "/secondarymin";
-  case "secondary limit, backoff too soon" "/secondarymin/backoff";
+  case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin";
+  case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff";
   case "POST 503, not retried" ~meth:`POST "/post503/a";
   case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b";
   case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c";
@@ -154,6 +165,60 @@ let () =
       Check_headers.rate_limit_headers !seen);
   scase "download, secondary limit, retried" (fun () ->
       Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/secondary/download") read_all);
+  (* Redirects. *)
+  case "301, same origin, credentials kept" "/r301";
+  case "302, other origin, credentials gone" "/r302x";
+  let body = R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' } in
+  scase "POST 303, then a GET" (fun () ->
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
+  scase "POST 307, the body sent again" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes"
+        (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
+  case "redirect loop (at most 5)" "/loop";
+  scase "302 for a Raw op, not followed" (fun () ->
+      let (r : R.raw) = Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ()) in
+      Printf.sprintf "ok, status %d" r.status);
+  scase "download through a 302" (fun () -> Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/dl302") read_all);
+  (* Pacing. *)
+  scase "3 mutations, 0.5s apart" (fun () ->
+      let t0 = now () in
+      (* Through a client, which paces its own requests. *)
+      let paced = Paced.Client.make ~base_url ~timeout:5. auth client in
+      let _ =
+        Eio.Fiber.List.map
+          (fun i -> Paced.Client.run paced (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+          [ 1; 2; 3 ]
+      in
+      let d = now () -. t0 in
+      if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d);
+  scase "4 reads, at most 2 at once" (fun () ->
+      let peaks =
+        Eio.Fiber.List.map
+          (fun _ -> Paced.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
+          [ 1; 2; 3; 4 ]
+      in
+      let peak = List.fold_left max 0 peaks in
+      if peak <= 2 then Printf.sprintf "ok, %d at most" peak else Printf.sprintf "error: %d at once" peak);
+  scase "unread downloads, 1 at a time" (fun () ->
+      Eio.Switch.run @@ fun sw ->
+      for _ = 1 to 2 do
+        Eio.Fiber.fork ~sw (fun () ->
+            try Serial.download ~base_url ~timeout:5. ~auth client (raw "/big") (fun _ -> Eio.Time.sleep clock 1.5)
+            with R.Error _ -> ())
+      done;
+      Eio.Time.sleep clock 0.5;
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Serial.run ~base_url ~timeout:5. ~retry:Openapi_eio.no_retry ~auth client
+           (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
+  scase "paced upload answered early (401)" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes"
+        (Serial.upload ~base_url ~timeout:5. ~auth client
+           (Eio.Flow.string_source (String.make (32 * 65536) 'u'))
+           (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
+  scase "then a paced request" (fun () ->
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do

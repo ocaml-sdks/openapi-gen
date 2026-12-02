@@ -13,8 +13,20 @@ module Api (Rules : sig val rules : R.Retry.rules end) = struct
   let retry_rules = Rules.rules
 end
 
-module Github = Openapi_async.Make (Api (struct let rules = { R.Retry.default_rules with rate_limit_delay = 1. } end))
 module Stripe = Openapi_async.Make (Api (struct let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" } end))
+
+(* APIs with pacing (as in check.ml). *)
+module Paced_api (P : sig val pacing : R.Pacing.t end) = struct
+  include R.Default_api
+
+  let pacing = P.pacing
+end
+
+module Paced = Openapi_async.Make (Paced_api (struct
+  let pacing = R.Pacing.make ~max_concurrent:2 ~max_concurrent_mutations:1 ~mutation_interval:0.5 ()
+end))
+
+module Serial = Openapi_async.Make (Paced_api (struct let pacing = R.Pacing.make ~max_concurrent:1 () end))
 
 module Cloudflare = Openapi_async.Make (Api (struct
   let rules = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true; retry_all_methods = true }
@@ -32,7 +44,7 @@ let main () =
     | _ -> None
   in
   let case ?timeout ?retry ?user_agent ?(via_client = false) ?(base_url = base_url) ?(meth = `GET) ?(headers = []) ?idempotent
-      ?(api : [ `Default | `Github | `Stripe | `Cloudflare ] = `Default) name path =
+      ?(api : [ `Default | `Stripe | `Cloudflare ] = `Default) name path =
     let op = R.make ~meth ~path:(path ^ "/" ^ id) ~headers ~response:(R.Json hits_jsont) () in
     let retries = ref [] in
     let on_retry ~attempt ~delay e = retries := Printf.sprintf "#%d after %.2fs (%s)" attempt delay (Format.asprintf "%a" R.pp_error e) :: !retries in
@@ -45,7 +57,6 @@ let main () =
                 (Openapi_async.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                 op
           | `Default -> Openapi_async.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
           | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
           | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op)
     in
@@ -74,8 +85,8 @@ let main () =
   let* () = case "primary limit, reset in 2s" "/primary" in
   let* () = case "primary limit, reset in an hour" "/primaryfar" in
   let* () = case "secondary limit, Retry-After: 1" "/secondary" in
-  let* () = case "secondary limit, 1s minimum" ~api:`Github "/secondarymin" in
-  let* () = case "secondary limit, backoff too soon" "/secondarymin/backoff" in
+  let* () = case "secondary limit, 1s minimum" ~retry:(R.Retry.make ~rate_limit_delay:1. ()) "/secondarymin" in
+  let* () = case "secondary limit, backoff too soon" ~retry:(R.Retry.make ~rate_limit_delay:0. ()) "/secondarymin/backoff" in
   let* () = case "POST 503, not retried" ~meth:`POST "/post503/a" in
   let* () = case "POST 503, idempotent" ~meth:`POST ~idempotent:true "/post503/b" in
   let* () = case "POST 503, retrying all methods" ~meth:`POST ~api:`Cloudflare "/post503/c" in
@@ -181,6 +192,72 @@ let main () =
     scase "download, secondary limit, retried" (fun () ->
         let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
         read_all d)
+  in
+  (* Redirects. *)
+  let* () = case "301, same origin, credentials kept" "/r301" in
+  let* () = case "302, other origin, credentials gone" "/r302x" in
+  let body = R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' } in
+  let* () =
+    scase "POST 303, then a GET" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "POST 307, the body sent again" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
+          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+  in
+  let* () = case "redirect loop (at most 5)" "/loop" in
+  let* () =
+    scase "302 for a Raw op, not followed" (fun () ->
+        Deferred.map ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status)
+          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())))
+  in
+  let* () =
+    scase "download through a 302" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/dl302") in
+        read_all d)
+  in
+  (* Pacing. *)
+  let* () =
+    scase "3 mutations, 0.5s apart" (fun () ->
+        let t0 = Unix.gettimeofday () in
+        (* Through a client, which paces its own requests. *)
+        let client = Paced.Client.make ~base_url ~timeout:5. auth in
+        let* _ =
+          Deferred.List.map ~how:`Parallel [ 1; 2; 3 ] ~f:(fun i ->
+              Paced.Client.run client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+        in
+        let d = Unix.gettimeofday () -. t0 in
+        return (if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d))
+  in
+  let* () =
+    scase "4 reads, at most 2 at once" (fun () ->
+        let* peaks =
+          Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4 ] ~f:(fun _ ->
+              Paced.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
+        in
+        let peak = List.fold_left max 0 peaks in
+        return (if peak <= 2 then Printf.sprintf "ok, %d at most" peak else Printf.sprintf "error: %d at once" peak))
+  in
+  let* () =
+    scase "unread downloads, 1 at a time" (fun () ->
+        let* _ds = Deferred.List.map ~how:`Sequential [ 1; 2 ] ~f:(fun _ -> Serial.download ~base_url ~timeout:5. ~auth (raw "/big")) in
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
+          (Serial.run ~base_url ~timeout:5. ~retry:Openapi_async.no_retry ~auth
+             (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "paced upload answered early (401)" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
+          (Serial.upload ~base_url ~timeout:5. ~auth
+             (Pipe.of_list (List.init 32 (fun _ -> String.make 65536 'u')))
+             (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "then a paced request" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
+          (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

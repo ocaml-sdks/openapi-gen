@@ -48,6 +48,14 @@ let with_abort ?(ctrl = make_abort_controller ()) init f =
           Lwt.return ()));
   p
 
+(* With [redirect: "manual"], browsers hide redirects: an opaque response
+   of status 0 (node and Workers give the 3xx itself, which the runner
+   follows). *)
+let opaque_redirect resp = Js.to_string (Js.Unsafe.get resp "type") = "opaqueredirect"
+
+let opaque_redirect_error =
+  Error "fetch: a redirect, hidden by the browser (opaqueredirect); it cannot be followed"
+
 let send (r : Openapi_runtime.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
@@ -60,6 +68,8 @@ let send (r : Openapi_runtime.http_request) =
     r.body;
   with_abort init (fun () ->
       Lwt.bind (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)) (fun resp ->
+          if opaque_redirect resp then Lwt.return opaque_redirect_error
+          else
           Lwt.map
             (fun buf ->
               Ok { status = resp##.status; headers = headers_of resp##.headers; body = Typed_array.String.of_arrayBuffer buf })
@@ -155,6 +165,8 @@ let send_stream ?body (r : Openapi_runtime.http_request) =
   with_abort ~ctrl init (fun () ->
       Lwt.map
         (fun resp ->
+          if opaque_redirect resp then opaque_redirect_error
+          else
           Ok
             {
               s_status = resp##.status;
