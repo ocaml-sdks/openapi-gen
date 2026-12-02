@@ -103,6 +103,7 @@ type param = {
   prequired : bool;
   pexplode : bool;
   pdeep : bool;  (** style: deepObject (name[key]=v) *)
+  reserved : bool;  (** a path parameter keeping its slashes ([Profile.reserved_paths]) *)
   pdoc : string option;
 }
 
@@ -1112,6 +1113,7 @@ let operations st ~group =
                                     prequired = bool "required" p || loc = Path;
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";
+                                    reserved = loc = Path && st.profile.reserved_paths && bool "allowReserved" p;
                                     pdoc =
                                       (match str "description" p with
                                       | Some d -> Some d

@@ -3,3 +3,8 @@ base URLs:
   the API's: https://api.example/v1/things
   overridden: http://localhost:8080/things/a, http://localhost:8080/things
   no API default: https://things.example/things/a, no base URL
+reserved expansion:
+  projects/p/topics/t -> https://api.example/v1/projects/p/topics/t:publish
+  a b/c?d#e%f/ -> https://api.example/v1/a%20b/c%3Fd%23e%25f/:publish
+   -> https://api.example/v1/:publish
+  path_segment: projects%2Fp

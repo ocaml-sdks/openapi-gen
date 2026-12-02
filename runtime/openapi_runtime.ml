@@ -213,15 +213,19 @@ let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body ?(paging = de
 let request_base_url ?override ~default (op : _ op) =
   match (override, op.base_url) with Some b, _ | None, Some b -> Some b | None, None -> default
 
-let path_segment s =
+let percent_encode ~slash s =
   let b = Buffer.create (String.length s) in
   String.iter
     (fun c ->
       match c with
       | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char b c
+      | '/' when slash -> Buffer.add_char b '/'
       | c -> Printf.bprintf b "%%%02X" (Char.code c))
     s;
   Buffer.contents b
+
+let path_segment s = percent_encode ~slash:false s
+let path_reserved s = percent_encode ~slash:true s
 
 module Query = struct
   let opt name f = function None -> [] | Some v -> [ (name, f v) ]

@@ -20,3 +20,10 @@ let () =
     (url ~override:"http://localhost:8080" ~default (T.get ~id:"a" ()))
     (url ~override:"http://localhost:8080" ~default (T.list ()));
   Printf.printf "  no API default: %s, %s\n" (url ~default:None (T.get ~id:"a" ())) (url ~default:None (T.list ()))
+
+let () =
+  print_endline "reserved expansion:";
+  List.iter
+    (fun name -> Printf.printf "  %s -> %s\n" name (url ~default:(Some "https://api.example/v1") (T.publish ~name ())))
+    [ "projects/p/topics/t"; "a b/c?d#e%f/"; "" ];
+  Printf.printf "  path_segment: %s\n" (R.path_segment "projects/p")

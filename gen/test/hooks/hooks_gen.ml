@@ -1,13 +1,15 @@
 (* The generator as a library, with a profile using the hooks for other
    front ends (gcloud's, from Google's Discovery documents): operations
    with a base URL of their own ([Profile.base_url], here from
-   [x-base-url]). *)
+   [x-base-url]); path parameters keeping their slashes
+   ([Profile.reserved_paths]). *)
 open Openapi_gen
 
 let profile =
   {
     Profile.default with
     base_url = (fun ~spec:_ o -> Profile.str "x-base-url" o);
+    reserved_paths = true;
   }
 
 let () =

@@ -127,6 +127,10 @@ type t = {
           specification and the operation object, for APIs whose operations
           are not all on one host (Google's: one root URL per API); [None]:
           the API's ([Api.base_url]). *)
+  reserved_paths : bool;
+      (** Path parameters with [allowReserved] keep their slashes (RFC
+          6570's [{+name}]: Google's resource names, [projects/p/topics/t]);
+          otherwise they are encoded as one segment. *)
 }
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
@@ -385,6 +389,7 @@ let default =
     formats = standard_formats;
     integer = `Int;
     base_url = (fun ~spec:_ _ -> None);
+    reserved_paths = false;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the

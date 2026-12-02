@@ -630,7 +630,10 @@ let path_code entries (op : op) =
         | Str.Delim d ->
             let name = String.sub d 1 (String.length d - 2) in
             match List.find_opt (fun p -> p.loc = Path && p.wire_name = name) op.params with
-            | Some p -> Printf.sprintf "%s.path_segment (%s %s)" !rt (to_string_fn entries p.pty) p.label
+            | Some p ->
+                Printf.sprintf "%s.%s (%s %s)" !rt
+                  (if p.reserved then "path_reserved" else "path_segment")
+                  (to_string_fn entries p.pty) p.label
             | None -> failwith ("path parameter not declared: " ^ name))
       parts
   in

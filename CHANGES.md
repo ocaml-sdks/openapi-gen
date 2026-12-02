@@ -141,3 +141,6 @@ it generates.
   client's, the operation's, the API's). `Config.base_url` is now only
   the client's: `Env_api.config_from_env` no longer copies the API's into
   it. Code building `op` records literally needs the new field.
+- Path parameters with `allowReserved` may keep their slashes
+  (`Profile.reserved_paths`, `Openapi_runtime.path_reserved`: RFC 6570's
+  `{+name}`); off in the profiles here.

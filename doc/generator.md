@@ -259,6 +259,12 @@ own copy of the schemas it uses. The profiles are `default`,
     API). The runners send it to the client's base URL if it has one (an
     emulator), else to its own, else to the API's. `None` in the profiles
     here.
+  - **Reserved expansion** (`reserved_paths`): a path parameter with
+    `allowReserved` keeps its slashes (`Openapi_runtime.path_reserved`,
+    RFC 6570's `{+name}`: Google's resource names,
+    `projects/p/topics/t`); other characters are encoded as in a segment.
+    Off in the profiles here (Cloudflare's R2 object keys declare
+    `allowReserved`, and their encoding would change).
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

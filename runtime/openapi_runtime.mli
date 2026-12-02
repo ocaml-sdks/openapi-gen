@@ -154,6 +154,12 @@ val request_base_url : ?override:string -> default:string option -> 'a op -> str
 val path_segment : string -> string
 (** Percent-encode a path parameter. *)
 
+val path_reserved : string -> string
+(** Percent-encode a path parameter that may span several segments
+    (reserved expansion, [{+name}] in RFC 6570, Google's resource names): as
+    {!path_segment}, but slashes are kept ([projects/p/topics/t]). Other
+    reserved characters are encoded ([?] and [#] would change the URL). *)
+
 (** Query string helpers used by the generated code. *)
 module Query : sig
   val opt : string -> ('a -> string) -> 'a option -> (string * string) list

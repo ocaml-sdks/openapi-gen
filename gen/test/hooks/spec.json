@@ -1,27 +1,90 @@
 {
   "openapi": "3.0.3",
-  "info": { "title": "Hooks", "version": "1" },
-  "servers": [ { "url": "https://api.example/v1" } ],
+  "info": {
+    "title": "Hooks",
+    "version": "1"
+  },
+  "servers": [
+    {
+      "url": "https://api.example/v1"
+    }
+  ],
   "paths": {
     "/things/{id}": {
       "get": {
-        "tags": [ "things" ],
+        "tags": [
+          "things"
+        ],
         "operationId": "things/get",
         "x-base-url": "https://things.example/",
         "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "A thing.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Thing" } } } }
+          "200": {
+            "description": "A thing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thing"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/things": {
       "get": {
-        "tags": [ "things" ],
+        "tags": [
+          "things"
+        ],
         "operationId": "things/list",
         "responses": {
-          "200": { "description": "Things.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Thing" } } } } }
+          "200": {
+            "description": "Things.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Thing"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{name}:publish": {
+      "post": {
+        "tags": [
+          "things"
+        ],
+        "operationId": "things/publish",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "allowReserved": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Published."
+          }
         }
       }
     }
@@ -31,7 +94,9 @@
       "Thing": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" }
+          "id": {
+            "type": "string"
+          }
         }
       }
     }
