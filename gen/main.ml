@@ -178,7 +178,7 @@ let library ~(profile : Profile.t) spec outdir lib =
   in
   write outdir "dune"
     (Printf.sprintf "(library\n (name %s)\n (modules %s)\n (libraries %s jsont ptime)\n (flags (:standard -w -a)))\n" lib
-       (String.concat " " modules) profile.runtime_library);
+       (String.concat " " modules) (String.concat " " (profile.runtime_library :: profile.libraries)));
   Printf.printf "%d groups, %d operations (%d skipped), %d schemas in %d units\n" (List.length groups) !total_ops
     !total_skipped (List.length shared.entries) (List.length shared.units)
 

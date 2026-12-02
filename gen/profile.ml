@@ -63,6 +63,10 @@ type credential =
 type t = {
   runtime : string;  (** The module the generated code calls. *)
   runtime_library : string;  (** Its library (public name), for generated dune files. *)
+  libraries : string list;
+      (** Other libraries the generated code uses (public names), for
+          generated dune files: those of its [retry_rules] (GitHub's:
+          [openapi-runtime.graphql]). *)
   generator : string;  (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
@@ -136,48 +140,56 @@ type t = {
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
    Openapi_runtime.date_time): without a zero value, so that members of
    these types are options even when required. *)
-let date_formats ~typ ~format =
+let date_formats_in ~runtime ~typ ~format =
   match (typ, format) with
   | "string", "date-time" ->
       Some
         {
           ocaml = "Ptime.t";
-          codec = "Openapi_runtime.date_time";
-          to_text = "Openapi_runtime.date_time_to_string";
+          codec = runtime ^ ".date_time";
+          to_text = runtime ^ ".date_time_to_string";
           zero = None;
         }
   | "string", "date" ->
-      Some { ocaml = "Ptime.date"; codec = "Openapi_runtime.date"; to_text = "Openapi_runtime.date_to_string"; zero = None }
+      Some { ocaml = "Ptime.date"; codec = runtime ^ ".date"; to_text = runtime ^ ".date_to_string"; zero = None }
   | _ -> None
+
+let date_formats = date_formats_in ~runtime:"Openapi_runtime"
 
 (* Integers an OCaml int does not hold on every target (31 bits with
    wasm_of_ocaml): [uint32] as Openapi_runtime.Uint32.t, and Unix times
    ([unix-time], Stripe's) as Ptime values (without zero value, as dates).
    [int64] needs no format: it is an int64 whatever the profile
    (Openapi_runtime.int64), and [int32] stays an int. *)
-let integer_formats ~typ ~format =
+let integer_formats_in ~runtime ~typ ~format =
   match (typ, format) with
   | "integer", "uint32" ->
       Some
         {
-          ocaml = "Openapi_runtime.Uint32.t";
-          codec = "Openapi_runtime.Uint32.jsont";
-          to_text = "Openapi_runtime.Uint32.to_string";
-          zero = Some "Openapi_runtime.Uint32.zero";
+          ocaml = runtime ^ ".Uint32.t";
+          codec = runtime ^ ".Uint32.jsont";
+          to_text = runtime ^ ".Uint32.to_string";
+          zero = Some (runtime ^ ".Uint32.zero");
         }
   | "integer", "unix-time" ->
       Some
         {
           ocaml = "Ptime.t";
-          codec = "Openapi_runtime.unix_time";
-          to_text = "Openapi_runtime.unix_time_to_string";
+          codec = runtime ^ ".unix_time";
+          to_text = runtime ^ ".unix_time_to_string";
           zero = None;
         }
   | _ -> None
 
-(* Both. *)
-let standard_formats ~typ ~format =
-  match date_formats ~typ ~format with Some s -> Some s | None -> integer_formats ~typ ~format
+let integer_formats = integer_formats_in ~runtime:"Openapi_runtime"
+
+(* Both. The [_in] functions name the codecs in [runtime], a module that
+   has Openapi_runtime's (Gcloud_runtime, Cloudflare_runtime include it);
+   the others in Openapi_runtime. *)
+let standard_formats_in ~runtime ~typ ~format =
+  match date_formats_in ~runtime ~typ ~format with Some s -> Some s | None -> integer_formats_in ~runtime ~typ ~format
+
+let standard_formats = standard_formats_in ~runtime:"Openapi_runtime"
 
 (* The first segment of a path that is not a version ([v1], [v2]) or a
    parameter, after the path's query if it has one:
@@ -352,6 +364,7 @@ let default =
   {
     runtime = "Openapi_runtime";
     runtime_library = "openapi-runtime";
+    libraries = [];
     generator = "openapi-gen";
     api = "the API";
     spec = "its OpenAPI specification";
@@ -421,8 +434,17 @@ let github =
     spec = "GitHub's OpenAPI description";
     (* Its ids are integers without format, beyond 2^30 already. *)
     integer = `Int64;
-    retry_rules = Some "{ Retry.default_rules with rate_limit_delay = 60. }";
+    (* GraphQL's rate limits too (a 200 with errors: Openapi_graphql). *)
+    retry_rules =
+      Some
+        "{ Retry.default_rules with rate_limit_delay = 60.; classify = Openapi_graphql.classify \
+         Retry.default_rules.classify }";
+    libraries = [ "openapi-runtime.graphql" ];
     pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
+    (* As GitHub recommends: its media type and the API version (that of
+       its OpenAPI description, which does not say it: the documentation's
+       default). Credentials and an operation's headers win. *)
+    client_headers = [ ("accept", "application/vnd.github+json"); ("x-github-api-version", "2022-11-28") ];
   }
 
 (* Stripe's API: an Idempotency-Key with each POST, which may then be
