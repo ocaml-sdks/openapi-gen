@@ -772,8 +772,9 @@ module Redirect : sig
   val next :
     ?credentials:string list -> http_request -> status:int -> headers:(string * string) list -> http_request option
   (** The request a response redirects to, if it is a redirect (301, 302,
-      303, 307, 308 with a [Location]; a 308 without one, as Google's
-      resumable uploads answer, is not): the same request at the new URL,
+      303, 307, 308 with a [Location] to an [http] or [https] URL; a 308
+      without one, as Google's resumable uploads answer, is not, nor a
+      redirect to [file:], [ftp:], ..., which is then the answer): the same request at the new URL,
       or for a 303 a [GET] without body (nor its [Content-*] headers);
       without the [credentials] headers (default: those of
       [credentials (Headers [])]) if it goes to another origin. *)
@@ -809,7 +810,7 @@ module Pacing : sig
   (** Any method but [GET], [HEAD] and [OPTIONS]. *)
 
   type schedule
-  (** When the next mutation may start. *)
+  (** When the next mutation may start; safe to share between domains. *)
 
   val schedule : unit -> schedule
 
@@ -1049,3 +1050,8 @@ end) : sig
     'a outcome M.t) ->
     'a M.t
 end
+
+(* The Content-Type of a runner's upload: [content_type], else the
+   operation's raw body's, else [application/octet-stream]. Raises
+   [Invalid_argument] if it contains CR, LF or NUL. *)
+val upload_content_type : ?content_type:string -> 'a op -> string

@@ -134,7 +134,7 @@ module Multipart = struct
     let state = Domain.DLS.get rng in
     let rec go () =
       let a = Random.State.bits64 state and b = Random.State.bits64 state in
-      let cand = Printf.sprintf "ocaml-cloudflare-%016Lx%016Lx" a b in
+      let cand = Printf.sprintf "ocaml-openapi-%016Lx%016Lx" a b in
       if occurs cand then go () else cand
     in
     go ()
@@ -622,15 +622,14 @@ module Sse = struct
       (* A byte order mark at the start of the stream is skipped (it may
          arrive in pieces). *)
       let bom = "\xEF\xBB\xBF" in
-      let n = min (String.length bytes) 3 in
-      if String.sub bytes 0 n = String.sub bom 0 n && String.length bytes < 3 then
-        (* Too short to tell: keep it for the next chunk. *)
+      let bytes = Buffer.contents p.line ^ bytes in
+      Buffer.clear p.line;
+      if String.length bytes < 3 && String.starts_with ~prefix:bytes bom then
+        (* A strict prefix of a BOM: too short to tell, keep it for the
+           next chunk. *)
         (Buffer.add_string p.line bytes; [])
       else (
         p.started <- true;
-        let pending = Buffer.contents p.line in
-        Buffer.clear p.line;
-        let bytes = pending ^ bytes in
         let bytes = if String.starts_with ~prefix:bom bytes then String.sub bytes 3 (String.length bytes - 3) else bytes in
         feed p bytes))
     else
@@ -961,12 +960,15 @@ let link_next link =
         List.exists
           (fun a ->
             match String.index_opt a '=' with
-            | Some k when String.trim (String.sub a 0 k) = "rel" ->
-                let v = String.sub a (k + 1) (String.length a - k - 1) in
+            | Some k when String.lowercase_ascii (String.trim (String.sub a 0 k)) = "rel" ->
+                (* Relation types are case-insensitive (RFC 8288). *)
+                let v = String.lowercase_ascii (String.sub a (k + 1) (String.length a - k - 1)) in
                 List.mem "next" (String.split_on_char ' ' (String.trim (String.map (function '"' | ',' -> ' ' | c -> c) v)))
             | _ -> false)
           (String.split_on_char ';' attrs)
       in
+      (* The query, without a fragment. *)
+      let url = match String.index_opt url '#' with Some f -> String.sub url 0 f | None -> url in
       if not is_next then None
       else Option.map (fun q -> String.sub url (q + 1) (String.length url - q - 1)) (String.index_opt url '?'))
     (entries 0 [])
@@ -1005,7 +1007,12 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
         match decoded with
         | Error reason -> Error (unexpected ~status ~reason body)
         | Ok (items, total_count) ->
-            let link = List.find_map (fun (k, v) -> if String.lowercase_ascii k = "link" then Some v else None) headers in
+            (* Several Link headers are one list (RFC 9110, 5.3). *)
+            let link =
+              match List.filter_map (fun (k, v) -> if String.lowercase_ascii k = "link" then Some v else None) headers with
+              | [] -> None
+              | l -> Some (String.concat ", " l)
+            in
             let cursor = Option.bind link link_next in
             let raw = match decode_json Jsont.json json_body with Ok j -> j | Error _ -> Jsont.Json.null () in
             Ok
@@ -1017,8 +1024,13 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
               })
   else
     match decode_json failure_jsont body with
-    | Ok ([], []) when status_error ~status body <> None -> Error (Option.get (status_error ~status body))
-    | Ok (errors, messages) -> Error (Api { status; errors; messages })
+    | Ok (errors, messages) -> (
+        let api = Api { status; errors; messages } in
+        (* An empty error list: maybe another form ({"success": false,
+           "error": ...}). *)
+        match (errors, messages) with
+        | [], [] -> ( match status_error ~status body with Some e -> Error e | None -> Error api)
+        | _ -> Error api)
     | Error reason -> (
         match status_error ~status body with Some e -> Error e | None -> Error (unexpected ~status ~reason body))
 
@@ -1385,7 +1397,10 @@ module Redirect = struct
   let next ?(credentials = credentials (Headers [])) (r : http_request) ~status ~headers =
     if not (List.mem status [ 301; 302; 303; 307; 308 ]) then None
     else
+      (* HTTP and HTTPS only: not file://, ftp://, ... *)
+      let web url = match split url with Some (("http" | "https"), _, _, _) -> true | _ -> false in
       match Option.bind (header headers "location") (fun l -> resolve ~base:r.url l) with
+      | Some url when not (web url) -> None
       | None -> None
       | Some url ->
           let see_other = status = 303 && r.meth <> "GET" && r.meth <> "HEAD" in
@@ -1419,16 +1434,20 @@ module Pacing = struct
 
   let mutating meth = match String.uppercase_ascii meth with "GET" | "HEAD" | "OPTIONS" -> false | _ -> true
 
-  type schedule = { mutable next : float }
+  (* Atomic: a client may be shared by several domains (Eio). *)
+  type schedule = float Atomic.t
 
-  let schedule () = { next = neg_infinity }
+  let schedule () = Atomic.make neg_infinity
 
   let reserve t s ~now =
     if t.mutation_interval <= 0. then 0.
     else
-      let start = Float.max now s.next in
-      s.next <- start +. t.mutation_interval;
-      start -. now
+      let rec go () =
+        let next = Atomic.get s in
+        let start = Float.max now next in
+        if Atomic.compare_and_set s next (start +. t.mutation_interval) then start -. now else go ()
+      in
+      go ()
 end
 
 module Log = struct
@@ -1657,3 +1676,15 @@ module Default_api = Env_api (struct
   let credentials = [ ("OPENAPI_TOKEN", fun t -> Token t) ]
   let headers = []
 end)
+
+(* The Content-Type of an upload: given, else the op's raw body's, else
+   application/octet-stream; checked as headers are by [to_http]. *)
+let upload_content_type ?content_type (op : _ op) =
+  let ct =
+    match (content_type, op.body) with
+    | Some ct, _ -> ct
+    | None, Some (Raw_body { content_type; _ }) -> content_type
+    | None, _ -> "application/octet-stream"
+  in
+  check_header_value ~what:"upload: content type" ct;
+  ct

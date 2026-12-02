@@ -28,6 +28,7 @@ base64:
   last item, has_more false: last page
   last item, has_more true: next limit=2&starting_after=cus_2
   link: 2 items, next per_page=2&page=3
+  two Link headers: next per_page=2&page=3
   link, no next: last page
   wrapped: 1,2, total 7, next 2
   wrapped: 3, total -, next 2
@@ -42,6 +43,11 @@ base64:
   CR, empty chunk, LF: "a\nb"
   BOM: "a"
   BOM in pieces: "b"
+  BOM, whole: "hi" | "two"; byte by byte: "hi" | "two"
+  no BOM, whole: "hi" | "two"; byte by byte: "hi" | "two"
+  BOM's first byte only, whole: ; byte by byte: 
+  BOM's first two bytes only, whole: ; byte by byte: 
+  empty data, whole: ""; byte by byte: ""
 == decode_json
   {"notes":[{"title":"a"},{"title":"b"}]}          ok: a,b
   {"notes":[{"title":"a"},{"title":1}]}            error: Expected string but found number (at .notes[1].title)
@@ -170,6 +176,10 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   303: GET https://api.example.com/v1/status/1 [Authorization; x-api-key; User-Agent]
   308: POST https://api.example.com/v1/things3 [Authorization; x-api-key; Content-Type; User-Agent] body {}
   308 without Location: not followed
+  302 to file:: not followed
+  302 to FTP:: not followed
+  302 to //host (same scheme): POST https://other.example.com/x [Content-Type; User-Agent] body {}
+  302 to javascript:: not followed
   304: not followed
   303 from a GET: GET https://api.example.com/y []
   token credentials: authorization, proxy-authorization, cookie
@@ -208,6 +218,7 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     GET https://api.example.com/v1/again: failed after 1 attempt: HTTP 302, unexpected response: too many redirects (more than 5)
 == Pacing
   waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
+  4 domains, 1000 reservations: distinct true, last 999
   none: 0.0
   mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true
   Openapi_runtime.Pacing.make: max_concurrent < 1

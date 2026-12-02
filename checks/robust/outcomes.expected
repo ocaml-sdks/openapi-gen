@@ -56,4 +56,12 @@ truncated chunked body, exchange error
 truncated body after a POST error
 truncated once, then retried ok
 logged URL, key redacted ok
+exchange on a file:// URL error
+redirect to file://, not followed ok
+upload, CR LF in the content type ok
+upload, its source failing ok
+upload, its source too short ok
+upload, its source too long ok
+Link headers: two lines, REL=NEXT ok
+URL without a host error
 6 unread downloads, then a request ok

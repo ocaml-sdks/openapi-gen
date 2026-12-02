@@ -178,3 +178,30 @@ it generates.
     operations not generated, and has no "Operations:" without
     operations; unit digests sort the groups' names;
   - CI builds the documentation, with no odoc warning.
+- From an external review (runtime and runners):
+  - Redirects are followed only to `http` and `https` URLs (a `Location`
+    to `file:`, `ftp:`, ... is the answer), and libcurl is limited to
+    HTTP and HTTPS (`openapi-lwt-curl`, `openapi-async`), which read
+    `file://` URLs before.
+  - An upload's content type is checked as other headers (CR, LF, NUL:
+    `Invalid_argument`), in every runner (`upload_content_type`).
+  - Server-sent events: a byte order mark arriving byte by byte is
+    skipped (the first event was lost).
+  - `Pacing.reserve` is safe between domains (Eio).
+  - `Link_page`: several `Link` headers are one list, `rel` is matched in
+    any case, a fragment is dropped from the next page's query.
+  - Uploads: a failing body source, or one shorter than its `~length`,
+    fails at once with cohttp and Eio (they waited for the timeout); one
+    longer fails with every backend (curl sent its first `length`
+    bytes); a response without body (204) frees its connection at once
+    (cohttp); the watchdogs of uploads are stopped on cancellation (Lwt)
+    and not doubled (Async).
+  - A URL without host fails (cohttp and Eio connected to localhost).
+  - `Openapi_eio.S` and `Openapi_async.S` have `exception Error`, as
+    `Openapi_lwt.S` (the same as `Openapi_runtime.Error`).
+  - Multipart boundaries start with `ocaml-openapi-` (not
+    `ocaml-cloudflare-`); `Openapi_eio.make`'s messages name it.
+  - The libcurl transfer is one source file (`curl/openapi_curl.ml`),
+    copied into `openapi-lwt-curl` and `openapi-async` (no new package).
+  - Docs: libcurl transfers run in threads of their own (not a pool);
+    native backends do not reuse connections.

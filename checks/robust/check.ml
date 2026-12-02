@@ -292,7 +292,63 @@ let run ~now ~sleep ~base_url =
         let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
         Lwt.map (fun _ -> Check_headers.redacted !urls) (Openapi_lwt.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
   in
-  (* Downloads left unread (more than any thread pool), then a request. *)
+  (* Downloads left unread (more than the threads of a pool), then a request. *)
+  (* Review fixes: schemes, header values, upload sources, Link headers,
+     URLs without host. *)
+  let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in
+  let* () =
+    scase "exchange on a file:// URL" (fun () ->
+        Lwt.map
+          (fun (r : R.raw) -> Printf.sprintf "ok, status %d, %d bytes" r.status (String.length r.body))
+          (Openapi_lwt.exchange ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") ~timeout:5. ~retry:once ~auth
+             (raw_op "/outcomes.expected")))
+  in
+  let* () =
+    scase "redirect to file://, not followed" (fun () ->
+        Lwt.map
+          (fun (r : R.raw) ->
+            if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body))
+          (Openapi_lwt.exchange ~base_url ~follow_redirects:true ~timeout:5. ~retry:once ~auth (raw "/tofile")))
+  in
+  let* () =
+    scase "upload, CR LF in the content type" (fun () ->
+        Lwt.catch
+          (fun () ->
+            Lwt.map (Printf.sprintf "error: sent, server saw %d bytes")
+              (Openapi_lwt.upload ~base_url ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" ~auth
+                 (Lwt_stream.of_list [ "abc" ])
+                 (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ())))
+          (function Invalid_argument _ -> Lwt.return "ok, rejected" | e -> Lwt.fail e))
+  in
+  let source_case ?(length = 5000) name chunks path =
+    scase name (fun () ->
+        let t0 = now () in
+        Lwt.catch
+          (fun () ->
+            Lwt.map (Printf.sprintf "error: server saw %d bytes")
+              (Openapi_lwt.upload ~base_url ~timeout:5. ~length ~auth chunks
+                 (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ())))
+          (fun e ->
+            let m = match e with R.Error e -> Format.asprintf "%a" R.pp_error e | e -> Printexc.to_string e in
+            Lwt.return (Check_headers.failed_at_once (now () -. t0) m)))
+  in
+  let* () =
+    let i = ref 0 in
+    source_case "upload, its source failing"
+      (Lwt_stream.from (fun () ->
+           incr i;
+           if !i = 1 then Lwt.return (Some (String.make 1000 'u')) else Lwt.fail (Failure "source broken")))
+      "/upload/fail/"
+  in
+  let* () = source_case "upload, its source too short" (Lwt_stream.of_list [ String.make 1000 'u' ]) "/upload/short/" in
+  let* () =
+    source_case ~length:1000 "upload, its source too long" (Lwt_stream.of_list [ String.make 2000 'u' ]) "/upload/long/"
+  in
+  let* () =
+    scase "Link headers: two lines, REL=NEXT" (fun () ->
+        Lwt.map Check_headers.pages (Openapi_lwt.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))
+  in
+  let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
         let* _ds = Lwt_list.map_p (fun _ -> Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/big")) [ 1; 2; 3; 4; 5; 6 ] in

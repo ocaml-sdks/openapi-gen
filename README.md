@@ -113,16 +113,18 @@ sends at most 4 at once, mutations one at a time and a second apart.
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library (`Openapi_gen`), for other front ends |
 | `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events) and what the runners share (requests, errors, retries, logs, settings) |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
-| `openapi-lwt-curl` | Native backend: libcurl (ocurl) in Lwt's thread pool |
+| `openapi-lwt-curl` | Native backend: libcurl (ocurl), each transfer in a thread of its own |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
 | `openapi-lwt-js` | `fetch` backend, for js_of_ocaml and wasm_of_ocaml (≥ 6.4.0) |
 | `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
-| `openapi-async` | `Openapi_async`: the same with Async (libcurl in Async's thread pool) |
+| `openapi-async` | `Openapi_async`: the same with Async (libcurl, each transfer in a thread of its own) |
 
 The runners are functors over an API (`Openapi_runtime.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
 include the instance for `Openapi_runtime.Default_api` (`OPENAPI_TOKEN`,
-no default base URL).
+no default base URL). The native backends open a connection for each
+request (no keep-alive, no TLS session reuse); fetch pools connections
+itself.
 
 ## Documentation
 

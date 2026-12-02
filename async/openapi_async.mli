@@ -1,6 +1,8 @@
 (** Run operations generated from OpenAPI specifications with Async.
 
-    Requests go through libcurl, in Async's thread pool. libcurl verifies
+    Requests go through libcurl, each transfer in a thread of its own
+    (not Async's pool, which long transfers would exhaust), with a new
+    connection (connections are not reused). libcurl verifies
     the certificate chain and the host name. Failures raise
     {!Openapi_runtime.Error} (to the current monitor: catch it with
     [Monitor.try_with ~extract_exn:true]).
@@ -49,6 +51,11 @@ type download = {
 (** {1 Running operations} *)
 
 module type S = sig
+  exception Error of Openapi_runtime.error
+  (** How failures are raised: an API error, an undecodable response, a
+      transport failure (including a timeout), a rate limit. The same
+      exception as {!Openapi_runtime.Error}, whatever the instance. *)
+
   type retry = Openapi_runtime.Retry.t = {
     max_retries : int;  (** Retries after the first attempt. *)
     initial_delay : float;  (** Seconds before the first retry. *)

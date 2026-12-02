@@ -92,6 +92,11 @@ let exchange ~headers ~meth ?body uri =
     end
   in
   let p =
+    let* () =
+      match Uri.host uri with
+      | Some h when h <> "" -> Lwt.return ()
+      | _ -> Lwt.fail (Failure ("no host in URL " ^ Uri.to_string uri))
+    in
     let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
     let* endp = Cohttp_lwt_unix.Net.resolve ~ctx uri in
     let* _conn, ic, oc = Cohttp_lwt_unix.Net.connect_endp ~ctx endp in
@@ -114,6 +119,27 @@ let exchange ~headers ~meth ?body uri =
     in
     let ic = { Eof_io.ic; eof = false } in
     let head = Lwt.catch (fun () -> Lwt.map Result.ok (Response_io.read ic)) (fun e -> Lwt.return (Error e)) in
+    (* A failure of the body's source (or a body of another length than
+       announced) ends the request at once: the server would wait for the
+       rest of the body. *)
+    let length = match body with Some (length, _) -> length | None -> None in
+    let source_error = ref None and sent = ref 0 in
+    let source_failed e =
+      if !source_error = None then source_error := Some e;
+      Lwt.fail e
+    in
+    let next () =
+      Lwt.bind (Lwt.catch next source_failed) (fun c ->
+          match (c, length) with
+          | Some c, Some n when !sent + String.length c > n ->
+              source_failed (Failure (Printf.sprintf "upload body longer than its length (%d bytes)" n))
+          | Some c, _ ->
+              sent := !sent + String.length c;
+              Lwt.return (Some c)
+          | None, Some n when !sent < n ->
+              source_failed (Failure (Printf.sprintf "upload body shorter than its length (%d of %d bytes)" !sent n))
+          | None, _ -> Lwt.return None)
+    in
     let written =
       Lwt.catch
         (fun () ->
@@ -139,6 +165,13 @@ let exchange ~headers ~meth ?body uri =
     (* The writing ends, or an answer comes first (the writing may then
        block, the server no longer reading). *)
     let* w = Lwt.choose [ Lwt.map (fun w -> `Written w) written; Lwt.map (fun _ -> `Answered) head ] in
+    let* () =
+      match (w, !source_error) with
+      | `Written (Error _), Some e ->
+          close ();
+          Lwt.fail e
+      | _ -> Lwt.return ()
+    in
     let* h = head in
     match (h, w) with
     | Ok (`Ok resp), _ ->
@@ -149,7 +182,10 @@ let exchange ~headers ~meth ?body uri =
         in
         let body =
           match Cohttp.Response.has_body resp with
-          | `No -> Lwt_stream.of_list []
+          | `No ->
+              (* Nothing to read (a 204): the connection is done. *)
+              close ();
+              Lwt_stream.of_list []
           | `Yes | `Unknown ->
               ic.eof <- false;
               let reader = Response_io.make_body_reader resp ic in

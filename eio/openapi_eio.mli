@@ -47,6 +47,11 @@ type download = {
 (** {1 Running operations} *)
 
 module type S = sig
+  exception Error of Openapi_runtime.error
+  (** How failures are raised: an API error, an undecodable response, a
+      transport failure (including a timeout), a rate limit. The same
+      exception as {!Openapi_runtime.Error}, whatever the instance. *)
+
   type nonrec t = t
 
   val make :
