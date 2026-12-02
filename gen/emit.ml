@@ -62,6 +62,7 @@ let rec ty_s = function
   | Prim Bool -> "bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "string"
+  | Prim (Scalar s) -> s.ocaml
   | Named m when List.mem_assoc m !in_group -> rec_name m ^ ".t"
   | Named m -> m ^ ".t"
   | List t -> ty_atom t ^ " list"
@@ -79,17 +80,13 @@ let rec codec = function
   | Prim Bool -> "Jsont.bool"
   | Prim Json -> "Jsont.json"
   | Prim Bytes -> "Cloudflare_js.bytes_jsont"
+  | Prim (Scalar s) -> s.codec
   | Named m when List.mem_assoc m !in_group -> "(Jsont.rec' " ^ rec_name m ^ ".self)"
   | Named m -> m ^ ".jsont"
   | List t -> "(Jsont.list " ^ codec t ^ ")"
   | Map t -> "(Jsont.Object.as_string_map " ^ codec t ^ ")"
   | Nullable t -> "(Jsont.option " ^ codec t ^ ")"
   | Self -> "(Jsont.rec' self)"
-
-let field_ty (f : field) =
-  if f.required && not f.nullable then ty_s f.ty
-  else if f.keeps_null then ty_atom f.ty ^ " option option"
-  else ty_atom f.ty ^ " option"
 
 (* The value a required member decodes to when it is null or absent
    (Go SDK behaviour). Named types (records, unions, enums) have none: they
@@ -101,12 +98,33 @@ let zero = function
   | Prim Float -> Some "0."
   | Prim Bool -> Some "false"
   | Prim Bytes -> Some "\"\""
+  | Prim (Scalar s) -> s.zero
   | List _ -> Some "[]"
   | Map _ -> Some (!rt ^ ".String_map.empty")
   | Prim Json | Named _ | Self | Nullable _ -> None
 
+(* A scalar without zero value (a date): its members are options, even
+   required ones, decoded by [optional] (null and "" are None), except in
+   requests (see [plain]). *)
+let no_zero = function Prim (Scalar { zero = None; _ }) -> true | _ -> false
+
+(* A member of plain type, not an option: required and not nullable; if a
+   scalar without zero value, only in a type sent in requests ([sent]: a
+   form body's field), and not set by the server, so that a request has
+   it. *)
+let plain ?(sent = false) (f : field) =
+  f.required && (not f.nullable) && ((not (no_zero f.ty)) || ((sent || f.sent) && not f.read_only))
+
+let field_ty ?sent (f : field) =
+  if plain ?sent f then ty_s f.ty
+  else if f.keeps_null then ty_atom f.ty ^ " option option"
+  else ty_atom f.ty ^ " option"
+
+(* The codec of a member that is an option. *)
+let option_codec t = if no_zero t then Printf.sprintf "(%s.optional %s)" !rt (codec t) else "(Jsont.option " ^ codec t ^ ")"
+
 let field_mem (f : field) =
-  if f.required && not f.nullable then
+  if plain f then
     match zero f.ty with
     | Some z ->
         (* A member the server sets is not sent while it holds the zero
@@ -120,7 +138,7 @@ let field_mem (f : field) =
     | None ->
         Printf.sprintf "    |> Jsont.Object.mem %S %s ~enc:(fun (r : t) -> r.%s)\n" f.json_name (codec f.ty)
           f.name
-  else if f.required then
+  else if f.required && not (no_zero f.ty) then
     Printf.sprintf
       "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:Stdlib.Option.None\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
@@ -135,9 +153,9 @@ let field_mem (f : field) =
   else
     (* Optional: accept both an absent member and null. *)
     Printf.sprintf
-      "    |> Jsont.Object.mem %S (Jsont.option %s) ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
+      "    |> Jsont.Object.mem %S %s ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
       \         ~enc:(fun (r : t) -> r.%s)\n"
-      f.json_name (codec f.ty) f.name
+      f.json_name (option_codec f.ty) f.name
 
 let record_type_mli b fields extra =
   Buffer.add_string b "  type t = {\n";
@@ -169,7 +187,7 @@ let mp () = !rt ^ ".Multipart"
 
 let part_ty ~urlencoded ((f : field), kind) =
   match kind with
-  | Text | Json_part | Deep_part -> field_ty f
+  | Text | Json_part | Deep_part -> field_ty ~sent:true f
   | File ->
       let t = if urlencoded then "string" else mp () ^ ".file" in
       if f.required && not f.nullable then t else t ^ " option"
@@ -211,6 +229,7 @@ let text_conv ty v =
   | Prim Int64 -> Printf.sprintf "(Stdlib.Int64.to_string %s)" v
   | Prim Float -> Printf.sprintf "(%s.Query.float %s)" !rt v
   | Prim Bool -> Printf.sprintf "(Stdlib.string_of_bool %s)" v
+  | Prim (Scalar s) -> Printf.sprintf "(%s %s)" s.to_text v
   | Named m -> Printf.sprintf "(%s.to_string %s)" m v
   | _ -> v
 
@@ -229,11 +248,11 @@ let part_code ~urlencoded ((f : field), kind) =
   | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" (mp ()) f.json_name r
   | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
   | Deep_part ->
-      if not (f.required && not f.nullable) then
+      if not (plain ~sent:true f) then
         Printf.sprintf "%s.Query.opt_deep %S %s %s" !rt f.json_name (codec f.ty) r
       else Printf.sprintf "%s.Query.deep %S %s %s" !rt f.json_name (codec f.ty) r
   | Text | Json_part | File ->
-      if not (f.required && not f.nullable) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
+      if not (match kind with File -> f.required && not f.nullable | _ -> plain ~sent:true f) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
       else Printf.sprintf "[ %s ]" (one r)
 
 let emit_parts mli ml ~urlencoded parts named =
@@ -278,8 +297,8 @@ let parts_intro ~urlencoded =
 type make_arg = Required of string | Optional of string | Defaulted of string * string
 
 let make_args (e : entry) =
-  let field (f : field) =
-    if f.required && not f.nullable then
+  let field ?sent (f : field) =
+    if plain ?sent f then
       match (f.read_only, zero f.ty) with
       | true, Some z -> (f.name, Defaulted (ty_s f.ty, z))
       | _ -> (f.name, Required (ty_s f.ty))
@@ -295,7 +314,7 @@ let make_args (e : entry) =
         (List.map
            (fun (((f : field), kind) as p) ->
              match kind with
-             | Text | Json_part | Deep_part -> field f
+             | Text | Json_part | Deep_part -> field ~sent:true f
              | File -> if f.required && not f.nullable then (f.name, Required file) else (f.name, Optional file)
              | Files | Files_by_filename -> (f.name, Defaulted (part_ty ~urlencoded p, "[]")))
            parts
@@ -584,6 +603,7 @@ let to_string_fn entries = function
   | Prim Int64 -> "Stdlib.Int64.to_string"
   | Prim Float -> !rt ^ ".Query.float"
   | Prim Bool -> "Stdlib.string_of_bool"
+  | Prim (Scalar s) -> s.to_text
   | Named m when is_enum entries m -> m ^ ".to_string"
   | (Named _ | Prim Json | Prim Bytes | Map _ | List _ | Self | Nullable _) as t -> Printf.sprintf "(%s.Query.json %s)" !rt (codec t)
 

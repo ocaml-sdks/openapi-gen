@@ -1,0 +1,25 @@
+; Dates and times (Openapi_runtime.date_time...): natively, and under node
+; with js_of_ocaml (32-bit ints) when node is installed, with the same
+; expected output. With wasm_of_ocaml (31-bit ints), add wasm to the modes:
+; test_dates.bc.wasm.js gives the same output too.
+(executable
+ (name test_dates)
+ (modes exe js)
+ (libraries openapi_runtime jsont jsont.bytesrw ptime))
+
+(rule
+ (alias runtest)
+ (package openapi-runtime)
+ (action
+  (progn
+   (with-stdout-to test_dates.exe.output (run %{exe:test_dates.exe}))
+   (diff test_dates.expected test_dates.exe.output))))
+
+(rule
+ (alias runtest)
+ (package openapi-runtime)
+ (enabled_if %{bin-available:node})
+ (action
+  (progn
+   (with-stdout-to test_dates.js.output (run node %{dep:test_dates.bc.js}))
+   (diff test_dates.expected test_dates.js.output))))

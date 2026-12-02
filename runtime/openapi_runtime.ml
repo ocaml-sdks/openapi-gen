@@ -500,6 +500,15 @@ module Untagged = struct
     match Tagged.protect (fun () -> Jsont.Json.encode codec v) with Ok j -> j | Error e -> invalid_arg e
 end
 
+(* Dates and times: see Dates. *)
+let date_time = Dates.date_time
+let date_time_of_string = Dates.date_time_of_string
+let date_time_to_string = Dates.date_time_to_string
+let date = Dates.date
+let date_of_string = Dates.date_of_string
+let date_to_string = Dates.date_to_string
+let optional = Dates.optional
+
 module Sse = struct
   type event = { event : string option; data : string; id : string option }
 

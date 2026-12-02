@@ -1,0 +1,27 @@
+decoding:
+  a: created 2026-12-02T09:15:40.5Z, day 2026-12-02, modified null, reminders [2026-12-03T08:00:00Z; 2026-12-04T08:00:00.000000001Z], deadlines {draft=2026-12-10}, when at 2026-12-05T05:00:00Z
+    round trip: true
+  b: created -, day 2026-12-02, modified 2026-12-02T11:00:00Z, reminders [], deadlines {}, when in 3 days
+    round trip: true
+  c: created -, day 2026-12-02, modified -, reminders [], deadlines {}, when other
+    round trip: true
+  error: "2026-12-02" is not an RFC 3339 date-time: unexpected end of input (at .created)
+  error: "02/12/2026" is not a date (YYYY-MM-DD) (at .day)
+  error: Missing member day in Event object
+encoding:
+{"id":"g","created":"2026-12-02T09:15:40.12Z","day":"2026-12-02","modified":null,"reminders":["2026-12-03T08:00:00Z"]}
+requests:
+  GET https://dates.example/v1/events/2026-12-02?since=2026-12-01T08%3A00%3A00.25Z&at=2026-12-02T10%3A00%3A00Z%2C2026-12-02T11%3A00%3A00Z
+  If-Modified-Since: 2026-12-01T00:00:00Z
+  POST https://dates.example/v1/events/2026-02-28
+  Content-Type: application/x-www-form-urlencoded
+  | start=2026-12-02T10%3A15%3A40Z&until=2026-12-31
+  POST https://dates.example/v1/events/2026-12-02/attachment
+  Content-Type: multipart/form-data
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="taken"
+  | 2026-12-02T10:15:40.5Z
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="file"
+  | data
+  | --BOUNDARY

@@ -1,0 +1,41 @@
+date-time:
+  2026-12-02T10:15:40Z                   -> 2026-12-02T10:15:40Z             frac 000000000000 ps, same instant back: true
+  2026-12-02T10:15:40.5+01:00            -> 2026-12-02T09:15:40.5Z           frac 500000000000 ps, same instant back: true
+  2026-12-02T10:15:40.123456789-07:30    -> 2026-12-02T17:45:40.123456789Z   frac 123456789000 ps, same instant back: true
+  2026-12-02T10:15:40.000000001Z         -> 2026-12-02T10:15:40.000000001Z   frac 000000001000 ps, same instant back: true
+  2026-12-02T10:15:40.120Z               -> 2026-12-02T10:15:40.12Z          frac 120000000000 ps, same instant back: true
+  2026-12-02T10:15:40.123456789123Z      -> 2026-12-02T10:15:40.123456789Z   frac 123456789123 ps, same instant back: false
+  2026-12-02t10:15:40z                   -> 2026-12-02T10:15:40Z             frac 000000000000 ps, same instant back: true
+  2026-12-02 10:15:40-00:00              -> 2026-12-02T10:15:40Z             frac 000000000000 ps, same instant back: true
+  1970-01-01T00:00:00Z                   -> 1970-01-01T00:00:00Z             frac 000000000000 ps, same instant back: true
+  1969-12-31T23:59:59.999Z               -> 1969-12-31T23:59:59.999Z         frac 999000000000 ps, same instant back: true
+  0001-01-01T00:00:00Z                   -> 0001-01-01T00:00:00Z             frac 000000000000 ps, same instant back: true
+  9999-12-31T23:59:59.999999999Z         -> 9999-12-31T23:59:59.999999999Z   frac 999999999000 ps, same instant back: true
+  2016-12-31T23:59:60Z                   -> 2017-01-01T00:00:00Z             frac 000000000000 ps, same instant back: true
+  2038-01-19T03:14:08Z                   -> 2038-01-19T03:14:08Z             frac 000000000000 ps, same instant back: true
+  2026-12-02T10:15:40                    -> error: "2026-12-02T10:15:40" is not an RFC 3339 date-time: unexpected end of input
+  2026-12-02                             -> error: "2026-12-02" is not an RFC 3339 date-time: unexpected end of input
+  2026-13-02T10:15:40Z                   -> error: "2026-13-02T10:15:40Z" is not an RFC 3339 date-time: invalid time stamp
+                                         -> error: "" is not an RFC 3339 date-time: unexpected end of input
+date:
+  2026-12-02   -> 2026-12-02
+  2024-02-29   -> 2024-02-29
+  0001-01-01   -> 0001-01-01
+  2023-02-29   -> error: "2023-02-29" is not a date (YYYY-MM-DD)
+  2026-12-2    -> error: "2026-12-2" is not a date (YYYY-MM-DD)
+  2026-12-02T00:00:00Z -> error: "2026-12-02T00:00:00Z" is not a date (YYYY-MM-DD)
+               -> error: "" is not a date (YYYY-MM-DD)
+optional date-time member:
+  {}                                 -> None, encoded {}
+  {"at":null}                        -> None, encoded {}
+  {"at":""}                          -> None, encoded {}
+  {"at":"2026-12-02T10:15:40.25Z"}   -> 2026-12-02T10:15:40.25Z, encoded {"at":"2026-12-02T10:15:40.25Z"}
+  {"at":"yesterday"}                 -> error: "yesterday" is not an RFC 3339 date-time: expected a character in: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9' (at .at)
+  {"at":3}                           -> error: Expected date-time but found number (at .at)
+encoding:
+  +0 ps -> 2026-12-02T09:15:40Z
+  +500000000000 ps -> 2026-12-02T09:15:40.5Z
+  +10000000 ps -> 2026-12-02T09:15:40.00001Z
+  +1000 ps -> 2026-12-02T09:15:40.000000001Z
+  +999 ps -> 2026-12-02T09:15:40Z
+  +123456789000 ps -> 2026-12-02T09:15:40.123456789Z

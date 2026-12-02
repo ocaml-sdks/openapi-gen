@@ -1,5 +1,5 @@
 (library
  (name shared_test_api)
  (modules shared_test_api api owners pets schemas_3b746829 schemas_3b746829_2 schemas_3b746829_3 schemas_pets schemas_owners)
- (libraries openapi-runtime jsont)
+ (libraries openapi-runtime jsont ptime)
  (flags (:standard -w -a)))

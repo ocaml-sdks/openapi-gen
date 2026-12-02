@@ -271,7 +271,7 @@ let library ~(profile : Profile.t) spec outdir lib =
     lib :: "api" :: List.map (fun (_, m) -> String.lowercase_ascii m) named @ List.map (fun (u, _) -> String.lowercase_ascii u) units
   in
   write outdir "dune"
-    (Printf.sprintf "(library\n (name %s)\n (modules %s)\n (libraries %s jsont)\n (flags (:standard -w -a)))\n" lib
+    (Printf.sprintf "(library\n (name %s)\n (modules %s)\n (libraries %s jsont ptime)\n (flags (:standard -w -a)))\n" lib
        (String.concat " " modules) profile.runtime_library);
   Printf.printf "%d groups, %d operations (%d skipped), %d schemas in %d units\n" (List.length groups) !total_ops
     !total_skipped (List.length entries) (List.length units)

@@ -46,6 +46,15 @@ type list_pages = {
           of the page. *)
 }
 
+(* A scalar type that a profile maps a schema's format to (e.g. [int64]
+   carried as a JSON string), instead of the schema's plain type. *)
+type scalar = {
+  ocaml : string;  (** The OCaml type. *)
+  codec : string;  (** Its JSON codec. *)
+  to_text : string;  (** A function to its text form, for query and path parameters. *)
+  zero : string option;  (** What an absent required member decodes to, if anything. *)
+}
+
 (* How an environment variable gives credentials. *)
 type credential =
   | Bearer  (** a bearer token *)
@@ -100,7 +109,27 @@ type t = {
       (** Component schemas defined in another module (shared by several
           groups): the module to refer to, instead of a definition in the
           group's. *)
+  formats : typ:string -> format:string -> scalar option;
+      (** Scalars for schemas of a type ([string], [integer]...) and format
+          ([date-time], [int64]...); [None]: the type's usual one. *)
 }
+
+(* OpenAPI's [date-time] and [date] strings, as Ptime values (see
+   Openapi_runtime.date_time): without a zero value, so that members of
+   these types are options even when required. *)
+let date_formats ~typ ~format =
+  match (typ, format) with
+  | "string", "date-time" ->
+      Some
+        {
+          ocaml = "Ptime.t";
+          codec = "Openapi_runtime.date_time";
+          to_text = "Openapi_runtime.date_time_to_string";
+          zero = None;
+        }
+  | "string", "date" ->
+      Some { ocaml = "Ptime.date"; codec = "Openapi_runtime.date"; to_text = "Openapi_runtime.date_to_string"; zero = None }
+  | _ -> None
 
 (* The first segment of a path that is not a version ([v1], [v2]) or a
    parameter, after the path's query if it has one:
@@ -308,6 +337,7 @@ let default =
     scope = path_scope;
     (* openapi-gen's library mode sets it, see main.ml. *)
     external_schema = (fun _ -> None);
+    formats = date_formats;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the

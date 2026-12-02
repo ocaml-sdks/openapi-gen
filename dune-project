@@ -11,7 +11,7 @@
  (name openapi-runtime)
  (synopsis "Runtime of the OCaml code generated from OpenAPI specifications by openapi-gen")
  (description "Operations that describe requests and decode responses with jsont codecs, without performing any I/O; pages, unions, server-sent events; and what the runners share: HTTP requests and responses, errors, retries, logs and settings. Run operations with openapi-lwt, openapi-eio or openapi-async.")
- (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0))))
+ (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0)) (ptime (>= 1.1.0))))
 
 (package
  (name openapi-lwt)

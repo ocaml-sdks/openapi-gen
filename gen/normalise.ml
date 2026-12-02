@@ -14,7 +14,10 @@
    inlined at use sites. *)
 
 type json = Yojson.Safe.t
-type prim = String | Int | Int64 | Float | Bool | Json | Bytes  (** bytes: only from cloudflare-gen-workers ("x-bytes") *)
+type prim =
+  | String | Int | Int64 | Float | Bool | Json
+  | Bytes  (** only from cloudflare-gen-workers ("x-bytes") *)
+  | Scalar of Profile.scalar  (** a format the profile maps ([Profile.formats]) *)
 
 type ty =
   | Prim of prim
@@ -489,7 +492,9 @@ and simple st ~hint j =
       (v.prim_type, v.items, v.format, v.maximum, v.enum)
     else (schema_type j, member "items" j, str "format" j, num_member "maximum" j, strings "enum" j)
   in
+  let scalar = match (prim_type, format) with Some typ, Some format -> st.profile.formats ~typ ~format | _ -> None in
   match match scalar_union st j with Some k -> Some k | None -> prim_type with
+  | _ when scalar <> None && List.length enum_vals < 2 -> Prim (Scalar (Option.get scalar))
   | Some "string" -> (
       match enum_vals with
       | _ :: _ :: _ as values ->
@@ -642,6 +647,7 @@ and union_def st ~mname v branches =
               | Prim Bool -> "Bool"
               | Prim Json -> "Json"
               | Prim Bytes -> "Bytes"
+              | Prim (Scalar _) -> ( match str "format" target with Some f -> module_name f | None -> "Scalar")
               | List _ -> "List"
               | Map _ -> "Map"
               | Nullable _ -> "Nullable"
@@ -799,7 +805,7 @@ let parts_def st ~mname ~urlencoded ~deep j =
                 else Files
             | _ -> (
                 match f.ty with
-                | Prim (String | Int | Int64 | Float | Bool) -> Text
+                | Prim (String | Int | Int64 | Float | Bool | Scalar _) -> Text
                 | t when is_enum_ty st t -> Text
                 | _ -> if urlencoded && List.mem f.json_name deep then Deep_part else Json_part)
         in

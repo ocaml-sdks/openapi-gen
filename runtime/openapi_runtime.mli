@@ -275,6 +275,44 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
     member is absent when the value is [None] (with [~dec_absent:None]
     and [~enc_omit:Option.is_none]). *)
 
+(** {1 Dates and times}
+
+    OpenAPI's [date-time] and [date] formats, as Ptime values: RFC 3339
+    strings in JSON, and the same strings in parameters and form fields.
+    Profiles map formats to them ([Profile.formats]); members of these types
+    have no zero value, so required ones are options too, decoded by
+    {!optional}. *)
+
+val date_time : Ptime.t Jsont.t
+(** An RFC 3339 date-time ([2026-12-02T10:15:40.5+01:00]): any UTC offset
+    (or [-00:00]), any number of fractional digits (kept to the picosecond),
+    [t], [z] or a space accepted. Encoded in UTC with [Z] and the fractional
+    digits needed, at most 9 (finer is truncated):
+    [2026-12-02T09:15:40.5Z]. A malformed value fails decoding, with a
+    message naming it. *)
+
+val date_time_of_string : string -> (Ptime.t, string) result
+(** The value of a date-time string, as {!date_time} decodes it. *)
+
+val date_time_to_string : Ptime.t -> string
+(** The string of a date-time, as {!date_time} encodes it (for parameters). *)
+
+val date : Ptime.date Jsont.t
+(** An RFC 3339 full-date, [YYYY-MM-DD] ([2026-12-02]), a valid date. *)
+
+val date_of_string : string -> (Ptime.date, string) result
+(** The value of a date string, as {!date} decodes it. *)
+
+val date_to_string : Ptime.date -> string
+(** The string of a date, as {!date} encodes it. *)
+
+val optional : 'a Jsont.t -> 'a option Jsont.t
+(** [optional t]: for a member of a type carried as a JSON string
+    ({!date_time}, {!date}), with [~dec_absent:None] and
+    [~enc_omit:Option.is_none]. [null] and [""] are [None]; any other string
+    decodes with [t], failing if it does not (so a malformed value is not
+    taken for an absent one). *)
+
 (** {1 Server-sent events}
 
     Streamed responses ([text/event-stream]): a body read in chunks (e.g.
