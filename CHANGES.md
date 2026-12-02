@@ -160,3 +160,21 @@ it generates.
 - The library mode's units of shared schemas are a library function
   (`Shared.plan`, `Shared.emit_units`), for other front ends; `openapi-gen`
   uses it (output unchanged).
+- From a review of the generator:
+  - a form's fields with any names (`additionalProperties`) whose doc is
+    not comment-safe made an `.mli` that did not parse;
+  - an `x-zero-default` member that may be `null`, in a type sent in
+    requests, was documented as an `option option`;
+  - `--chunk 0` made empty units (`--chunk` must be at least 1;
+    `Shared.plan` raises `Invalid_argument`);
+  - `$ref`s are percent-decoded and RFC 6901-unescaped; a `description`
+    next to a `$ref` documents a union alternative too, and a `nullable`
+    one (OpenAPI 3.1's `anyOf` with `null`) makes a JSON response an
+    option (Anthropic's `GET /v1/environments/{id}/work/poll`);
+  - `Emit` has no global state: an `Emit.env` (runtime module,
+    `@canonical` paths, the codec of `x-bytes` arrays, which was
+    Cloudflare's) is passed along (`Emit.rt`, `Emit.canonical` are gone);
+  - a group's doc escapes the specification's names and the reasons of
+    operations not generated, and has no "Operations:" without
+    operations; unit digests sort the groups' names;
+  - CI builds the documentation, with no odoc warning.

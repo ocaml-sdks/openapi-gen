@@ -1,0 +1,48 @@
+; Findings of the review: a form's named parts with a doc that is not
+; comment-safe (an attribute before the semicolon), x-zero-default with
+; nullable in a type sent in requests (plain, no [Some None] doc), $ref
+; escapes (RFC 6901, percent-encoding), $ref siblings (description,
+; nullable: OpenAPI 3.1's anyOf with null), and a group without operations
+; whose name has odoc markup. The interfaces are compared with expected
+; ones; the code is compiled and run.
+(rule
+ (targets pets.ml pets.mli odd.ml odd.mli)
+ (deps spec.json)
+ (action
+  (progn
+   (with-stdout-to pets.log
+    (run %{exe:../../main.exe} --group default spec.json pets pets .))
+   (with-stdout-to odd.log
+    (run %{exe:../../main.exe} --group default spec.json "odd [tag] {x} @y" odd .)))))
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (diff pets.mli.expected pets.mli)
+   (diff odd.mli.expected odd.mli))))
+
+(library
+ (name gen_test_review)
+ (modules pets odd)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name review_test)
+ (modules review_test)
+ (package openapi-gen)
+ (libraries gen_test_review openapi-runtime jsont jsont.bytesrw))
+
+; --chunk must be at least 1 (0 made empty units).
+(rule
+ (alias runtest)
+ (deps spec.json)
+ (action
+  (with-stderr-to chunk0.txt
+   (with-accepted-exit-codes 2
+    (run %{exe:../../main.exe} --chunk 0 default spec.json lib review_lib)))))
+
+(rule
+ (alias runtest)
+ (action (diff chunk0.expected chunk0.txt)))

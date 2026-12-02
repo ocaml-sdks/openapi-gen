@@ -1,0 +1,246 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Review",
+    "version": "1"
+  },
+  "paths": {
+    "/pets/{id}": {
+      "get": {
+        "tags": [
+          "pets"
+        ],
+        "operationId": "pets/get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Pet",
+                      "description": "The pet, if any."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pets"
+        ],
+        "operationId": "pets/put",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Owner~1record"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mixed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pets/{id}/tags": {
+      "post": {
+        "tags": [
+          "pets"
+        ],
+        "operationId": "pets/tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "description": "Tags, as \"name\" = value (* not a comment *)."
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/odd": {
+      "post": {
+        "tags": [
+          "odd [tag] {x} @y"
+        ],
+        "operationId": "odd/post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "a": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "b": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Pet": {
+        "type": "object",
+        "description": "A pet.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Owner/record": {
+        "type": "object",
+        "description": "An owner (a name with a slash).",
+        "properties": {
+          "pet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pet",
+                "description": "Their pet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plain": {
+            "$ref": "#/components/schemas/Pet",
+            "description": "A pet described here."
+          },
+          "pets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Pet",
+                  "description": "item"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "pct": {
+            "$ref": "#/components/schemas/Pct%20name"
+          },
+          "count": {
+            "type": "integer",
+            "nullable": true,
+            "x-zero-default": true,
+            "description": "How many."
+          }
+        }
+      },
+      "Pct name": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer"
+          }
+        }
+      },
+      "Mixed": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Pet",
+            "description": "When a pet."
+          },
+          {
+            "type": "integer",
+            "description": "A count."
+          }
+        ]
+      }
+    }
+  }
+}

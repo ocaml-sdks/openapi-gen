@@ -196,7 +196,11 @@ let () =
         overrides := Some file;
         options rest
     | "--chunk" :: n :: rest ->
-        chunk := int_of_string n;
+        (match int_of_string_opt n with
+        | Some n when n >= 1 -> chunk := n
+        | _ ->
+            prerr_endline ("--chunk: not a positive number of schemas: " ^ n);
+            exit 2);
         options rest
     | "--int64" :: rest ->
         int64 := true;

@@ -1,0 +1,5 @@
+get {"name":"Rex"}: Rex
+get null: None
+owner: {"pet":null,"pct":{"x":1}}
+decoded: count 0, pets [null; Fido]
+tag: note=n&a=1&b=2

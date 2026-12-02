@@ -24,6 +24,17 @@ own copy of the schemas it uses. The profiles are `default`,
   request line, the profile's additions and `@param` for each parameter.
   Field docs include the spec's example value.
 - **Schemas:**
+  - `$ref`s are JSON pointers in a URI fragment: percent-decoded, then
+    unescaped (RFC 6901: `~1` is `/`, `~0` is `~`), so that a component
+    named `Owner/record` is `#/components/schemas/Owner~1record`.
+  - Keywords next to a `$ref` (as OpenAPI 3.1 allows, and as 3.0
+    specifications write them anyway) describe its use, not the type: a
+    `description` is the member's doc (or the union alternative's),
+    `nullable` makes the member, list item or response an option (3.1's
+    `anyOf` of a `$ref` and `null` becomes that). A JSON response is an
+    option only then, not when the schema it refers to is nullable itself
+    (GitHub's `nullable-integration` for `GET /app`). Other keywords are
+    the referenced schema's.
   - `allOf` is flattened, merging properties defined in several branches.
   - `oneOf`/`anyOf` become variants when a tag can be inferred (a
     property with a one-value enum in every case), with an `Other`
@@ -95,10 +106,16 @@ own copy of the schemas it uses. The profiles are `default`,
   value of its type (`""`, `0`, `false`, `[]`, an empty map) or, for an
   enum, its first value; it is left out of the JSON while it holds that
   value, and `make` defaults to it. Types without a zero (objects, untyped
-  JSON, dates) ignore the extension.
+  JSON, dates) ignore the extension. Even nullable, such a member is not an `option option` in
+  types sent in requests: absent and `null` are the same value.
 - **Docs of enum values** (`x-enum-descriptions`, `x-enum-deprecated`:
   arrays as long as the enum, as Google's Discovery documents give them):
   each constructor's doc, and **Deprecated.** on deprecated values.
+- **The generator as a library** (`Openapi_gen`): `Normalise.run`,
+  then `Emit.generate` (or `Emit.emit_entries` and `Emit.emit_op` with an
+  `Emit.env`: the runtime module, `@canonical` paths, the codec of
+  `x-bytes` arrays); no global state, so that runs can be nested or run
+  in parallel, and an exception leaves nothing behind.
 - **Responses written by a front end** (`Normalise.Custom_response`): a
   front end using the library may replace an operation's response, after
   `Normalise.run`, by one whose OCaml type and `make` arguments
@@ -176,12 +193,12 @@ own copy of the schemas it uses. The profiles are `default`,
     and 1,399 name other types (`Customers.Balance` is now
     `Customers.Balance_3`).
   - The schemas (with the types they define inline) are in units of at
-    most 100 (`--chunk N`), grouped by the set of groups using them
+    most 100 (`--chunk N`, N ≥ 1), grouped by the set of groups using them
     (directly or not), so that a program links the schemas of the groups
     it uses and no others. A unit used by one group is named after it
-    (`Schemas_issues`), else after a digest of the groups' names
+    (`Schemas_issues`), else after a digest of the groups' sorted names
     (`Schemas_2aaa9c09`): adding a group renames only the units of the
-    schemas it uses. Units are cut in dependency order, keeping mutually
+    schemas it uses, and the order of the groups does not matter. Units are cut in dependency order, keeping mutually
     recursive schemas together (Stripe has a unit of 339, one recursive
     group), and the next one of a class is `_2`, `_3`...
     Not one unit for all: with OCaml 5.4, a reference into a submodule of
@@ -190,7 +207,7 @@ own copy of the schemas it uses. The profiles are `default`,
   - The library's main module (`github_api.ml`) has the groups, `Api`,
     and an alias for each schema (`Github_api.Issue`; a schema named like
     a group or a unit gets a `_schema` suffix), where odoc documents it
-    (`@canonical`, `Emit.canonical`): the units are hidden.
+    (`@canonical`, `Emit.env ~canonical`): the units are hidden.
   - A schema is sent in requests (see below) if a group sends it.
   - The units' layout is a library function (`Shared.plan`, and
     `Shared.emit_units` for their code), for front ends with groups of

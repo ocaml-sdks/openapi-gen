@@ -184,11 +184,41 @@ let strings k j =
   | Some (`List l) -> List.filter_map (function `String s -> Some s | _ -> None) l
   | _ -> []
 
+(* A segment of a JSON pointer in a URI fragment ([$ref]): percent-decoded
+   (RFC 3986), then unescaped (RFC 6901: "~1" is "/", "~0" is "~"). *)
+let pointer_segment s =
+  let hex = function
+    | '0' .. '9' as c -> Some (Char.code c - 48)
+    | 'a' .. 'f' as c -> Some (Char.code c - 87)
+    | 'A' .. 'F' as c -> Some (Char.code c - 55)
+    | _ -> None
+  in
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      match s.[i] with
+      | '%' when i + 2 < n -> (
+          match (hex s.[i + 1], hex s.[i + 2]) with
+          | Some h, Some l ->
+              Buffer.add_char b (Char.chr ((h * 16) + l));
+              go (i + 3)
+          | _ ->
+              Buffer.add_char b '%';
+              go (i + 1))
+      | c ->
+          Buffer.add_char b c;
+          go (i + 1)
+  in
+  go 0;
+  let s = Buffer.contents b in
+  Str.global_replace (Str.regexp_string "~0") "~" (Str.global_replace (Str.regexp_string "~1") "/" s)
+
 let ref_target (j : json) =
   match str "$ref" j with
   | Some r -> (
       match String.split_on_char '/' r with
-      | [ "#"; "components"; kind; name ] -> Some (kind, name)
+      | [ "#"; "components"; kind; name ] -> Some (pointer_segment kind, pointer_segment name)
       | _ -> failwith ("unsupported $ref " ^ r))
   | None -> None
 
@@ -725,7 +755,13 @@ and union_def st ~mname v branches =
             in
             let ucons = uniq !used base in
             used := ucons :: !used;
-            let udoc = match str "description" target with Some d -> Some d | None -> str "title" target in
+            (* The alternative's own description first: a sibling of its
+               $ref (as OpenAPI 3.1 allows) describes this use. *)
+            let udoc =
+              match str "description" b with
+              | Some d -> Some d
+              | None -> ( match str "description" target with Some d -> Some d | None -> str "title" target)
+            in
             { ucons; uty; ukind; udoc })
           cases
       in
@@ -923,6 +959,16 @@ let is_json ct =
 
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
+(* A JSON response's type: an option if the response says it may be null
+   (a nullable $ref: [nullable] next to it, or OpenAPI 3.1's [anyOf] with
+   [null]); not if the schema it refers to does (GitHub's
+   nullable-integration, the response of GET /app). *)
+let json_response_ty st ~hint s =
+  let t = role_ty st ~hint:(hint ^ "_response") s in
+  match t with
+  | Prim Json -> t (* null included *)
+  | _ -> if bool "nullable" s then Nullable t else t
+
 let response_of st ~meth ~hint ~query_names ~link s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
@@ -981,8 +1027,8 @@ let response_of st ~meth ~hint ~query_names ~link s =
       | Some p -> (
           match member "items" (deref st (List.assoc p.items v.props)) with
           | Some items -> List_page (role_ty st ~hint:(hint ^ "_item") items, p)
-          | None -> Json_response (role_ty st ~hint:(hint ^ "_response") s))
-      | None -> Json_response (role_ty st ~hint:(hint ^ "_response") s))
+          | None -> Json_response (json_response_ty st ~hint s))
+      | None -> Json_response (json_response_ty st ~hint s))
 
 let operations st ~group =
   let paths = match member "paths" st.spec with Some (`Assoc l) -> l | _ -> [] in
@@ -1394,7 +1440,11 @@ let mark_sent entries roots =
       Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt tbl m))
   in
   List.iter visit roots;
-  let mark (f : field) = { f with keeps_null = (not f.required) && f.nullable && not f.read_only; sent = true } in
+  (* A member whose absence stands for a value ([absent]) is plain: no
+     [null] to keep apart. *)
+  let mark (f : field) =
+    { f with keeps_null = (not f.required) && f.nullable && (not f.read_only) && f.absent = None; sent = true }
+  in
   List.map
     (fun e ->
       if not (Hashtbl.mem sent e.mname) then e

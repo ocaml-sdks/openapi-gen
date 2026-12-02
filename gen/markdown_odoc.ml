@@ -21,6 +21,12 @@ let buf_add_escaped b s =
       | c -> Buffer.add_char b c)
     s
 
+(* Plain text in odoc: its markup characters escaped. *)
+let escape s =
+  let b = Buffer.create (String.length s) in
+  buf_add_escaped b s;
+  Buffer.contents b
+
 (* Code spans: [...]. Brackets must be balanced; escape the unbalanced ones.
    A trailing backslash would escape the closing bracket. *)
 let code_span s =
