@@ -423,6 +423,29 @@ let patch_self (e : entry) =
   | Record fs -> List.exists (fun (f : field) -> (not f.read_only) && f.ty <> Self && self f.ty) fs
   | _ -> false
 
+(* [patch_read_only]'s value: the read-only members, as paths of member
+   names, and those of nested records with patches, taken from their own
+   [patch_read_only]; not through the type itself or a nested record of the
+   same group of mutually recursive definitions (whose values are not
+   available while the group is defined). Lists and maps are sent whole. *)
+let patch_read_only_code env (e : entry) =
+  let fields = match e.def with Record fs -> fs | _ -> [] in
+  let own = List.filter_map (fun (f : field) -> if f.read_only then Some (Printf.sprintf "[ %S ]" f.json_name) else None) fields in
+  let nested =
+    List.filter_map
+      (fun (f : field) ->
+        match f.ty with
+        | (Named n | Nullable (Named n)) when (not f.read_only) && env.patches n && not (List.mem_assoc n env.in_group) ->
+            Some (Printf.sprintf "List.map (List.cons %S) %s.patch_read_only" f.json_name n)
+        | _ -> None)
+      fields
+  in
+  match (own, nested) with
+  | [], [] -> "[]"
+  | own, [] -> Printf.sprintf "[ %s ]" (String.concat "; " own)
+  | [], nested -> Printf.sprintf "List.concat [ %s ]" (String.concat "; " nested)
+  | own, nested -> Printf.sprintf "List.concat [ [ %s ]; %s ]" (String.concat "; " own) (String.concat "; " nested)
+
 let patch_mli env (e : entry) =
   if not (has_patch env e) then ""
   else
@@ -442,7 +465,11 @@ let patch_mli env (e : entry) =
       \  val patch_of : ?before:t -> t -> patch\n\
       \  (** [patch_of ~before after]: the patch turning [before] into [after] ([%s.Patch.diff]), [after] being \
        a changed copy of [before]: a member [after] lacks is removed (a record built from scratch removes \
-       everything it does not have). Without [before], the members [after] has, set. *)\n"
+       everything it does not have). Without [before], the members [after] has, set. Read-only members are \
+       left out, nested ones too ({!patch_read_only}). *)\n\n\
+      \  val patch_read_only : string list list\n\
+      \  (** The read-only members, as paths of member names, nested ones included (not through a record \
+       defined in terms of this one): what {!patch_of} leaves out. *)\n"
       (String.concat ""
          (List.map
             (fun (n, t, _) -> Printf.sprintf "    ?%s:%s option ->\n" n (if String.contains t ' ' then "(" ^ t ^ ")" else t))
@@ -455,12 +482,13 @@ let patch_ml env (e : entry) =
     let args = patch_args env e in
     Printf.sprintf
       "\n  type patch = Jsont.json\n\n  let patch_jsont = Jsont.json\n\n  let patch %s\n    %s.Patch.make [\n%s    ]\n\n\
-      \  let patch_of ?before after = %s.Patch.diff jsont ?before after\n"
+      \  let patch_read_only = %s\n\n\
+      \  let patch_of ?before after = %s.Patch.diff ~omit:patch_read_only jsont ?before after\n"
       (let params = String.concat "" (List.map (fun (n, _, _) -> "?" ^ n ^ " ") args) ^ "()" in
        if patch_self e then Printf.sprintf "=\n    let jsont' = jsont in\n    fun %s ->" params else params ^ " =")
       env.rt
       (String.concat "" (List.map (fun (_, _, c) -> Printf.sprintf "      %s;\n" c) args))
-      env.rt
+      (patch_read_only_code env e) env.rt
 
 (* Does a definition refer to itself? *)
 let recursive (e : entry) =

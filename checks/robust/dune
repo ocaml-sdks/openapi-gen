@@ -17,14 +17,14 @@
 (executable
  (name native)
  (modules native)
- (libraries robust_check openapi-lwt-curl lwt.unix unix))
+ (libraries robust_check openapi-lwt-curl lwt.unix unix logs))
 
 (rule (copy native.ml native_cohttp.ml))
 
 (executable
  (name native_cohttp)
  (modules native_cohttp)
- (libraries robust_check openapi-lwt-cohttp lwt.unix unix))
+ (libraries robust_check openapi-lwt-cohttp lwt.unix unix logs))
 
 (executable
  (name node)
