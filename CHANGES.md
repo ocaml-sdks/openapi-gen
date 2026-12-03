@@ -288,3 +288,7 @@ it generates.
     of string`, which took any string), its `trial_end` takes `Now`;
     Cloudflare's `"off"`, `"true"`/`"false"`... are `Off`, `True`, `False`.
     Another string decodes to `Other`.
+  - Docs with well-formed string literals (balanced quotes: `"male" or
+    "female"`) are doc comments, not `[@ocaml.doc]` attributes
+    (`Markdown_odoc.comment_safe`): Stripe 172 attributes -> 6, GitHub
+    723 -> 4, Cloudflare 2,415 -> 12; those left have an odd quote.

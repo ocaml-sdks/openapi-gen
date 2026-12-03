@@ -25,6 +25,7 @@ module Address : sig
   (** A {!type-t}, from its fields. *)
 end
 
+(** A level, where "empty" is not "". *)
 module Customer_level : sig
   type t =
     | Empty
@@ -41,7 +42,6 @@ module Customer_level : sig
   val jsont : t Jsont.t
   (** JSON codec. *)
 end
-[@@ocaml.doc "A level, where \"empty\" is not \"\"."]
 
 (** Type of the [tax_exempt] member of {!Customer.t}. *)
 module Customer_tax_exempt : sig
@@ -68,8 +68,8 @@ module Customer : sig
     id : string;
     object_ : string;
     address : Address.t option; (** The customer's address. *)
-    gender : string option [@ocaml.doc "The person's gender (\"male\" or \"female\")."];
-    level : Customer_level.t option [@ocaml.doc "A level, where \"empty\" is not \"\"."];
+    gender : string option; (** The person's gender ("male" or "female"). *)
+    level : Customer_level.t option; (** A level, where "empty" is not "". *)
     tax_exempt : Customer_tax_exempt.t option;
   }
   val jsont : t Jsont.t
@@ -220,11 +220,13 @@ end
 
     Each function describes a request; run it with a transport. *)
 
+(** Retrieves a customer, or a "deleted" one.
+
+{b Request:} [GET /v1/customers/{customer}] *)
 val get :
   customer:string ->
   unit ->
   Get_response.t Openapi_runtime.op
-[@@ocaml.doc "Retrieves a customer, or a \"deleted\" one.\n\n{b Request:} [GET /v1/customers/{customer}]"]
 
 val update :
   customer:string ->

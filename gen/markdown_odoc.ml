@@ -250,7 +250,8 @@ let page ~link md =
 (* Doc comments vs attributes. A doc comment is lexed by OCaml: "(*" opens
    a nested comment and string literals are lexed too. When the text
    contains such tokens we use an attribute instead; odoc renders both the
-   same way. *)
+   same way. Well-formed string literals are fine (balanced quotes: "male"
+   or "female"), unless a character literal ('"') hides a quote. *)
 let comment_safe s =
   let n = String.length s in
   let is_quoted_open i =
@@ -268,5 +269,18 @@ let comment_safe s =
         | _ -> true)
        && go (i + 1)
   in
-  (not (String.contains s '"')) && go 0
+  (* Quotes close the strings they open, a backslash escaping a character in
+     them, as the lexer reads strings in comments. *)
+  let rec strings i in_string =
+    if i >= n then not in_string
+    else
+      match s.[i] with
+      | '"' -> strings (i + 1) (not in_string)
+      | '\\' when in_string -> strings (i + 2) in_string
+      | _ -> strings (i + 1) in_string
+  in
+  let contains sub = try ignore (Str.search_forward (Str.regexp_string sub) s 0); true with Not_found -> false in
+  strings 0 false
+  && (not (contains "'\"'" || contains "'\\\"'"))
+  && go 0
   && not (String.length s > 0 && s.[n - 1] = '*')
