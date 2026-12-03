@@ -174,6 +174,11 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "home": {
+            "type": "string",
+            "description": "Backslashes in code spans: a directory, `C:\\pets\\`; a pattern, `example\\.com`; brackets after a backslash, `a\\[b]` and `\\]`.",
+            "example": "C:\\pets\\"
           }
         }
       },

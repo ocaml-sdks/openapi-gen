@@ -27,37 +27,46 @@ let escape s =
   buf_add_escaped b s;
   Buffer.contents b
 
-(* Code spans: [...]. Brackets must be balanced; escape the unbalanced ones.
-   A trailing backslash would escape the closing bracket. *)
+(* Code spans: [...]. In them, odoc reads only [\[] and [\]] as escapes: any
+   other backslash stands for itself, and is written as it is. Brackets
+   must be balanced: escape the unbalanced ones, and those that follow a
+   backslash (which would otherwise escape them, so that they do not
+   nest). A final backslash would escape the closing bracket: a space
+   follows it. *)
 let code_span s =
   let s = String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c) s in
-  let b = Buffer.create (String.length s + 2) in
+  let n = String.length s in
+  let b = Buffer.create (n + 3) in
+  let after_backslash i = i > 0 && s.[i - 1] = '\\' in
   let depth = ref 0 in
   (* closing brackets with no opening one before them *)
-  let unbalanced_close = Array.make (String.length s) false in
+  let unbalanced_close = Array.make n false in
   String.iteri
     (fun i c ->
-      match c with
-      | '[' -> incr depth
-      | ']' -> if !depth = 0 then unbalanced_close.(i) <- true else decr depth
-      | _ -> ())
+      if not (after_backslash i) then
+        match c with
+        | '[' -> incr depth
+        | ']' -> if !depth = 0 then unbalanced_close.(i) <- true else decr depth
+        | _ -> ())
     s;
   (* opening brackets never closed: scan from the right *)
-  let unbalanced_open = Array.make (String.length s) false in
+  let unbalanced_open = Array.make n false in
   let depth = ref 0 in
-  for i = String.length s - 1 downto 0 do
-    match s.[i] with
-    | ']' when not unbalanced_close.(i) -> incr depth
-    | '[' -> if !depth = 0 then unbalanced_open.(i) <- true else decr depth
-    | _ -> ()
+  for i = n - 1 downto 0 do
+    if not (after_backslash i) then
+      match s.[i] with
+      | ']' when not unbalanced_close.(i) -> incr depth
+      | '[' -> if !depth = 0 then unbalanced_open.(i) <- true else decr depth
+      | _ -> ()
   done;
   Buffer.add_char b '[';
   String.iteri
     (fun i c ->
-      if unbalanced_close.(i) || unbalanced_open.(i) || c = '\\' then
+      if (c = '[' || c = ']') && (unbalanced_close.(i) || unbalanced_open.(i) || after_backslash i) then
         Buffer.add_char b '\\';
       Buffer.add_char b c)
     s;
+  if n > 0 && s.[n - 1] = '\\' then Buffer.add_char b ' ';
   Buffer.add_char b ']';
   Buffer.contents b
 

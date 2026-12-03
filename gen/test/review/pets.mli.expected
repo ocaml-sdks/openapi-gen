@@ -12,12 +12,16 @@
 module Pet : sig
   type t = {
     name : string;
+    home : string option; (** Backslashes in code spans: a directory, [C:\pets\ ]; a pattern, [example\.com]; brackets after a backslash, [a\\[b\]] and [\\]].
+
+Example: [C:\pets\ ]. *)
   }
   val jsont : t Jsont.t
   (** JSON codec. *)
 
   val make :
     name:string ->
+    ?home:string ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)
