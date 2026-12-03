@@ -218,6 +218,9 @@ itself.
 
 - [The generator](doc/generator.md): from the specification to OCaml,
   profiles, overrides.
+- [Typed GraphQL](doc/graphql-select-design.md): the design of
+  `graphql-select` and of the GitHub GraphQL SDK built on it (selections,
+  printing, decoding, the executor, the generator, other APIs).
 - The API documentation comes from the code (`dune build @doc`).
 
 ## Layout
