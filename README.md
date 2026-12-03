@@ -187,8 +187,13 @@ For GitHub, also:
   when polling notifications or events.
 - **Errors must not be ignored**: GitHub may restrict or suspend an
   integration that keeps sending requests that fail (4xx or 5xx, rate
-  limits included); stop or slow down instead of retrying blindly. A
-  private resource the credentials cannot see is a `404`, not a `403`.
+  limits included); stop or slow down instead of retrying blindly. The
+  runtime reports them (as `Error` results; `Log.Retry` and
+  `Log.Failure` to the logger) but does not throttle on them: beyond the
+  retries of one request, nothing slows the next requests down after
+  repeated failures; that is the program's to do. A private resource
+  the credentials cannot see is a `404`, not a `403`: a missing
+  permission can look like a missing resource.
 
 ## Packages
 
