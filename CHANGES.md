@@ -283,7 +283,10 @@ it generates.
     `nullable` describe the use, as a single-branch `allOf`'s. A tagged
     union of one case (its alternative has a member with one value, such
     as Stripe's `object`) stays one, its tag a constructor
-    (`Normalise.ref_name`: `schema_ref_name` through such unions).
+    (`Normalise.ref_name`: `schema_ref_name` through such unions). A
+    component that is an untagged union of one `$ref` is another name for
+    that type (`module X = Y`), not a second identical record (Cloudflare's
+    `cc_ApplicationDurableObjectsConfiguration` and 3 more).
   - An alternative of an untagged union that is a single string is a
     constant constructor named after it: Stripe's `anyOf: [{...}, {enum:
     [""]}]` ("set to "" to unset") is `Empty` (330 of them; it was `String

@@ -120,6 +120,7 @@
             "nullable": true,
             "description": "The customer's address."
           },
+          "billing_address": { "$ref": "#/components/schemas/wrapped_address" },
           "default_card": {
             "anyOf": [ { "$ref": "#/components/schemas/card" } ],
             "nullable": true,
@@ -140,6 +141,10 @@
             "nullable": true
           }
         }
+      },
+      "wrapped_address": {
+        "description": "An address, as a union of one type.",
+        "anyOf": [ { "$ref": "#/components/schemas/address" } ]
       },
       "deleted_customer": {
         "description": "A deleted customer.",

@@ -25,6 +25,9 @@ module Address : sig
   (** A {!type-t}, from its fields. *)
 end
 
+(** An address, as a union of one type. *)
+module Wrapped_address = Address
+
 (** The default card (a tagged union of one case). *)
 module Customer_default_card : sig
   type case =
@@ -93,6 +96,7 @@ module Customer : sig
     id : string;
     object_ : string;
     address : Address.t option; (** The customer's address. *)
+    billing_address : Wrapped_address.t option; (** An address, as a union of one type. *)
     default_card : Customer_default_card.t option; (** The default card (a tagged union of one case). *)
     gender : string option; (** The person's gender ("male" or "female"). *)
     level : Customer_level.t option; (** A level, where "empty" is not "". *)
@@ -105,6 +109,7 @@ module Customer : sig
     id:string ->
     object_:string ->
     ?address:Address.t ->
+    ?billing_address:Wrapped_address.t ->
     ?default_card:Customer_default_card.t ->
     ?gender:string ->
     ?level:Customer_level.t ->

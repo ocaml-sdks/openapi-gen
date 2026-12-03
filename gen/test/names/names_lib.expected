@@ -16,6 +16,7 @@ module Customers = Customers
     inline), which the groups share. *)
 
 module Address = Schemas_customers.Address
+module Wrapped_address = Schemas_customers.Wrapped_address
 module Customer_default_card = Schemas_customers.Customer_default_card
 module Customer_level = Schemas_customers.Customer_level
 module Customer_tax_exempt = Schemas_customers.Customer_tax_exempt

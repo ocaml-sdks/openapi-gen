@@ -623,10 +623,22 @@ let rec ty_of st ~hint j : ty =
   | Some cname when not (is_simple st j) ->
       named st
         (define st ~key:("c:" ^ cname) ~mname:(module_name (strip_prefix st cname)) (fun mname ->
-             let def, doc = def_of st ~mname (deref st j) in
-             (* A component that is a union of one type keeps its doc. *)
-             let own = union_wrappers st (component st "schemas" cname) in
-             (def, match List.find_map (str "description") own with Some d -> Some d | None -> doc)))
+             (* A component that is a union of one type keeps its doc; of a
+                $ref, it is another name for the type referred to. *)
+             let comp = component st "schemas" cname in
+             let own_doc = List.find_map (str "description") (union_wrappers st comp) in
+             let alias =
+               let branch = match member "anyOf" comp with Some _ as l -> l | None -> member "oneOf" comp in
+               match (single_alternative st comp, branch) with
+               | Some _, Some (`List [ (`Assoc b as r) ]) when List.mem_assoc "$ref" b -> (
+                   match ty_of st ~hint:mname r with Named m when m <> mname -> Some m | _ -> None)
+               | _ -> None
+             in
+             match alias with
+             | Some m -> (Alias m, own_doc)
+             | None ->
+                 let def, doc = def_of st ~mname (deref st j) in
+                 (def, match own_doc with Some d -> Some d | None -> doc)))
   | Some cname -> simple st ~hint:(module_name (strip_prefix st cname)) (deref st j)
   | None ->
       let j = deref st j in
