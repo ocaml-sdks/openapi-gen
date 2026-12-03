@@ -132,9 +132,11 @@ type t = {
           are not all on one host (Google's: one root URL per API); [None]:
           the API's ([Api.base_url]). *)
   reserved_paths : bool;
-      (** Path parameters with [allowReserved] keep their slashes (RFC
-          6570's [{+name}]: Google's resource names, [projects/p/topics/t]);
-          otherwise they are encoded as one segment. *)
+      (** Path parameters with [allowReserved] keep their slashes
+          (Google's resource names, [projects/p/topics/t]), encoded by
+          [Openapi_runtime.path_reserved] as Google's Go client does: not
+          RFC 6570's [{+name}], which also keeps [?], [#], [\[], [\]] and
+          [%XX]; otherwise they are encoded as one segment. *)
 }
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see

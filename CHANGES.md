@@ -143,8 +143,10 @@ it generates.
   the client's: `Env_api.config_from_env` no longer copies the API's into
   it. Code building `op` records literally needs the new field.
 - Path parameters with `allowReserved` may keep their slashes
-  (`Profile.reserved_paths`, `Openapi_runtime.path_reserved`: RFC 6570's
-  `{+name}`); off in the profiles here.
+  (`Profile.reserved_paths`, `Openapi_runtime.path_reserved`: Google's
+  resource names, as its Go client sends them; not RFC 6570's `{+name}`,
+  which also keeps `?`, `#`, `[`, `]` and `%XX`); off in the profiles
+  here.
 - Enum values may have docs and be deprecated (`x-enum-descriptions`,
   `x-enum-deprecated`); `Normalise.Enum` holds `enum_value` records
   instead of pairs.
