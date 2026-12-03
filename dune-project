@@ -5,6 +5,7 @@
 (authors "Jérôme Vouillon")
 (maintainers "Jérôme Vouillon <jerome.vouillon@gmail.com>")
 (source (github ocaml-sdks/openapi-gen))
+(documentation https://ocaml-sdks.github.io/openapi-gen/)
 (maintenance_intent "(latest)")
 
 (package

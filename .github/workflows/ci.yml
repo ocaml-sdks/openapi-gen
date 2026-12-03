@@ -40,6 +40,11 @@ jobs:
       # The documentation of SDK runtimes built on openapi-runtime
       # (test/doc: odoc's warnings are fatal there): no ambiguous reference.
       - run: opam exec -- dune build @test/doc/doc-private
+      # Published on GitHub Pages by the pages job (pushes to main).
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _build/default/_doc/_html
       # Retries, Retry-After, timeouts and streamed bodies against a
       # fault-injection server: the same outcomes with every native runner.
       - run: opam install eio_main
@@ -97,3 +102,19 @@ jobs:
           opam exec -- dune build ./checks/graphql/native.exe ./checks/graphql/native_cohttp.exe
           ./checks/graphql/node.bc.js
       - run: checks/graphql/run.sh native native_cohttp node
+
+  # The API documentation (built by the native job) on GitHub Pages, once
+  # every job has passed on main.
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [native, js, ocaml-4_14]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -240,7 +240,8 @@ servers do).
 - [Typed GraphQL](doc/graphql-select-design.md): the design of
   `graphql-select` and of the GitHub GraphQL SDK built on it (selections,
   printing, decoding, the executor, the generator, other APIs).
-- The API documentation comes from the code (`dune build @doc`).
+- [The API documentation](https://ocaml-sdks.github.io/openapi-gen/),
+  from the code (`dune build @doc`), published from `main` by CI.
 
 ## Layout
 
