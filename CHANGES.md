@@ -18,6 +18,13 @@ it generates.
   `openapi-eio`, `openapi-async`. `checks/robust` checks their retries,
   timeouts and streamed bodies against a fault-injection server (fetch
   under node).
+- OCaml versions: OCaml >= 4.14 for `openapi-runtime`, `openapi-gen`,
+  `graphql-select`, `graphql-select-openapi`, `openapi-lwt` and its
+  backends; OCaml >= 5.1 for `openapi-eio` and `openapi-async`. On 4.14,
+  the runtime's per-domain values (random state, tag stack) are global
+  and its response cache (`Cache.lru`) has no lock: use it from one
+  thread, as the Lwt runners do. `Openapi_runtime.rng` is `unit ->
+  Random.State.t` (it was a `Domain.DLS.key`).
 - Generated libraries have an `Api` module for the runners
   (`Openapi_lwt.Make (Github_api.Api)`): the base URL from the
   specification's servers, credentials from environment variables (from

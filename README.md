@@ -193,6 +193,10 @@ For GitHub, also:
 | `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) , GraphQL's wire types, codecs of scalars (`int64`, Ptime); only jsont and ptime |
 | `graphql-select-openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |
 
+`openapi-eio` and `openapi-async` need OCaml ≥ 5.1; the other packages
+(the generator, generated code, the runtime, graphql-select and the Lwt
+runners) work with OCaml ≥ 4.14.
+
 The runners are functors over an API (`Openapi_runtime.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
 include the instance for `Openapi_runtime.Default_api` (`OPENAPI_TOKEN`,
