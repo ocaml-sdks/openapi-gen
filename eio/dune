@@ -1,4 +1,4 @@
-; Run OpenAPI operations with Eio (natively): cohttp-eio, with TLS
+; Run OpenAPI operations with Eio (natively): cohttp's HTTP/1.1 codec, with TLS
 ; from tls-eio (pure OCaml) and the system's CA certificates.
 (library
  (name openapi_eio)

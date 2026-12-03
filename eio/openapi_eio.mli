@@ -1,9 +1,21 @@
 (** Run operations generated from OpenAPI specifications with Eio
     (natively).
 
-    Requests go through cohttp-eio, with TLS from tls-eio (pure OCaml),
-    checking certificates against the system's CA certificates. Failures
-    raise {!Openapi_runner.Error}.
+    Requests are written and responses read with cohttp's HTTP/1.1 codec,
+    over Eio's network, with TLS from tls-eio (pure OCaml), checking
+    certificates against the system's CA certificates. Failures raise
+    {!Openapi_runner.Error}.
+
+    {b Logs.} At debug level, the [tls] library's [Logs] source
+    ["tls.tracing"] logs every decrypted TLS record and the handshake
+    secrets: credentials and response bodies included. In production, do
+    not set every [Logs] source to debug, or keep that one above debug:
+    {[
+      List.iter
+        (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
+        (Logs.Src.list ())
+    ]}
+    This module itself never logs request headers.
 
     Requests are retried on rate limits (whatever their method), and on
     transport errors (including timeouts), 408 and 5xx when they are
@@ -45,7 +57,8 @@ type t
 type download = {
   status : int;
   headers : (string * string) list;
-      (** Response headers (header names are lowercased by cohttp-eio). *)
+      (** Response headers, with their names as the server sent them
+          (compare them case-insensitively). *)
   body : Eio.Flow.source_ty Eio.Resource.t;
       (** The body, as it arrives. Reading it raises
           {!Openapi_runner.Error} ([Transport]) if the transfer breaks
