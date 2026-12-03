@@ -45,7 +45,8 @@ versions pinned from git: "was ...", "now ...", "no longer ...".
   record its body reaches. `M.patch` takes an optional argument per
   member: `None` sends `null`, maps set or remove entries one by one, and
   nested records take their own patch. `M.patch_of ~before after`
-  computes the patch between two records. `Profile.merge_patch` selects
+  computes the patch between two records. Neither ever sends a read-only
+  member, nested ones included: `M.patch_read_only` lists them. `Profile.merge_patch` selects
   the operations: by default, those whose body can be
   `application/merge-patch+json`. `openapi-gen --merge-patch` adds every
   `PATCH`. `Openapi_runtime.Patch` does the work. This comes from
@@ -387,6 +388,10 @@ versions pinned from git: "was ...", "now ...", "no longer ...".
   and no longer depends on `cohttp-eio`. Its IO logged every line at
   `Logs` debug level, bearer tokens and response bodies included, past
   the redaction of `Log`.
+- `openapi-lwt-cohttp` writes and reads HTTP/1.1 through an IO of its own
+  that logs nothing. cohttp-lwt-unix's IO logged every line at `Logs`
+  debug level, as cohttp-eio's did. `checks/robust` fails if a log
+  message carries the token or a response body.
 - The cohttp backends, `openapi-lwt-cohttp` and `openapi-eio`:
   - A request with a `Content-Range` header, a ranged upload, was sent
     without `Content-Length`, and its body was lost: the http library

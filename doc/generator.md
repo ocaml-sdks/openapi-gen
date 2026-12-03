@@ -525,6 +525,10 @@ let edit_json = Jsont_bytesrw.encode_string Jsont.json (edit :> Jsont.json)
   `after`. `after` should be a changed copy of `before`: a member
   `after` lacks is removed. Without `before`, the patch sets the members
   `after` has.
+- Read-only members are never sent, by `patch` or by `patch_of`,
+  including those of nested records. `patch_read_only` lists them, as
+  paths of member names. A read-only member reached only through a
+  recursive reference is the exception: `patch_of` sends it.
 
 Bodies that are not records, such as a map or a union, keep their type.
 
