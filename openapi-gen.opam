@@ -9,7 +9,7 @@ license: "ISC"
 homepage: "https://github.com/vouillon/openapi-gen"
 bug-reports: "https://github.com/vouillon/openapi-gen/issues"
 depends: [
-  "ocaml" {>= "5.1"}
+  "ocaml" {>= "4.14"}
   "dune" {>= "3.18"}
   "cmarkit" {>= "0.3.0"}
   "yojson" {>= "2.0.0"}

@@ -10,11 +10,12 @@ license: "ISC"
 homepage: "https://github.com/vouillon/openapi-gen"
 bug-reports: "https://github.com/vouillon/openapi-gen/issues"
 depends: [
-  "ocaml" {>= "5.1"}
+  "ocaml" {>= "4.14"}
   "dune" {>= "3.18"}
   "jsont" {>= "0.4.0"}
   "bytesrw" {>= "0.1.0"}
   "ptime" {>= "1.1.0"}
+  "ppx_devtools-optcomp" {>= "0.1" & with-test}
   "odoc" {with-doc}
 ]
 build: [
