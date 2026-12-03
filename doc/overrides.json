@@ -1,0 +1,4 @@
+{
+  "_": "The API also accepts green notes, which the specification does not list.",
+  "/components/schemas/Note/properties/colour": { "enum": [ "yellow", "blue", "green" ] }
+}

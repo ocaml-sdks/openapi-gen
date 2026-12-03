@@ -1,4 +1,5 @@
 (lang dune 3.18)
+(using mdx 0.4)
 (name openapi-gen)
 (generate_opam_files true)
 (license ISC)

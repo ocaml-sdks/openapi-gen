@@ -30,6 +30,10 @@ jobs:
       # graphql-select alone (jsont and ptime), with its test.
       - run: opam exec -- dune build -p graphql-select @install @test/graphql-select/runtest
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
+      # The guides' examples (README.md, doc/*.md) are checked by mdx in
+      # the dev profile: generated excerpts, command lines, OCaml examples
+      # (type-checked; no request is sent).
+      - run: opam install mdx
       - run: opam exec -- dune test
       # The API documentation, with no odoc warning.
       - run: opam install odoc

@@ -1,574 +1,841 @@
 # The generator
 
-How `openapi-gen` turns an OpenAPI specification (3.0 or 3.1) into OCaml
-bindings. It was written for Cloudflare's API (3,951 operations, the
-bindings of [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare)),
-then checked on Anthropic's and GitHub's specifications; the numbers below
-are Cloudflare's.
+`openapi-gen` reads the OpenAPI specification of an HTTP API and writes
+OCaml bindings for it: a dune library with a function for each operation
+of the API and a type for each schema. This guide shows what it writes and
+how to adjust the result. [Running operations](runners.md) shows how to
+call the generated functions.
 
+The specification must be a JSON file, in OpenAPI 3.0 or 3.1. Convert a
+YAML specification to JSON first.
+
+## Generating a library
+
+[`notes.json`](notes.json) describes a small API with five operations on
+notes. This command generates its bindings, as library `notes_api` in
+directory `notes`:
+
+```sh
+$ openapi-gen default notes.json notes notes_api
+1 groups, 5 operations (0 skipped), 5 schemas in 1 units
 ```
-openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
-openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR
+
+The four arguments are the profile, the specification, the output
+directory and the library's name. A **profile** tells the generator what
+the specification does not say, such as how the API groups its
+operations. `default` is for any specification; [Profiles](#profiles)
+describes the others.
+
+The output directory is a complete dune library:
+
+- `notes.ml` has the operations of the group `notes`. A **group** is a set
+  of operations that share a module. With the default profile, an
+  operation's group is its first tag, and every operation of this
+  specification has the tag `notes`.
+- `schemas_notes.ml` has a module for each schema the operations use. Such
+  files are **units**: several groups can share them.
+- `api.ml` is the **`Api` module**: the API's base URL, and the
+  environment variables that hold credentials.
+- `notes_api.ml` is the library's main module. It gives access to the
+  groups, to `Api` and to every schema.
+- `dune` declares the library:
+
+<!-- $MDX file=notes_api.dune -->
+```
+(library
+ (name notes_api)
+ (modules notes_api api notes schemas_notes)
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime)
+ (flags (:standard -w -a)))
 ```
 
-The first form generates one library, with one module per group of
-operations, the schemas they share, and its `dune` file (see **Shared
-schemas** below); the second generates the module of one group, with its
-own copy of the schemas it uses. The profiles are `default`,
-`anthropic`, `github` and `stripe`; other front ends (such as
-`cloudflare-gen`) use the `openapi-gen` library with their own.
+As the generator writes this `dune` file itself, the simplest workflow is
+to run it by hand and commit the directory. It overwrites the files it
+writes and deletes none, so remove the directory before generating it
+again from a specification that lost groups.
 
-- **Docs:** descriptions are Markdown, converted to odoc
-  (`Markdown_odoc`). All 49,865 descriptions and summaries of Cloudflare's
-  specification convert with no odoc warning. Operation docs include the
-  request line, the profile's additions and `@param` for each parameter.
-  Field docs include the spec's example value.
-- **Schemas:**
-  - Component schemas are modules named after them, without the area
-    prefix of Cloudflare's names (`dns-records_dns-record-post`:
-    `Dns_record_post`) by default (`Normalise.run ?strip_area`, for
-    cloudflare-gen); `openapi-gen` keeps them whole (Stripe's
-    `deleted_customer` and `bank_account`: `customer` and `account` are
-    other schemas; Anthropic's `BashTool_20250124`).
-  - `$ref`s are JSON pointers in a URI fragment: percent-decoded, then
-    unescaped (RFC 6901: `~1` is `/`, `~0` is `~`), so that a component
-    named `Owner/record` is `#/components/schemas/Owner~1record`.
-  - Keywords next to a `$ref` (as OpenAPI 3.1 allows, and as 3.0
-    specifications write them anyway) describe its use, not the type: a
-    `description` is the member's doc (or the union alternative's),
-    `nullable` makes the member, list item or response an option (3.1's
-    `anyOf` of a `$ref` and `null` becomes that). A JSON response is an
-    option only then, not when the schema it refers to is nullable itself
-    (GitHub's `nullable-integration` for `GET /app`). Other keywords are
-    the referenced schema's.
-  - `allOf` is flattened, merging properties defined in several branches.
-  - `oneOf`/`anyOf` become variants when a tag can be inferred (a
-    property with a one-value enum in every case), with an `Other`
-    fallback for tags added later.
-    - `Other` holds the unknown object's members, tag included, and encodes
-      back to them.
-    - jsont does not pass the tag to case decoders, so the generated tag
-      codec records it on a stack (`Openapi_runtime.Tagged`), which
-      nested unions use in LIFO order. This costs no measurable decoding
-      time.
-  - Unions of scalars collapse to the scalar, and a union of one type
-    (an `anyOf`/`oneOf` with one alternative: Stripe's `anyOf: [{$ref}]`
-    with `nullable`, 342 of its types) is that type, keeping the union's
-    description and `nullable`. A union whose alternative has a tag (a
-    member with one value) is still a tagged union of one case when it is
-    declared as one (a component, an inline alternative, a
-    `discriminator`), not when it is a `$ref` where it is used. A
-    component that is such a union of a `$ref` is an alias of that type
-    (`module X = Y`).
-  - **Untagged unions** (463 in Cloudflare's API) become variants with one
-    constructor per alternative, plus `Other of Jsont.json`. Decoding
-    (`Openapi_runtime.Untagged`) only tries alternatives of the value's
-    kind (string, number, object, …), and an enum alternative only for one
-    of its values.
-    - An alternative that is a single string is a constant constructor
-      named after it (Stripe's `""` to unset a member: `Empty`).
-    - For objects, it ranks the alternatives by member names: first those
-      with all their required members and no unknown one, then those with
-      their required members (most known members first), then the rest.
-    - The first alternative that decodes wins.
-  - **Unions covering every JSON kind, and free-form objects** stay
-    `Jsont.json`.
-  - **Alternatives between lists of objects** (`Alternatives`) become a
-    list of the alternatives between the objects, each item told apart
-    by its members (GitHub's stargazers: users, or users with a date).
-    Otherwise a list would decode as the first alternative, absent required
-    members taking their zero value. Lists of numbers or lists stay
-    alternatives: decoding tells them apart by kind.
-  - **Recursive types** (and mutually recursive ones) are generated in
-    recursive modules.
-- **Operations:** path, query and header parameters become labelled
-  arguments.
-  - **Responses by status**: an operation answering other 2xx statuses
-    with JSON of other schemas (GitHub's statistics: 200 with a list, 202
-    `{}` while it is being computed; 9 of GitHub's operations, 6 of
-    Cloudflare's) returns a union, one constructor per status (`Success`
-    for 200, `Created`, `Accepted`, `Multi_status`, `Status_NNN`), told
-    apart by the body as untagged unions are, with an `Other` fallback.
-    Operations with a single 2xx schema are unchanged, as are responses
-    in an envelope (Cloudflare's other 6).
-  - Bodies are JSON with a codec, raw bytes, or forms.
-  - **Form bodies** (`multipart/form-data` and
-    `application/x-www-form-urlencoded`) get a record with one field per
-    form field, and a `to_parts` (or `to_form`) function. Classified from
-    the schema:
-    - a scalar (string, number, boolean, enum) is a text part;
-    - `format: binary`, or a string the spec shows uploaded with curl's
-      `@file` syntax (an example such as `"@document.pdf"`, or
-      `--form 'file=@…'` in its description), is a file part, a
-      `Openapi_runtime.Multipart.file`: bytes, with an optional
-      filename and content type;
-    - an array of binary is a list of files, in parts with the same name;
-      with `"x-openapi-gen-part-name": "filename"` (e.g. set by overrides
-      for Cloudflare's Worker script uploads, as wrangler does), each part
-      is named by its file's filename instead;
-    - anything else (objects, arrays) is a JSON part (`application/json`),
-      encoded with the jsont codec of its type;
-    - `additionalProperties` (parts with names chosen by the user) is a
-      list of named parts.
-    Text and JSON parts come before files. `Openapi_runner.to_http`
-    encodes the parts, with a random boundary chosen not to occur
-    in them, so runners send forms like any other body. Form bodies are
-    typed after the group's other types, so that they do not move
-    existing definitions.
-  - **Operations that also take JSON or raw bytes** keep that body, and
-    get a second function, suffixed `_multipart`, for the form.
-  - **A JSON body without a schema** is left out if it is optional (as
-    GitHub's `repos/get-content` declares one, with examples only), and is
-    any JSON (`Jsont.json`) if it is required.
-- **Lenient decoding:** decoding follows the leniency of Cloudflare's
-  official Go SDK. A required scalar or list member decodes `null` or
-  absence to its zero value, optional members accept both absent and
-  `null`, enums have an `Other` case, and unknown members are ignored.
-- **Members whose absence stands for a value** (`"x-zero-default": true`
-  on a property; gcloud's front end sets it for proto3 fields without
-  presence): the member is plain, absent or `null` decodes as the zero
-  value of its type (`""`, `0`, `false`, `[]`, an empty map) or, for an
-  enum, its first value; it is left out of the JSON while it holds that
-  value, and `make` defaults to it. Types without a zero (objects, untyped
-  JSON, dates) ignore the extension. Even nullable, such a member is not an `option option` in
-  types sent in requests: absent and `null` are the same value.
-- **Docs of enum values** (`x-enum-descriptions`, `x-enum-deprecated`:
-  arrays as long as the enum, as Google's Discovery documents give them):
-  each constructor's doc, and **Deprecated.** on deprecated values.
-- **The generator as a library** (`Openapi_gen`): `Normalise.run`,
-  then `Emit.generate` (or `Emit.emit_entries` and `Emit.emit_op` with an
-  `Emit.env`: the runtime module, `@canonical` paths, the codec of
-  `x-bytes` arrays); no global state, so that runs can be nested or run
-  in parallel, and an exception leaves nothing behind.
-- **Responses written by a front end** (`Normalise.Custom_response`): a
-  front end using the library may replace an operation's response, after
-  `Normalise.run`, by one whose OCaml type and `make` arguments
-  (`~response`, `~paging`) it writes as code (gcloud's pages and
-  long-running operations).
-- **Dates and times:** `date-time` strings are `Ptime.t`, `date` strings
-  `Ptime.date` (`Profile.formats`, see below; `Openapi_runtime.date_time`
-  and `date`).
-  - Decoding takes RFC 3339 with any UTC offset (or `-00:00`), any number
-    of fractional digits (kept to the picosecond), `t`, `z` or a space,
-    and, leniently, no offset, read as UTC (Cloudflare Pages' examples:
-    `2021-03-09T00:58:59.045655`);
-    encoding is in UTC with `Z` and the fractional digits needed, at most
-    9 (`2026-12-02T09:15:40.5Z`). Dates are `YYYY-MM-DD`. Parameters and
-    form fields take the same strings.
-  - They have no zero value: their members are options even when
-    required, `null`, absent and `""` being `None`
-    (`Openapi_runtime.optional`); a malformed value fails decoding, with
-    a message naming it. Only a form body's required fields (never
-    decoded) are plain. Types sent in requests are no exception, as
-    responses may use them too (Cloudflare's Spectrum applications have a
-    required `created_on` there).
-  - `test/dates` tests the codecs natively and with js_of_ocaml (and
-    wasm_of_ocaml, by hand); `gen/test/dates` the generated code.
-- **Integers:** an OCaml `int` has 63 bits natively, but 32 with
-  js_of_ocaml and 31 with wasm_of_ocaml: a larger value fails decoding
-  there (the whole response). An `integer` without a format saying
-  otherwise (`int32` included, which wasm_of_ocaml's ints do not hold)
-  is what the profile says (`Profile.integer`): an `int` in the default
-  profile (and Anthropic's, Stripe's, Cloudflare's), an `int64` in
-  GitHub's, whose ids are beyond 2^30 already (1,085 id members without
-  format). `openapi-gen --int64` makes them `int64`s whatever the
-  profile, for programs compiled with js_of_ocaml or wasm_of_ocaml.
-  Formats that may not fit are other types in any case:
-  - `int64` (and `uint64`, or a `maximum` beyond 2^30) is `int64`
-    (`Openapi_runtime.int64`): a JSON number or a decimal string (as some
-    APIs send them); beyond 2^53 a JSON number is not exact (jsont reads
-    numbers as floats) and decodes to the nearest float's value rather
-    than failing. Its zero is `0L`, so required members stay plain;
-  - `uint32` is `Openapi_runtime.Uint32.t`, a private `int64`
-    (`(x :> int64)`) checked to be in [0, 2^32-1], zero
-    `Uint32.zero` (`Profile.integer_formats`);
-  - `unix-time` (Stripe's, 528 members) is a `Ptime.t`
-    (`Openapi_runtime.unix_time`): seconds since the epoch, encoded back
-    as an integer (fractions of a second dropped), parameters in decimal
-    seconds; without zero value, as dates (`Profile.integer_formats`).
+Without arguments, `openapi-gen` prints its usage:
 
-  `test/integers` tests the codecs natively and with js_of_ocaml (and
-  wasm_of_ocaml, by hand); `gen/test/integers` the generated code, with
-  and without `--int64`.
-- **Types sent in requests** (reachable from a request body): an optional
-  member that may be `null` and that the server does not set is an
-  `'a option option` (`Openapi_runtime.nullable`), so that `null` can be
-  sent and a value read is sent back as it was; a required member the
-  server sets (`readOnly`) is optional in `make`, and left out of the JSON
-  while it holds the zero value `make` gives it.
-- **JSON media types**: a request body is JSON if it can be
-  `application/json` or a `+json` type; of those listed, its schema is
-  `application/json`'s, else `application/merge-patch+json`'s, else the
-  first `+json` one's. The runners send `Content-Type: application/json`
-  for a JSON body (`Openapi_runtime.Json_body`); when the body cannot be
-  `application/json`, the operation carries a `Content-Type` header with
-  its own type (`op.json_content_type`), which replaces it, as a
-  `Content-Type` header parameter would (none is added then), and a
-  call's headers replace in turn (`add_headers`): Cloudflare's SCIM
-  operations send `application/scim+json` (they sent
-  `application/json`, which they do not list), an operation listing only
-  `application/merge-patch+json` sends it. The body stays a `Json_body`,
-  so that code matching on it (gcloud's `with_nulls`, Log) sees JSON.
-- **Merge patches** (RFC 7396): the operations whose JSON body is a merge
-  patch (`Profile.merge_patch`, see below; `openapi-gen --merge-patch`:
-  every `PATCH` too) take a patch of their body's schema, when it is a
-  record, instead of the record: Cloudflare's six Workers operations
-  whose body can be `application/merge-patch+json` (the `edit`s of
-  workers, previews, their deployments and versions, the secrets'
-  `bulk_edit`s). Each record reachable
-  from such a body through its members (not through lists or map values,
-  sent whole; aliases followed) has four more items in its module:
+```sh
+$ openapi-gen
+usage: openapi-gen [OPTIONS] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
+       openapi-gen [OPTIONS] --group PROFILE SPEC GROUP MODULE OUTDIR
+       openapi-gen [OPTIONS] --api PROFILE SPEC LIBRARY OUTDIR
+       OPTIONS: [--overrides FILE] [--int64] [--merge-patch]
+[2]
+```
 
-  ```ocaml
-  module Widget : sig
-    type t = { ... }                              (* unchanged *)
-    ...
-    type patch = private Jsont.json
-    val patch_jsont : patch Jsont.t
-    val patch :
-      ?name:string option ->
-      ?labels:(string option Openapi_runtime.String_map.t) option ->
-      ?parts:(Part.t list) option ->
-      ?owner:Owner.patch option ->
-      ...
-      unit -> patch
-    val patch_of : ?before:t -> t -> patch
-  end
+- `--overrides FILE` corrects the specification before generating: see
+  [Correcting a specification](#correcting-a-specification).
+- `--int64` makes integers without a format `int64`s: see
+  [Integers](#integers).
+- `--merge-patch` sends the body of every `PATCH` as a merge patch: see
+  [Merge patches](#merge-patches).
+- `--chunk N` puts at most `N` schemas in each unit, 100 by default: see
+  [Shared schemas](#shared-schemas).
+- `--group` writes the module of one group, `MODULE.ml` and `MODULE.mli`,
+  with its own copy of the schemas it uses, and no `dune` file.
+- `--api` writes the `Api` module of library `LIBRARY` alone.
 
-  val patch : name:string -> body:Widget.patch -> unit -> Widget.t Openapi_runtime.op
-  ```
+## A first call
 
-  - `patch`'s arguments are the members not read-only. Left out, a member
-    is unchanged; `~x:None` sends `null` (removes it); `~x:(Some v)` sets
-    it. A map is a map of options: `Some (Some v)` sets an entry, `Some
-    None` removes it, entries not named are unchanged, `~labels:None`
-    removes the map, `Some String_map.empty` changes nothing (a map whose
-    values may be `null` takes the same: an entry `null` is removed); a
-    map of records takes records, each sent whole. A nested record takes its own
-    patch; a list is replaced whole. `None` is a request, not a
-    guarantee: some servers ignore `null` for some members, or clear a
-    member only when given its zero value (`false`, `""`; Google's Storage
-    and BigQuery, seen live by gcloud).
-  - `patch_of ~before after` is RFC 7396's patch generation on the two
-    records' JSON (`Openapi_runtime.Patch.diff`): members equal in both
-    left out, those `after` lacks `null`, objects diffed member by
-    member, anything else `after`'s value. `after` is meant to be a
-    changed copy of `before`: a record built from scratch removes
-    everything it lacks. Without `before`, the members `after` has are
-    set (a merge, as sending the record would be).
-  - A patch is JSON (`Openapi_runtime.Patch`: `value`, `map`, `make`,
-    `diff`), abstract outside its module and coercible to read it
-    (`(p :> Jsont.json)`); the constructor is one line per member, and a
-    nested patch is sent as it is. In a group of mutually recursive
-    records, the codec of a nested patch of the group is `Jsont.json`
-    (their `patch_jsont` may not be defined yet), elsewhere its module's
-    `patch_jsont`.
-  - The operation's body is replaced, not doubled: a record is sent as
-    `patch_of r`. Operations not selected, and bodies that are not records
-    (a map, a union), keep their type. The request says the media type
-    of the body (see **JSON media types**).
-  - A record's module defines only `t`, `jsont` and `make` besides, so
-    the names do not clash (a member named `patch` is a label); a schema
-    named `Patch` gives `Patch.patch`, the runtime's module being always
-    qualified (`Openapi_runtime.Patch`). The codecs in `patch` name no
-    value an argument could shadow: a list of the type itself is
-    `Jsont.list jsont'`, `jsont'` bound before the arguments (members
-    named `jsont` or `self`). `gen/test/patch` has these names.
-  - A front end emitting operations of its own (gcloud's media variants)
-    finds their bodies with `Emit.patch_body` and `Emit.group_patches`,
-    as `Emit.generate` does.
-  - The patched modules are computed from the operations
-    (`Normalise.patch_roots`, `Normalise.patches`) by `Emit.generate`; a
-    front end with shared schemas gives `Shared.plan ~patch_roots` the
-    component schemas that merge-patch bodies reach, and the groups
-    `Emit.generate ~patches:shared.patched`, as `openapi-gen`'s library
-    mode does. `gen/test/patch` checks the JSON bodies (those of gcloud's
-    test, byte for byte), `gen/test/patch/cli` the library and `--group`
-    modes.
-- **Shared schemas** (library mode): the component schemas that the
-  operations use are generated once, not in each group using them.
-  Stripe's bindings had 89,236 type modules across 78 groups (4.2 million
-  lines, 46 minutes of CPU to build); they now have 2,930 shared ones and
-  2,708 in the groups (640,000 lines, 3 minutes). GitHub's: 181,000 lines
-  and 86 s of CPU before, 147,000 lines and 68 s after.
-  - The groups refer to them (`Profile.external_schema`: the module to
-    refer to for a component schema), and keep an alias for each one they
-    use, directly or not, as when they had their own copies:
-    `Github_api.Issues.Issue.t` is still there. Inline types (bodies,
-    responses, parameters defined in place) stay in the groups, named so
-    as not to take the aliases' names. Names are now unique in the
-    library, so some change: inline types that schemas define identically
-    are one type, named after the first in the specification's order, and
-    names numbered apart (`Balance_3`: the default profile drops a
-    component name's first word, so `cash_balance` and `balance` meet) are
-    numbered library-wide. Of the names in GitHub's groups, 95 of 2,830
-    are gone and 2 name other types; of Stripe's, 1,458 of 89,244 are gone
-    and 1,399 name other types (`Customers.Balance` is now
-    `Customers.Balance_3`).
-  - The schemas (with the types they define inline) are in units of at
-    most 100 (`--chunk N`, N ≥ 1), grouped by the set of groups using them
-    (directly or not), so that a program links the schemas of the groups
-    it uses and no others. A unit used by one group is named after it
-    (`Schemas_issues`), else after a digest of the groups' sorted names
-    (`Schemas_2aaa9c09`): adding a group renames only the units of the
-    schemas it uses, and the order of the groups does not matter. Units are cut in dependency order, keeping mutually
-    recursive schemas together (Stripe has a unit of 339, one recursive
-    group), and the next one of a class is `_2`, `_3`...
-    Not one unit for all: with OCaml 5.4, a reference into a submodule of
-    a unit costs typing time quadratic in its number of submodules. Not one
-    unit each: each compiler run has a fixed cost.
-  - The library's main module (`github_api.ml`) has the groups, `Api`,
-    and an alias for each schema (`Github_api.Issue`; a schema named like
-    a group or a unit gets a `_schema` suffix), where odoc documents it
-    (`@canonical`, `Emit.env ~canonical`): the units are hidden.
-  - A schema is sent in requests (see below) if a group sends it.
-  - The units' layout is a library function (`Shared.plan`, and
-    `Shared.emit_units` for their code), for front ends with groups of
-    their own: gcloud's (Discovery resources, several path tables each,
-    schemas no method uses in `Schemas_unused`). The group aliases and
-    the main module are `openapi-gen`'s (`main.ml`).
-  - `--group` and `--api`, and front ends calling `Normalise.run` with
-    their own profile, are unchanged: `external_schema` is `None` in the
-    profiles.
-  - `gen/test/shared` tests two groups sharing schemas (with a recursive
-    pair and an enum), in units of one schema.
-- **Overrides** (`--overrides FILE`, `Overrides`): corrections to the
-  specification, e.g. found against the live API. Each is a JSON Merge
-  Patch (RFC 7386) at a JSON pointer (with RFC 6901 escapes: `~1` for `/`
-  in a path); members whose name starts with `_` are comments.
-- **Profiles** (`Profile`): what the generator needs to know about an API
-  beyond its specification. That is how operations are grouped and named,
-  whether responses come in an envelope (and its members), extra
-  documentation for operations, how operations with the same name are
-  told apart, the retry rules of the generated `Api`, and the runtime
-  module the generated code calls.
+The group's module has a function for each operation:
 
-  `Profile.default` is for a plain OpenAPI specification. It takes groups
-  from tags or, without tags, from the first path segment after the
-  version (`/v1/messages` gives `messages`). A query in a path
-  (`?beta=true`) gives a group of its own (`beta_messages`) and fixed query
-  parameters. There is no envelope.
-  - **Names** come from `operationId`s, within their group.
-    - Words are split at underscores, hyphens, slashes, dots, spaces and
-      case changes.
-    - The group's words are dropped: its leading words, then a run of all
-      the others.
-    - A final `post` after a resource is `create` on a path that can be
-      listed, and elsewhere the action it names.
-    - The FastAPI form (`FUNCTION_v1_PATH_METHOD`) gives the function's
-      name.
-    - Operations that still share a name are told apart by the segments of
-      their paths.
+<!-- $MDX file=notes_ops.txt -->
+```ocaml
+(** List notes.
 
-    So `messages_post` gives `create`, `message_batches_list` gives
-    `batches_list`, `BetaCreateMemoryStore` gives `create` and
-    `BetaCreateMemory` gives `create_memory` (in group
-    `beta_memory_stores`), and GitHub's `repos/list-for-org` gives
-    `list_for_org`.
-  - **Paginated lists** (`pages`): `{data, next_page}` with a page token
-    (or number), or `{data, has_more, first_id, last_id}` with `after_id`
-    (or backward, with `before_id`). Lists paginated by the `Link` header
-    (`link_pages`, GitHub's: an operation declaring a `Link` response
-    header) are `Link_page` responses: the body is the list, or an object
-    whose one array member is (with `total_count`, as GitHub's
-    `{total_count, workflow_runs}`). All return `'a page`, which
-    `next_page`, `fold_pages` and `all` follow.
-  - **Client headers** (`client_headers`): headers the client sends with
-    every request, left out of the operations (`anthropic-version` in
-    `Profile.anthropic`; in `Profile.github`, as GitHub recommends,
-    `Accept: application/vnd.github+json` and `X-GitHub-Api-Version:
-    2022-11-28`, the documentation's default version, GitHub's
-    description not saying which it describes). Credentials and an
-    operation's headers take precedence.
-  - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
-    generated nonetheless: Anthropic's stream events, which `Sse.decode`
-    decodes.
-  - **Pacing** (`pacing`): the `Api`'s (`Openapi_runner.Pacing.t`), an
-    OCaml expression; by default `Pacing.none`. `Profile.github`: at most
-    4 requests at once, mutations one at a time and a second apart.
-  - **Retry rules** (`retry_rules`): the `Api`'s
-    (`Openapi_runner.Retry.rules`), an OCaml expression; by default
-    `Retry.default_rules`. `Profile.anthropic` retries 409 and every
-    method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
-    waits at least 60 s after any rate limit without a delay, then twice
-    as long, and takes GraphQL's rate limits (a 200 with an error whose
-    code is `RATE_LIMITED`: `Graphql_select_openapi.classify`) for rate
-    limits;
-    `Profile.stripe` (`default` otherwise) sends an `Idempotency-Key`.
-  - **Libraries** (`libraries`): other libraries the generated code uses,
-    in generated dune files (`Profile.github`'s retry rules:
-    `graphql-select-openapi`).
-  - **External schemas** (`external_schema`): component schemas defined
-    in another module, and the module to refer to (see **Shared
-    schemas**).
-  - **Integers** (`integer`): what an `integer` without format is, `int`
-    or `int64` (see **Integers**).
-  - **Formats** (`formats`): OCaml types for a schema's type and format
-    (`Profile.scalar`: the type, its codec, its text form for parameters,
-    and its zero value if any). `Profile.date_formats` maps `date-time`
-    and `date` to Ptime (see **Dates and times**),
-    `Profile.integer_formats` `uint32` and `unix-time` (see
-    **Integers**); `Profile.standard_formats`, both, is in all the
-    profiles here and Cloudflare's. They name the codecs in
-    `Openapi_runtime`; `date_formats_in ~runtime` (and
-    `integer_formats_in`, `standard_formats_in`) in a module including
-    it, for code that names only its own runtime (gcloud's
-    `Gcloud_runtime`). Another profile can map its own formats to the
-    same codecs.
-  - **Parameter formats** (`param_formats`): the same, for the schemas
-    of parameters (and their items, and simple schemas they refer to),
-    tried before `formats`; members of types never use them, even those
-    of a type a parameter refers to. None by default. gcloud's: `uint32`
-    parameters are `int`s, range-checked when the request is built
-    (`~max_results:10`), while members stay `Uint32.t`s.
-  - **Base URLs of operations** (`base_url`): the base URL an operation
-    carries (`Openapi_runtime.make ~base_url`, `op.base_url`), from the
-    specification and the operation object, for APIs whose operations are
-    not all on one host (Google's Discovery front end: one root URL per
-    API). The runners send it to the client's base URL if it has one (an
-    emulator), else to its own, else to the API's. `None` in the profiles
-    here.
-  - **Reserved expansion** (`reserved_paths`): a path parameter with
-    `allowReserved` keeps its slashes (`Openapi_runtime.path_reserved`:
-    Google's resource names, `projects/p/topics/t`), and the characters a
-    segment may hold (RFC 3986's pchar: `!$&'()*+,;=:@` besides the
-    unreserved ones); everything else is encoded, `%` included, as
-    Google's Go client does (Pub/Sub takes `%2B` literally). Not RFC
-    6570's `{+name}`, which also keeps `?`, `#`, `[`, `]` and `%XX`.
-    Off in the profiles here (Cloudflare's R2 object keys declare
-    `allowReserved`, and their encoding would change).
-  - **Merge patches** (`merge_patch`): whether an operation's JSON body
-    is a merge patch (see **Merge patches**), from a
-    `Profile.operation`: its method, path and operation object, its
-    parameters (with the path item's, `$ref`s followed, so their
-    `schema`'s `format` is there), its body's media types, and the
-    members of its JSON body's schema (`allOf` merged, `$ref`s
-    followed). Default (`Profile.content_type_merge_patch`): the body can
-    be `application/merge-patch+json`. gcloud's rule (a `PATCH` of an API
-    it lists, with members, and no field mask as a parameter or a member)
-    is written with it in `gen/test/patch/patch_gen.ml`.
+{b Request:} [GET /v1/notes] *)
+val list :
+  ?limit:int ->
+  ?after_id:string ->
+  ?before_id:string ->
+  unit ->
+  (Note.t Openapi_runtime.page) Openapi_runtime.op
 
-  Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
-  groups and names, the `{success, errors, messages, result,
-  result_info}` envelope, token permissions and plans in the docs, and
-  `_account`/`_zone` suffixes.
-- **`Api`** (`Api_emit`): every generated library has a module `Api`, an
-  `Openapi_runner.API` for the runners (`Openapi_lwt.Make (Lib.Api)`):
-  - its base URL is the first server's (variables replaced by their
-    defaults);
-  - its credentials come from environment variables: the profile's
-    (`credentials`), else those of the security schemes (`NAME_TOKEN` for
-    a bearer token, OAuth2 or OpenID Connect, `NAME_API_KEY` for an API key
-    in a header), else `NAME_TOKEN`; `NAME` is the profile's `env`, else
-    the library's name without `_api`;
-  - it sends the profile's client headers (with their values) unless the
-    credentials or the operation set them;
-  - `NAME_BASE_URL` and `NAME_LOG` set the base URL and the logs;
-  - its retry rules and pacing are the profile's (`retry_rules`,
-    `pacing`).
+(** Create a note.
 
-  `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
-- **The runtime** (`openapi-runtime`), two libraries with nothing in
-  common:
-  - `Openapi_runtime` (`openapi-runtime`) is what generated code needs,
-    whatever the API: operations, path and query encoding, multipart
-    bodies, union and lenient codecs, formats (dates, integers, base64),
-    pages, server-sent events. Generated code refers to nothing else but
-    in its `Api`.
-  - `Openapi_runner` (`openapi-runtime.runner`) is what the runners share:
-    errors (`error`, `exception Error`), credentials (`auth`), HTTP
-    requests and responses (`to_http`, `of_http`), retries, redirects,
-    pacing, the response cache, logs, settings (`Config`), and the
-    `API`s they are instantiated with. The runners (`openapi-lwt`,
-    `openapi-eio`, `openapi-async`) are functors over an
-    `Openapi_runner.API`: its default base URL, `User-Agent`, logger,
-    settings from the environment, and retry rules. `Env_api` makes one
-    from environment variables (`GITHUB_TOKEN`, ...); generated `Api`s
-    are such instances, and refer to `Openapi_runner` (their
-    `retry_rules` and `pacing` expressions are in its scope), so a
-    generated library depends on both.
+{b Request:} [POST /v1/notes] *)
+val create :
+  body:Note.t ->
+  unit ->
+  Note.t Openapi_runtime.op
 
-  An SDK's runtime (the profile's `runtime`) that keeps the runners' errors
-  includes both (Cloudflare's); one with errors or credentials of its own
-  includes `Openapi_runtime` only, refers to `Openapi_runner`, or aliases
-  the modules it keeps (`module Retry = Openapi_runner.Retry`), so that no
-  definition is shadowed (odoc 3.2.1 keeps a shadowed exception in an
-  include's expansion, and `{!Sdk_runtime.Error}` would be ambiguous).
-  `test/doc` checks both shapes' documentation.
-- **Bodies cut short** (the connection ends before the end of a chunked
-  body, or before its `Content-Length`) are transport errors, retried
-  where allowed, with every backend: curl and fetch report them; the
-  cohttp backends (`openapi-lwt-cohttp`, `openapi-eio`) read responses
-  themselves to see it, as cohttp takes the end of the connection for the
-  end of the body.
-- **Secrets in logs**: log events' URLs have the values of an API's query
-  parameters replaced (`API.log_redact`, by default `Log.default_redact`:
-  `key`, `api_key`, `access_token`, `token`, `upload_id`, signatures,
-  ...). Request headers are never logged.
-- **Retries** (`Openapi_runner.Retry`): the runtime decides, the runners
-  only call it (`Retry.prepare` before the first attempt, `Retry.decode`
-  or `Retry.failure` on a response, `Retry.decide` after a failure), so
-  that all runners, and their `download`, behave the same.
-  - The API's rules classify a failed response from its status, headers
-    and body (`classify`, a `Retry.verdict`): `Rate_limit` (429; with
-    GitHub's rules, `Retry.github_rules`, or any classification wrapped
-    with `Retry.forbidden_rate_limits`, also a 403 with
-    `x-ratelimit-remaining: 0`, a `Retry-After` or a message about a
-    secondary rate limit: elsewhere a 403 is a permission error),
-    `Retry` (408, 5xx; 409 if the API
-    says so, Cloudflare's), or `Fail`. An API can read a delay elsewhere
-    (Google's `RetryInfo` in the error body) by wrapping
-    `Retry.classify`.
-  - Delays: `Retry-After` (or `retry-after-ms`); for a rate limit with
-    `x-ratelimit-remaining: 0`, a second after `x-ratelimit-reset` (epoch
-    seconds; small values are seconds from now); without either, a
-    minimum doubling at each attempt: the policy's
-    (`Retry.t.rate_limit_delay`) if set, else 60 s after a message about
-    a secondary rate limit (GitHub's; a 429's with any rules), else the rules'
-    `rate_limit_delay` (GitHub's: 60 s), or exponential backoff with
-    jitter when it is 0. A wait longer than the policy's
-    `max_retry_after` (60 s) fails at once.
-  - A rate-limited request was not performed: it is retried whatever its
-    method. After a 408, a 5xx or a transport error (which may have been
-    performed), only idempotent requests are: the caller's `~idempotent`,
-    else the operation's (`make ~idempotent`), else `true` with an
-    idempotency key, for APIs retrying every method (Cloudflare's,
-    Anthropic's), and for `GET`, `PUT` and `DELETE`.
-  - With `idempotency_key` (Stripe's `Idempotency-Key`), `Retry.prepare`
-    adds a new key (a UUID) to each `POST` and `PATCH` that does not set
-    one, and the runners send the same request at every attempt.
-  - Errors: a rate limit is `Rate_limited { error; retry_after; reset;
-    headers }`, around the response's error, with its rate-limit headers
-    and request ids (`rate_limit_headers`); `Log.Response` has them too.
-- **The runners' loop** (`Openapi_runner.Loop`, a functor over each
-  runner's monad): attempts, retries, redirects, pacing and logs, the
-  runners only making one attempt (an exchange with their backend).
-  - **Redirects** (`Openapi_runner.Redirect`; the backends never follow
-    them): 301, 302, 307 and 308 keep the method and body, 303 becomes a
-    `GET` without body; the `Location` is resolved against the request's
-    URL (RFC 3986); credentials (`Authorization`, `Cookie`, the headers of
-    `Headers` credentials) are dropped on a redirect to another origin
-    (scheme, host, port); more than 5 in a row fail; each is logged
-    (`Log.Redirect`) and is not a retry. A 303 after a `POST` makes the
-    request idempotent. By default `run` follows them unless the
-    operation's response is `Raw`, `download` follows them, `exchange`
-    does not, `upload` never does (`?follow_redirects`).
-  - **Pacing** (`Openapi_runner.Pacing`, `API.pacing`): a cap on requests
-    in flight, another on mutations in flight, and a minimum interval
-    between the starts of mutations, with each runner's primitives
-    (`Lwt_pool`, `Eio.Semaphore`, Async's `Throttle`). Every attempt is
-    paced, outside its timeout; each `Client.t` has its own pacing, the
-    functions without client share one per `Make` instance.
-- **OpenAPI 3.1** (`Openapi31`): 3.1 schemas are rewritten into the 3.0
-  forms the generator reads:
-  - `anyOf`/`oneOf` with `{"type": "null"}` becomes `nullable`;
-  - `type: [t, "null"]` becomes `type: t` and `nullable`;
-  - `const` becomes a one-value `enum`;
-  - `examples` becomes `example`.
+(** Get a note.
 
-  Null alternatives may carry annotations (a title), and list items and
-  map values that may be null are `option`s. Data is left as it is:
-  defaults, examples, enums, discriminator mappings. `gen/test/spec31.json`
-  tests these cases; `gen/test/anthropic` checks Anthropic's
-  specification, whose groups are generated, compiled and used without
-  calling the API.
+{b Request:} [GET /v1/notes/{note_id}] *)
+val get :
+  note_id:string ->
+  unit ->
+  Note.t Openapi_runtime.op
+
+(** Update a note.
+
+{b Request:} [PATCH /v1/notes/{note_id}] *)
+val update :
+  note_id:string ->
+  body:Note.t ->
+  unit ->
+  Note.t Openapi_runtime.op
+
+(** Delete a note.
+
+{b Request:} [DELETE /v1/notes/{note_id}] *)
+val delete :
+  note_id:string ->
+  unit ->
+  unit Openapi_runtime.op
+```
+
+Calling such a function sends nothing. It returns an **operation**, a
+value of type `'a Openapi_runtime.op` that describes the request and how
+to decode the response into an `'a`. A **runner** sends operations.
+`Openapi_lwt.Make` makes one for the API, with Lwt:
+
+```ocaml
+module Notes_lwt = Openapi_lwt.Make (Notes_api.Api)
+
+let print_titles () =
+  let open Lwt.Syntax in
+  let client = Notes_lwt.Client.from_env () in
+  let* notes = Notes_lwt.Client.all client (Notes_api.Notes.list ~limit:50 ()) in
+  List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes;
+  Lwt.return ()
+```
+
+`Client.from_env` reads a token from `NOTES_TOKEN`, a name that `Api`
+takes from the library's name. `Client.all` requests page after page
+until it has the whole list. The program must also link a backend of
+`openapi-lwt`, such as `openapi-lwt-curl`. [Running
+operations](runners.md) covers runners, errors and retries.
+
+## Schemas become modules
+
+Each schema becomes a module, with its type `t`, its JSON codec `jsont`
+and, for objects, a function `make`. This is the module of the schema
+`Note`:
+
+<!-- $MDX file=note.txt -->
+```ocaml
+module Note : sig
+  type t = {
+    id : string;
+    title : string; (** Its title.
+
+Example: [Shopping]. *)
+    body : string option option; (** [Some None] is [null] (e.g. to clear it), [None] leaves it out. *)
+    tags : (string list) option;
+    colour : Note_colour.t option;
+    created_at : Ptime.t option;
+    attachments : (Attachment.t list) option;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?id:string ->
+    title:string ->
+    ?body:string option ->
+    ?tags:string list ->
+    ?colour:Note_colour.t ->
+    ?created_at:Ptime.t ->
+    ?attachments:Attachment.t list ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+```
+
+Each property is a field, documented with its description and example.
+The specification says more about each one, and the types follow:
+
+- `title` is required, so it is a `string` and a labelled argument of
+  `make`. Optional properties, such as `tags`, are options, and optional
+  arguments of `make`.
+- `id` is required but read-only: the server sets it. The field is a
+  `string`, but `make` lets you leave it out, and the JSON leaves it out
+  while it is empty.
+- `created_at` is a `date-time`, so it is a `Ptime.t`. Dates have no
+  zero value, so their fields are options even when they are required.
+- `body` may be `null`, and `Note` is sent in requests. In such a type,
+  an optional field that may be `null` is an `option option`, so that a
+  request can send `null` to clear the value.
+- `colour` is an enum. Its module, `Note_colour`, has a constructor for
+  each value, and `Other of string` for values added to the API after
+  the bindings were generated.
+- `attachments` is a list of a union, described below.
+
+`make` builds a `Note.t`, and `jsont` encodes it:
+
+<!-- $MDX file=json_examples.ml,part=note -->
+```ocaml
+let note = Notes_api.Note.make ~title:"Shopping" ~body:None ~colour:Yellow ()
+let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
+```
+
+<!-- $MDX file=note.json.txt -->
+```json
+{"title":"Shopping","body":null,"colour":"yellow"}
+```
+
+The empty `id` is left out. `~body:None` sends `null`; leaving out
+`~body` would leave out the member.
+
+**Decoding is lenient**, as in Cloudflare's official Go SDK, so that a
+response that strays from the specification still decodes:
+
+- A required string, number, boolean or list that is absent or `null`
+  decodes to its zero value: `""`, `0`, `false` or `[]`.
+- An optional member may be absent or `null`.
+- An enum value the bindings do not know decodes to `Other`.
+- Unknown members are ignored.
+
+### Unions
+
+`Attachment` is a `oneOf` of two objects, `Link` and `Image`. Each has a
+member `type` that takes a single value, `"link"` or `"image"`. Such a
+member is a **tag**, and a union whose alternatives all have one becomes
+a tagged union:
+
+<!-- $MDX file=attachment.txt -->
+```ocaml
+module Attachment : sig
+  type case =
+    | Link of Link.t
+    | Image of Image.t
+    | Other of Jsont.json
+        (** A [type] that was not known when these bindings were generated: the
+            object's members other than the common ones, [type] included. *)
+
+  type t = {
+    type_ : case;  (** The member [type] selects the case. *)
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    type_:case ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+```
+
+The record `t` holds the members that every alternative has, here only
+the tag, and `case` holds the rest. `type` is an OCaml keyword, so the
+field is `type_`. A `discriminator` is not needed: the generator finds
+the tag itself. An unknown tag decodes to `Other`, which keeps the
+object's members and encodes back to them.
+
+Other unions become:
+
+- **An untagged union** when the alternatives have no tag: a variant
+  with a constructor for each alternative, and `Other of Jsont.json`.
+  Decoding only tries the alternatives of the value's kind: string,
+  number, object and so on. Among objects, it tries first those whose
+  required members are all present and that have no unknown member, then
+  those with all their required members, then the rest. The first
+  alternative that decodes wins. An alternative that is a single string,
+  such as Stripe's `""` to unset a value, is a constant constructor
+  named after it: `Empty`.
+- **The scalar** for a union of scalars.
+- **The alternative's type** for a union of one alternative, unless the
+  specification declares it as a tagged union.
+- **`Jsont.json`** for a union that accepts any JSON value, and for an
+  object without properties.
+- **A list of a union** for a union of lists of objects, so that each
+  item is decoded on its own. GitHub's stargazers are users, or users
+  with a date.
+
+### Other schemas
+
+- `allOf` merges its branches into one object.
+- An object whose `additionalProperties` gives the type of its values is
+  an `Openapi_runtime.String_map.t`.
+- Recursive schemas, and mutually recursive ones, become recursive
+  modules.
+- A schema defined inline, such as an object in a property, gets a
+  module named after where it appears, such as `Note_colour`.
+- A `$ref` is a JSON pointer, so a schema named `Owner/record` is
+  `#/components/schemas/Owner~1record`.
+- Keywords next to a `$ref` describe the use, not the type: `description`
+  documents the member, and `nullable: true` makes it an option.
+
+### Dates and times
+
+A `date-time` string is a `Ptime.t`, and a `date` string a `Ptime.date`.
+
+- Decoding takes RFC 3339 with any UTC offset, and any number of
+  fractional digits, kept to the picosecond. It also accepts a lowercase
+  `t` or `z`, a space instead of `T`, and no offset at all, read as UTC.
+- Encoding writes UTC, with `Z` and only the fractional digits needed:
+  `2026-12-02T09:15:40.5Z`.
+- `null`, absence and `""` decode to `None`. A malformed date fails
+  decoding, with a message that names it.
+- Only the required fields of a form body, which is never decoded, are
+  plain `Ptime.t`s.
+
+### Integers
+
+An OCaml `int` has 63 bits natively, but 32 with js_of_ocaml and 31 with
+wasm_of_ocaml. A larger value fails to decode there, and the whole
+response with it. So integers become:
+
+- An `int` when their format does not say otherwise, `int32` included.
+  The `github` profile makes them `int64`s, because GitHub's ids are
+  already beyond 2<sup>30</sup>. `--int64` does the same with any
+  profile, for programs compiled to JavaScript or WebAssembly.
+- An `int64` for the formats `int64` and `uint64`, and when the
+  `maximum` is beyond 2<sup>30</sup>. Decoding accepts a JSON number or a
+  decimal string. Beyond 2<sup>53</sup>, a JSON number decodes to the
+  nearest float's value, because jsont reads numbers as floats.
+- An `Openapi_runtime.Uint32.t` for `uint32`: a private `int64` between 0
+  and 2<sup>32</sup>-1, which `(x :> int64)` reads.
+- A `Ptime.t` for Stripe's `unix-time`, seconds since the epoch. Like
+  dates, such fields are options.
+
+### Documentation
+
+Descriptions are Markdown, converted to odoc, so the bindings' API
+documentation shows them. A field's documentation includes its example.
+An operation's documentation has its summary, its description, its
+request line and its parameters. An enum's values are documented when
+the specification gives `x-enum-descriptions`, an array as long as the
+enum, and marked deprecated with `x-enum-deprecated`.
+
+## Operations become functions
+
+### Names
+
+An operation's function is named after its `operationId`, within its
+group:
+
+- The words of the group's name are dropped: in group `notes`,
+  `notes_list` gives `list`.
+- A final `post` gives `create` on a path that also lists, and otherwise
+  the name of the action: `notes_post` gives `create`.
+- An `operationId` made of the method and the path, as Stripe's
+  `GetCustomersCustomerBalanceTransactions`, gives a name from the shape
+  of the path: `list_balance_transactions`.
+- An `operationId` in FastAPI's form, `FUNCTION_v1_PATH_METHOD`, gives the
+  function's name.
+- Words are split at `_`, `-`, `/`, `.`, spaces and case changes, so
+  GitHub's `repos/list-for-org` gives `list_for_org`.
+
+Two operations that would get the same name are told apart by the
+segments of their paths. An OCaml keyword gets a trailing `_`.
+
+Without an `operationId`, the function is named `op`. Without tags, an
+operation's group is the first segment of its path after the version:
+`/v1/messages` gives `messages`. A path with a query, as Anthropic's
+`/v1/messages?beta=true`, gives a group of its own, `beta_messages`.
+
+### Parameters
+
+Path, query and header parameters become labelled arguments: required
+ones are labelled, others optional. A query or header parameter whose
+name another parameter already has gets the suffix `_query` or
+`_header`. The final `unit` argument lets every optional argument be left
+out.
+
+### Request bodies
+
+The body is the argument `~body`. Its type depends on the media type:
+
+- **JSON**, `application/json` or any `+json` type, takes the schema's
+  type. Of several JSON types, the schema of `application/json` wins. A
+  body whose types do not include `application/json` is sent with its own
+  `Content-Type`, as Cloudflare's SCIM operations need
+  `application/scim+json`. An optional JSON body without a schema is left
+  out; a required one is a `Jsont.json`.
+- **A form**, `multipart/form-data` or
+  `application/x-www-form-urlencoded`, takes a record with a field for
+  each form field, and a `make` function.
+- **Anything else** is raw bytes: a `string`.
+
+In a form, a scalar is a text part. A string with `format: binary` is a
+file part, an `Openapi_runtime.Multipart.file`: bytes, with an optional
+filename and content type. So is a string that the specification shows
+uploaded with curl's `@file` syntax, in an example such as
+`"@document.pdf"` or in its description. An array of binary strings is a
+list of files, sent as parts with the same name, or with
+`"x-openapi-gen-part-name": "filename"`, named after each file. Objects
+and arrays are JSON parts. `additionalProperties` gives a list of parts
+whose names you choose.
+
+An operation whose body can be a form or JSON keeps the JSON body, and
+gets a second function for the form, suffixed `_multipart`.
+
+### Responses
+
+The function's result is the type of the 2xx response:
+
+- A JSON response gives its schema's type, or `Jsont.json` without a
+  schema.
+- Any other content gives a `string`.
+- A response without content gives `unit`, as `delete` above.
+- An operation that only answers with a redirect gives the raw response,
+  an `Openapi_runtime.raw`, so that you can read its `Location`.
+- When other 2xx statuses come with other schemas, the result is a union
+  by status, with the constructors `Success` for 200, `Created`,
+  `Accepted`, `Multi_status` and `Status_NNN`. GitHub's statistics
+  answer 200 with the data, or 202 while they are being computed.
+
+A **paginated list** returns an `'a Openapi_runtime.page`: a page of
+items, with what is needed to request the next one. The runners' `all`
+and `fold_pages` follow the pages. In the example, `GET /v1/notes`
+returns a `NoteList`, which has the shape `{data, has_more, first_id,
+last_id}` and takes `after_id`: so `list` returns a `Note.t page`, and
+`NoteList` gets no module of its own. The default profile knows three
+shapes:
+
+- `{data, next_page}`, with the parameter `page`;
+- `{data, has_more, first_id, last_id}`, with `after_id`, and `before_id`
+  to go backwards, as Anthropic's API;
+- `{data, has_more}`, with `starting_after` taking the last item's `id`,
+  as Stripe's.
+
+A list paginated by the `Link` response header, as GitHub's, is a page
+too, when the operation declares that header. Its body is the list, or
+an object whose one array member is the list, such as GitHub's
+`{total_count, workflow_runs}`.
+
+When the generator cannot handle an operation, it leaves it out. It
+prints the operation and the reason, and lists them in the group's
+documentation under "Not generated".
+
+## Merge patches
+
+A **merge patch** is a JSON object that lists only the members to change:
+a member left out stays as it is, and a member set to `null` is removed.
+[RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) defines it. An
+operation whose body is a merge patch takes a patch of its schema instead
+of a record. By default, these are the operations whose body can be
+`application/merge-patch+json`. With `--merge-patch`, every `PATCH` is
+one too:
+
+```shell
+openapi-gen --merge-patch --group default notes.json notes notes_patch .
+```
+
+`update` then takes a `Note.patch`:
+
+<!-- $MDX file=update_patch.txt -->
+```ocaml
+val update :
+  note_id:string ->
+  body:Note.patch ->
+  unit ->
+  Note.t Openapi_runtime.op
+```
+
+and `Note` has four more items:
+
+<!-- $MDX file=note_patch.txt -->
+```ocaml
+  type patch = private Jsont.json
+  (** A JSON merge patch (RFC 7396) of a {!type-t}. *)
+
+  val patch_jsont : patch Jsont.t
+  (** JSON codec of patches. *)
+
+  val patch :
+    ?title:string option ->
+    ?body:string option ->
+    ?tags:(string list) option ->
+    ?colour:Note_colour.t option ->
+    ?attachments:(Attachment.t list) option ->
+    unit ->
+    patch
+  (** [Some v] sets a member, [None] removes it (sent as [null]; a request, which some servers ignore, or honour only for a zero value), one left out is unchanged; a nested object takes its own patch, a map has its entries set ([Some v]) or removed ([None]) one by one, an array is replaced whole. Read-only members are left out. *)
+
+  val patch_of : ?before:t -> t -> patch
+```
+
+`patch` takes an argument for each member that is not read-only. This
+patch renames a note and removes its body:
+
+<!-- $MDX file=json_examples.ml,part=patch -->
+```ocaml
+let edit = Notes_patch.Note.patch ~title:(Some "Groceries") ~body:None ()
+let edit_json = Jsont_bytesrw.encode_string Jsont.json (edit :> Jsont.json)
+```
+
+<!-- $MDX file=patch.json.txt -->
+```json
+{"title":"Groceries","body":null}
+```
+
+- A member left out is unchanged, `None` removes it and `Some v` sets it.
+  `None` is a request, which some servers ignore for some members, or
+  honour only for a zero value such as `false` or `""`.
+- A nested record takes its own patch: every record that the body
+  reaches through its members gets these items. A list is replaced
+  whole.
+- A map takes a map of options: `Some (Some v)` sets an entry, `Some
+  None` removes it, and entries not named are unchanged.
+- `patch_of ~before after` computes the patch that turns `before` into
+  `after`. `after` should be a changed copy of `before`: a member
+  `after` lacks is removed. Without `before`, the patch sets the members
+  `after` has.
+
+Bodies that are not records, such as a map or a union, keep their type.
+
+## Correcting a specification
+
+Specifications have errors: a missing enum value, a member marked
+required that the API leaves out, a wrong type. An **override** corrects
+the specification before generating, without editing it. An overrides
+file is a JSON object. Each key is a JSON pointer into the specification,
+and its value is a merge patch, applied to the object found there. Keys
+that start with `_` are comments.
+
+`notes.json` lists two colours, and the API also accepts green notes.
+This file adds the missing value:
+
+<!-- $MDX file=overrides.json -->
+```json
+{
+  "_": "The API also accepts green notes, which the specification does not list.",
+  "/components/schemas/Note/properties/colour": { "enum": [ "yellow", "blue", "green" ] }
+}
+```
+
+```shell
+openapi-gen --overrides overrides.json --group default notes.json notes notes_fixed .
+```
+
+The enum then has the new constructor:
+
+<!-- $MDX file=note_colour_fixed.txt -->
+```ocaml
+module Note_colour : sig
+  type t =
+    | Yellow
+    | Blue
+    | Green
+    | Other of string
+        (** A value that was not known when these bindings were generated. *)
+
+  val to_string : t -> string
+  (** The JSON (and query string) representation. *)
+
+  val of_string : string -> t
+
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+end
+```
+
+As in any merge patch, an array replaces the old one whole, and `null`
+removes a member: `{"required": null}` makes every property of an object
+optional. In a pointer, `~1` stands for `/` and `~0` for `~`, so the
+path `/v1/notes` is `/paths/~1v1~1notes`. The object the pointer names
+must exist, or the generator fails.
+
+## Profiles
+
+A profile is what the generator knows about an API beyond its
+specification. `openapi-gen` has four:
+
+| Profile | For |
+|---|---|
+| `default` | Any specification |
+| `anthropic` | Anthropic's API: sends `anthropic-version`, reads `ANTHROPIC_API_KEY` into `x-api-key`, generates the events of streamed messages, and retries every method and 409, as Anthropic's SDKs do |
+| `github` | GitHub's REST API: integers are `int64`s, sends GitHub's recommended `Accept` and `X-GitHub-Api-Version`, retries and paces requests as GitHub asks, and takes GraphQL's rate limits into account |
+| `stripe` | Stripe's API: sends an `Idempotency-Key` with each `POST` and `PATCH`, so that they can be retried |
+
+Their effects at run time, retries and pacing, are those of the generated
+`Api` module, described in [Running operations](runners.md).
+
+### Writing a profile
+
+A profile is an OCaml value, a `Profile.t`, so another profile needs a
+small program, a **front end**, that uses the generator as a library,
+`openapi-gen`. This one describes an API that takes its key in a header,
+wants a version header on every request, and whose SDKs retry every
+request:
+
+<!-- $MDX file=notes_gen.ml,part=profile -->
+```ocaml
+open Openapi_gen
+
+let profile =
+  {
+    Profile.default with
+    api = "the Notes API";
+    (* Every request carries the API version. *)
+    client_headers = [ ("notes-version", "2026-01-01") ];
+    (* NOTES_API_KEY, sent in the X-API-Key header. *)
+    env = Some "NOTES";
+    credentials = Some [ ("NOTES_API_KEY", Header "x-api-key") ];
+    (* The API's SDKs retry every request, POST included. *)
+    retry_rules = Some "{ Retry.default_rules with retry_all_methods = true }";
+  }
+```
+
+The front end then generates a group and the `Api` module as
+`openapi-gen --group` and `--api` do. It reads the specification as
+`openapi-gen` does: `Openapi31.apply` turns OpenAPI 3.1 into the 3.0
+forms that the generator reads, and `Alternatives.lists` handles unions
+of lists of objects.
+
+<!-- $MDX file=notes_gen.ml,part=generate -->
+```ocaml
+let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
+
+let load file = Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
+
+let generate_group ~spec ~group ~module_name =
+  let ir = Normalise.run ~strip_area:false ~profile ~spec ~group ~prefix:"" () in
+  let mli, ml = Emit.generate ~profile ~title:group ~group ir in
+  write (module_name ^ ".mli") mli;
+  write (module_name ^ ".ml") ml
+
+let generate_api ~spec ~library ~module_name =
+  let mli, ml = Api_emit.generate ~profile ~spec ~library in
+  write (module_name ^ ".mli") mli;
+  write (module_name ^ ".ml") ml
+```
+
+The `Api` module it writes reads the key, sends the header and retries
+every method:
+
+<!-- $MDX file=custom_api.ml -->
+```ocaml
+(* Generated by openapi-gen; do not edit. *)
+
+include Openapi_runner.Env_api (struct
+  let name = "NOTES"
+  let base_url = Some "https://api.example.com"
+  let credentials = [ ("NOTES_API_KEY", fun v -> Openapi_runner.Headers [ ("x-api-key", v) ]) ]
+  let headers = [ ("notes-version", "2026-01-01") ]
+end)
+
+let retry_rules = Openapi_runner.({ Retry.default_rules with retry_all_methods = true })
+```
+
+The library mode of `openapi-gen`, with its shared units, the groups'
+aliases and the main module, is part of the command, not of the library.
+A front end lays out shared units with `Shared.plan` and
+`Shared.emit_units`, and writes its own main module.
+
+`Normalise.run` drops the first word of component names by default, up
+to the first `_`: Cloudflare's `dns-records_dns-record-post` becomes
+`Dns_record_post`. `~strip_area:false` keeps names whole, as
+`openapi-gen` does.
+
+### What a profile says
+
+These are the fields of `Profile.t`. `Profile.default` gives each a value
+that suits a plain specification.
+
+**Grouping and naming**
+
+- `group`: an operation's group, from its path and operation object.
+  The default is the first tag, else the first segment of the path. A
+  profile that ignores tags would use `fun ~path _ -> Some
+  (Profile.path_group path)`.
+- `method_name`: an operation's function name, from its group, path and
+  operation object. The default is described in [Names](#names).
+- `scope`: a suffix that tells apart operations of a group with the same
+  name. The default takes the path's segments.
+- `docs`: paragraphs added to an operation's documentation. Cloudflare's
+  front end lists the token permissions an operation needs.
+
+**Responses**
+
+- `envelope`: a wrapper around every response, from which operations
+  return one member. Cloudflare's API wraps results in `{success, errors,
+  messages, result, result_info}`. None by default.
+- `pages`: the shapes of paginated lists, described in
+  [Responses](#responses).
+- `link_pages`: the query parameters that can take the cursor of a `Link`
+  header: `after`, `page` and `cursor` by default.
+- `extra_schemas`: schemas that no operation refers to, to generate in a
+  group anyway. Anthropic's profile adds the events of streamed messages,
+  which `Openapi_runtime.Sse` decodes.
+
+**Types**
+
+- `formats`: the OCaml type of a schema with a given type and format, as a
+  `Profile.scalar`: the type, its codec, its text form for parameters,
+  and its zero value. `Profile.standard_formats`, the default, maps dates
+  and times, `uint32` and `unix-time`.
+- `param_formats`: the same for parameters only, tried before `formats`.
+  Google's front end makes `uint32` parameters `int`s, checked when the
+  request is built, while fields stay `Uint32.t`s.
+- `integer`: `` `Int `` or `` `Int64 ``, for integers whose format does not
+  say otherwise.
+- `merge_patch`: which operations take a merge patch, from a
+  `Profile.operation`: its method, path, parameters, media types and
+  body's members.
+
+**The `Api` module**
+
+- `env`: the prefix of its environment variables, `NAME` below. The
+  default is the library's name without `_api`, in capitals.
+- `credentials`: the environment variables that hold credentials, in
+  order of preference, each a bearer token or a header's value.
+- `client_headers`: headers sent with every request, such as an API
+  version. Operations leave out header parameters of the same names.
+- `retry_rules` and `pacing`: OCaml expressions, in the scope of
+  `Openapi_runner`, for how requests are retried and paced. By default,
+  `Retry.default_rules` and `Pacing.none`.
+
+**Requests**
+
+- `base_url`: a base URL of an operation's own, for APIs whose operations
+  are not all on one host. Google's APIs have one per API, and one front
+  end covers many.
+- `reserved_paths`: whether a path parameter with `allowReserved` keeps
+  its slashes, as Google's resource names do, such as
+  `projects/p/topics/t`. Other characters are encoded as Google's Go
+  client does. Off by default, because Cloudflare's R2 object keys
+  declare `allowReserved` and their encoding would change.
+
+**The generated code**
+
+- `runtime` and `runtime_library`: the module that generated code calls,
+  `Openapi_runtime` by default, and its library. An SDK can have its own
+  runtime that includes `Openapi_runtime`, as Cloudflare's
+  `Cloudflare_runtime` does.
+- `libraries`: other libraries the generated code uses, added to the
+  `dune` file.
+- `generator`, `api` and `spec`: names used in the generated
+  documentation.
+- `external_schema`: the module that defines a component schema, when
+  another one does. `openapi-gen`'s library mode uses it for the shared
+  units.
+
+## The Api module
+
+Every generated library has an `Api` module, which the runners need:
+
+<!-- $MDX file=api.mli -->
+```ocaml
+(** The API, for the runners: e.g. [Openapi_lwt.Make (Notes_api.Api)].
+
+    Its base URL: [https://api.example.com]. From the environment: its credentials ([NOTES_TOKEN], a bearer token), base
+    URL ([NOTES_BASE_URL]) and logs ([NOTES_LOG]).
+
+    Generated by [openapi-gen] from its OpenAPI specification; do not edit. *)
+
+include Openapi_runner.API
+```
+
+- Its base URL is the first server's, with variables replaced by their
+  default values.
+- Its credentials come from environment variables: the profile's, else
+  those that the specification's security schemes suggest, else
+  `NAME_TOKEN`. A bearer token, OAuth2 or OpenID Connect gives
+  `NAME_TOKEN`, and an API key in a header `NAME_API_KEY`.
+- `NAME_BASE_URL` changes the base URL, and `NAME_LOG` turns on logs.
+- It sends the profile's client headers, unless the credentials or the
+  operation set them, and uses the profile's retry rules and pacing.
+
+## Shared schemas
+
+In library mode, the default, each schema that the operations use is
+generated once, in a unit, and the groups refer to it. Each group keeps
+an alias for every schema it uses, so `Notes_api.Notes.Note` and
+`Notes_api.Note` are the same module. Inline types, such as bodies and
+responses defined in place, stay in their group.
+
+- A unit holds at most 100 schemas, or the number `--chunk` gives.
+- Schemas are grouped by the set of groups that use them, so that a
+  program links only the schemas of the groups it uses. A unit used by
+  one group is named after it, as `Schemas_notes`. Other units are named
+  after a digest of the groups' names, such as `Schemas_2aaa9c09`, so
+  adding a group only renames the units of the schemas it uses.
+- Mutually recursive schemas stay in one unit, whatever its size.
+- The units are hidden from the documentation: odoc documents each schema
+  where the main module gives access to it, as `Notes_api.Note`. A
+  schema named like a group or a unit gets the suffix `_schema` there.
+
+Sharing makes large APIs practical. Stripe's bindings, with a copy of
+each schema in each group, had 4.2 million lines and took 46 minutes of
+CPU to build. Shared, they have 640,000 lines and build in 3 minutes.
+
+`--group` mode gives the group its own copy of every schema it uses, as
+the merge patch and override examples above do.
+
+## OpenAPI 3.1
+
+The generator reads OpenAPI 3.0, and rewrites the 3.1 forms it meets
+into 3.0 ones:
+
+- `anyOf` or `oneOf` with `{"type": "null"}` becomes `nullable`, and so
+  does `type: [t, "null"]`;
+- `const` becomes an enum of one value;
+- `examples` becomes `example`.
+
+Data is left as it is: defaults, examples, enums and discriminator
+mappings. List items and map values that may be `null` are options.
+
+## The generator as a library
+
+The library `openapi-gen`, module `Openapi_gen`, is what `openapi-gen`
+and other front ends, such as Cloudflare's and Google's, are built on:
+
+- `Normalise.run` turns a group of operations into the generator's
+  intermediate form: type definitions, operations, and the operations
+  left out with the reason.
+- `Emit.generate` writes a group's `.mli` and `.ml` from it.
+  `Emit.emit_entries` and `Emit.emit_op` write pieces, for a front end
+  that lays out its modules itself. `~header` replaces the module's
+  documentation.
+- `Api_emit.generate` writes the `Api` module.
+- `Shared.plan` and `Shared.emit_units` lay out and write the units of
+  shared schemas.
+- `Overrides.apply` applies an overrides file, and `Openapi31.apply` and
+  `Alternatives.lists` prepare a specification, as shown above.
+- `Markdown_odoc` converts Markdown to odoc.
+
+A front end may also replace an operation's response after
+`Normalise.run` with a `Normalise.Custom_response`, whose OCaml type and
+decoding it writes as code. Google's front end does that for its pages
+and long-running operations.
+
+The library keeps no global state: runs can be nested or run in
+parallel, and an exception leaves nothing behind.
