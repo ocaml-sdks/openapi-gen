@@ -108,6 +108,31 @@ let delete_note client ~note_id =
       | e -> Lwt.fail e)
 ```
 
+## Large bodies
+
+`run` holds the whole response in memory. For large bodies, `download`
+streams the response body, and `upload` streams the request body.
+`Notes_api` has no such operation, but any operation works, here a
+note's JSON:
+
+```ocaml
+let save_note client ~note_id file =
+  let open Lwt.Syntax in
+  let* d = Notes_lwt.Client.download client (Notes_api.Notes.get ~note_id ()) in
+  Lwt_io.with_file ~mode:Output file (fun oc -> Lwt_stream.iter_s (Lwt_io.write oc) d.body)
+```
+
+For streamed bodies, the timeout applies to inactivity: a transfer may
+take as long as it needs, but it is aborted once nothing has moved for
+`timeout` seconds, including a downloaded body that you stop reading.
+When a body fails half-way, reading it raises `Openapi_runner.Error`, so
+a truncated body cannot be mistaken for a complete one. An upload is not
+retried, since its stream has been consumed.
+
+`exchange` returns the whole response, whatever its status, for
+protocols where a status other than 2xx is an answer, such as 308 in
+Google's resumable uploads. It only retries network errors and timeouts.
+
 ## Retries
 
 The runners retry requests that failed for a reason that may go away:
@@ -212,8 +237,8 @@ stderr, or `NOTES_LOG=info` to see only retries and failures. To handle
 the events yourself, pass `~log`, a function that receives
 `Openapi_runner.Log.event`s, to a client or a runner function.
 
-Logs never contain request headers, so they never contain credentials
-sent in headers. In URLs, the values of query parameters that usually
+The runners' log events never contain request headers, so they never
+contain credentials sent in headers. In URLs, the values of query parameters that usually
 hold secrets, such as `key`, `access_token` or `signature`, are replaced
 by `REDACTED`.
 
@@ -221,7 +246,8 @@ With `openapi-eio`, TLS is done by the `tls` library, which logs through
 the Logs library. At debug level, its source `tls.tracing` logs every
 decrypted TLS record and the handshake secrets: credentials and response
 bodies included. In production, do not set every Logs source to debug,
-or keep `tls.tracing` above debug:
+or keep `tls.tracing` above debug. Call this after `Logs.set_level`,
+which sets the level of every source:
 
 ```ocaml
 let quiet_tls () =
@@ -229,27 +255,6 @@ let quiet_tls () =
     (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
     (Logs.Src.list ())
 ```
-
-## Large bodies
-
-`run` holds the whole response in memory. For large bodies, `download`
-streams the response body, and `upload` streams the request body.
-`Notes_api` has no such operation, but any operation works, here a
-note's JSON:
-
-```ocaml
-let save_note client ~note_id file =
-  let open Lwt.Syntax in
-  let* d = Notes_lwt.Client.download client (Notes_api.Notes.get ~note_id ()) in
-  Lwt_io.with_file ~mode:Output file (fun oc -> Lwt_stream.iter_s (Lwt_io.write oc) d.body)
-```
-
-For streamed bodies, the timeout applies to inactivity: a transfer may
-take as long as it needs, but it is aborted once nothing has moved for
-`timeout` seconds, including a downloaded body that you stop reading.
-When a body fails half-way, reading it raises `Openapi_runner.Error`, so
-a truncated body cannot be mistaken for a complete one. An upload is not
-retried, since its stream has been consumed.
 
 ## Connections
 
@@ -317,7 +322,7 @@ requests operations, so that every runner, retry rule and pacing applies.
 `op` takes a GraphQL document and a jsont codec for its `data`:
 
 ```ocaml
-module Github_api = struct
+module Github_v4 = struct
   include Openapi_runner.Env_api (struct
     let name = "GITHUB"
     let base_url = Some "https://api.github.com"
@@ -330,7 +335,7 @@ module Github_api = struct
     { rules with classify = Graphql_select_openapi.classify rules.classify }
 end
 
-module Github = Openapi_lwt.Make (Github_api)
+module Github = Openapi_lwt.Make (Github_v4)
 
 let viewer =
   Jsont.Object.map Fun.id
@@ -344,7 +349,7 @@ let viewer_login client =
     (Github.Client.run client (Graphql_select_openapi.op ~query:"{ viewer { login } }" viewer))
 ```
 
-`Github_api` is an API module written by hand: GitHub's base URL, a
+`Github_v4` is an API module written by hand: GitHub's base URL, a
 token from `GITHUB_TOKEN`, and GitHub's retry rules, which
 `Graphql_select_openapi.classify` extends to rate limits reported in a
 200. The `github` profile generates the same rules for GitHub's REST

@@ -43,16 +43,17 @@ against the system's libcurl. On Debian and Ubuntu, install its OpenSSL
 flavour, `libcurl4-openssl-dev`. opam's `conf-libcurl` asks for the
 GnuTLS one, `libcurl4-gnutls-dev`, and `opam install --assume-depexts`
 goes on without it. Built with GnuTLS, libcurl cannot verify the
-certificate chain of some servers, Stripe's among them, and every request
-to them fails.
+certificate chain of Stripe's servers, and every request to Stripe
+fails.
 
 ## Quick start
 
-[`doc/notes.json`](doc/notes.json) describes a small API for notes. This
-generates its bindings, as library `notes_api` in directory `notes`:
+[`doc/notes.json`](doc/notes.json) describes a small API for notes. Copy it
+into a dune project of yours. There, this generates its bindings, as
+library `notes_api` in directory `notes`:
 
 ```sh
-$ openapi-gen default doc/notes.json notes notes_api
+$ openapi-gen default notes.json notes notes_api
 1 groups, 5 operations (0 skipped), 5 schemas in 1 units
 ```
 

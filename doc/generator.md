@@ -12,8 +12,8 @@ YAML specification to JSON first.
 ## Generating a library
 
 [`notes.json`](notes.json) describes a small API with five operations on
-notes. This command generates its bindings, as library `notes_api` in
-directory `notes`:
+notes. In a dune project, this command generates its bindings, as
+library `notes_api` in directory `notes`:
 
 ```sh
 $ openapi-gen default notes.json notes notes_api
@@ -151,8 +151,8 @@ operations](runners.md) covers runners, errors and retries.
 
 ## Schemas become modules
 
-Each schema becomes a module, with its type `t`, its JSON codec `jsont`
-and, for objects, a function `make`. This is the module of the schema
+Each schema becomes a **schema module**, with its type `t`, its JSON
+codec `jsont` and, for objects, a function `make`. This is the module of the schema
 `Note`:
 
 <!-- $MDX file=note.txt -->
@@ -300,6 +300,13 @@ Other unions become:
   `#/components/schemas/Owner~1record`.
 - Keywords next to a `$ref` describe the use, not the type: `description`
   documents the member, and `nullable: true` makes it an option.
+- A property marked `"x-zero-default": true` is absent when it holds its
+  zero value, such as `""`, `0`, `false`, `[]` or an enum's first value.
+  Its field is plain: absence and `null` decode to the zero value, the
+  JSON leaves it out while it holds that value, and `make` defaults to
+  it. Types without a zero value, such as objects and dates, ignore it.
+  Google's front end sets it on the fields of protocol buffers that have
+  no presence.
 
 ### Dates and times
 
@@ -660,8 +667,9 @@ aliases and the main module, is part of the command, not of the library.
 A front end lays out shared units with `Shared.plan` and
 `Shared.emit_units`, and writes its own main module.
 
-`Normalise.run` drops the first word of component names by default, up
-to the first `_`: Cloudflare's `dns-records_dns-record-post` becomes
+Cloudflare's component names start with an **area**, the part of the API
+they belong to, as in `dns-records_dns-record-post`. `Normalise.run`
+drops it by default, up to the first `_`, so that this schema becomes
 `Dns_record_post`. `~strip_area:false` keeps names whole, as
 `openapi-gen` does.
 

@@ -1,8 +1,12 @@
 ; README.md's examples, checked by `dune test` in the dev profile only (see
-; doc/dune): its command line runs openapi-gen, and its OCaml example is
-; type-checked against the bindings of doc/notes.json.
+; doc/dune): its command line runs openapi-gen on a copy of doc/notes.json,
+; and its OCaml example is type-checked against doc/'s bindings of it.
+(rule
+ (enabled_if (= %{profile} dev))
+ (action (copy doc/notes.json notes.json)))
+
 (mdx
  (files README.md)
  (enabled_if (= %{profile} dev))
- (deps %{bin:openapi-gen} doc/notes.json)
+ (deps %{bin:openapi-gen} notes.json)
  (libraries notes_api openapi-runtime openapi-runtime.runner openapi-lwt openapi-lwt-curl lwt lwt.unix))
