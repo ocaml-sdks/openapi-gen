@@ -1043,8 +1043,10 @@ end
 
 module type API = sig
   val base_url : string option
-  (** The default base URL, if the API has one. Without it, the runners
-      need a [base_url]. *)
+  (** The default base URL, if the API has one: that of operations
+      without one of their own ([op.base_url]), unless a [~base_url] or a
+      client's is given (see {!Openapi_runtime.request_base_url}).
+      Without it, the runners need a [base_url]. *)
 
   val user_agent : string
   (** The library's part of the [User-Agent]. *)
@@ -1089,11 +1091,26 @@ end
 
 (** An API configured by environment variables: its credentials, the first
     of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
-    [NAME_BASE_URL] (a client's base URL, overriding the operations'; without it,
-    theirs, else [base_url]) and [NAME_LOG] (see
+    [NAME_BASE_URL] and [NAME_LOG] (see
     {!Log.from_env}), {!Openapi_runtime.Retry.default_rules},
     {!Openapi_runtime.Pacing.none} and {!Openapi_runtime.Log.default_redact}. Generated libraries
-    have one, [Api]. *)
+    have one, [Api].
+
+    [NAME_BASE_URL], if set (and not blank), applies wherever the API's
+    base URL does, as [NAME_LOG] applies wherever no logger is given:
+    - it is the API's base URL ([base_url], instead of the parameter's),
+      that of operations without their own, with the runners' functions
+      and every client, unless a [~base_url] or a client's base URL is
+      given;
+    - with [config_from_env] ([Client.from_env]), it is also the client's
+      base URL, which overrides the operations' own ones too (Google's
+      APIs have one per operation), as a [~base_url] would.
+
+    An explicit base URL ([~base_url], [Client.make ~base_url]) always
+    wins. [NAME_BASE_URL] is read once, when the functor is applied
+    ([base_url] is a value), [NAME_LOG] on the first request without a
+    logger, and both again by each [config_from_env] (from its
+    [?getenv]). *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)
 
@@ -1108,7 +1125,7 @@ end) : API
 
 module Default_api : API
 (** [OPENAPI_TOKEN] (a bearer token), [OPENAPI_BASE_URL], [OPENAPI_LOG], no
-    default base URL. *)
+    default base URL but [OPENAPI_BASE_URL]. *)
 
 (**/**)
 

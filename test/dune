@@ -3,4 +3,9 @@
 (test
  (name test_runtime)
  (package openapi-runtime)
- (libraries openapi_runtime jsont jsont.bytesrw ptime))
+ (libraries openapi_runtime jsont jsont.bytesrw ptime)
+ (action
+  (setenv
+   OPENAPI_TEST_BASE_URL
+   " http://localhost:8787 "
+   (run %{test}))))

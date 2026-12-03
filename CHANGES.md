@@ -258,3 +258,8 @@ it generates.
     `Content-Type` or `User-Agent`. Precedence documented (`to_http`):
     the operation's headers and a call's, the credentials', the body's
     `Content-Type` and the `User-Agent`, the API's defaults.
+  - `Env_api`: `NAME_BASE_URL` applies wherever the API's base URL does
+    (it is `base_url`, read when the functor is applied), as `NAME_LOG`
+    applies wherever no logger is given; it was honoured only by
+    `Client.from_env`, which still makes it the client's base URL
+    (overriding the operations' own). An explicit `~base_url` wins.

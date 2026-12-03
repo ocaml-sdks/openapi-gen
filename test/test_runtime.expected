@@ -299,6 +299,8 @@ Token tok, http://localhost:8787, 5s, app/1, log true
 default base URL: - (the API's: https://api.github.com)
 no credentials: Openapi_runtime.Env_api.config_from_env: set GITHUB_TOKEN
 Default_api base URL: -
+NAME_BASE_URL: the API's http://localhost:8787, a request's http://localhost:8787 (with its own: https://own.example.com), with ~base_url https://explicit.example.com
+  config_from_env: http://localhost:9999
 API key: Headers x-api-key=k; default headers: Headers x-api-key=k, anthropic-version=2023-06-01
 set by the credentials: Headers Anthropic-Version=2024-01-01
 with a token: Headers Authorization=Bearer t, anthropic-version=2023-06-01

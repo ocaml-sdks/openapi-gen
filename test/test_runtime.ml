@@ -571,6 +571,14 @@ module Github = R.Env_api (struct
   let headers = []
 end)
 
+(* Its base URL from OPENAPI_TEST_BASE_URL (see the dune file). *)
+module Env_test = R.Env_api (struct
+  let name = "openapi_test"
+  let base_url = Some "https://api.example.com"
+  let credentials = []
+  let headers = []
+end)
+
 (* An API key in a header, and a version header sent by default. *)
 module Anthropic = R.Env_api (struct
   let name = "ANTHROPIC"
@@ -595,6 +603,16 @@ let config () =
   | _ -> print_endline "no credentials: accepted?"
   | exception Failure m -> Printf.printf "no credentials: %s\n" m);
   Printf.printf "Default_api base URL: %s\n" (show R.Default_api.base_url);
+  (* OPENAPI_TEST_BASE_URL is set by the test's action (with blanks
+     around it): the API's base URL, an explicit one winning. *)
+  let get = R.make ~meth:`GET ~path:"/x" ~response:R.Empty () in
+  Printf.printf "NAME_BASE_URL: the API's %s, a request's %s (with its own: %s), with ~base_url %s\n"
+    (show Env_test.base_url)
+    (show (R.request_base_url ~default:Env_test.base_url get))
+    (show (R.request_base_url ~default:Env_test.base_url { get with base_url = Some "https://own.example.com" }))
+    (show (R.request_base_url ~override:"https://explicit.example.com" ~default:Env_test.base_url get));
+  let c = Env_test.config_from_env ~getenv:(getenv [ ("OPENAPI_TEST_BASE_URL", "http://localhost:9999") ]) () in
+  Printf.printf "  config_from_env: %s\n" (show c.base_url);
   let c = Anthropic.config_from_env ~getenv:(getenv [ ("ANTHROPIC_API_KEY", "k") ]) () in
   Printf.printf "API key: %s; default headers: %s\n" (pp_auth c.auth)
     (pp_auth (R.with_headers Anthropic.headers c.auth));

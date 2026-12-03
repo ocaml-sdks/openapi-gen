@@ -1800,10 +1800,14 @@ module Env_api (P : sig
   val headers : (string * string) list
 end) =
 struct
-  let base_url = P.base_url
+  let var suffix = String.uppercase_ascii P.name ^ "_" ^ suffix
+  let env_get getenv k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None
+
+  (* NAME_BASE_URL wherever the API's base URL is used (as NAME_LOG for
+     the logger); read once, here: [base_url] is a value. *)
+  let base_url = match env_get Sys.getenv_opt (var "BASE_URL") with Some _ as b -> b | None -> P.base_url
   let user_agent = default_user_agent
   let headers = P.headers
-  let var suffix = String.uppercase_ascii P.name ^ "_" ^ suffix
   let log_name = String.lowercase_ascii P.name
   let log_from_env ?getenv () = Log.from_env ~var:(var "LOG") ~name:log_name ?getenv ()
   let log = Log.resolver (fun () -> log_from_env ())
@@ -1812,7 +1816,7 @@ struct
   let log_redact = Log.default_redact
 
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
-    let get k = match getenv k with Some v when String.trim v <> "" -> Some (String.trim v) | _ -> None in
+    let get = env_get getenv in
     let auth =
       match List.find_map (fun (v, f) -> Option.map f (get v)) P.credentials with
       | Some a -> a
@@ -1823,8 +1827,8 @@ struct
                (String.concat " or " (List.map fst P.credentials)))
     in
     let log = match log with Some _ -> log | None -> log_from_env ~getenv () in
-    (* Not the API's base URL: the runners use it for operations without one
-       of their own, which a client's would override. *)
+    (* The client's base URL, overriding the operations' own (unlike the
+       API's, which [base_url] also takes from NAME_BASE_URL). *)
     { Config.auth; base_url = get (var "BASE_URL"); timeout; retry; log; user_agent }
 end
 
