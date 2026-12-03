@@ -8,4 +8,7 @@
   (setenv
    OPENAPI_TEST_BASE_URL
    " http://localhost:8787 "
-   (run %{test}))))
+   (setenv
+    OPENAPI_BASE_URL
+    ""
+    (setenv GITHUB_BASE_URL "" (run %{test}))))))
