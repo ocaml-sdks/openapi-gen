@@ -36,7 +36,9 @@ let dune_issues ?after () =
 
 let () =
   query "nested: a connection, its nodes and pageInfo" (dune_issues ());
-  query "the document depends only on the shape" (dune_issues ~after:"Y3Vyc29yOjI=" ());
+  query "with a cursor" (dune_issues ~after:"Y3Vyc29yOjI=" ());
+  Printf.printf "== the document depends only on the shape: other cursor, same document: %b\n"
+    ((Query.request (dune_issues ~after:"Y3Vyc29yOjI=" ())).query = (Query.request (dune_issues ~after:"Y3Vyc29yOjQ=" ())).query);
   query "merging: equal arguments merge, recursively"
     (Query.repository ~owner:"ocaml" ~name:"dune"
        (let+ _ = Repository.name
@@ -248,6 +250,38 @@ let () =
            p))
     "an interface: on_<type>, a date, an int64" node
     {|{"data":{"node":{"id":"I_1","__typename":"Issue","createdAt":"2026-12-02T10:15:40+01:00","number":3000000001}}}|}
+
+(* Lists: nodes(ids:), Selection.list with catch, __typename, and
+   Query.decode on a reply. *)
+let () =
+  let ids = List.map Id.of_string [ "I_1"; "X_2"; "I_3" ] in
+  let q = Query.nodes ~ids (let+ t = Selection.typename and+ n = Node.on_issue Issue.number in (t, n)) in
+  query "nodes(ids:)" q;
+  let pp = pp_list (pp_opt (fun ppf (t, n) -> Format.fprintf ppf "%s %a" t (pp_opt (fun ppf -> Format.fprintf ppf "#%Ld")) n)) in
+  show pp "a null element, no error" (Query.op q)
+    {|{"data":{"nodes":[{"__typename":"Issue","number":1},null,{"__typename":"PullRequest"}]}}|};
+  show pp "a null element, its error" (Query.op q)
+    {|{"data":{"nodes":[{"__typename":"Issue","number":1},null,{"__typename":"PullRequest"}]},"errors":[{"type":"NOT_FOUND","path":["nodes",1],"message":"Could not resolve to a node with the global id of 'X_2'"}]}|};
+  let numbered =
+    Query.repository ~owner:"ocaml" ~name:"dune"
+      (Selection.list
+         (List.map (fun n -> Selection.catch (Repository.issue_or_pull_request ~number:n (Issue_or_pull_request.on_issue Issue.title)))
+            [ 1L; 2L; 3L ]))
+  in
+  show
+    (pp_opt (pp_list (pp_result (pp_opt (pp_opt Format.pp_print_string)))))
+    "Selection.list, each caught" (Query.op numbered)
+    {|{"data":{"repository":{"issueOrPullRequest_1":{"__typename":"Issue","title":"A"},"issueOrPullRequest_2":{"__typename":"PullRequest"},"issueOrPullRequest_3":null}},
+       "errors":[{"type":"NOT_FOUND","path":["repository","issueOrPullRequest_3"],"message":"Could not resolve to an issue or pull request with the number of 3."}]}|};
+  print_endline "== Query.decode";
+  let reply data errors = { G.data = Some data; errors } in
+  let data = Jsont_bytesrw.decode_string Jsont.json {|{"viewer":{"login":"octocat"}}|} |> Result.get_ok in
+  (match Query.decode (Query.viewer User.login) (reply data []) with
+  | Ok l -> Printf.printf "  ok: %s\n" l
+  | Error e -> Format.printf "  error: %a@." S.Error.pp e);
+  match Query.decode (Query.viewer User.login) { G.data = None; errors = [] } with
+  | Ok _ -> print_endline "  ok?"
+  | Error e -> Format.printf "  no data: %a@." S.Error.pp e
 
 (* Mutations, and running with a runner. *)
 module Fake = struct

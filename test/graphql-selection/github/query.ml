@@ -26,3 +26,7 @@ let repository ?follow_renames ~name ~owner (sel : ('a, Types.repository) Select
 (* viewer: User! *)
 let viewer (sel : ('a, Types.user) Selection.t) : ('a, Types.query) Selection.t =
   Field.obj "viewer" "User" Field.(non_null named) sel
+
+(* nodes(ids: [ID!]!): [Node]! *)
+let nodes ~(ids : _ Id.t list) (sel : ('a, Types.node) Selection.t) : ('a option list, Types.query) Selection.t =
+  Field.obj "nodes" "Node" Field.(non_null (list named)) ~args:[ Field.arg "ids" "[ID!]!" (Jsont.list Id.jsont) ids ] sel

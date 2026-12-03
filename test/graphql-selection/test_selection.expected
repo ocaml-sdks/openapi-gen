@@ -23,7 +23,7 @@ query($name: String!, $owner: String!, $first: Int, $states: [IssueState!], $fir
   $first = 2
   $states = ["OPEN"]
   $first_2 = 10
-== the document depends only on the shape
+== with a cursor
 query($name: String!, $owner: String!, $after: String, $first: Int, $states: [IssueState!], $first_2: Int) {
   repository(name: $name, owner: $owner) {
     issues(after: $after, first: $first, states: $states) {
@@ -49,6 +49,7 @@ query($name: String!, $owner: String!, $after: String, $first: Int, $states: [Is
   $first = 2
   $states = ["OPEN"]
   $first_2 = 10
+== the document depends only on the shape: other cursor, same document: true
 == merging: equal arguments merge, recursively
 query($name: String!, $owner: String!, $first: Int, $first_2: Int) {
   repository(name: $name, owner: $owner) {
@@ -265,6 +266,30 @@ Some other: Discussion;
 Some pull request "D", unknown state DRAFTED
 == an interface: on_<type>, a date, an int64
   ok: Some I_1, issue Some #3000000001 of 2026-12-02T09:15:40-00:00, pull request None
+== nodes(ids:)
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    __typename
+    ... on Issue {
+      number
+    }
+  }
+}
+  $ids = ["I_1","X_2","I_3"]
+== a null element, no error
+  ok: Some Issue Some #1; None;
+Some PullRequest None
+== a null element, its error
+  error: null at nodes.1:
+           Could not resolve to a node with the global id of 'X_2' (NOT_FOUND) at nodes.1
+  kinds: `Not_found
+== Selection.list, each caught
+  ok: Some Some Some A; Some None;
+Error (null at repository.issueOrPullRequest_3:
+         Could not resolve to an issue or pull request with the number of 3. (NOT_FOUND) at repository.issueOrPullRequest_3)
+== Query.decode
+  ok: octocat
+  no data: cannot decode: no data
 == a mutation, run
   sent: {"query":"mutation($input: AddStarInput!, $input_2: AddStarInput!) {\n  addStar_1: addStar(input: $input) {\n    clientMutationId\n  }\n  addStar_2: addStar(input: $input_2) {\n    clientMutationId\n  }\n}\n","variables":{"input":{"starrableId":"R_1"},"input_2":{"starrableId":"R_1"}}}
   ok: -, m
