@@ -187,9 +187,12 @@ it generates.
       printed as one document (fields with equal arguments merged, others
       aliased `f_1`...`f_n`, every argument a typed variable, `__typename`
       where a type condition is used or a selection set would be empty)
-      and decoded by response key, errors routed by path (an
-      error-induced `null` is its error's, not `None`; responses without
-      data are `` `Rejected ``; GitHub's error types are a variant).
+      (`~compact:true`: on one line, without indentation) and decoded by
+      response key, errors routed by path (an error-induced `null` is its
+      error's, not `None`; responses without data are `` `Rejected ``).
+      Nothing of it is GitHub's: an error's code (`Response.code`) is its
+      `extensions.code`, or else GitHub's top-level `type` (`type_`); the
+      GitHub test modules classify codes themselves.
       `Error.t` is a polymorphic variant, which transports extend. Type
       conditions (`on`, `cases` with a mandatory `other`), connections
       (`Connection.nodes`, `page_info`), IDs with a phantom type, input
@@ -203,9 +206,11 @@ it generates.
       mutations not, never merged), errors without data failing the
       operation (`errors`; `` `Rejected `` with `result` and
       `Make (Runner).run`, which add `` `Failed `` for failed requests),
-      GitHub's rate limits in a 200 classified as rate limits (`classify`,
-      in the `github` profile's rules, whose `libraries` is now
-      `graphql-select-openapi`), connections followed
+      rate limits in a 200 classified as rate limits (`classify`: an error
+      whose code is in `?codes`, by default `rate_limit_codes`: GitHub's
+      `RATE_LIMITED`, Linear's `RATELIMITED` and Shopify's `THROTTLED`;
+      or GitHub's `x-ratelimit-remaining: 0`; in the `github` profile's rules,
+      whose `libraries` is now `graphql-select-openapi`), connections followed
       (`Make (Runner).fold_connection`). `checks/graphql`: a fake server,
       with every runner.
   - The `github` profile sends `Accept: application/vnd.github+json` and

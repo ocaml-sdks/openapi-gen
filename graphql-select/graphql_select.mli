@@ -48,8 +48,7 @@
     response without data fails as a whole ([`Rejected]).
 
     This library has no I/O, depends only on jsont and ptime, and is not
-    specific to GitHub, except for the error kinds ({!Error.val-kind})
-    that GitHub reports. *)
+    specific to an API. *)
 
 (** {1 Responses}
 
@@ -62,13 +61,23 @@ module Response : sig
 
   type error = {
     message : string;
-    kind : string option;  (** [type] ([NOT_FOUND], [RATE_LIMITED]...: GitHub's) *)
     path : path_item list;  (** The field the error is about. *)
     locations : location list;  (** In the query. *)
-    extensions : Jsont.json option;
+    extensions : Jsont.json option;  (** As sent: [code], and whatever else. *)
+    type_ : string option;
+        (** A top-level [type], outside the specification: GitHub's
+            ([NOT_FOUND], [RATE_LIMITED]...). *)
   }
 
+  val code : error -> string option
+  (** An error's machine-readable code: [extensions.code] (as the
+      specification suggests, and Apollo-compliant servers do: Linear's
+      [RATELIMITED], Shopify's [THROTTLED]), else [type] (GitHub's). What
+      the codes mean is each API's (a generated SDK classifies them). *)
+
   val pp_error : Format.formatter -> error -> unit
+  (** Its message, {!code} and path. *)
+
   val error_jsont : error Jsont.t
 
   val errors_jsont : error list Jsont.t
@@ -102,21 +111,6 @@ type (+'node, +'self) connection
 (** {1 Errors} *)
 
 module Error : sig
-  type kind =
-    [ `Not_found
-    | `Forbidden
-    | `Rate_limited
-    | `Insufficient_scopes
-    | `Max_node_limit_exceeded
-    | `Unprocessable
-    | `Unknown of string ]
-  (** GitHub's error types ([NOT_FOUND], [FORBIDDEN], [RATE_LIMITED],
-      [INSUFFICIENT_SCOPES], [MAX_NODE_LIMIT_EXCEEDED], [UNPROCESSABLE]);
-      any other is [`Unknown]. *)
-
-  val kind : Response.error -> kind option
-  (** An error's [type], if it has one. *)
-
   type t =
     [ `Rejected of Response.error list
       (** A response without data: the whole document failed (a parse or
@@ -140,10 +134,8 @@ module Error : sig
       [`Failed]), in one flat type. *)
 
   val errors : t -> Response.error list
-  (** The GraphQL errors of a failure, if any. *)
-
-  val kinds : t -> kind list
-  (** The kinds of {!val-errors}, those without a [type] left out. *)
+  (** The GraphQL errors of a failure, if any (their codes:
+      {!Response.code}). *)
 
   val pp : Format.formatter -> t -> unit
 end
@@ -171,8 +163,8 @@ module Selection : sig
 
   val catch : ('a, 'k) t -> (('a, Error.t) result, 'k) t
   (** The failure of a part of the result, rather than of the whole
-      query: e.g. a repository that does not exist ([`Field], of kind
-      [`Not_found]) among others that do. *)
+      query: e.g. a repository that does not exist ([`Field], with
+      GitHub's code [NOT_FOUND]) among others that do. *)
 
   val typename : (string, 'k) t
   (** [__typename]. *)
@@ -287,13 +279,15 @@ end
 module Query : sig
   type 'a t = ('a, query) Selection.t
 
-  val request : ?operation_name:string -> 'a t -> Request.t
-  (** The document and its variables. *)
+  val request : ?compact:bool -> ?operation_name:string -> 'a t -> Request.t
+  (** The document and its variables. The document is indented, one
+      field a line; with [compact] (default [false]), on one line, without
+      blanks but the spaces that separate names. *)
 
   val decode : 'a t -> Response.t -> ('a, Error.t) result
   (** The result of a response to {!request}. *)
 
-  val prepare : ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
+  val prepare : ?compact:bool -> ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
   (** {!request} and {!decode}, the document printed once (for
       transports). *)
 end
@@ -305,9 +299,11 @@ end
 module Mutation : sig
   type 'a t = ('a, mutation) Selection.t
 
-  val request : ?operation_name:string -> 'a t -> Request.t
+  val request : ?compact:bool -> ?operation_name:string -> 'a t -> Request.t
   val decode : 'a t -> Response.t -> ('a, Error.t) result
-  val prepare : ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
+
+  val prepare :
+    ?compact:bool -> ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
 end
 
 (** {1 For generated code}

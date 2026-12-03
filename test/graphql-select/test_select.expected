@@ -1,3 +1,5 @@
+compact:
+query($owner:String!,$name:String!,$first:Int,$owner_2:String!,$name_2:String!){repository_1:repository(owner:$owner,name:$name){name issues(first:$first){nodes{title state item{__typename...on PullRequest{state}}}}}repository_2:repository(owner:$owner_2,name:$name_2){name}}
 query($owner: String!, $name: String!, $first: Int, $owner_2: String!, $name_2: String!) {
   repository_1: repository(owner: $owner, name: $name) {
     name
@@ -52,3 +54,9 @@ scalars:
   Date "2026-02-30": error: "2026-02-30" is not a date (YYYY-MM-DD)
   Date "2026-12-2": error: "2026-12-2" is not a date (YYYY-MM-DD)
   Date written: "2026-01-09"
+codes:
+  {"message":"m","extensions":{"code":"RATELIMITED"}}: RATELIMITED (m (RATELIMITED))
+  {"message":"m","type":"NOT_FOUND","path":["repository"]}: NOT_FOUND (m (NOT_FOUND) at repository)
+  {"message":"m","type":"NOT_FOUND","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}: GRAPHQL_VALIDATION_FAILED (m (GRAPHQL_VALIDATION_FAILED))
+  {"message":"m","extensions":{"code":42,"cost":1}}: - (m)
+  {"message":"m"}: - (m)

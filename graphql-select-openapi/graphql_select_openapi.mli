@@ -13,9 +13,10 @@
     - without data, its errors fail the operation (with the runners'
       [Openapi_runtime.Unexpected] error, status 200, whose body {!val-errors}
       decodes), so that the API's retry rules classify them: {!classify}
-      makes GitHub's rate limits ([type: "RATE_LIMITED"], or any error with
-      [x-ratelimit-remaining: 0]) rate limits, waiting until
-      [x-ratelimit-reset].
+      makes rate limits reported in a 200 rate limits (by their code:
+      GitHub's [RATE_LIMITED], Linear's [RATELIMITED], Shopify's
+      [THROTTLED]; or any error with [x-ratelimit-remaining: 0]), waiting
+      as [Retry-After] or [x-ratelimit-reset] say.
 
     GitHub's documentation: a query costs points (at least 1, more for
     large connections) from a budget of 5,000 an hour; connections take
@@ -53,7 +54,13 @@ val errors : Openapi_runtime.error -> Graphql_select.Response.error list
 (** The GraphQL errors of a failed operation (a response without data):
     none for other failures. *)
 
+val rate_limit_codes : string list
+(** The codes ({!Graphql_select.Response.code}) of rate limits:
+    [RATE_LIMITED] (GitHub's [type]), [RATELIMITED] (Linear's
+    [extensions.code]), [THROTTLED] (Shopify's). *)
+
 val classify :
+  ?codes:string list ->
   (now:float -> status:int -> headers:(string * string) list -> string -> Openapi_runtime.Retry.verdict) ->
   now:float ->
   status:int ->
@@ -61,11 +68,12 @@ val classify :
   string ->
   Openapi_runtime.Retry.verdict
 (** [classify base]: an API's classification ({!Openapi_runtime.Retry.rules}),
-    with GraphQL's rate limits in a 2xx response (GitHub's: an error of
-    type [RATE_LIMITED], or errors with [x-ratelimit-remaining: 0]): a
-    rate limit, with the delay of [Retry-After] or until
-    [x-ratelimit-reset]. Anything else is [base]'s. The [github] profile's
-    [Api] uses it. *)
+    with GraphQL's rate limits in a 2xx response (an error whose code is
+    one of [codes], by default {!rate_limit_codes}, which [codes]
+    replaces: [rate_limit_codes @ [...]] extends it; or, as GitHub's, errors
+    with [x-ratelimit-remaining: 0]): a rate limit, with the delay of
+    [Retry-After] or until [x-ratelimit-reset]. Anything else is
+    [base]'s. The [github] profile's [Api] uses it. *)
 
 (** {1 Selections}
 
@@ -90,11 +98,13 @@ module Query : sig
   val op :
     ?base_url:string ->
     ?path:string ->
+    ?compact:bool ->
     ?operation_name:string ->
     'a Graphql_select.Query.t ->
     ('a, Graphql_select.Error.t) result Openapi_runtime.op
   (** The operation (as {!val-op}), idempotent: retried after a 502 or 504,
-      as GitHub's rules say. Runners fail with responses without data:
+      as GitHub's rules say. [compact]: the document on one line
+      ({!Graphql_select.Query.request}). Runners fail with responses without data:
       {!result} makes that a [`Rejected]. *)
 end
 
@@ -102,6 +112,7 @@ module Mutation : sig
   val op :
     ?base_url:string ->
     ?path:string ->
+    ?compact:bool ->
     ?operation_name:string ->
     'a Graphql_select.Mutation.t ->
     ('a, Graphql_select.Error.t) result Openapi_runtime.op

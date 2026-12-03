@@ -123,9 +123,11 @@ let viewer_login client =
 
 Its answer is `{ data; errors }` (`Graphql_select.Response.reply`: a
 partial result if both); errors without data fail the operation
-(`Graphql_select_openapi.errors` gives them); GitHub's rate limits in a
-200 are rate limits (`Graphql_select_openapi.classify`, in the `github`
-profile's rules); `P.fold_connection` follows a connection's pages
+(`Graphql_select_openapi.errors` gives them); rate limits in a 200 are
+rate limits (`Graphql_select_openapi.classify`, in the `github` profile's
+rules: an error whose code is `RATE_LIMITED`, GitHub's, `RATELIMITED`,
+Linear's, or `THROTTLED`, Shopify's; `~codes` replaces these,
+`Graphql_select_openapi.rate_limit_codes @ [ ... ]` extends them); `P.fold_connection` follows a connection's pages
 (`pageInfo { hasNextPage endCursor }`, an `after` variable). The `github`
 profile also sends GitHub's recommended headers (`Accept:
 application/vnd.github+json`, `X-GitHub-Api-Version`).
@@ -152,9 +154,11 @@ let run client = P.run client (Graphql_select_openapi.Query.op q)
 
 The document is printed with fields merged or aliased and every argument
 a variable; the response is decoded by alias, each error attributed to
-the `null` it explains (`` `Field ``, with GitHub's error type), and a
-response without data is `` `Rejected ``; a failed request is
-`` `Failed ``. The generator is to come; `test/graphql-selection/github`
+the `null` it explains (`` `Field ``, with the server's errors, whose
+code, `Graphql_select.Response.code`, is `extensions.code` or GitHub's
+`type`), and a response without data is `` `Rejected ``; a failed request
+is `` `Failed ``. `Query.op ~compact:true` (`Query.request`, `prepare`)
+prints the document on one line, without indentation. The generator is to come; `test/graphql-selection/github`
 has a few types written as it is to emit them.
 
 For GitHub, also:

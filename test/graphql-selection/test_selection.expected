@@ -184,6 +184,12 @@ query Viewer {
     login
   }
 }
+== compact: a union, aliases, an interface
+query Compact($name:String!,$owner:String!,$number:Int!,$id:ID!){repository(name:$name,owner:$owner){issueOrPullRequest(number:$number){__typename...on Issue{state_1:state title}...on PullRequest{state_2:state title}}}node(id:$id){__typename...on Issue{author{login}}}viewer{__typename}}
+  $name = "dune"
+  $owner = "ocaml"
+  $number = 1
+  $id = "I_1"
 == mutations are never merged
 mutation($input: AddStarInput!, $input_2: AddStarInput!, $input_3: AddStarInput!) {
   addStar_1: addStar(input: $input) {
@@ -199,6 +205,12 @@ mutation($input: AddStarInput!, $input_2: AddStarInput!, $input_3: AddStarInput!
   $input = {"starrableId":"R_1"}
   $input_2 = {"starrableId":"R_1"}
   $input_3 = {"starrableId":"R_2"}
+== compact: a mutation
+mutation($input:AddStarInput!,$input_2:AddStarInput!){addStar_1:addStar(input:$input){clientMutationId}addStar_2:addStar(input:$input_2){clientMutationId}}
+  $input = {"starrableId":"R_1"}
+  $input_2 = {"starrableId":"R_2"}
+== compact: no variables
+query{viewer{login}}
 == an explicit null
 mutation($input: AddStarInput!) {
   addStar(input: $input) {
@@ -229,7 +241,8 @@ mutation($input: AddStarInput!) {
   ok: None
 == a response without data (validation): rejected
   error: rejected:
-           Field 'stars' doesn't exist on type 'Repository' at query.repository.stars
+           Field 'stars' doesn't exist on type 'Repository' (undefinedField) at query.repository.stars
+  kinds: `Unknown undefinedField
 == the node limit
   error: rejected:
            This query requests up to 1,000,000 nodes which exceeds the maximum limit of 500,000. (MAX_NODE_LIMIT_EXCEEDED)

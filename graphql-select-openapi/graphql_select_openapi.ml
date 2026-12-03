@@ -38,12 +38,14 @@ let rec errors (e : R.error) =
 let header headers name =
   List.find_map (fun (k, v) -> if String.lowercase_ascii k = name then Some (String.trim v) else None) headers
 
-let classify base ~now ~status ~headers body =
+let rate_limit_codes = [ "RATE_LIMITED"; "RATELIMITED"; "THROTTLED" ]
+
+let classify ?(codes = rate_limit_codes) base ~now ~status ~headers body =
   let errs = if status >= 200 && status < 300 then errors_of_body body else [] in
   let remaining_zero =
     match Option.bind (header headers "x-ratelimit-remaining") float_of_string_opt with Some r -> r <= 0. | None -> false
   in
-  if errs <> [] && (List.exists (fun (e : Response.error) -> e.kind = Some "RATE_LIMITED") errs || remaining_zero) then
+  if errs <> [] && (List.exists (fun (e : Response.error) -> match Response.code e with Some c -> List.mem c codes | None -> false) errs || remaining_zero) then
     let reset =
       Option.bind (Option.bind (header headers "x-ratelimit-reset") float_of_string_opt) (fun r ->
           if r < 1e9 then Some (now +. r) else Some r)
@@ -69,20 +71,20 @@ let pp_failure ppf : failure -> unit = function
   | `Failed e -> Format.fprintf ppf "request failed: %a" R.pp_error e
   | #S.Error.t as e -> S.Error.pp ppf e
 
-let selection_op ~prepare ~idempotent ?base_url ?path ?operation_name sel =
-  let (r : S.Request.t), decode = prepare ?operation_name sel in
+let selection_op ~prepare ~idempotent ?base_url ?path ?compact ?operation_name sel =
+  let (r : S.Request.t), decode = prepare ?compact ?operation_name sel in
   let o = op ?base_url ?path ?operation_name ~variables:r.variables ~idempotent ~query:r.query Jsont.json in
   match o.response with
   | R.Json c -> { o with response = R.Json (Jsont.map ~kind:"GraphQL response" ~dec:decode c) }
 
 module Query = struct
-  let op ?base_url ?path ?operation_name sel =
-    selection_op ~prepare:S.Query.prepare ~idempotent:true ?base_url ?path ?operation_name sel
+  let op ?base_url ?path ?compact ?operation_name sel =
+    selection_op ~prepare:S.Query.prepare ~idempotent:true ?base_url ?path ?compact ?operation_name sel
 end
 
 module Mutation = struct
-  let op ?base_url ?path ?operation_name sel =
-    selection_op ~prepare:S.Mutation.prepare ~idempotent:false ?base_url ?path ?operation_name sel
+  let op ?base_url ?path ?compact ?operation_name sel =
+    selection_op ~prepare:S.Mutation.prepare ~idempotent:false ?base_url ?path ?compact ?operation_name sel
 end
 
 let result = function

@@ -14,10 +14,10 @@ module Response = struct
 
   type error = {
     message : string;
-    kind : string option;
     path : path_item list;
     locations : location list;
     extensions : Jsont.json option;
+    type_ : string option;
   }
 
   type 'a reply = { data : 'a option; errors : error list }
@@ -42,10 +42,10 @@ module Response = struct
   let list t = Jsont.map ~dec:(Option.value ~default:[]) ~enc:Option.some (Jsont.option (Jsont.list t))
 
   let error_jsont =
-    Jsont.Object.map ~kind:"GraphQL error" (fun message kind path locations extensions ->
-        { message; kind = Option.join kind; path; locations; extensions = Option.join extensions })
+    Jsont.Object.map ~kind:"GraphQL error" (fun message type_ path locations extensions ->
+        { message; type_ = Option.join type_; path; locations; extensions = Option.join extensions })
     |> Jsont.Object.mem "message" Jsont.string ~dec_absent:"" ~enc:(fun e -> e.message)
-    |> Jsont.Object.opt_mem "type" (Jsont.option Jsont.string) ~enc:(fun e -> Some e.kind)
+    |> Jsont.Object.opt_mem "type" (Jsont.option Jsont.string) ~enc:(fun e -> Some e.type_)
     |> Jsont.Object.mem "path" (list path_item_jsont) ~dec_absent:[] ~enc:(fun e -> e.path)
     |> Jsont.Object.mem "locations" (list location_jsont) ~dec_absent:[] ~enc:(fun e -> e.locations)
     |> Jsont.Object.opt_mem "extensions" (Jsont.option Jsont.json) ~enc:(fun e -> Some e.extensions)
@@ -64,9 +64,18 @@ module Response = struct
 
   let path_to_string path = String.concat "." (List.map (function Field f -> f | Index i -> string_of_int i) path)
 
+  let code e =
+    let ext =
+      match e.extensions with
+      | Some (Object (mems, _)) -> (
+          match Jsont.Json.find_mem "code" mems with Some (_, String (c, _)) -> Some c | _ -> None)
+      | _ -> None
+    in
+    match ext with Some _ -> ext | None -> e.type_
+
   let pp_error ppf e =
     Format.fprintf ppf "%s%s%s" e.message
-      (match e.kind with Some k -> " (" ^ k ^ ")" | None -> "")
+      (match code e with Some k -> " (" ^ k ^ ")" | None -> "")
       (match e.path with [] -> "" | p -> " at " ^ path_to_string p)
 end
 
@@ -80,27 +89,6 @@ type (+'node, +'self) connection
 let path_to_string = G.path_to_string
 
 module Error = struct
-  type kind =
-    [ `Not_found
-    | `Forbidden
-    | `Rate_limited
-    | `Insufficient_scopes
-    | `Max_node_limit_exceeded
-    | `Unprocessable
-    | `Unknown of string ]
-
-  let kind (e : G.error) =
-    Option.map
-      (function
-        | "NOT_FOUND" -> `Not_found
-        | "FORBIDDEN" -> `Forbidden
-        | "RATE_LIMITED" -> `Rate_limited
-        | "INSUFFICIENT_SCOPES" -> `Insufficient_scopes
-        | "MAX_NODE_LIMIT_EXCEEDED" -> `Max_node_limit_exceeded
-        | "UNPROCESSABLE" -> `Unprocessable
-        | s -> `Unknown s)
-      e.kind
-
   type t =
     [ `Rejected of G.error list
     | `Field of path * G.error list
@@ -108,7 +96,6 @@ module Error = struct
     | `Decode of path * string ]
 
   let errors : t -> _ = function `Rejected l | `Field (_, l) -> l | `Null _ | `Decode _ -> []
-  let kinds e = List.filter_map kind (errors e)
 
   let at = function [] -> "" | p -> " at " ^ path_to_string p
   let pp_errors ppf l = Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ") G.pp_error ppf l
@@ -626,29 +613,58 @@ let rec resolve ~merge nodes =
 
 (* Printing. *)
 
-type printer = { buf : Buffer.t; mutable vars : (string * string * Jsont.json) list; var_names : (string, unit) Hashtbl.t }
+(* [compact]: no newlines or indentation, and spaces only between names. *)
+type printer = {
+  buf : Buffer.t;
+  compact : bool;
+  mutable vars : (string * string * Jsont.json) list;
+  var_names : (string, unit) Hashtbl.t;
+}
 
 let rec items block =
   List.filter (function I_cond (_, b) -> items b <> [] | I_group _ | I_typename -> true) (List.rev block.items)
 
 let rec print_set p indent block =
-  let pad = String.make (2 * (indent + 1)) ' ' in
-  Buffer.add_string p.buf "{\n";
-  (match items block with
-  | [] -> Buffer.add_string p.buf (pad ^ "__typename\n")
-  | l -> List.iter (print_item p (indent + 1)) l);
-  Buffer.add_string p.buf (String.make (2 * indent) ' ' ^ "}")
+  let b = p.buf in
+  let items = match items block with [] -> [ I_typename ] | l -> l in
+  if p.compact then begin
+    Buffer.add_char b '{';
+    List.iteri
+      (fun i item ->
+        (* A space between two names only: not after [}] or [)], nor
+           before [...]. *)
+        (match item with
+        | I_cond _ -> ()
+        | I_group _ | I_typename ->
+            if i > 0 then
+              match Buffer.nth b (Buffer.length b - 1) with
+              | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> Buffer.add_char b ' '
+              | _ -> ());
+        print_item p indent item)
+      items;
+    Buffer.add_char b '}'
+  end
+  else begin
+    Buffer.add_string b "{\n";
+    List.iter
+      (fun item ->
+        Buffer.add_string b (String.make (2 * (indent + 1)) ' ');
+        print_item p (indent + 1) item;
+        Buffer.add_char b '\n')
+      items;
+    Buffer.add_string b (String.make (2 * indent) ' ' ^ "}")
+  end
 
 and print_item p indent item =
   let b = p.buf in
-  Buffer.add_string b (String.make (2 * indent) ' ');
-  (match item with
+  let sep = if p.compact then "" else " " in
+  match item with
   | I_typename -> Buffer.add_string b "__typename"
   | I_cond (t, block) ->
-      Buffer.add_string b ("... on " ^ t ^ " ");
+      Buffer.add_string b ("..." ^ sep ^ "on " ^ t ^ sep);
       print_set p indent block
   | I_group g ->
-      if g.key <> g.gname then Buffer.add_string b (g.key ^ ": ");
+      if g.key <> g.gname then Buffer.add_string b (g.key ^ ":" ^ sep);
       Buffer.add_string b g.gname;
       let vars =
         match g.vars with
@@ -660,15 +676,14 @@ and print_item p indent item =
       in
       if g.gargs <> [] then begin
         Buffer.add_char b '(';
-        Buffer.add_string b (String.concat ", " (List.map2 (fun a v -> a.a_name ^ ": $" ^ v) g.gargs vars));
+        Buffer.add_string b (String.concat ("," ^ sep) (List.map2 (fun a v -> a.a_name ^ ":" ^ sep ^ "$" ^ v) g.gargs vars));
         Buffer.add_char b ')'
       end;
       Option.iter
         (fun block ->
-          Buffer.add_char b ' ';
+          Buffer.add_string b sep;
           print_set p indent block)
-        g.block);
-  Buffer.add_char b '\n'
+        g.block
 
 (* A variable for an argument: named after it, numbered from 2 if the
    name is taken. *)
@@ -708,12 +723,13 @@ end
 
 type plan = { request : Request.t; res : res array }
 
-let plan ~mutation ?operation_name (sel : (_, _) Selection.t) =
+let plan ~mutation ?(compact = false) ?operation_name (sel : (_, _) Selection.t) =
   let res, block = resolve ~merge:(not mutation) sel.nodes in
-  let p = { buf = Buffer.create 256; vars = []; var_names = Hashtbl.create 17 } in
+  let p = { buf = Buffer.create 256; compact; vars = []; var_names = Hashtbl.create 17 } in
   print_set p 0 block;
   let body = Buffer.contents p.buf in
   let vars = List.rev p.vars in
+  let sep = if compact then "" else " " in
   let query =
     String.concat ""
       [
@@ -721,10 +737,10 @@ let plan ~mutation ?operation_name (sel : (_, _) Selection.t) =
         (match operation_name with Some o -> " " ^ o | None -> "");
         (match vars with
         | [] -> ""
-        | l -> "(" ^ String.concat ", " (List.map (fun (v, t, _) -> "$" ^ v ^ ": " ^ t) l) ^ ")");
-        " ";
+        | l -> "(" ^ String.concat ("," ^ sep) (List.map (fun (v, t, _) -> "$" ^ v ^ ":" ^ sep ^ t) l) ^ ")");
+        sep;
         body;
-        "\n";
+        (if compact then "" else "\n");
       ]
   in
   { request = { query; variables = List.map (fun (v, _, j) -> (v, j)) vars; operation_name }; res }
@@ -754,11 +770,11 @@ end) =
 struct
   type 'a t = ('a, M.k) Selection.t
 
-  let request ?operation_name sel = (plan ~mutation:M.mutation ?operation_name sel).request
+  let request ?compact ?operation_name sel = (plan ~mutation:M.mutation ?compact ?operation_name sel).request
   let decode sel reply = decode_plan (plan ~mutation:M.mutation sel) sel reply
 
-  let prepare ?operation_name sel =
-    let p = plan ~mutation:M.mutation ?operation_name sel in
+  let prepare ?compact ?operation_name sel =
+    let p = plan ~mutation:M.mutation ?compact ?operation_name sel in
     (p.request, decode_plan p sel)
 end
 

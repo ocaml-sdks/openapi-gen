@@ -302,8 +302,9 @@ own copy of the schemas it uses. The profiles are `default`,
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
     waits at least 60 s after any rate limit without a delay, then twice
-    as long, and takes GraphQL's rate limits (a 200 with an error of type
-    `RATE_LIMITED`: `Graphql_select_openapi.classify`) for rate limits;
+    as long, and takes GraphQL's rate limits (a 200 with an error whose
+    code is `RATE_LIMITED`: `Graphql_select_openapi.classify`) for rate
+    limits;
     `Profile.stripe` (`default` otherwise) sends an `Idempotency-Key`.
   - **Libraries** (`libraries`): other libraries the generated code uses,
     in generated dune files (`Profile.github`'s retry rules:

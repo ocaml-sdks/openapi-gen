@@ -82,7 +82,22 @@ let () =
   case "502 (a timeout)" ~status:502 ~headers:[] "Bad Gateway";
   case "403 secondary limit" ~status:403 ~headers:[ ("retry-after", "30") ]
     {|{"message":"You have exceeded a secondary rate limit."}|};
-  case "data" ~status:200 ~headers:[ ("x-ratelimit-remaining", "0") ] {|{"data":{"repository":null}}|}
+  case "data" ~status:200 ~headers:[ ("x-ratelimit-remaining", "0") ] {|{"data":{"repository":null}}|};
+  (* Other APIs' codes, in extensions.code. *)
+  case "Linear's RATELIMITED" ~status:200 ~headers:[ ("retry-after", "5") ]
+    {|{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}|};
+  case "Shopify's THROTTLED" ~status:200 ~headers:[]
+    {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED","documentation":"https://shopify.dev/api/usage/rate-limits"}}]}|};
+  case "another code" ~status:200 ~headers:[] {|{"errors":[{"message":"No","extensions":{"code":"FORBIDDEN"}}]}|};
+  let rules = { R.Retry.github_rules with classify = G.classify ~codes:[ "SLOW_DOWN" ] R.Retry.github_rules.classify } in
+  let case name body =
+    match R.Retry.decode ~rules ~now ~headers:[] (G.op ~query data_jsont) ~status:200 body with
+    | `Error (_, R.Retry.Rate_limit _) -> Printf.printf "  ~codes:[SLOW_DOWN], %s: rate limit\n" name
+    | `Error _ -> Printf.printf "  ~codes:[SLOW_DOWN], %s: not a rate limit\n" name
+    | `Ok _ -> print_endline "ok?"
+  in
+  case "SLOW_DOWN" {|{"errors":[{"message":"Slow down","extensions":{"code":"SLOW_DOWN"}}]}|};
+  case "RATE_LIMITED" {|{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}|}
 
 (* A runner answering canned pages, by the [after] variable. *)
 module Fake = struct

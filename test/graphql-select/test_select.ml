@@ -31,6 +31,8 @@ let q =
 let pp_error_t ppf e = Error.pp ppf e
 
 let () =
+  print_endline "compact:";
+  print_endline (Query.request ~compact:true q).query;
   let r = Query.request q in
   print_string r.query;
   List.iter (fun (v, j) -> Printf.printf "  $%s = %s\n" v (Result.get_ok (Jsont_bytesrw.encode_string Jsont.json j))) r.variables;
@@ -107,3 +109,19 @@ let () =
   let date ppf (y, m, d) = Format.fprintf ppf "(%d, %d, %d)" y m d in
   List.iter (dec "Date" Scalar.date date) [ {|"2026-12-02"|}; {|"2026-02-30"|}; {|"2026-12-2"|} ];
   enc "Date" Scalar.date (2026, 1, 9)
+
+(* Error codes: extensions.code, else a top-level type. *)
+let () =
+  print_endline "codes:";
+  List.iter
+    (fun body ->
+      match Jsont_bytesrw.decode_string Response.error_jsont body with
+      | Ok e -> Format.printf "  %s: %s (%a)@." body (Option.value (Response.code e) ~default:"-") Response.pp_error e
+      | Error e -> print_endline e)
+    [
+      {|{"message":"m","extensions":{"code":"RATELIMITED"}}|};
+      {|{"message":"m","type":"NOT_FOUND","path":["repository"]}|};
+      {|{"message":"m","type":"NOT_FOUND","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}|};
+      {|{"message":"m","extensions":{"code":42,"cost":1}}|};
+      {|{"message":"m"}|};
+    ]

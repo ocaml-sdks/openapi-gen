@@ -13,6 +13,7 @@ let json j = Result.get_ok (Jsont_bytesrw.encode_string Jsont.json j)
 
 let print_request title (r : S.Request.t) =
   Printf.printf "== %s\n%s" title r.query;
+  if not (String.ends_with ~suffix:"\n" r.query) then print_newline ();
   List.iter (fun (v, j) -> Printf.printf "  $%s = %s\n" v (json j)) r.variables
 
 let query title q = print_request title (Query.request q)
@@ -88,10 +89,24 @@ let () =
     (let+ v = Query.viewer User.login and+ r = Selection.required (Query.rate_limit Rate_limit.cost) in
      (v, r));
   print_request "an operation name" (Query.request ~operation_name:"Viewer" (Query.viewer User.login));
+  print_request "compact: a union, aliases, an interface"
+    (Query.request ~compact:true ~operation_name:"Compact"
+       (let+ a =
+          Query.repository ~owner:"ocaml" ~name:"dune"
+            (Repository.issue_or_pull_request ~number:1L
+               (Issue_or_pull_request.cases
+                  ~issue:(let+ _ = Issue.state and+ _ = Issue.title in ())
+                  ~pull_request:(let+ _ = Pull_request.state and+ _ = Pull_request.title in ())
+                  ~other:ignore ()))
+        and+ b = Query.node ~id:(Id.of_string "I_1") (Node.on_issue (Issue.author Actor.login))
+        and+ c = Query.viewer (pure ()) in
+        (a, b, c)));
   let star id = Mutation.add_star ~input:(Add_star_input.make ~starrable_id:(Id.of_string id) ()) Add_star_payload.client_mutation_id in
   mutation "mutations are never merged"
     (let+ a = star "R_1" and+ b = star "R_1" and+ c = star "R_2" in
      (a, b, c));
+  print_request "compact: a mutation" (Mutation.request ~compact:true (let+ a = star "R_1" and+ b = star "R_2" in (a, b)));
+  print_request "compact: no variables" (Query.request ~compact:true (Query.viewer (let+ a = User.login and+ () = pure () in a)));
   mutation "an explicit null"
     (Mutation.add_star
        ~input:
@@ -115,12 +130,7 @@ let show pp title op body =
   | Ok v -> Format.printf "  ok: %a@." pp v
   | Error e ->
       Format.printf "  error: %a@." O.pp_failure e;
-      let kinds =
-        List.map (function `Unknown s -> "`Unknown " ^ s | #S.Error.kind as k -> (match k with
-            | `Not_found -> "`Not_found" | `Forbidden -> "`Forbidden" | `Rate_limited -> "`Rate_limited"
-            | `Insufficient_scopes -> "`Insufficient_scopes" | `Max_node_limit_exceeded -> "`Max_node_limit_exceeded"
-            | `Unprocessable -> "`Unprocessable" | `Unknown _ -> assert false)) (List.filter_map S.Error.kind (O.failure_errors e))
-      in
+      let kinds = List.map Error_kind.to_string (Error_kind.of_errors (O.failure_errors e)) in
       if kinds <> [] then Printf.printf "  kinds: %s\n" (String.concat ", " kinds)
 
 let pp_list pp = Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ") pp
