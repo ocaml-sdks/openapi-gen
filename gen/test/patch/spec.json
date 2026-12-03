@@ -499,6 +499,11 @@
        "mode": {
         "type": "string"
        },
+       "updateTime": {
+        "type": "string",
+        "readOnly": true,
+        "description": "Set by the server."
+       },
        "depth": {
         "type": "integer",
         "format": "int32"

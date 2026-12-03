@@ -99,7 +99,7 @@ let () =
   let before =
     P.Widget.make ~name:"w" ~id:"1" ~size:3
       ~labels:(map [ ("env", "dev"); ("team", "a"); ("keep", "k") ])
-      ~config:(P.Widget_config.make ~mode:"m" ~depth:2 ~inner:(P.Widget_config_inner.make ~flag:true ()) ())
+      ~config:(P.Widget_config.make ~mode:"m" ~depth:2 ~update_time:"t1" ~inner:(P.Widget_config_inner.make ~flag:true ()) ())
       ~parts:[ P.Part.make ~name:"a" () ]
       ~owner:(P.Owner.make ~email:"e@x" ())
       ()
@@ -115,6 +115,15 @@ let () =
          parts = Some [ P.Part.make ~name:"a" (); P.Part.make ~name:"b" () ];
          owner = None;
          count = Some 5L;
+       });
+  (* Read-only members, nested ones included, are never sent, whether
+     they changed or not. *)
+  show "read-only members changed"
+    (P.Widget.patch_of ~before
+       {
+         before with
+         id = Some "2";
+         config = Some (P.Widget_config.make ~mode:"n" ~depth:2 ~update_time:"t2" ~inner:(P.Widget_config_inner.make ~flag:true ()) ());
        });
   show "without before" (P.Widget.patch_of before)
 
