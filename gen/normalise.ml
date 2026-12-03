@@ -1767,6 +1767,41 @@ let patches ?(external_ = fun _ -> false) entries roots =
   List.iter (fun m -> ignore (visit m)) roots;
   List.filter (fun e -> Hashtbl.find_opt result e.mname = Some true) entries |> List.map (fun e -> e.mname)
 
+(* The read-only members of a record with merge-patch items, as paths of
+   member names, those of nested records included: what its [patch_of]
+   leaves out. The walk stops where a definition repeats on the path, so a
+   group of mutually recursive records has its paths up to that point.
+   Lists and maps are sent whole: not walked. [external_ m]: the paths of a
+   module not in [entries] (defined elsewhere). *)
+let read_only ?(external_ = fun _ -> []) entries =
+  let tbl = Hashtbl.create 64 in
+  List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
+  let rec paths stack m =
+    if List.mem m stack then []
+    else
+      match Hashtbl.find_opt tbl m with
+      | None -> external_ m
+      | Some { def = Alias t; _ } -> paths (m :: stack) t
+      | Some { def = Record fs; _ } ->
+          List.concat_map
+            (fun (f : field) ->
+              if f.read_only then [ [ f.json_name ] ]
+              else
+                match f.ty with
+                | Named n | Nullable (Named n) -> List.map (List.cons f.json_name) (paths (m :: stack) n)
+                | _ -> [])
+            fs
+      | Some _ -> []
+  in
+  let memo = Hashtbl.create 64 in
+  fun m ->
+    match Hashtbl.find_opt memo m with
+    | Some p -> p
+    | None ->
+        let p = paths [] m in
+        Hashtbl.replace memo m p;
+        p
+
 (* The modules named in a type, a definition or an operation, renamed by
    [f] (for a front end placing definitions in other modules). *)
 let rec map_ty f = function

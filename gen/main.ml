@@ -168,7 +168,7 @@ let library ~(profile : Profile.t) spec outdir lib =
       let gentries = List.map (map_entry resolve) gentries and ops = List.map (map_op resolve) ops in
       let externals = List.map (fun (e : entry) -> { e with mname = name e.mname }) enums in
       let mli, ml =
-        Emit.generate ~aliases ~externals ~patches:shared.patched ~profile ~title:g.name ~group:g.name
+        Emit.generate ~aliases ~externals ~patches:shared.patched ~read_only:shared.read_only ~profile ~title:g.name ~group:g.name
           (gentries, ops, skipped)
       in
       let f = String.lowercase_ascii g.module_name in

@@ -345,8 +345,9 @@ module Patch : sig
       member, anything else (arrays included) is [after]'s value. Without
       [before], [after] encoded: what it has is set, the rest left as it
       is. [omit] lists members left out whatever their values, each as a
-      path of member names: the generated [patch_of] gives the schema's
-      read-only members, which [patch] leaves out too. Raises
+      path of member names, and an object this leaves empty goes too: the
+      generated [patch_of] gives the schema's read-only members, which
+      [patch] leaves out too. Raises
       [Invalid_argument] if a value does not encode, or does not encode
       to an object. *)
 end

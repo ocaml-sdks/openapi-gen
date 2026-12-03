@@ -598,6 +598,10 @@
      "ping": {
       "$ref": "#/components/schemas/Ping"
      },
+     "etag": {
+      "type": "string",
+      "readOnly": true
+     },
      "n": {
       "type": "integer",
       "format": "int32"

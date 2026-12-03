@@ -40,6 +40,10 @@ type t = {
       (** whether a schema's module (named alone, or by its [path]) has
           merge-patch items: those reached from [plan]'s [patch_roots]
           ([Normalise.patches]); for [Emit.generate ~patches] *)
+  read_only : string -> string list list;
+      (** the read-only paths of such a module (named alone, or by its
+          [path]), what its [patch_of] leaves out ([Normalise.read_only]);
+          for [Emit.generate ~read_only] *)
 }
 
 (* [strip_area]: as [Normalise.run]'s. [patch_roots]: the component
@@ -148,14 +152,20 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
            Hashtbl.mem patched base && match Hashtbl.find_opt home base with Some u -> m = u ^ "." ^ base | None -> false)
        | None -> false
   in
-  { entries; units; module_of; path; top = Hashtbl.find top; reached; used = !used; patched }
+  let read_only =
+    let paths = Normalise.read_only entries in
+    fun m ->
+      if not (patched m) then []
+      else paths (match String.rindex_opt m '.' with Some i -> String.sub m (i + 1) (String.length m - i - 1) | None -> m)
+  in
+  { entries; units; module_of; path; top = Hashtbl.find top; reached; used = !used; patched; read_only }
 
 (* The interface and implementation of each unit, in which odoc shows each
    schema at its alias in the main module [libmod] ([@canonical]); [header]
    gives the unit's doc comment (odoc), from its name. *)
 let emit_units ~(profile : Profile.t) ~libmod ~header t =
   let canonical m = match t.top m with n -> Some (libmod ^ "." ^ n) | exception Not_found -> None in
-  let env = Emit.env ~canonical ~patches:t.patched ~runtime:profile.runtime () in
+  let env = Emit.env ~canonical ~patches:t.patched ~read_only:t.read_only ~runtime:profile.runtime () in
   let fallback = Emit.fallback_docs env t.entries [] in
   let home = Hashtbl.create 1024 in
   List.iter (fun (u, es) -> List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es) t.units;

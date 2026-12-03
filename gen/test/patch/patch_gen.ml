@@ -113,7 +113,11 @@ let () =
             Printf.printf "%s.%s: merge patch, body %s\n" m op.fn
               (match Emit.patch_body env op with Some b -> b ^ ".patch" | None -> "unchanged"))
         ops;
-      let mli, ml = Emit.generate ~patches:shared.patched ~profile ~title:group ~group ir in
+      let canonical m = match shared.top m with n -> Some ("Gen_test_patch." ^ n) | exception Not_found -> None in
+      let mli, ml =
+        Emit.generate ~env:(Emit.env ~canonical ~runtime:profile.runtime ()) ~patches:shared.patched
+          ~read_only:shared.read_only ~profile ~title:group ~group ir
+      in
       let f = String.lowercase_ascii m in
       write (f ^ ".mli") mli;
       write (f ^ ".ml") ml)

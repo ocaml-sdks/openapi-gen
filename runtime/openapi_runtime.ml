@@ -380,7 +380,9 @@ module Patch = struct
         Jsont.Object (changed @ removed, meta)
     | _ -> a
 
-  (* The members at [paths] (lists of member names) removed. *)
+  (* The members at [paths] (lists of member names) removed, and the
+     objects this leaves empty: a patch [{"a":{}}] would still create
+     member [a]. *)
   let rec drop paths = function
     | Jsont.Object (ms, meta) ->
         Jsont.Object
@@ -389,7 +391,11 @@ module Patch = struct
                 if List.mem [ n ] paths then None
                 else
                   let sub = List.filter_map (function k :: (_ :: _ as rest) when k = n -> Some rest | _ -> None) paths in
-                  Some ((n, nm), if sub = [] then v else drop sub v))
+                  if sub = [] then Some ((n, nm), v)
+                  else
+                    match (v, drop sub v) with
+                    | Jsont.Object (_ :: _, _), Jsont.Object ([], _) -> None
+                    | _, v -> Some ((n, nm), v))
               ms,
             meta )
     | j -> j

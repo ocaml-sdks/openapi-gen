@@ -125,6 +125,11 @@ let () =
          id = Some "2";
          config = Some (P.Widget_config.make ~mode:"n" ~depth:2 ~update_time:"t2" ~inner:(P.Widget_config_inner.make ~flag:true ()) ());
        });
+  (* Through records defined in terms of each other: a read-only member
+     of one is left out too. *)
+  let ping etag = P.Ping.make ~pong:(P.Pong.make ~etag ()) () in
+  show "read-only member of a recursive group changed"
+    (P.Widget.patch_of ~before:{ before with ping = Some (ping "a") } { before with ping = Some (ping "b") });
   show "without before" (P.Widget.patch_of before)
 
 let () =
