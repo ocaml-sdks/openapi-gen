@@ -1,7 +1,8 @@
-; Graphql_select alone (jsont only): a document printed (merging, aliases,
-; variables, type conditions) and responses decoded (errors by path, catch,
-; required, a response without data), with fields defined in place.
+; Graphql_select alone (jsont and ptime): a document printed (merging,
+; aliases, variables, type conditions), responses decoded (errors by path,
+; catch, required, a response without data), and scalars (Int, BigInt,
+; DateTime, Date).
 (test
  (name test_select)
  (package graphql-select)
- (libraries graphql-select jsont jsont.bytesrw))
+ (libraries graphql-select jsont jsont.bytesrw ptime))

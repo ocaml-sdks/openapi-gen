@@ -7,7 +7,7 @@ type t = Types.actor
 
 (* avatarUrl(size: Int): URI! *)
 let avatar_url ?size () : (Types.uri, t) Selection.t =
-  Field.scalar "avatarUrl" "URI" Field.(non_null named) ~args:[ Field.opt "size" "Int" Openapi_runtime.int64 size ] Uri.jsont
+  Field.scalar "avatarUrl" "URI" Field.(non_null named) ~args:[ Field.opt "size" "Int" Scalar.int size ] Uri.jsont
 
 let login : (string, t) Selection.t = Field.scalar "login" "String" Field.(non_null named) Jsont.string
 let url : (Types.uri, t) Selection.t = Field.scalar "url" "URI" Field.(non_null named) Uri.jsont

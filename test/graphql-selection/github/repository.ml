@@ -4,18 +4,18 @@ open Graphql_select
 
 type t = Types.repository
 
-let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Openapi_runtime.date_time
+let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Scalar.date_time
 let description : (string option, t) Selection.t = Field.scalar "description" "String" Field.named Jsont.string
 let id : (t Id.t, t) Selection.t = Field.scalar "id" "ID" Field.(non_null named) Id.jsont
 
 (* issue(number: Int!): Issue *)
 let issue ~number (sel : ('a, Types.issue) Selection.t) : ('a option, t) Selection.t =
-  Field.obj "issue" "Issue" Field.named ~args:[ Field.arg "number" "Int!" Openapi_runtime.int64 number ] sel
+  Field.obj "issue" "Issue" Field.named ~args:[ Field.arg "number" "Int!" Scalar.int number ] sel
 
 (* issueOrPullRequest(number: Int!): IssueOrPullRequest *)
 let issue_or_pull_request ~number (sel : ('a, Types.issue_or_pull_request) Selection.t) : ('a option, t) Selection.t =
   Field.obj "issueOrPullRequest" "IssueOrPullRequest" Field.named
-    ~args:[ Field.arg "number" "Int!" Openapi_runtime.int64 number ]
+    ~args:[ Field.arg "number" "Int!" Scalar.int number ]
     sel
 
 (* issues(after: String, before: String, filterBy: IssueFilters, first: Int,
@@ -41,7 +41,7 @@ let name_with_owner : (string, t) Selection.t = Field.scalar "nameWithOwner" "St
 
 (* pullRequest(number: Int!): PullRequest *)
 let pull_request ~number (sel : ('a, Types.pull_request) Selection.t) : ('a option, t) Selection.t =
-  Field.obj "pullRequest" "PullRequest" Field.named ~args:[ Field.arg "number" "Int!" Openapi_runtime.int64 number ] sel
+  Field.obj "pullRequest" "PullRequest" Field.named ~args:[ Field.arg "number" "Int!" Scalar.int number ] sel
 
 (* pullRequests(after: String, baseRefName: String, before: String, first: Int,
    headRefName: String, labels: [String!], last: Int, orderBy: IssueOrder,
@@ -63,5 +63,5 @@ let pull_requests ?after ?base_ref_name ?before ?first ?head_ref_name ?labels ?l
       ]
     sel
 
-let stargazer_count : (int64, t) Selection.t = Field.scalar "stargazerCount" "Int" Field.(non_null named) Openapi_runtime.int64
+let stargazer_count : (int64, t) Selection.t = Field.scalar "stargazerCount" "Int" Field.(non_null named) Scalar.int
 let url : (Types.uri, t) Selection.t = Field.scalar "url" "URI" Field.(non_null named) Uri.jsont

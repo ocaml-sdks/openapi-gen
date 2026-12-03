@@ -130,7 +130,7 @@ profile's rules); `P.fold_connection` follows a connection's pages
 profile also sends GitHub's recommended headers (`Accept:
 application/vnd.github+json`, `X-GitHub-Api-Version`).
 
-`Graphql_select` (`graphql-select`, depending only on jsont) types GraphQL
+`Graphql_select` (`graphql-select`, depending only on jsont and ptime) types GraphQL
 queries: a selection is an applicative over the fields of one GraphQL type
 (a phantom type), so code generated from a schema (one module per type,
 one value per field) gives queries that are valid by construction, and
@@ -190,7 +190,7 @@ For GitHub, also:
 | `openapi-lwt-js` | `fetch` backend, for js_of_ocaml and wasm_of_ocaml (≥ 6.4.0) |
 | `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
 | `openapi-async` | `Openapi_async`: the same with Async (libcurl, as `openapi-lwt-curl`) |
-| `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) and GraphQL's wire types; only jsont |
+| `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) , GraphQL's wire types, codecs of scalars (`int64`, Ptime); only jsont and ptime |
 | `graphql-select-openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |
 
 The runners are functors over an API (`Openapi_runtime.API`: its default

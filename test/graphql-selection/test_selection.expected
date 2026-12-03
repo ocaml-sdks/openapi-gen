@@ -238,7 +238,7 @@ mutation($input: AddStarInput!) {
   error: errors: ? (SOMETHING_NEW) at repository.issues
   kinds: `Unknown SOMETHING_NEW
 == a value that does not decode
-  error: cannot decode at repository.issues.nodes.0.number: "x" is not int64
+  error: cannot decode at repository.issues.nodes.0.number: "x" is not Int
 == a missing key
   error: cannot decode at repository.issues.nodes.0.number: no member number
 == an HTTP failure

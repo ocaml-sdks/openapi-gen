@@ -47,9 +47,9 @@
     nullable ancestor): the selection fails with [`Field], not [None]. A
     response without data fails as a whole ([`Rejected]).
 
-    This library has no I/O, depends only on jsont, and is not specific to
-    GitHub, except for the error kinds ({!Error.val-kind}) that GitHub
-    reports. *)
+    This library has no I/O, depends only on jsont and ptime, and is not
+    specific to GitHub, except for the error kinds ({!Error.val-kind})
+    that GitHub reports. *)
 
 (** {1 Responses}
 
@@ -179,6 +179,32 @@ module Selection : sig
 end
 
 (** {1 Values} *)
+
+(** Codecs of the scalars that OCaml's [int] and [string] do not suit,
+    for generated code: integers as [int64] ([int] holds 31 bits with
+    wasm_of_ocaml), dates and times as Ptime values. *)
+module Scalar : sig
+  val int : int64 Jsont.t
+  (** [Int]: a JSON number, or a decimal string, integral (a fraction fails
+      decoding; beyond 2{^53}, a JSON number decodes to the nearest
+      float's value, as jsont reads numbers as floats). Encoded as a JSON
+      number. *)
+
+  val big_int : int64 Jsont.t
+  (** [BigInt] (GitHub's: integers beyond 32 bits, sent as strings): read
+      as {!int}, encoded as a decimal string. *)
+
+  val date_time : Ptime.t Jsont.t
+  (** [DateTime] (GitHub's: ISO 8601, in UTC: [2026-12-02T10:15:40Z]), and
+      GitHub's [PreciseDateTime] (with milliseconds) and [GitTimestamp]
+      (with the commit's UTC offset, which the value does not keep): an
+      RFC 3339 date-time, any UTC offset, 0 to 9 fractional digits, [t],
+      [z] or a space accepted; without an offset, UTC. Encoded in UTC with
+      [Z], with the fractional digits needed. *)
+
+  val date : Ptime.date Jsont.t
+  (** [Date]: [YYYY-MM-DD], a valid date. *)
+end
 
 (** Identifiers ([ID]), with the phantom type of the object they identify
     ([issue Id.t]). Arguments accept any [_ Id.t], since the schema types

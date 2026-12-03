@@ -16,8 +16,8 @@
 (package
  (name graphql-select)
  (synopsis "Typed GraphQL queries: selections as values, printed as documents, responses decoded")
- (description "An applicative over the fields of a GraphQL type, indexed by a phantom type, from which code generated from a schema builds queries that are valid by construction: documents printed with fields merged or aliased and every argument a variable, responses decoded by response key with errors attributed by path. No I/O; depends only on jsont. graphql-select-openapi sends documents as openapi-runtime operations.")
- (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (and (>= 0.1.0) :with-test))))
+ (description "An applicative over the fields of a GraphQL type, indexed by a phantom type, from which code generated from a schema builds queries that are valid by construction: documents printed with fields merged or aliased and every argument a variable, responses decoded by response key with errors attributed by path. No I/O; depends only on jsont and ptime (dates and times). graphql-select-openapi sends documents as openapi-runtime operations.")
+ (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (ptime (>= 1.1.0)) (bytesrw (and (>= 0.1.0) :with-test))))
 
 (package
  (name graphql-select-openapi)

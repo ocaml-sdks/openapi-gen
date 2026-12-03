@@ -59,3 +59,35 @@ let () =
        "errors":[{"message":"boom","path":["repository_1","issues","nodes",0,"item","state"]}]}|};
   decode {|{"data":null,"errors":[{"message":"Field 'x' doesn't exist","path":["query","x"]}]}|};
   decode {|{"data":{"repository_1":{"name":"dune","issues":{"nodes":[{"title":1}]}},"repository_2":null}}|}
+
+(* Scalars: Int and BigInt as int64, DateTime and Date as Ptime values. *)
+let () =
+  print_endline "scalars:";
+  let dec name codec pp s =
+    match Jsont_bytesrw.decode_string codec s with
+    | Ok v -> Format.printf "  %s %s: %a@." name s pp v
+    | Error e -> Format.printf "  %s %s: error: %s@." name s (String.concat " " (String.split_on_char '\n' e))
+  in
+  let enc name codec v = Printf.printf "  %s written: %s\n" name (Result.get_ok (Jsont_bytesrw.encode_string codec v)) in
+  let i64 ppf = Format.fprintf ppf "%Ld" in
+  List.iter (dec "Int" Scalar.int i64) [ "42"; {|"-3000000001"|}; "1.5"; {|"0x10"|}; "true" ];
+  List.iter (dec "BigInt" Scalar.big_int i64) [ {|"9223372036854775807"|}; "3000000001" ];
+  enc "Int" Scalar.int 3000000001L;
+  enc "BigInt" Scalar.big_int 9223372036854775807L;
+  let time = Ptime.pp_rfc3339 ~frac_s:9 () in
+  List.iter (dec "DateTime" Scalar.date_time time)
+    [
+      {|"2026-12-02T10:15:40Z"|};
+      {|"2026-12-02T10:15:40.123Z"|};
+      {|"2026-12-02T11:15:40.123456789+01:00"|};
+      {|"2026-12-02T10:15:40"|};
+      {|"2026-12-02 10:15:40z"|};
+      {|"2026-12-02"|};
+      "0";
+    ];
+  enc "DateTime" Scalar.date_time (Option.get (Ptime.of_date_time ((2026, 12, 2), ((10, 15, 40), 3600))));
+  enc "DateTime (ms)" Scalar.date_time
+    (Option.get (Ptime.add_span (Ptime.of_date (2026, 12, 2) |> Option.get) (Ptime.Span.of_float_s 0.25 |> Option.get)));
+  let date ppf (y, m, d) = Format.fprintf ppf "(%d, %d, %d)" y m d in
+  List.iter (dec "Date" Scalar.date date) [ {|"2026-12-02"|}; {|"2026-02-30"|}; {|"2026-12-2"|} ];
+  enc "Date" Scalar.date (2026, 1, 9)

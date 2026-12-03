@@ -27,7 +27,7 @@ jobs:
           opam exec -- dune build
           -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,graphql-select,graphql-select-openapi
           @install
-      # graphql-select alone (jsont only), with its test.
+      # graphql-select alone (jsont and ptime), with its test.
       - run: opam exec -- dune build -p graphql-select @install @test/graphql-select/runtest
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       - run: opam exec -- dune test

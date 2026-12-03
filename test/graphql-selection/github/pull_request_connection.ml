@@ -4,4 +4,4 @@ open Graphql_select
 
 type t = Types.pull_request_connection
 
-let total_count : (int64, t) Selection.t = Field.scalar "totalCount" "Int" Field.(non_null named) Openapi_runtime.int64
+let total_count : (int64, t) Selection.t = Field.scalar "totalCount" "Int" Field.(non_null named) Scalar.int

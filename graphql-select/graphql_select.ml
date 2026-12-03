@@ -326,6 +326,89 @@ module Field = struct
     }
 end
 
+module Scalar = struct
+  let fail fmt = Printf.ksprintf (fun e -> Jsont.Error.msg Jsont.Meta.none e) fmt
+
+  (* A number as written: the shortest form that reads back the same. *)
+  let number_text f =
+    let short = Printf.sprintf "%.15g" f in
+    if float_of_string_opt short = Some f then short else Printf.sprintf "%.17g" f
+
+  (* A decimal integer, with an optional sign: no other syntax (hex,
+     underscores), unlike Int64.of_string. *)
+  let of_decimal s =
+    let n = String.length s in
+    let start = if n > 0 && (s.[0] = '-' || s.[0] = '+') then 1 else 0 in
+    let rec digits i = i >= n || (match s.[i] with '0' .. '9' -> digits (i + 1) | _ -> false) in
+    if n > start && digits start then Int64.of_string_opt (if s.[0] = '+' then String.sub s 1 (n - 1) else s) else None
+
+  (* Integral only; beyond 2^53, jsont's float is not exact: its value. *)
+  let of_number f =
+    if Float.is_integer f && f >= -9.223372036854775808e18 && f < 9.223372036854775808e18 then Some (Int64.of_float f)
+    else None
+
+  let integer ~kind ~enc =
+    Jsont.any ~kind
+      ~dec_number:
+        (Jsont.map ~kind
+           ~dec:(fun f -> match of_number f with Some v -> v | None -> fail "%s is not %s" (number_text f) kind)
+           Jsont.number)
+      ~dec_string:
+        (Jsont.map ~kind ~dec:(fun s -> match of_decimal s with Some v -> v | None -> fail "%S is not %s" s kind) Jsont.string)
+      ~enc:(fun _ -> enc) ()
+
+  let int = integer ~kind:"Int" ~enc:Jsont.int64
+  let big_int = integer ~kind:"BigInt" ~enc:Jsont.int64_as_string
+
+  let one_line s =
+    String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' (String.map (function '\n' -> ' ' | c -> c) s)))
+
+  (* Without an offset, UTC. *)
+  let date_time_of_string s =
+    match (Ptime.of_rfc3339 ~strict:false s, lazy (Ptime.of_rfc3339 ~strict:false (s ^ "Z"))) with
+    | Ok (t, _, _), _ | Error _, (lazy (Ok (t, _, _))) -> Ok t
+    | Error (`RFC3339 (_, e)), _ ->
+        Error (Printf.sprintf "%S is not a date-time: %s" s (one_line (Format.asprintf "%a" Ptime.pp_rfc3339_error e)))
+
+  (* The fractional digits needed, at most 9. *)
+  let frac_digits t =
+    let _, ps = Ptime.Span.to_d_ps (Ptime.frac_s t) in
+    let ns = Int64.to_int (Int64.div ps 1000L) in
+    if ns = 0 then 0
+    else
+      let rec strip n d = if n mod 10 = 0 then strip (n / 10) (d - 1) else d in
+      strip ns 9
+
+  let date_time_to_string t = Ptime.to_rfc3339 ~tz_offset_s:0 ~frac_s:(frac_digits t) t
+
+  let digits s i n =
+    let rec go k acc =
+      if k = n then Some acc
+      else match s.[i + k] with '0' .. '9' as c -> go (k + 1) ((acc * 10) + Char.code c - 48) | _ -> None
+    in
+    go 0 0
+
+  let date_of_string s =
+    let parsed =
+      if String.length s <> 10 || s.[4] <> '-' || s.[7] <> '-' then None
+      else
+        match (digits s 0 4, digits s 5 2, digits s 8 2) with
+        | Some y, Some m, Some d when Ptime.of_date (y, m, d) <> None -> Some (y, m, d)
+        | _ -> None
+    in
+    match parsed with Some d -> Ok d | None -> Error (Printf.sprintf "%S is not a date (YYYY-MM-DD)" s)
+
+  let date_to_string (y, m, d) = Printf.sprintf "%04d-%02d-%02d" y m d
+
+  (* A string codec; other kinds of values fail with the expected kind. *)
+  let of_string ~kind ~enc of_string =
+    let t = Jsont.map ~kind ~dec:(fun s -> match of_string s with Ok v -> v | Error e -> fail "%s" e) ~enc Jsont.string in
+    Jsont.any ~kind ~dec_string:t ~enc:(fun _ -> t) ()
+
+  let date_time = of_string ~kind:"DateTime" ~enc:date_time_to_string date_time_of_string
+  let date = of_string ~kind:"Date" ~enc:date_to_string date_of_string
+end
+
 module Id = struct
   type 'k t = string
 

@@ -4,7 +4,7 @@ open Graphql_select
 
 type t = Types.user
 
-let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Openapi_runtime.date_time
+let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Scalar.date_time
 let id : (t Id.t, t) Selection.t = Field.scalar "id" "ID" Field.(non_null named) Id.jsont
 let login : (string, t) Selection.t = Field.scalar "login" "String" Field.(non_null named) Jsont.string
 let name : (string option, t) Selection.t = Field.scalar "name" "String" Field.named Jsont.string

@@ -168,10 +168,13 @@ it generates.
     `graphql-select-openapi` (it was `openapi-runtime.graphql` and
     `openapi-runtime.graphql-selection`; `openapi-runtime` has nothing of
     GraphQL left):
-    - `Graphql_select` (`graphql-select`, depending only on jsont): typed
-      GraphQL selections, the runtime of code to be generated from GraphQL
-      schemas, and GraphQL's wire types (`Response`: errors with paths,
-      replies; `Connection.jsont`). Selections are an applicative (`let+`,
+    - `Graphql_select` (`graphql-select`, depending only on jsont and
+      ptime): typed GraphQL selections, the runtime of code to be
+      generated from GraphQL schemas, GraphQL's wire types (`Response`:
+      errors with paths, replies; `Connection.jsont`), and codecs of
+      scalars (`Scalar`: `Int` and `BigInt` as `int64`, read from numbers
+      or decimal strings, `BigInt` written as a string; `DateTime`, with
+      any UTC offset, and `Date` as Ptime values). Selections are an applicative (`let+`,
       `and+`) indexed by a phantom type (the GraphQL type), nested
       through object fields; queries and mutations are root selections,
       printed as one document (fields with equal arguments merged, others

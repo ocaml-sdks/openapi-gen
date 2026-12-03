@@ -6,7 +6,7 @@ type t = Types.issue
 
 let author (sel : ('a, Types.actor) Selection.t) : ('a option, t) Selection.t = Field.obj "author" "Actor" Field.named sel
 let closed : (bool, t) Selection.t = Field.scalar "closed" "Boolean" Field.(non_null named) Jsont.bool
-let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Openapi_runtime.date_time
+let created_at : (Ptime.t, t) Selection.t = Field.scalar "createdAt" "DateTime" Field.(non_null named) Scalar.date_time
 let id : (t Id.t, t) Selection.t = Field.scalar "id" "ID" Field.(non_null named) Id.jsont
 
 (* labels(after: String, before: String, first: Int, last: Int, orderBy: LabelOrder = {...}): LabelConnection *)
@@ -21,7 +21,7 @@ let labels ?after ?before ?first ?last (sel : ('a, Types.label_connection) Selec
       ]
     sel
 
-let number : (int64, t) Selection.t = Field.scalar "number" "Int" Field.(non_null named) Openapi_runtime.int64
+let number : (int64, t) Selection.t = Field.scalar "number" "Int" Field.(non_null named) Scalar.int
 
 let repository (sel : ('a, Types.repository) Selection.t) : ('a, t) Selection.t =
   Field.obj "repository" "Repository" Field.(non_null named) sel

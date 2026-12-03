@@ -3,4 +3,4 @@
 (library
  (name graphql_select)
  (public_name graphql-select)
- (libraries jsont))
+ (libraries jsont ptime))
