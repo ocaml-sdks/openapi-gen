@@ -4,7 +4,8 @@ type meth = [ `GET | `POST | `PUT | `PATCH | `DELETE ]
 
 (* Seeded on first use, in each domain: Workers forbid generating random
    values at global scope (module initialisation). *)
-let rng = Domain.DLS.new_key (fun () -> Random.State.make_self_init ())
+let rng_key = Compat.new_key (fun () -> Random.State.make_self_init ())
+let rng () = Compat.get rng_key
 
 let check_header_value ~what v =
   String.iter
@@ -28,14 +29,14 @@ module Tagged = struct
   (* Shared per-domain tag stack: nested tagged unions decode/encode in
      strict LIFO order, and a single domain-local stack lets [protect]
      restore depth on any error without knowing which unions ran. *)
-  let tags : string Stack.t Domain.DLS.key = Domain.DLS.new_key Stack.create
+  let tags : string Stack.t Compat.key = Compat.new_key Stack.create
 
   let create ~name = { name }
-  let push s = Stack.push s (Domain.DLS.get tags)
-  let pop () = Option.value ~default:"" (Stack.pop_opt (Domain.DLS.get tags))
+  let push s = Stack.push s (Compat.get tags)
+  let pop () = Option.value ~default:"" (Stack.pop_opt (Compat.get tags))
 
   let protect f =
-    let st = Domain.DLS.get tags in
+    let st = Compat.get tags in
     let depth = Stack.length st in
     Fun.protect
       ~finally:(fun () ->
@@ -131,7 +132,7 @@ module Multipart = struct
           || Option.fold ~none:false ~some:has f.content_type)
         parts
     in
-    let state = Domain.DLS.get rng in
+    let state = rng () in
     let rec go () =
       let a = Random.State.bits64 state and b = Random.State.bits64 state in
       let cand = Printf.sprintf "ocaml-openapi-%016Lx%016Lx" a b in
@@ -1227,7 +1228,7 @@ module Retry = struct
 
   (* A version 4 UUID. *)
   let new_key () =
-    let st = Domain.DLS.get rng in
+    let st = rng () in
     let b = Bytes.init 16 (fun _ -> Char.chr (Random.State.int st 256)) in
     Bytes.set b 6 (Char.chr (0x40 lor (Char.code (Bytes.get b 6) land 0x0f)));
     Bytes.set b 8 (Char.chr (0x80 lor (Char.code (Bytes.get b 8) land 0x3f)));
@@ -1257,7 +1258,7 @@ module Retry = struct
     else
       let exp = max 0 (attempt - 1) in
       let d = if exp >= 60 then t.max_delay else Float.min t.max_delay (ldexp t.initial_delay exp) in
-      d *. (1. -. Random.State.float (Domain.DLS.get rng) 0.25)
+      d *. (1. -. Random.State.float (rng ()) 0.25)
 
   let delay t ~attempt ~retry_after =
     if attempt < 1 || attempt > t.max_retries then None
@@ -1596,11 +1597,8 @@ module Cache = struct
   type t = { find : string -> entry option; add : string -> entry -> unit }
 
   let lru ?(size = 256) ?(max_body = 1_048_576) () =
-    let table = Hashtbl.create 64 and clock = ref 0 and lock = Mutex.create () in
-    let locked f =
-      Mutex.lock lock;
-      Fun.protect ~finally:(fun () -> Mutex.unlock lock) f
-    in
+    let table = Hashtbl.create 64 and clock = ref 0 and lock = Compat.lock () in
+    let locked f = Compat.locked lock f in
     let find key =
       locked (fun () ->
           match Hashtbl.find_opt table key with

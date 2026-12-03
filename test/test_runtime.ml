@@ -491,6 +491,16 @@ let cache () =
     (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval [ ("x-poll-interval", "soon") ]))
     (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval []))
 
+(* 1000 reservations from 4 domains at once. OCaml 4.14 has one domain:
+   the same reservations, one after the other. *)
+let reserve_from_domains t s =
+  let ds = List.init 4 (fun _ -> Domain.spawn (fun () -> List.init 250 (fun _ -> R.Pacing.reserve t s ~now:0.))) in
+  List.concat_map Domain.join ds
+[@@if ocaml_version >= (5, 0, 0)]
+
+let reserve_from_domains t s = List.init 1000 (fun _ -> R.Pacing.reserve t s ~now:0.)
+[@@if ocaml_version < (5, 0, 0)]
+
 (* Pacing: mutations reserve their start, an interval apart. *)
 let pacing () =
   print_endline "== Pacing";
@@ -500,9 +510,7 @@ let pacing () =
     (String.concat ", "
        (List.map (fun now -> Printf.sprintf "%.1f" (R.Pacing.reserve t s ~now)) [ 0.; 0.; 0.5; 5. ]));
   (* From several domains at once: every start reserved once. *)
-  let s = R.Pacing.schedule () in
-  let ds = List.init 4 (fun _ -> Domain.spawn (fun () -> List.init 250 (fun _ -> R.Pacing.reserve t s ~now:0.))) in
-  let waits = List.sort compare (List.concat_map Domain.join ds) in
+  let waits = List.sort compare (reserve_from_domains t (R.Pacing.schedule ())) in
   Printf.printf "  4 domains, 1000 reservations: distinct %b, last %.0f\n"
     (List.sort_uniq compare waits = waits)
     (List.nth waits 999);

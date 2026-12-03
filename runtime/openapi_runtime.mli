@@ -902,7 +902,9 @@ module Cache : sig
   val lru : ?size:int -> ?max_body:int -> unit -> t
   (** In memory: at most [size] entries (default 256), the least recently
       used going first, of at most [max_body] bytes each (default 1 MiB);
-      protected by a mutex. *)
+      protected by a mutex on OCaml 5. On OCaml 4.14 there is no lock: use
+      it from one thread (the runners use it from their scheduler's
+      thread). *)
 
   val key : http_request -> string
   (** An entry's key: the method, the URL and a digest of the headers. *)
@@ -1151,7 +1153,10 @@ module Default_api : API
 
 (* For Cloudflare_runtime. *)
 
-val rng : Random.State.t Domain.DLS.key
+val rng : unit -> Random.State.t
+(* The random state of the calling domain (of the program, on OCaml 4.14),
+   seeded on first use. *)
+
 val check_header_value : what:string -> string -> unit
 val check_header_name : what:string -> string -> unit
 val plain : string -> string

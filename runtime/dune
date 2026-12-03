@@ -4,3 +4,13 @@
  (name openapi_runtime)
  (public_name openapi-runtime)
  (libraries jsont jsont.bytesrw ptime))
+
+; Per-domain values and the cache's lock: Domain.DLS and Mutex on OCaml 5,
+; one value and no lock on OCaml 4.14 (see compat.mli).
+(rule
+ (enabled_if (>= %{ocaml_version} 5.0))
+ (action (copy compat.ocaml5.ml compat.ml)))
+
+(rule
+ (enabled_if (< %{ocaml_version} 5.0))
+ (action (copy compat.ocaml4.ml compat.ml)))

@@ -51,7 +51,7 @@ let () =
   form (C.Update_body.make ~metadata:Empty ~address:Empty ~tags:Empty ());
   form
     (C.Update_body.make
-       ~metadata:(Map (R.String_map.of_list [ ("a", "1") ]))
+       ~metadata:(Map (R.String_map.singleton "a" "1"))
        ~address:(Optional_fields_address (C.Update_body_address_optional_fields_address.make ~city:"Paris" ()))
        ~tags:(List [ "x"; "y" ]) ());
   let metadata s =

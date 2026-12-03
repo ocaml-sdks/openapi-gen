@@ -98,7 +98,7 @@ let () =
     (C.create
        ~body:
          (C.Create_body.make ~amount:100
-            ~metadata:(Openapi_runtime.String_map.of_list [ ("order", "42") ])
+            ~metadata:(Openapi_runtime.String_map.singleton "order" "42")
             ~shipping:(C.Create_body_shipping.make ~address:(C.Create_body_shipping_address.make ~city:"Paris" ()) ~lines:[ "a"; "b" ] ())
             ())
        ());
