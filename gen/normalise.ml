@@ -174,6 +174,10 @@ type op = {
   merge_patch : bool;
       (** its JSON body is a merge patch ([Profile.merge_patch]): sent as
           the [patch] of its schema's module if a record (see [patches]) *)
+  json_content_type : string option;
+      (** the media type of its JSON body when the body cannot be
+          [application/json] (only [application/merge-patch+json], or
+          another [+json] type, listed): the request's [Content-Type] *)
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
@@ -1106,9 +1110,19 @@ let form_body st ~hint ~urlencoded ?(deep = []) = function
 
 let methods = [ "get"; "post"; "put"; "patch"; "delete" ]
 
+let media_type ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct)))
+
 let is_json ct =
-  let ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
+  let ct = media_type ct in
   ct = "application/json" || String.ends_with ~suffix:"+json" ct
+
+(* The JSON content of a request body, of those listed: [application/json],
+   else [application/merge-patch+json], else the first [+json] one. *)
+let json_content l =
+  let find p = List.find_opt (fun (ct, _) -> p (media_type ct)) l in
+  match find (( = ) "application/json") with
+  | Some c -> Some c
+  | None -> ( match find (( = ) "application/merge-patch+json") with Some c -> Some c | None -> find is_json)
 
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
@@ -1248,7 +1262,7 @@ let operations st ~group =
                        that body, and gets a second function for the
                        multipart one. *)
                     let variant = match form with Some (false, s) -> Some (`Variant s) | _ -> None in
-                    match List.find_opt (fun (ct, _) -> is_json ct) l with
+                    match json_content l with
                     | Some (_, c) -> (
                         match member "schema" c with
                         | Some s -> (Ok (Some (Json_body (role_ty st ~hint:(hint ^ "_body") s))), variant)
@@ -1458,9 +1472,8 @@ let operations st ~group =
                   let merge_patch =
                     match (body, body_content) with
                     | Some (Json_body _), Some (`Assoc l) ->
-                        let media ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
                         let body_members =
-                          match List.find_opt (fun (ct, _) -> is_json ct) l with
+                          match json_content l with
                           | Some (_, c) -> (
                               match member "schema" c with
                               | Some s -> List.map (fun (k, v) -> (k, deref st v)) (flatten st s).props
@@ -1473,14 +1486,22 @@ let operations st ~group =
                             path = spec_path;
                             operation = o;
                             parameters = List.map (deref st) all;
-                            content_types = List.map (fun (c, _) -> media c) l;
+                            content_types = List.map (fun (c, _) -> media_type c) l;
                             body_members;
                           }
                     | _ -> false
                   in
+                  let json_content_type =
+                    match (body, body_content) with
+                    | Some (Json_body _), Some (`Assoc l) -> (
+                        match json_content l with
+                        | Some (ct, _) when media_type ct <> "application/json" -> Some (media_type ct)
+                        | _ -> None)
+                    | _ -> None
+                  in
                   ops :=
                     ( {
-                        fn; meth; path; fixed_query; params; body; body_doc; response;
+                        fn; meth; path; fixed_query; params; body; body_doc; response; json_content_type;
                         base_url = st.profile.base_url ~spec:st.spec o;
                         summary = str "summary" o;
                         description = str "description" o;

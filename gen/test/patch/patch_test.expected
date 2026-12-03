@@ -149,11 +149,22 @@ changed: {"size":4,"count":"5","labels":{"env":"prod","team":null},"parts":[{"na
 without before: {"name":"w","id":"1","size":3,"labels":{"env":"dev","keep":"k","team":"a"},"parts":[{"name":"a"}],"config":{"mode":"m","depth":2,"inner":{"flag":true}},"owner":{"email":"e@x"}}
 == requests
 patch: PATCH https://x/v1/widgets/w {"size":1,"labels":{"env":null},"owner":null}
+  Content-Type: application/json
 patch_masked (unchanged): PATCH https://x/v1/widgets/w:masked?updateMask=size%2Clabels {"size":1}
+  Content-Type: application/merge-patch+json
 patch_wrapped (unchanged): PATCH https://x/v1/widgets/w:wrapped {"widget":{"size":1},"updateMask":"size"}
+  Content-Type: application/merge-patch+json
 update (PUT, unchanged): PUT https://x/v1/widgets/w {"size":1}
+  Content-Type: application/json
+patch_plain (application/json only, unchanged): PATCH https://x/v1/widgets/w:plain {"team":"t"}
+  Content-Type: application/json
+report (not a patch, only another +json type): POST https://x/v1/widgets/w:report {"team":"t"}
+  Content-Type: application/vnd.patchtest.report+json
 patch_settings (a map, unchanged): PATCH https://x/v1/widgets/w/settings {"a":"1"}
+  Content-Type: application/merge-patch+json
 edit (a body defined inline): PATCH https://x/v1/gadgets/g {"label":null,"spec":{"color":null,"size":2},"tags":{"a":"x","b":null}}
+  Content-Type: application/json
 edit (names: a schema Patch, members patch, self and jsont): PATCH https://x/v1/gadgets/g {"notes":{"patch":"p","self":null,"jsont":"j","items":[{"self":"s"}],"next":{"patch":null}}}
+  Content-Type: application/json
 == codec
 patch_jsont: {"size":2}

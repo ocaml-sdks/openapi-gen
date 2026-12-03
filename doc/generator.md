@@ -196,6 +196,19 @@ own copy of the schemas it uses. The profiles are `default`,
   sent and a value read is sent back as it was; a required member the
   server sets (`readOnly`) is optional in `make`, and left out of the JSON
   while it holds the zero value `make` gives it.
+- **JSON media types**: a request body is JSON if it can be
+  `application/json` or a `+json` type; of those listed, its schema is
+  `application/json`'s, else `application/merge-patch+json`'s, else the
+  first `+json` one's. The runners send `Content-Type: application/json`
+  for a JSON body (`Openapi_runtime.Json_body`); when the body cannot be
+  `application/json`, the operation carries a `Content-Type` header with
+  its own type (`op.json_content_type`), which replaces it, as a
+  `Content-Type` header parameter would (none is added then), and a
+  call's headers replace in turn (`add_headers`): Cloudflare's SCIM
+  operations send `application/scim+json` (they sent
+  `application/json`, which they do not list), an operation listing only
+  `application/merge-patch+json` sends it. The body stays a `Json_body`,
+  so that code matching on it (gcloud's `with_nulls`, Log) sees JSON.
 - **Merge patches** (RFC 7396): the operations whose JSON body is a merge
   patch (`Profile.merge_patch`, see below; `openapi-gen --merge-patch`:
   every `PATCH` too) take a patch of their body's schema, when it is a
@@ -252,10 +265,8 @@ own copy of the schemas it uses. The profiles are `default`,
     `patch_jsont`.
   - The operation's body is replaced, not doubled: a record is sent as
     `patch_of r`. Operations not selected, and bodies that are not records
-    (a map, a union), keep their type. The request still says
-    `Content-Type: application/json`, which the APIs seen take for these
-    bodies (Cloudflare lists both types; Google's merge patches are
-    `application/json`).
+    (a map, a union), keep their type. The request says the media type
+    of the body (see **JSON media types**).
   - A record's module defines only `t`, `jsont` and `make` besides, so
     the names do not clash (a member named `patch` is a label); a schema
     named `Patch` gives `Patch.patch`, the runtime's module being always

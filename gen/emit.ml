@@ -875,9 +875,19 @@ let emit_op env entries mli ml (op : op) =
          Printf.sprintf "      [ %s ];\n"
            (String.concat "; " (List.map (fun (k, v) -> Printf.sprintf "(%S, %S)" k v) op.fixed_query)))
       (String.concat "" (List.map (fun p -> "      " ^ param_code env entries p ^ ";\n") query_params));
-  if header_params <> [] then
+  (* A JSON body that cannot be application/json (the runners' default)
+     says its media type, unless a header parameter does. *)
+  let content_type =
+    match (op.body, op.json_content_type) with
+    | Some (Json_body _), Some ct
+      when not (List.exists (fun p -> String.lowercase_ascii p.wire_name = "content-type") header_params) ->
+        [ Printf.sprintf "[ (\"Content-Type\", %S) ]" ct ]
+    | _ -> []
+  in
+  if header_params <> [] || content_type <> [] then
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
-      (String.concat "" (List.map (fun p -> "      " ^ param_code env entries p ^ ";\n") header_params));
+      (String.concat ""
+         (List.map (fun c -> "      " ^ c ^ ";\n") (content_type @ List.map (param_code env entries) header_params)));
   (match op.body with
   | Some (Json_body _) when patch <> None ->
       Printf.bprintf ml "    ~body:(%s.Json_body (%s.patch_jsont, body))\n" env.rt (Option.get patch)

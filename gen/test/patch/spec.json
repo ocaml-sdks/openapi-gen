@@ -292,6 +292,35 @@
     }
    }
   },
+  "/v1/{name}:report": {
+   "post": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "report",
+    "description": "Not a merge patch, a body that is only another +json type: sent with it.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/name"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/vnd.patchtest.report+json": {
+       "schema": {
+        "$ref": "#/components/schemas/Owner"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     }
+    }
+   }
+  },
   "/v1/gadgets/{id}": {
    "get": {
     "tags": [

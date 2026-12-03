@@ -13,7 +13,11 @@ let show what (p : P.Widget.patch) = Printf.printf "%s: %s\n" what (json (p :> J
 (* The body a method sends, as a runner sends it. *)
 let body what op =
   match Openapi_runner.to_http ~base_url:"https://x/" ~auth:(Headers []) op with
-  | r -> Printf.printf "%s: %s %s %s\n" what r.meth r.url (Option.value ~default:"(no body)" r.body)
+  | r ->
+      Printf.printf "%s: %s %s %s\n" what r.meth r.url (Option.value ~default:"(no body)" r.body);
+      List.iter
+        (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Printf.printf "  Content-Type: %s\n" v)
+        r.headers
   | exception Invalid_argument _ -> Printf.printf "%s: Invalid_argument\n" what
 
 (* The lines of a file from the one starting with [first] to the next one
@@ -125,6 +129,8 @@ let () =
        ~body:(P.Update_widget_request.make ~widget:(P.Widget.make ~size:1 ()) ~update_mask:"size" ())
        ());
   body "update (PUT, unchanged)" (W.update ~name ~body:(P.Widget.make ~size:1 ()) ());
+  body "patch_plain (application/json only, unchanged)" (W.patch_plain ~name ~body:(P.Owner.make ~team:"t" ()) ());
+  body "report (not a patch, only another +json type)" (W.report ~name ~body:(P.Owner.make ~team:"t" ()) ());
   body "patch_settings (a map, unchanged)" (W.patch_settings ~name ~body:(map [ ("a", "1") ]) ());
   body "edit (a body defined inline)"
     (G.edit ~id:"g"

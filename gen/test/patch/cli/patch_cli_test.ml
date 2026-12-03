@@ -8,7 +8,8 @@ module M = Openapi_runtime.String_map
 
 let body what op =
   let r = Openapi_runner.to_http ~base_url:"https://x/" ~auth:(Headers []) op in
-  Printf.printf "%s: %s %s %s\n" what r.meth r.url (Option.value ~default:"(no body)" r.body)
+  Printf.printf "%s: %s %s %s\n" what r.meth r.url (Option.value ~default:"(no body)" r.body);
+  List.iter (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Printf.printf "  Content-Type: %s\n" v) r.headers
 
 (* The lines of a file from the one starting with [first] to the next one
    that [last] accepts. *)
@@ -53,4 +54,9 @@ let () =
             ~before:(G.Widget.make ~name:"a" ~labels:(M.singleton "env" "dev") ())
             (G.Widget.make ~name:"b" ()))
        ());
-  body "--group --merge-patch" (F.patch_plain ~name:"w" ~body:(F.Owner.patch ~email:(Some "e@x") ~team:None ()) ())
+  body "--group --merge-patch" (F.patch_plain ~name:"w" ~body:(F.Owner.patch ~email:(Some "e@x") ~team:None ()) ());
+  body "library mode, merge-patch+json only" (L.Widgets.patch_masked ~name:"w" ~body:(L.Widget.patch ~size:None ()) ());
+  body "--group --merge-patch, application/json only" (F.patch_plain ~name:"w" ~body:(F.Owner.patch ()) ());
+  body "--group, another +json type only" (G.report ~name:"w" ~body:(G.Owner.make ~email:"e@x" ()) ());
+  body "a call's Content-Type wins"
+    (Openapi_runtime.add_headers [ ("content-type", "application/json") ] (G.report ~name:"w" ~body:(G.Owner.make ()) ()))

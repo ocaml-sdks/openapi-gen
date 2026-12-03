@@ -46,6 +46,12 @@ it generates.
   7396's diff), in the module of each record their body reaches;
   `Openapi_runtime.Patch` underneath. From gcloud's patch constructors
   (same JSON bodies), which edited generated code to add them.
+- A JSON request body that cannot be `application/json` (only
+  `application/merge-patch+json`, or another `+json` type, listed:
+  Cloudflare's SCIM operations, `application/scim+json`) is sent with its
+  own `Content-Type`, an operation header; it was sent as
+  `application/json`. Of several JSON types, `application/json` is
+  preferred, then `application/merge-patch+json`.
 - Generated libraries have an `Api` module for the runners
   (`Openapi_lwt.Make (Github_api.Api)`): the base URL from the
   specification's servers, credentials from environment variables (from

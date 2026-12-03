@@ -79,6 +79,18 @@ val update :
   Widget.t Openapi_runtime.op
 == requests
 library mode: PATCH https://x/v1/w {"count":5,"labels":{"env":null},"owner":{"team":null},"ping":{"pong":{"n":1}}}
+  Content-Type: application/json
 library mode, inline body: PATCH https://x/v1/gadgets/g {"spec":{"color":null}}
+  Content-Type: application/json
 --group: PATCH https://x/v1/w {"name":"b","labels":null}
+  Content-Type: application/json
 --group --merge-patch: PATCH https://x/v1/w:plain {"email":"e@x","team":null}
+  Content-Type: application/json
+library mode, merge-patch+json only: PATCH https://x/v1/w:masked {"size":null}
+  Content-Type: application/merge-patch+json
+--group --merge-patch, application/json only: PATCH https://x/v1/w:plain {}
+  Content-Type: application/json
+--group, another +json type only: POST https://x/v1/w:report {"email":"e@x"}
+  Content-Type: application/vnd.patchtest.report+json
+a call's Content-Type wins: POST https://x/v1/w:report {}
+  Content-Type: application/json
