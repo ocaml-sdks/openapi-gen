@@ -98,7 +98,7 @@ module Customer : sig
 end
 
 (** A deleted customer. *)
-module Customer_2 : sig
+module Deleted_customer : sig
   type t = {
     deleted : bool;
     id : string;
@@ -120,7 +120,7 @@ end
 module Get_response : sig
   type t =
     | Customer of Customer.t (** A customer. *)
-    | Customer_2 of Customer_2.t (** A deleted customer. *)
+    | Deleted_customer of Deleted_customer.t (** A deleted customer. *)
     | Other of Jsont.json  (** A value that matches none of the alternatives. *)
 
   val jsont : t Jsont.t

@@ -24,6 +24,11 @@ own copy of the schemas it uses. The profiles are `default`,
   request line, the profile's additions and `@param` for each parameter.
   Field docs include the spec's example value.
 - **Schemas:**
+  - Component schemas are modules named after them, without the area
+    prefix of Cloudflare's names (`dns-records_dns-record-post`:
+    `Dns_record_post`), except with the `stripe` profile, whose names are
+    kept whole (`deleted_customer`, `bank_account`: `customer` and
+    `account` are other schemas).
   - `$ref`s are JSON pointers in a URI fragment: percent-decoded, then
     unescaped (RFC 6901: `~1` is `/`, `~0` is `~`), so that a component
     named `Owner/record` is `#/components/schemas/Owner~1record`.

@@ -288,6 +288,7 @@ let uniq used base =
 type state = {
   spec : json;
   prefix : string;  (** stripped from component names *)
+  strip_area : bool;  (** with an empty [prefix]: see [strip_prefix] *)
   mutable order : entry list;  (** reverse dependency order *)
   mutable used : string list;  (** module names *)
   keys : (string, string) Hashtbl.t;  (** schema key -> module name *)
@@ -333,11 +334,14 @@ let rec schema_ref_name ?(seen = []) j =
       | _ -> None)
 
 (* With an empty [prefix], strip the area prefix of the component name
-   ("dns-records_dns-record-post" -> "dns-record-post"). *)
+   ("dns-records_dns-record-post" -> "dns-record-post", Cloudflare's), unless
+   [strip_area] is false (Stripe's names: "deleted_customer" would be
+   "customer", as the schema "customer"). *)
 let strip_prefix st n =
   let p = String.length st.prefix in
   if p > 0 then
     if String.length n > p && String.sub n 0 p = st.prefix then String.sub n p (String.length n - p) else n
+  else if not st.strip_area then n
   else
     match String.index_opt n '_' with
     | Some i when i > 0 && i < String.length n - 1 -> String.sub n (i + 1) (String.length n - i - 1)
@@ -1588,9 +1592,11 @@ let map_op f op =
 
 (* The definitions and operations of a group. [reserved]: module names its
    definitions must not take (those of modules a front end adds to the
-   group, such as aliases of schemas defined elsewhere). *)
-let run ?(reserved = []) ~(profile : Profile.t) ~spec ~group ~prefix () =
-  let st = { spec; prefix; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
+   group, such as aliases of schemas defined elsewhere). With an empty
+   [prefix], component names lose their area prefix unless [strip_area] is
+   false (see [strip_prefix]). *)
+let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec ~group ~prefix () =
+  let st = { spec; prefix; strip_area; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
   let ops, skipped = operations st ~group in
   List.iter
     (fun name ->
@@ -1601,16 +1607,16 @@ let run ?(reserved = []) ~(profile : Profile.t) ~spec ~group ~prefix () =
 
 (* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
-let make_state ~(profile : Profile.t) ~spec ~prefix () =
-  { spec; prefix; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 }
+let make_state ?(strip_area = true) ~(profile : Profile.t) ~spec ~prefix () =
+  { spec; prefix; strip_area; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 }
 
 (* The definitions of component schemas [names] (and of the types they
    define inline), for a front end placing them in modules of their own
    (see [Profile.external_schema]): the definitions, in dependency order, and
    each schema's module (none for a schema inlined at its uses: a scalar, a
    list). No definition is sent in requests: see [mark_sent]. *)
-let schemas ~(profile : Profile.t) ~spec ~prefix names =
-  let st = make_state ~profile ~spec ~prefix () in
+let schemas ?strip_area ~(profile : Profile.t) ~spec ~prefix names =
+  let st = make_state ?strip_area ~profile ~spec ~prefix () in
   let modules =
     List.filter_map
       (fun name ->

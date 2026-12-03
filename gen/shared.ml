@@ -38,7 +38,8 @@ type t = {
   used : string list;  (** the names given: the units', with those of [plan]'s [used] *)
 }
 
-let plan ?(chunk = 100) ~(profile : Profile.t) ~spec ~used ~names groups =
+(* [strip_area]: as [Normalise.run]'s. *)
+let plan ?(chunk = 100) ?strip_area ~(profile : Profile.t) ~spec ~used ~names groups =
   if chunk < 1 then invalid_arg "Shared.plan: chunk < 1";
   let used = ref used in
   let fresh base =
@@ -46,7 +47,7 @@ let plan ?(chunk = 100) ~(profile : Profile.t) ~spec ~used ~names groups =
     used := m :: !used;
     m
   in
-  let entries, modules = schemas ~profile ~spec ~prefix:"" names in
+  let entries, modules = schemas ?strip_area ~profile ~spec ~prefix:"" names in
   let module_of = Hashtbl.create 1024 in
   List.iter (fun (c, m) -> Hashtbl.replace module_of c m) modules;
   (* A schema without a module of its own (a map of strings, an alias of a

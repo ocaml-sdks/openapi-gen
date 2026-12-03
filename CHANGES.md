@@ -272,3 +272,8 @@ it generates.
   - The enum value `""` (Stripe's "unset") is the constructor `Empty` (it
     was `M`), after the other values' names (`Empty_2` if a value is
     `"empty"`).
+  - Component names keep their first word with the `stripe` profile
+    (`deleted_customer` was `Customer_2`, `bank_account` `Account_4`):
+    the area prefix of Cloudflare's names is not one of Stripe's.
+    `Normalise.run`, `Normalise.make_state`, `Normalise.schemas` and
+    `Shared.plan` take `?strip_area` (default `true`, as before).

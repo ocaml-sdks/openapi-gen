@@ -1,7 +1,8 @@
 ; Names and types in Stripe's style (the stripe profile): an enum with the
-; value "" (Empty, after the other values' names), and a value "empty". The
-; interface is compared with the expected one; the code is compiled and
-; run.
+; value "" (Empty, after the other values' names), and a value "empty";
+; component names kept whole (deleted_customer, not customer), in a group
+; and in library mode (its main module). The interface is compared with
+; the expected one; the code is compiled and run.
 (rule
  (targets customers.ml customers.mli)
  (deps spec.json)
@@ -24,3 +25,16 @@
  (modules names_test)
  (package openapi-gen)
  (libraries gen_test_names openapi-runtime jsont jsont.bytesrw))
+
+(rule
+ (targets names_lib.txt)
+ (deps spec.json)
+ (action
+  (progn
+   (with-stdout-to lib.log
+    (run %{exe:../../main.exe} stripe spec.json lib names_lib))
+   (system "mv lib/names_lib.ml names_lib.txt && rm -r lib"))))
+
+(rule
+ (alias runtest)
+ (action (diff names_lib.expected names_lib.txt)))

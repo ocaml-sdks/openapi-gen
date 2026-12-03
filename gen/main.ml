@@ -36,8 +36,12 @@ let load ?overrides spec =
   let spec = match overrides with Some file -> Overrides.apply ~file spec | None -> spec in
   Alternatives.lists (Openapi31.apply spec)
 
-let group ~profile spec group modname outdir =
-  let ir = Normalise.run ~profile ~spec ~group ~prefix:"" () in
+(* Component names lose their area prefix (Cloudflare's dns-records_), but
+   not Stripe's (deleted_customer, bank_account): see Normalise.strip_prefix. *)
+let strip_area profile = profile <> "stripe"
+
+let group ~strip_area ~profile spec group modname outdir =
+  let ir = Normalise.run ~strip_area ~profile ~spec ~group ~prefix:"" () in
   let mli, ml = Emit.generate ~profile ~title:group ~group ir in
   write outdir (modname ^ ".mli") mli;
   write outdir (modname ^ ".ml") ml
@@ -53,7 +57,7 @@ let api ~profile spec outdir lib =
    (Github_api.Issues.Issue). *)
 let chunk = ref 100
 
-let library ~(profile : Profile.t) spec outdir lib =
+let library ~strip_area ~(profile : Profile.t) spec outdir lib =
   let open Normalise in
   let groups = Hashtbl.create 64 in
   (match member "paths" spec with
@@ -95,7 +99,7 @@ let library ~(profile : Profile.t) spec outdir lib =
     List.map
       (fun (group, m) ->
         refs := [];
-        let entries, ops, _ = run ~profile:gprofile ~spec ~group ~prefix:"" () in
+        let entries, ops, _ = run ~strip_area ~profile:gprofile ~spec ~group ~prefix:"" () in
         let local = Hashtbl.create 64 in
         List.iter (fun (e : entry) -> Hashtbl.replace local e.mname e) entries;
         let seen = Hashtbl.create 64 and sent = ref [] in
@@ -117,7 +121,7 @@ let library ~(profile : Profile.t) spec outdir lib =
     | Some (`Assoc l) -> List.filter (Hashtbl.mem reached) (List.map fst l)
     | _ -> []
   in
-  let shared = Shared.plan ~chunk:!chunk ~profile ~spec ~used:!used ~names runs in
+  let shared = Shared.plan ~chunk:!chunk ~strip_area ~profile ~spec ~used:!used ~names runs in
   (* The units. *)
   List.iter
     (fun (u, mli, ml) ->
@@ -139,7 +143,7 @@ let library ~(profile : Profile.t) spec outdir lib =
          definitions are named again, so as not to take those names. *)
       let aliases = List.map (fun m -> (m, shared.path m)) (shared.reached g.roots) in
       let gentries, ops, skipped =
-        run ~reserved:(List.map fst aliases) ~profile:gprofile ~spec ~group:g.name ~prefix:"" ()
+        run ~reserved:(List.map fst aliases) ~strip_area ~profile:gprofile ~spec ~group:g.name ~prefix:"" ()
       in
       let aliases_tbl = Hashtbl.create 256 in
       List.iter (fun (m, _) -> Hashtbl.replace aliases_tbl m ()) aliases;
@@ -215,8 +219,8 @@ let () =
   in
   match args with
   | [ "--group"; profile; spec; g; modname; outdir ] ->
-      group ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir
+      group ~strip_area:(strip_area profile) ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir
   | [ "--api"; profile; spec; lib; outdir ] -> api ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
   | [ profile; spec; outdir; lib ] when profile <> "" && profile.[0] <> '-' ->
-      library ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
+      library ~strip_area:(strip_area profile) ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
   | _ -> usage ()

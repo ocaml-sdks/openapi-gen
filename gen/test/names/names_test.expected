@@ -3,3 +3,5 @@ customer cus_2: tax_exempt exempt, level Empty
 Empty: "empty", Empty_2: ""
 tax_exempt=
 tax_exempt=exempt
+get: customer cus_1
+get: deleted customer cus_1 (true)
