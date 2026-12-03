@@ -119,10 +119,12 @@ let retryable () =
   in
   let conflict = { R.Retry.default_rules with classify = R.Retry.classify ~conflict:true } in
   let github = R.Retry.github_rules in
+  (* The wrapper over another classification: 403 rate limits, and 409s. *)
+  let both = { conflict with classify = R.Retry.forbidden_rate_limits (R.Retry.classify ~conflict:true) } in
   List.iter
     (fun status ->
-      Printf.printf "%d: default %s; retrying 409 %s; GitHub's %s\n" status (decode status) (decode ~rules:conflict status)
-        (decode ~rules:github status))
+      Printf.printf "%d: default %s; retrying 409 %s; GitHub's %s; 403s and 409s %s\n" status (decode status)
+        (decode ~rules:conflict status) (decode ~rules:github status) (decode ~rules:both status))
     [ 200; 400; 403; 408; 409; 429; 500; 503 ];
   let r = R.Retry.make ~max_retries:5 ~rate_limit_delay:2. () in
   Printf.printf "make: %d retries, %.1fs, %.1fs, rate limits %s\n" r.max_retries r.initial_delay r.max_delay
@@ -187,6 +189,22 @@ let rate_limits () =
       ("403, forbidden", 403, gh @ [ ("x-ratelimit-remaining", "4990") ], {|{"message":"Resource not accessible by integration"}|});
       ("403, remaining 0 elsewhere", 404, [ ("x-ratelimit-remaining", "0") ], {|{"message":"Not Found"}|});
     ];
+  (* The same 403s under the default rules: permission errors. *)
+  let verdict rules status headers body =
+    match R.Retry.decode ~rules ~now ~headers (op ()) ~status body with
+    | `Error (_, v) -> show_verdict v
+    | `Ok () -> "ok?!"
+  in
+  Printf.printf "  default rules: primary 403 %s, secondary 403 %s, 429 %s\n"
+    (verdict R.Retry.default_rules 403 [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ] primary)
+    (verdict R.Retry.default_rules 403 [ ("retry-after", "5") ] secondary)
+    (verdict R.Retry.default_rules 429 [] secondary);
+  let wrapped = R.Retry.forbidden_rate_limits (R.Retry.classify ~conflict:true) in
+  let rules = { R.Retry.default_rules with classify = wrapped } in
+  Printf.printf "  wrapper over classify ~conflict:true: primary 403 %s, plain 403 %s, 409 %s\n"
+    (verdict rules 403 [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ] primary)
+    (verdict rules 403 [] {|{"message":"Must have admin rights"}|})
+    (verdict rules 409 [] "{}");
   (* Delays: the server's (up to max_retry_after, else fail at once), else
      the minimum delay doubling (GitHub's 60 s), else backoff. *)
   let github = { R.Retry.default_rules with rate_limit_delay = 60. } in

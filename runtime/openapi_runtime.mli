@@ -669,7 +669,7 @@ module Retry : sig
   val classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
   (** The default classification:
       - {!Rate_limit}: 429 (not 403: in most APIs a permission error; see
-        {!github_classify}). The server's delay: [Retry-After] or
+        {!forbidden_rate_limits}). The server's delay: [Retry-After] or
         [retry-after-ms], else a second after [x-ratelimit-reset] if the
         remaining count is 0 (epoch seconds; values before 2001 are
         seconds from now); without either, a message about a secondary
@@ -681,14 +681,25 @@ module Retry : sig
         it);
       - {!Fail}: anything else. *)
 
-  val github_classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
-  (** {!val-classify}, with GitHub's 403 rate limits: a 403 with
-      [x-ratelimit-remaining: 0], a [Retry-After], or a message about a
-      secondary rate limit is a {!Rate_limit} too. *)
+  val forbidden_rate_limits :
+    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict
+  (** [forbidden_rate_limits base]: [base], except that a 403 with
+      rate-limit evidence ([x-ratelimit-remaining: 0], [Retry-After] or
+      [retry-after-ms], or a message about a secondary rate limit or abuse
+      detection, GitHub's) is a {!Rate_limit}, with the delays of
+      {!val-classify}; any other response goes to [base]. E.g. [{ rules
+      with classify = forbidden_rate_limits rules.classify }], or over
+      [classify ~conflict:true]. *)
 
   val github_rules : rules
-  (** GitHub's: {!github_classify}, 60 s at least after a rate limit
-      without a delay. *)
+  (** GitHub's: [{ default_rules with classify = forbidden_rate_limits
+      default_rules.classify; rate_limit_delay = 60. }] (its 403 rate
+      limits; 60 s at least after a rate limit without a delay). *)
 
   val default_rules : rules
   (** {!val-classify} (a 403 is not a rate limit), no minimum delay for

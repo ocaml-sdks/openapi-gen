@@ -245,7 +245,8 @@ it generates.
     unreserved characters) and `/`, and encodes everything else, `%`
     included, as Google's Go client (Pub/Sub takes `%2B` literally).
   - A 403 is a rate limit only with GitHub's rules
-    (`Retry.github_classify`, `Retry.github_rules`); `Retry.classify`
+    (`Retry.forbidden_rate_limits`, a wrapper over a classification:
+    `Retry.github_rules` uses it over the default one); `Retry.classify`
     (the default) no longer takes one for a rate limit.
   - `Uint32.of_int_exn`.
   - `int64`, `int64_string`, `uint64_string` and `Uint32.jsont` reject a

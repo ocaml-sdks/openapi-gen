@@ -1160,6 +1160,8 @@ module Retry = struct
   (* GitHub's guidance after a secondary limit without Retry-After. *)
   let secondary_limit_delay = 60.
 
+  (* A 429, or (with [forbidden]) a 403 with rate-limit evidence, as a
+     Rate_limit verdict. *)
   let rate_limited ~forbidden ~now ~status ~headers body =
     let exhausted =
       match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false
@@ -1178,18 +1180,21 @@ module Retry = struct
       Some (Rate_limit { delay; reset; minimum })
     else None
 
-  let classify_with ~forbidden ~conflict ~now ~status ~headers body =
-    match rate_limited ~forbidden ~now ~status ~headers body with
+  let classify ?(conflict = false) ~now ~status ~headers body =
+    match rate_limited ~forbidden:false ~now ~status ~headers body with
     | Some v -> v
     | None ->
         if status = 408 || status >= 500 then Retry { delay = retry_after ~now headers; safe = false }
         else if status = 409 && conflict then Retry { delay = retry_after ~now headers; safe = true }
         else Fail
 
-  let classify ?(conflict = false) ~now ~status ~headers body = classify_with ~forbidden:false ~conflict ~now ~status ~headers body
-
-  let github_classify ?(conflict = false) ~now ~status ~headers body =
-    classify_with ~forbidden:true ~conflict ~now ~status ~headers body
+  let forbidden_rate_limits base ~now ~status ~headers body =
+    match status with
+    | 403 -> (
+        match rate_limited ~forbidden:true ~now ~status ~headers body with
+        | Some v -> v
+        | None -> base ~now ~status ~headers body)
+    | _ -> base ~now ~status ~headers body
 
   type rules = {
     classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
@@ -1205,7 +1210,7 @@ module Retry = struct
   let github_rules =
     {
       default_rules with
-      classify = (fun ~now ~status ~headers body -> github_classify ~now ~status ~headers body);
+      classify = forbidden_rate_limits default_rules.classify;
       rate_limit_delay = 60.;
     }
 

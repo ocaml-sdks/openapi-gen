@@ -98,14 +98,14 @@ http_date "Thu, 01 Jan 1970 00:00:00 GMT" -> 0
 http_date "Tue, 29 Feb 2028 23:59:59 GMT" -> 1835481599
 http_date "06 Nov 1994" -> none
 == Retry predicates
-200: default ok; retrying 409 ok; GitHub's ok
-400: default fail; retrying 409 fail; GitHub's fail
-403: default fail; retrying 409 fail; GitHub's rate limit 2.000
-408: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
-409: default fail; retrying 409 retry 2.000 (safe); GitHub's fail
-429: default rate limit 2.000; retrying 409 rate limit 2.000; GitHub's rate limit 2.000
-500: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
-503: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000
+200: default ok; retrying 409 ok; GitHub's ok; 403s and 409s ok
+400: default fail; retrying 409 fail; GitHub's fail; 403s and 409s fail
+403: default fail; retrying 409 fail; GitHub's rate limit 2.000; 403s and 409s rate limit 2.000
+408: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000; 403s and 409s retry 2.000
+409: default fail; retrying 409 retry 2.000 (safe); GitHub's fail; 403s and 409s retry 2.000 (safe)
+429: default rate limit 2.000; retrying 409 rate limit 2.000; GitHub's rate limit 2.000; 403s and 409s rate limit 2.000
+500: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000; 403s and 409s retry 2.000
+503: default retry 2.000; retrying 409 retry 2.000; GitHub's retry 2.000; 403s and 409s retry 2.000
 make: 5 retries, 0.5s, 8.0s, rate limits 2.000
 default, Retry-After 2s: retry after 2.0s
 default, Retry-After 30s: retry after 30.0s
@@ -147,6 +147,8 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     HTTP 403: Resource not accessible by integration
   403, remaining 0 elsewhere: fail
     HTTP 404: Not Found
+  default rules: primary 403 fail, secondary 403 fail, 429 rate limit, delay none, reset -, minimum 60
+  wrapper over classify ~conflict:true: primary 403 rate limit, delay 31.000, reset 2025-12-02T10:07:10Z, plain 403 fail, 409 retry none, safe true
   reset in 30s: 31.0s; in 3600s: give up; with max_retry_after 4000: 3601.0s
   no delay, GitHub's rules: 60.0s, give up, give up (max_retry_after 300: 120.0s, 240.0s; 3 retries: give up)
   no delay, rate_limit_delay 1 in the policy: 1.0s, 2.0s

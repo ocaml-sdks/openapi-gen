@@ -371,7 +371,8 @@ own copy of the schemas it uses. The profiles are `default`,
   that all runners, and their `download`, behave the same.
   - The API's rules classify a failed response from its status, headers
     and body (`classify`, a `Retry.verdict`): `Rate_limit` (429; with
-    GitHub's rules, `Retry.github_rules`, also a 403 with
+    GitHub's rules, `Retry.github_rules`, or any classification wrapped
+    with `Retry.forbidden_rate_limits`, also a 403 with
     `x-ratelimit-remaining: 0`, a `Retry-After` or a message about a
     secondary rate limit: elsewhere a 403 is a permission error),
     `Retry` (408, 5xx; 409 if the API
