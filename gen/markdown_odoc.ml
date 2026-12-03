@@ -10,22 +10,52 @@
 
 open Cmarkit
 
+(* Plain text. In odoc's text, a backslash escapes only the markup
+   characters { } [ ] @ (and |, but \| still shows the backslash), which
+   are escaped; any other backslash stands for itself (\\ shows as two),
+   and is written as it is: before an escaped character, it shows as
+   itself too (\\{ is \{). A final backslash would escape the markup
+   that may follow the text ({e ...}'s closing brace, a code span): it is
+   written as [final_backslash], which [resolve] replaces, once the text
+   around it is known. Markdown turns NUL into U+FFFD, and the names given
+   to [escape] have none. *)
+let final_backslash = '\000'
+
 let buf_add_escaped b s =
-  String.iter
-    (fun c ->
+  let n = String.length s in
+  String.iteri
+    (fun i c ->
       match c with
-      | '{' | '}' | '[' | ']' | '@' | '\\' ->
+      | '{' | '}' | '[' | ']' | '@' ->
           Buffer.add_char b '\\';
           Buffer.add_char b c
+      | '\\' -> Buffer.add_char b (if i = n - 1 then final_backslash else '\\')
       | '\n' | '\r' | '\t' -> Buffer.add_char b ' '
       | c -> Buffer.add_char b c)
     s
 
-(* Plain text in odoc: its markup characters escaped. *)
+(* A final backslash, followed by a markup character, is followed by a
+   space: nothing else keeps it from escaping that character. *)
+let resolve s =
+  if not (String.contains s final_backslash) then s
+  else
+    let n = String.length s in
+    let b = Buffer.create (n + 8) in
+    String.iteri
+      (fun i c ->
+        if c <> final_backslash then Buffer.add_char b c
+        else (
+          Buffer.add_char b '\\';
+          if i + 1 < n then match s.[i + 1] with '{' | '}' | '[' | ']' | '@' -> Buffer.add_char b ' ' | _ -> ()))
+      s;
+    Buffer.contents b
+
+(* Plain text in odoc: its markup characters escaped. A final backslash is
+   kept as it is: what follows it must not be a markup character. *)
 let escape s =
   let b = Buffer.create (String.length s) in
   buf_add_escaped b s;
-  Buffer.contents b
+  resolve (Buffer.contents b)
 
 (* Code spans: [...]. In them, odoc reads only [\[] and [\]] as escapes: any
    other backslash stands for itself, and is written as it is. Brackets
@@ -245,7 +275,7 @@ let convert md =
   let ctx = { defs = Doc.defs doc; in_link = false; page = None } in
   match block ctx (Doc.block doc) with
   | [] -> None
-  | paragraphs -> Some (String.concat "\n\n" paragraphs)
+  | paragraphs -> Some (resolve (String.concat "\n\n" paragraphs))
 
 (** [page ~link md] is an odoc page ([.mld]) for the Markdown document
     [md]: headings become sections ([#] is the title), tables tables, OCaml
@@ -254,7 +284,7 @@ let convert md =
 let page ~link md =
   let doc = Doc.of_string ~strict:false md in
   let ctx = { defs = Doc.defs doc; in_link = false; page = Some link } in
-  String.concat "\n\n" (block ctx (Doc.block doc)) ^ "\n"
+  resolve (String.concat "\n\n" (block ctx (Doc.block doc))) ^ "\n"
 
 (* Doc comments vs attributes. A doc comment is lexed by OCaml: "(*" opens
    a nested comment and string literals are lexed too. When the text

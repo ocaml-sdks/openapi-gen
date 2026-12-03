@@ -15,6 +15,7 @@ module Pet : sig
     home : string option; (** Backslashes in code spans: a directory, [C:\pets\ ]; a pattern, [example\.com]; brackets after a backslash, [a\\[b\]] and [\\]].
 
 Example: [C:\pets\ ]. *)
+    note : string option; (** Backslashes in text: a\b, ‘\n’, \\{x\}, \\[y\], \\@z, {e emphasis\ }, before a code span x\ [c], and at the end \ *)
   }
   val jsont : t Jsont.t
   (** JSON codec. *)
@@ -22,6 +23,7 @@ Example: [C:\pets\ ]. *)
   val make :
     name:string ->
     ?home:string ->
+    ?note:string ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)

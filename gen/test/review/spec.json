@@ -179,6 +179,10 @@
             "type": "string",
             "description": "Backslashes in code spans: a directory, `C:\\pets\\`; a pattern, `example\\.com`; brackets after a backslash, `a\\[b]` and `\\]`.",
             "example": "C:\\pets\\"
+          },
+          "note": {
+            "type": "string",
+            "description": "Backslashes in text: a\\b, ‘\\n’, \\\\{x}, \\\\[y], \\\\@z, *emphasis\\\\*, before a code span x\\\\`c`, and at the end \\\\"
           }
         }
       },
