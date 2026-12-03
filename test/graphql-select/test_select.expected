@@ -34,7 +34,7 @@ scalars:
   Int "-3000000001": -3000000001
   Int 1.5: error: 1.5 is not Int
   Int "0x10": error: "0x10" is not Int
-  Int true: error: Expected [1mInt[0m but found [1mbool[0m File "-", line 1, characters 0-1:
+  Int true: error: Expected Int but found bool File "-", line 1, characters 0-1:
   BigInt "9223372036854775807": 9223372036854775807
   BigInt 3000000001: 3000000001
   Int written: 3000000001
@@ -45,7 +45,7 @@ scalars:
   DateTime "2026-12-02T10:15:40": 2026-12-02T10:15:40.000000000-00:00
   DateTime "2026-12-02 10:15:40z": 2026-12-02T10:15:40.000000000-00:00
   DateTime "2026-12-02": error: "2026-12-02" is not a date-time: unexpected end of input
-  DateTime 0: error: Expected [1mDateTime[0m but found [1mnumber[0m File "-", line 1, characters 0-1:
+  DateTime 0: error: Expected DateTime but found number File "-", line 1, characters 0-1:
   DateTime written: "2026-12-02T09:15:40Z"
   DateTime (ms) written: "2026-12-02T00:00:00.25Z"
   Date "2026-12-02": (2026, 12, 2)

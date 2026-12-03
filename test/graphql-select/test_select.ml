@@ -60,13 +60,29 @@ let () =
   decode {|{"data":null,"errors":[{"message":"Field 'x' doesn't exist","path":["query","x"]}]}|};
   decode {|{"data":{"repository_1":{"name":"dune","issues":{"nodes":[{"title":1}]}},"repository_2":null}}|}
 
+(* jsont styles its messages with ANSI escapes when it thinks the output
+   is a terminal (it depends on the environment): drop them. *)
+let strip_styles s =
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then (
+        let j = ref (i + 2) in
+        while !j < n && not (s.[!j] >= '@' && s.[!j] <= '~') do incr j done;
+        go (!j + 1))
+      else (Buffer.add_char b s.[i]; go (i + 1))
+  in
+  go 0;
+  Buffer.contents b
+
 (* Scalars: Int and BigInt as int64, DateTime and Date as Ptime values. *)
 let () =
   print_endline "scalars:";
   let dec name codec pp s =
     match Jsont_bytesrw.decode_string codec s with
     | Ok v -> Format.printf "  %s %s: %a@." name s pp v
-    | Error e -> Format.printf "  %s %s: error: %s@." name s (String.concat " " (String.split_on_char '\n' e))
+    | Error e -> Format.printf "  %s %s: error: %s@." name s (String.concat " " (String.split_on_char '\n' (strip_styles e)))
   in
   let enc name codec v = Printf.printf "  %s written: %s\n" name (Result.get_ok (Jsont_bytesrw.encode_string codec v)) in
   let i64 ppf = Format.fprintf ppf "%Ld" in
