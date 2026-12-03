@@ -1,0 +1,623 @@
+(* Typed GraphQL selections: see the interface.
+
+   A selection is an ordered list of nodes (fields, [__typename], type
+   conditions) and a decoder. The printer resolves the nodes of a
+   document (merging, aliases, variables) into a tree of response keys
+   aligned with them ([res]), which the decoders read: a selection's
+   decoder takes the array of its parent's resolutions and the offset of
+   its own first node. *)
+
+module G = Openapi_graphql
+module R = Openapi_runtime
+
+type path = G.path_item list
+type query
+type mutation
+type (+'node, +'self) connection
+
+let path_to_string path = String.concat "." (List.map (function G.Field f -> f | G.Index i -> string_of_int i) path)
+
+module Error = struct
+  type kind =
+    [ `Not_found
+    | `Forbidden
+    | `Rate_limited
+    | `Insufficient_scopes
+    | `Max_node_limit_exceeded
+    | `Unprocessable
+    | `Unknown of string ]
+
+  let kind (e : G.error) =
+    Option.map
+      (function
+        | "NOT_FOUND" -> `Not_found
+        | "FORBIDDEN" -> `Forbidden
+        | "RATE_LIMITED" -> `Rate_limited
+        | "INSUFFICIENT_SCOPES" -> `Insufficient_scopes
+        | "MAX_NODE_LIMIT_EXCEEDED" -> `Max_node_limit_exceeded
+        | "UNPROCESSABLE" -> `Unprocessable
+        | s -> `Unknown s)
+      e.kind
+
+  type t =
+    | Failed of R.error
+    | Rejected of G.error list
+    | Field of { path : path; errors : G.error list }
+    | Null of path
+    | Decode of { path : path; message : string }
+
+  let errors = function
+    | Rejected l | Field { errors = l; _ } -> l
+    | Failed e -> G.errors e
+    | Null _ | Decode _ -> []
+
+  let kinds e = List.filter_map kind (errors e)
+
+  let of_failure (e : R.error) =
+    match e with
+    | Unexpected _ -> ( match G.errors e with [] -> Failed e | l -> Rejected l)
+    | _ -> Failed e
+
+  let at = function [] -> "" | p -> " at " ^ path_to_string p
+  let pp_errors ppf l = Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ") G.pp_error ppf l
+
+  let pp ppf = function
+    | Failed e -> Format.fprintf ppf "request failed: %a" R.pp_error e
+    | Rejected l -> Format.fprintf ppf "@[<hov 2>rejected:@ %a@]" pp_errors l
+    | Field { path = []; errors } -> Format.fprintf ppf "@[<hov 2>errors:@ %a@]" pp_errors errors
+    | Field { path; errors } -> Format.fprintf ppf "@[<hov 2>null%s:@ %a@]" (at path) pp_errors errors
+    | Null path -> Format.fprintf ppf "null%s" (at path)
+    | Decode { path; message } -> Format.fprintf ppf "cannot decode%s: %s" (at path) message
+end
+
+exception Fail of Error.t
+
+(* The AST. *)
+
+type arg = { a_name : string; a_type : string; a_value : Jsont.json }
+
+type node =
+  | Fld of fld
+  | Typename
+  | Cond of string * node list  (** [... on T { ... }] *)
+
+and fld = { name : string; args : arg list; typ : string; sub : node list option }
+
+(* Resolutions: the response key of each field, aligned with the nodes
+   (the sub-selection's, for a field; the fragment's, for a type
+   condition). *)
+type res = Key of string * res array | Frag of res array
+
+(* The errors of a reply, and those already attributed to a [null]. *)
+type env = { errors : G.error array; used : bool array }
+
+type 'a dec = env -> G.path_item list -> Jsont.object' -> res array -> int -> 'a
+(* [dec env rpath obj rs off]: [rpath] is the object's path, reversed,
+   [obj] its members, [rs.(off)...] the resolutions of the selection's
+   nodes. *)
+
+module Selection = struct
+  type (+'a, +'k) t = { nodes : node list; len : int; dec : 'a dec }
+
+  let pure x = { nodes = []; len = 0; dec = (fun _ _ _ _ _ -> x) }
+  let map f s = { s with dec = (fun env rp obj rs off -> f (s.dec env rp obj rs off)) }
+
+  let both a b =
+    {
+      nodes = a.nodes @ b.nodes;
+      len = a.len + b.len;
+      dec =
+        (fun env rp obj rs off ->
+          let x = a.dec env rp obj rs off in
+          (x, b.dec env rp obj rs (off + a.len)));
+    }
+
+  let ( let+ ) s f = map f s
+  let ( and+ ) = both
+
+  let list l =
+    {
+      nodes = List.concat_map (fun s -> s.nodes) l;
+      len = List.fold_left (fun n s -> n + s.len) 0 l;
+      dec =
+        (fun env rp obj rs off ->
+          let _, l = List.fold_left (fun (off, acc) s -> (off + s.len, s.dec env rp obj rs off :: acc)) (off, []) l in
+          List.rev l);
+    }
+
+  let key = function Key (k, _) -> k | Frag _ -> assert false
+  let children = function Key (_, c) -> c | Frag _ -> assert false
+  let fragment = function Frag c -> c | Key _ -> assert false
+
+  let required s =
+    {
+      s with
+      dec =
+        (fun env rp obj rs off ->
+          match s.dec env rp obj rs off with
+          | Some v -> v
+          | None ->
+              let rp = match s.nodes with [ Fld _ ] -> G.Field (key rs.(off)) :: rp | _ -> rp in
+              raise (Fail (Null (List.rev rp))));
+    }
+
+  let catch s = { s with dec = (fun env rp obj rs off -> try Ok (s.dec env rp obj rs off) with Fail e -> Error e) }
+  let fail rp message = raise (Fail (Decode { path = List.rev rp; message }))
+
+  let member rp (obj : Jsont.object') k =
+    match List.find_opt (fun ((n, _), _) -> n = k) obj with Some (_, v) -> v | None -> fail rp ("no member " ^ k)
+
+  let read_typename rp obj k =
+    let rp = G.Field k :: rp in
+    match member rp obj k with String (s, _) -> s | _ -> fail rp "__typename: not a string"
+
+  let typename = { nodes = [ Typename ]; len = 1; dec = (fun _ rp obj rs off -> read_typename rp obj (key rs.(off))) }
+end
+
+let rec is_prefix p l = match (p, l) with [], _ -> true | x :: p, y :: l -> x = y && is_prefix p l | _ :: _, [] -> false
+
+(* A [null] at [rpath]: fails with the errors at or under it, if any. *)
+let null env rpath =
+  let path = List.rev rpath in
+  let owned = ref [] in
+  Array.iteri
+    (fun i (e : G.error) ->
+      if is_prefix path e.path then (
+        env.used.(i) <- true;
+        owned := e :: !owned))
+    env.errors;
+  match !owned with [] -> () | l -> raise (Fail (Field { path; errors = List.rev l }))
+
+module Field = struct
+  type ('a, 'b) typ = {
+    wrap : string -> string;
+    dec : (env -> G.path_item list -> Jsont.json -> 'a) -> env -> G.path_item list -> Jsont.json -> 'b;
+  }
+
+  let named =
+    {
+      wrap = Fun.id;
+      dec =
+        (fun f env rp j ->
+          match j with
+          | Null _ ->
+              null env rp;
+              None
+          | _ -> Some (f env rp j));
+    }
+
+  let non_null t =
+    {
+      wrap = (fun s -> t.wrap s ^ "!");
+      dec = (fun f env rp j -> match t.dec f env rp j with Some v -> v | None -> raise (Fail (Null (List.rev rp))));
+    }
+
+  let list t =
+    {
+      wrap = (fun s -> "[" ^ t.wrap s ^ "]");
+      dec =
+        (fun f env rp j ->
+          match j with
+          | Null _ ->
+              null env rp;
+              None
+          | Array (l, _) -> Some (List.mapi (fun i x -> t.dec f env (G.Index i :: rp) x) l)
+          | _ -> Selection.fail rp "not a list");
+    }
+
+  type arg = { name : string; typ : string; value : Jsont.json option }
+
+  let opt name typ codec v =
+    let value =
+      Option.map
+        (fun v ->
+          match Jsont.Json.encode codec v with
+          | Ok j -> j
+          | Error e -> invalid_arg (Printf.sprintf "argument %s: %s" name e))
+        v
+    in
+    { name; typ; value }
+
+  let arg name typ codec v = opt name typ codec (Some v)
+
+  let present (l : arg list) =
+    List.filter_map (fun (a : arg) -> Option.map (fun a_value -> { a_name = a.name; a_type = a.typ; a_value }) a.value) l
+
+  let field ?(args = []) name tname ty sub dec : (_, _) Selection.t =
+    let f = { name; args = present args; typ = ty.wrap tname; sub } in
+    {
+      nodes = [ Fld f ];
+      len = 1;
+      dec =
+        (fun env rp obj rs off ->
+          let k = Selection.key rs.(off) in
+          let rp = G.Field k :: rp in
+          ty.dec (dec (Selection.children rs.(off))) env rp (Selection.member rp obj k));
+    }
+
+  let scalar ?args name tname ty codec =
+    field ?args name tname ty None (fun _ _ rp j ->
+        match Jsont.Json.decode codec j with Ok v -> v | Error e -> Selection.fail rp e)
+
+  let obj ?args name tname ty (sel : (_, _) Selection.t) =
+    field ?args name tname ty (Some sel.nodes) (fun rs env rp j ->
+        match j with Object (obj, _) -> sel.dec env rp obj rs 0 | _ -> Selection.fail rp "not an object")
+
+  let on tname possible (sel : (_, _) Selection.t) : (_, _) Selection.t =
+    {
+      nodes = [ Typename; Cond (tname, sel.nodes) ];
+      len = 2;
+      dec =
+        (fun env rp obj rs off ->
+          if List.mem (Selection.read_typename rp obj (Selection.key rs.(off))) possible then
+            Some (sel.dec env rp obj (Selection.fragment rs.(off + 1)) 0)
+          else None);
+    }
+
+  type ('a, 'k) case = { tname : string; possible : string list; nodes : node list; cdec : 'a dec }
+
+  let case tname possible (sel : (_, _) Selection.t) = { tname; possible; nodes = sel.nodes; cdec = sel.dec }
+
+  let cases l ~other : (_, _) Selection.t =
+    let l = List.filter_map Fun.id l in
+    {
+      nodes = Typename :: List.map (fun c -> Cond (c.tname, c.nodes)) l;
+      len = 1 + List.length l;
+      dec =
+        (fun env rp obj rs off ->
+          let t = Selection.read_typename rp obj (Selection.key rs.(off)) in
+          let rec find i = function
+            | [] -> other t
+            | c :: _ when List.mem t c.possible -> c.cdec env rp obj (Selection.fragment rs.(off + 1 + i)) 0
+            | _ :: l -> find (i + 1) l
+          in
+          find 0 l);
+    }
+end
+
+module Id = struct
+  type 'k t = string
+
+  let of_string s = s
+  let to_string s = s
+  let jsont = Jsont.string
+  let equal = String.equal
+  let compare = String.compare
+  let pp = Format.pp_print_string
+end
+
+module Connection = struct
+  (* [[T]] whatever the schema says ([[T!]!] would print the same): the
+     type only tells the [nodes] fields of one object apart, which are
+     all of the same type. *)
+  let nodes_typ : ('a, 'a list) Field.typ =
+    {
+      wrap = (fun s -> "[" ^ s ^ "]");
+      dec =
+        (fun f env rp j ->
+          match j with
+          | Null _ ->
+              null env rp;
+              []
+          | Array (l, _) ->
+              List.concat
+                (List.mapi
+                   (fun i x ->
+                     let rp = G.Index i :: rp in
+                     match x with
+                     | Jsont.Null _ ->
+                         null env rp;
+                         []
+                     | _ -> [ f env rp x ])
+                   l)
+          | _ -> Selection.fail rp "not a list");
+    }
+
+  let nodes sel = Field.obj "nodes" "Node" nodes_typ sel
+
+  let page_info =
+    let open Selection in
+    Field.obj "pageInfo" "PageInfo"
+      Field.(non_null named)
+      (let+ has_next_page = Field.scalar "hasNextPage" "Boolean" Field.(non_null named) Jsont.bool
+       and+ end_cursor = Field.scalar "endCursor" "String" Field.named Jsont.string in
+       { G.has_next_page; end_cursor })
+end
+
+module Input = struct
+  type 'k t = (string * Jsont.json) list
+  type field = (string * Jsont.json) option
+
+  let field name codec v = Some (name, G.var codec v)
+  let opt name codec = function None -> None | Some v -> field name codec v
+  let make l = List.filter_map Fun.id l
+  let clear name t = List.filter (fun (n, _) -> n <> name) t @ [ (name, Jsont.Json.null ()) ]
+  let to_json t = Jsont.Json.object' (List.map (fun (n, v) -> Jsont.Json.mem (Jsont.Json.name n) v) t)
+  let jsont = Jsont.map ~kind:"input object" ~enc:to_json Jsont.json
+end
+
+(* Resolution: merging, aliases, and the blocks to print. *)
+
+type group = {
+  gid : int;
+  gname : string;
+  gargs : arg list;
+  gtyp : string;
+  leaf : bool;
+  conds : string list;  (** The type conditions it is under, innermost first. *)
+  mutable key : string;
+  mutable occs : (node list * res array ref) list;  (** Reversed. *)
+  mutable block : block option;  (** The merged sub-selection. *)
+  mutable vars : string list option;  (** Assigned when printed. *)
+}
+
+and block = { mutable items : item list  (** Reversed. *) }
+and item = I_group of group | I_typename | I_cond of string * block
+
+type skeleton = S_field of group * res array ref | S_typename | S_cond of skeleton array
+
+let same_args a b =
+  List.length a = List.length b
+  && List.for_all2 (fun x y -> x.a_name = y.a_name && x.a_type = y.a_type && Jsont.Json.equal x.a_value y.a_value) a b
+
+let rec resolve ~merge nodes =
+  let groups = ref [] and n = ref 0 in
+  (* Leaves merge across type conditions (they are the same field), and
+     fields with a sub-selection only under the same ones: elsewhere, they
+     get their own response key rather than the sub-selections of the
+     others. *)
+  let group conds (f : fld) =
+    let leaf = f.sub = None in
+    match
+      if merge then
+        List.find_opt
+          (fun g ->
+            g.gname = f.name && g.gtyp = f.typ && g.leaf = leaf && same_args g.gargs f.args && (leaf || g.conds = conds))
+          !groups
+      else None
+    with
+    | Some g -> g
+    | None ->
+        incr n;
+        let g =
+          {
+            gid = !n;
+            gname = f.name;
+            gargs = f.args;
+            gtyp = f.typ;
+            leaf;
+            conds;
+            key = f.name;
+            occs = [];
+            block = None;
+            vars = None;
+          }
+        in
+        groups := g :: !groups;
+        g
+  in
+  let add block item =
+    let present =
+      List.exists
+        (fun i -> match (i, item) with I_group g, I_group g' -> g.gid = g'.gid | I_typename, I_typename -> true | _ -> false)
+        block.items
+    in
+    if not present then block.items <- item :: block.items
+  in
+  let cond block t =
+    match List.find_map (function I_cond (t', b) when t' = t -> Some b | _ -> None) block.items with
+    | Some b -> b
+    | None ->
+        let b = { items = [] } in
+        block.items <- I_cond (t, b) :: block.items;
+        b
+  in
+  let rec walk conds block nodes =
+    Array.of_list
+      (List.map
+         (function
+           | Fld f ->
+               let g = group conds f in
+               let r = ref [||] in
+               g.occs <- (Option.value f.sub ~default:[], r) :: g.occs;
+               add block (I_group g);
+               S_field (g, r)
+           | Typename ->
+               add block I_typename;
+               S_typename
+           | Cond (t, nodes) -> S_cond (walk (t :: conds) (cond block t) nodes))
+         nodes)
+  in
+  let top = { items = [] } in
+  let sk = walk [] top nodes in
+  let groups = List.rev !groups in
+  (* Response keys: a field's name, unless several groups have it. *)
+  let count name = List.length (List.filter (fun g -> g.gname = name) groups) in
+  let used = Hashtbl.create 17 in
+  Hashtbl.replace used "__typename" ();
+  List.iter (fun g -> if count g.gname = 1 then Hashtbl.replace used g.gname ()) groups;
+  let next = Hashtbl.create 17 in
+  List.iter
+    (fun g ->
+      if count g.gname > 1 then begin
+        let rec fresh i =
+          let k = Printf.sprintf "%s_%d" g.gname i in
+          if Hashtbl.mem used k then fresh (i + 1) else (k, i)
+        in
+        let k, i = fresh (Option.value (Hashtbl.find_opt next g.gname) ~default:1) in
+        Hashtbl.replace used k ();
+        Hashtbl.replace next g.gname (i + 1);
+        g.key <- k
+      end)
+    groups;
+  (* Sub-selections: those of a group's occurrences, resolved together. *)
+  List.iter
+    (fun g ->
+      if not g.leaf then begin
+        let occs = List.rev g.occs in
+        let res, block = resolve ~merge:true (List.concat_map fst occs) in
+        g.block <- Some block;
+        ignore
+          (List.fold_left
+             (fun off (sub, r) ->
+               let len = List.length sub in
+               r := Array.sub res off len;
+               off + len)
+             0 occs)
+      end)
+    groups;
+  let rec res = function
+    | S_field (g, r) -> Key (g.key, !r)
+    | S_typename -> Key ("__typename", [||])
+    | S_cond a -> Frag (Array.map res a)
+  in
+  (Array.map res sk, top)
+
+(* Printing. *)
+
+type printer = { buf : Buffer.t; mutable vars : (string * string * Jsont.json) list; var_names : (string, unit) Hashtbl.t }
+
+let rec items block =
+  List.filter (function I_cond (_, b) -> items b <> [] | I_group _ | I_typename -> true) (List.rev block.items)
+
+let rec print_set p indent block =
+  let pad = String.make (2 * (indent + 1)) ' ' in
+  Buffer.add_string p.buf "{\n";
+  (match items block with
+  | [] -> Buffer.add_string p.buf (pad ^ "__typename\n")
+  | l -> List.iter (print_item p (indent + 1)) l);
+  Buffer.add_string p.buf (String.make (2 * indent) ' ' ^ "}")
+
+and print_item p indent item =
+  let b = p.buf in
+  Buffer.add_string b (String.make (2 * indent) ' ');
+  (match item with
+  | I_typename -> Buffer.add_string b "__typename"
+  | I_cond (t, block) ->
+      Buffer.add_string b ("... on " ^ t ^ " ");
+      print_set p indent block
+  | I_group g ->
+      if g.key <> g.gname then Buffer.add_string b (g.key ^ ": ");
+      Buffer.add_string b g.gname;
+      let vars =
+        match g.vars with
+        | Some v -> v
+        | None ->
+            let v = List.map (fun a -> variable p a) g.gargs in
+            g.vars <- Some v;
+            v
+      in
+      if g.gargs <> [] then begin
+        Buffer.add_char b '(';
+        Buffer.add_string b (String.concat ", " (List.map2 (fun a v -> a.a_name ^ ": $" ^ v) g.gargs vars));
+        Buffer.add_char b ')'
+      end;
+      Option.iter
+        (fun block ->
+          Buffer.add_char b ' ';
+          print_set p indent block)
+        g.block);
+  Buffer.add_char b '\n'
+
+(* A variable for an argument: named after it, numbered from 2 if the
+   name is taken. *)
+and variable p a =
+  let rec fresh i =
+    let v = if i = 1 then a.a_name else Printf.sprintf "%s_%d" a.a_name i in
+    if Hashtbl.mem p.var_names v then fresh (i + 1) else v
+  in
+  let v = fresh 1 in
+  Hashtbl.replace p.var_names v ();
+  p.vars <- (v, a.a_type, a.a_value) :: p.vars;
+  v
+
+module Request = struct
+  type t = { query : string; variables : (string * Jsont.json) list; operation_name : string option }
+
+  let to_json r =
+    let mem n v = Jsont.Json.mem (Jsont.Json.name n) v in
+    Jsont.Json.object'
+      ([ mem "query" (Jsont.Json.string r.query) ]
+      @ (match r.variables with [] -> [] | l -> [ mem "variables" (Jsont.Json.object' (List.map (fun (n, v) -> mem n v) l)) ])
+      @ match r.operation_name with Some o -> [ mem "operationName" (Jsont.Json.string o) ] | None -> [])
+end
+
+type plan = { request : Request.t; res : res array }
+
+let plan ~mutation ?operation_name (sel : (_, _) Selection.t) =
+  let res, block = resolve ~merge:(not mutation) sel.nodes in
+  let p = { buf = Buffer.create 256; vars = []; var_names = Hashtbl.create 17 } in
+  print_set p 0 block;
+  let body = Buffer.contents p.buf in
+  let vars = List.rev p.vars in
+  let query =
+    String.concat ""
+      [
+        (if mutation then "mutation" else "query");
+        (match operation_name with Some o -> " " ^ o | None -> "");
+        (match vars with
+        | [] -> ""
+        | l -> "(" ^ String.concat ", " (List.map (fun (v, t, _) -> "$" ^ v ^ ": " ^ t) l) ^ ")");
+        " ";
+        body;
+        "\n";
+      ]
+  in
+  { request = { query; variables = List.map (fun (v, _, j) -> (v, j)) vars; operation_name }; res }
+
+let decode_plan plan (sel : (_, _) Selection.t) (reply : Jsont.json G.reply) =
+  match reply.data with
+  | None -> (
+      match reply.errors with
+      | [] -> Error (Error.Decode { path = []; message = "no data" })
+      | l -> Error (Error.Rejected l))
+  | Some (Object (obj, _)) -> (
+      let errors = Array.of_list reply.errors in
+      let env = { errors; used = Array.make (Array.length errors) false } in
+      match sel.dec env [] obj plan.res 0 with
+      | v -> (
+          match List.filteri (fun i _ -> not env.used.(i)) reply.errors with
+          | [] -> Ok v
+          | errors -> Error (Error.Field { path = []; errors }))
+      | exception Fail e -> Error e)
+  | Some _ -> Error (Error.Decode { path = []; message = "data: not an object" })
+
+let op ~mutation ?base_url ?path ?operation_name sel =
+  let plan = plan ~mutation ?operation_name sel in
+  let r = plan.request in
+  let o =
+    G.op ?base_url ?path ?operation_name ~variables:r.variables ~idempotent:(not mutation) ~query:r.query Jsont.json
+  in
+  match o.response with
+  | R.Json c -> { o with response = R.Json (Jsont.map ~kind:"GraphQL response" ~dec:(decode_plan plan sel) c) }
+
+module Root (M : sig
+  type k
+
+  val mutation : bool
+end) =
+struct
+  type 'a t = ('a, M.k) Selection.t
+
+  let request ?operation_name sel = (plan ~mutation:M.mutation ?operation_name sel).request
+  let decode sel reply = decode_plan (plan ~mutation:M.mutation sel) sel reply
+  let op ?base_url ?path ?operation_name sel = op ~mutation:M.mutation ?base_url ?path ?operation_name sel
+end
+
+module Query = Root (struct
+  type k = query
+
+  let mutation = false
+end)
+
+module Mutation = Root (struct
+  type k = mutation
+
+  let mutation = true
+end)
+
+let result = function Ok r -> r | Error e -> Error (Error.of_failure e)
+
+module Make (Runner : R.RUNNER) = struct
+  let run client op = Runner.Io.bind (Runner.run client op) (fun r -> Runner.Io.return (result r))
+end

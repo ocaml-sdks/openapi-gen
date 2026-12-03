@@ -1,0 +1,6 @@
+; Typed GraphQL selections (queries as values: printed, sent with
+; Openapi_graphql, decoded), without I/O.
+(library
+ (name openapi_graphql_selection)
+ (public_name openapi-runtime.graphql-selection)
+ (libraries openapi_graphql openapi_runtime jsont))
