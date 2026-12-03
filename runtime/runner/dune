@@ -1,0 +1,8 @@
+; What the runners (openapi-lwt, openapi-eio, openapi-async) share, and
+; front ends' runtimes with them: errors, HTTP requests and responses,
+; retries, redirects, pacing, the response cache, logs, settings, and the
+; APIs the runners are instantiated with.
+(library
+ (name openapi_runner)
+ (public_name openapi-runtime.runner)
+ (libraries openapi_runtime jsont jsont.bytesrw ptime))

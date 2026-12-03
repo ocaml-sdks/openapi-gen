@@ -64,8 +64,8 @@ profiles keep `int` for integers whose format does not say otherwise;
 JavaScript or WebAssembly.
 
 `Github.Client.all` and `fold_pages` follow the pages. Credentials can
-also be given to a client (`Github.Client.make (Openapi_runtime.Token t)`;
-`Openapi_runtime.Headers []` for none: GitHub answers public requests
+also be given to a client (`Github.Client.make (Openapi_runner.Token t)`;
+`Openapi_runner.Headers []` for none: GitHub answers public requests
 anonymously), or per call (`Github.run ~auth`). `GITHUB_LOG=debug` logs
 the requests.
 
@@ -76,7 +76,7 @@ from the library's name). Profiles can say otherwise: Anthropic's reads
 `ANTHROPIC_API_KEY` into the `x-api-key` header, and sends
 `anthropic-version` with every request.
 
-Failed requests are retried (`Openapi_runtime.Retry`), twice by default:
+Failed requests are retried (`Openapi_runner.Retry`), twice by default:
 
 - rate limits (429; with GitHub's rules, `Retry.github_rules`, also its
   403s: `x-ratelimit-remaining: 0`, or a secondary limit), whatever the
@@ -102,10 +102,10 @@ do. Successful responses report their rate-limit headers to the logger
 
 Redirects (301, 302, 307, 308; 303 as a `GET`) are followed by the
 runners, up to 5, keeping credentials only on the same origin
-(`Openapi_runtime.Redirect`), except for operations that only redirect
+(`Openapi_runner.Redirect`), except for operations that only redirect
 (their response is `Raw`, e.g. GitHub's downloads: the `Location` is the
 answer); `~follow_redirects` says otherwise. An API can pace its requests
-(`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
+(`Api.pacing`, `Openapi_runner.Pacing`): GitHub's (`github` profile)
 sends at most 4 at once, mutations one at a time and a second apart.
 
 GitHub's GraphQL API (v4) is not OpenAPI: two packages of this
@@ -164,7 +164,7 @@ has a few types written as it is to emit them.
 For GitHub, also:
 
 - **Conditional requests**: a client made with a cache
-  (`Github.Client.make ~cache:(Openapi_runtime.Cache.lru ()) auth`) sends
+  (`Github.Client.make ~cache:(Openapi_runner.Cache.lru ()) auth`) sends
   `If-None-Match` (or `If-Modified-Since`) with a `GET` it has answered
   before, and decodes the stored response on a `304`, which GitHub does
   not count against its primary rate limit. Entries are per URL and
@@ -175,7 +175,7 @@ For GitHub, also:
   `application/vnd.github.star+json` (dated stargazers): they replace the
   operation's headers of the same names.
 - **Response headers**: `~on_response:(fun ~status ~headers -> ...)` sees
-  every response, e.g. `X-Poll-Interval` (`Openapi_runtime.poll_interval`)
+  every response, e.g. `X-Poll-Interval` (`Openapi_runner.poll_interval`)
   when polling notifications or events.
 - **Errors must not be ignored**: GitHub may restrict or suspend an
   integration that keeps sending requests that fail (4xx or 5xx, rate
@@ -187,7 +187,7 @@ For GitHub, also:
 | Package | Contents |
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library (`Openapi_gen`), for other front ends |
-| `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events) and what the runners share (requests, errors, retries, logs, settings) |
+| `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events); `Openapi_runner` (`openapi-runtime.runner`): what the runners share (requests, errors, credentials, retries, logs, settings, `API`) |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
 | `openapi-lwt-curl` | Native backend: libcurl (ocurl), one multi handle driven by a worker thread: connections reused, HTTP/2 multiplexed |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
@@ -201,9 +201,9 @@ For GitHub, also:
 (the generator, generated code, the runtime, graphql-select and the Lwt
 runners) work with OCaml ≥ 4.14.
 
-The runners are functors over an API (`Openapi_runtime.API`: its default
+The runners are functors over an API (`Openapi_runner.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
-include the instance for `Openapi_runtime.Default_api` (`OPENAPI_TOKEN`,
+include the instance for `Openapi_runner.Default_api` (`OPENAPI_TOKEN`,
 no default base URL). The libcurl backends (`openapi-lwt-curl`,
 `openapi-async`) share one pool of connections per program (keep-alive,
 HTTP/2 multiplexing, DNS and TLS session caches); a request that may not
@@ -230,11 +230,12 @@ itself.
   to an intermediate representation, `emit.ml`: `.mli`/`.ml` output,
   `overrides.ml`, `main.ml`: `openapi-gen`), and its tests (`gen/test`: a
   3.1 specification, Anthropic's, and schemas shared by two groups).
-- `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
+- `runtime/`: `Openapi_runtime` (and `runtime/runner/`: `Openapi_runner`); `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
 - `graphql-select/`: `Graphql_select`; `graphql-select-openapi/`:
   `Graphql_select_openapi`.
-- `test/`: the runtime's tests, `graphql-select`'s (`test/graphql-select`)
+- `test/`: the runtime's tests (`test/doc`: the documentation of SDK
+  runtimes built on it), `graphql-select`'s (`test/graphql-select`)
   and `graphql-select-openapi`'s (`test/graphql`,
   `test/graphql-selection`: typed selections, with a few of GitHub's
   types).

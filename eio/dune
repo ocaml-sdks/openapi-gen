@@ -3,5 +3,5 @@
 (library
  (name openapi_eio)
  (public_name openapi-eio)
- (libraries openapi_runtime cstruct eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
+ (libraries openapi_runtime openapi_runner cstruct eio cohttp cohttp-eio http uri tls tls-eio x509 ca-certs domain-name
   mirage-crypto-rng mirage-crypto-rng.unix))

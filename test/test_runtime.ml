@@ -2,7 +2,10 @@
    credentials), Retry-After and retry predicates, errors, settings from
    the environment and log events. *)
 
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let base_url = "https://api.example.com/v1"
 

@@ -27,10 +27,10 @@ let () =
              let* _ = Anthropic.Client.run client (Models.get ~model_id:"no-such-model" ()) in
              Lwt.return (print_endline "no-such-model: found?!"))
            (function
-             | Openapi_lwt.Error e -> Lwt.return (Format.printf "no-such-model: %a@." Openapi_runtime.pp_error e)
+             | Openapi_lwt.Error e -> Lwt.return (Format.printf "no-such-model: %a@." Openapi_runner.pp_error e)
              | e -> Lwt.fail e))
        (function
          | Openapi_lwt.Error e ->
-             Format.printf "error: %a@." Openapi_runtime.pp_error e;
+             Format.printf "error: %a@." Openapi_runner.pp_error e;
              Lwt.return_unit
          | e -> Lwt.fail e))

@@ -1,4 +1,7 @@
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let ( let* ) = Lwt.bind
 
@@ -16,7 +19,7 @@ let no_retry = R.Retry.none
 let with_timeout timeout p =
   Lwt.pick [ p; Lwt.map (fun () -> Stdlib.Error `Timeout) (Openapi_http.sleep (Float.max 0. timeout)) ]
 
-(* Reporting to the log function (Openapi_runtime.Log). *)
+(* Reporting to the log function (Openapi_runner.Log). *)
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
 let error_msg = function Failure m -> m | e -> Printexc.to_string e
@@ -44,7 +47,7 @@ module L = R.Loop (struct
   let fail = Lwt.fail
 end)
 
-(* Pacing (Openapi_runtime.Pacing): pools of nothing as semaphores. *)
+(* Pacing (Openapi_runner.Pacing): pools of nothing as semaphores. *)
 type limiter = {
   pacing : R.Pacing.t;
   all : unit Lwt_pool.t option;
@@ -71,7 +74,7 @@ let pace lim ~meth f =
         if d > 0. then Lwt.bind (Openapi_http.sleep d) (fun () -> use lim.all f) else use lim.all f)
   else use lim.all f
 
-(* The retry and redirect loop (Openapi_runtime.Loop). *)
+(* The retry and redirect loop (Openapi_runner.Loop). *)
 let loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
   L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now:Openapi_http.now
     ~sleep:Openapi_http.sleep ~pace:(pace limiter) request once

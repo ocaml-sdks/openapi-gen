@@ -2,7 +2,7 @@
    answering data, errors, a partial result, rate limits in a 200, a 502
    and a 2-page connection. [run client ~id]: one line per case, its
    outcome first ("ok" or "error"). *)
-module R = Openapi_runtime
+module R = Openapi_runner
 module G = Graphql_select_openapi
 module Response = Graphql_select.Response
 

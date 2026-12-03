@@ -100,13 +100,13 @@ type t = {
           bearer token). *)
   retry_rules : string option;
       (** The generated [Api]'s retry rules ([retry_rules], an
-          [Openapi_runtime.Retry.rules]): an OCaml expression, in the scope
-          of the runtime module (e.g. ["{ Retry.default_rules with
+          [Openapi_runner.Retry.rules]): an OCaml expression, in the scope
+          of [Openapi_runner] (e.g. ["{ Retry.default_rules with
           rate_limit_delay = 60. }"]); default: [Retry.default_rules]. *)
   pacing : string option;
       (** The generated [Api]'s pacing ([pacing], an
-          [Openapi_runtime.Pacing.t]): an OCaml expression, in the scope of
-          the runtime module; default: [Pacing.none]. *)
+          [Openapi_runner.Pacing.t]): an OCaml expression, in the scope of
+          [Openapi_runner]; default: [Pacing.none]. *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)

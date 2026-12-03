@@ -1,4 +1,7 @@
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 type t = {
   net : [ `Generic ] Eio.Net.ty Eio.Resource.t;
@@ -135,7 +138,7 @@ module L = R.Loop (struct
   let fail e = raise e
 end)
 
-(* Pacing (Openapi_runtime.Pacing), with Eio's semaphores. *)
+(* Pacing (Openapi_runner.Pacing), with Eio's semaphores. *)
 type limiter = {
   pacing : R.Pacing.t;
   all : Eio.Semaphore.t option;
@@ -188,7 +191,7 @@ let on_switch ?(committed = fun () -> false) once ~attempt:_ ~response ~received
   in
   match r with `Outcome o -> o | `Raise (e, bt) -> Printexc.raise_with_backtrace e bt
 
-(* The retry and redirect loop (Openapi_runtime.Loop). *)
+(* The retry and redirect loop (Openapi_runner.Loop). *)
 let loop ?committed ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
   L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth)
     ~now:(fun () -> Eio.Time.now t.clock)

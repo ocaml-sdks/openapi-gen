@@ -12,7 +12,7 @@
  (name robust_check)
  (modules check)
  (wrapped false)
- (libraries robust_check_headers openapi-lwt openapi-runtime lwt jsont))
+ (libraries robust_check_headers openapi-lwt openapi-runtime openapi-runtime.runner lwt jsont))
 
 (executable
  (name native)
@@ -35,7 +35,7 @@
 (executable
  (name native_eio)
  (modules native_eio)
- (libraries robust_check_headers openapi-runtime openapi-eio jsont
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-eio jsont
   (select native_eio.ml from
    (eio eio_main cstruct -> native_eio.real.ml)
    (-> native_eio.missing.ml))))
@@ -43,4 +43,4 @@
 (executable
  (name native_async)
  (modules native_async)
- (libraries robust_check_headers openapi-runtime openapi-async jsont async_kernel async_unix core unix))
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async jsont async_kernel async_unix core unix))

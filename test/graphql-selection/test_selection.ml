@@ -3,7 +3,10 @@
    conditions, empty selections, mutations), and canned responses decoded
    through the operations (partial data, errors routed by path, requests
    without data, nulls, unknown enum values and union members). *)
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 module S = Graphql_select
 module O = Graphql_select_openapi
 open Github_graphql

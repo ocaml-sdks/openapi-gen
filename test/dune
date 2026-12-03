@@ -3,7 +3,7 @@
 (test
  (name test_runtime)
  (package openapi-runtime)
- (libraries openapi_runtime jsont jsont.bytesrw ptime)
+ (libraries openapi_runtime openapi_runner jsont jsont.bytesrw ptime)
  ; [@@if]: the domains of the pacing check, on OCaml 5 only.
  (preprocess (pps ppx_devtools-optcomp))
  (action

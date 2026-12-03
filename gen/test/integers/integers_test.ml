@@ -2,7 +2,10 @@
    (values an OCaml int does not hold with js_of_ocaml or wasm_of_ocaml),
    encoding, parameters and forms. *)
 module N = Gen_test_integers.Networks
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let u = R.Uint32.to_string
 let opt f = function Some v -> f v | None -> "-"

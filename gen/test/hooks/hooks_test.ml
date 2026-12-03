@@ -1,6 +1,9 @@
 (* Code generated with the hooks of other front ends (hooks_gen.ml). *)
 module T = Gen_test_hooks.Things
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let auth = R.Headers []
 

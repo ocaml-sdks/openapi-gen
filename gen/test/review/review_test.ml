@@ -2,7 +2,10 @@
    OpenAPI 3.1), components named with RFC 6901 and percent escapes, an
    x-zero-default member, and a form with named fields. *)
 module P = Gen_test_review.Pets
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let () =
   let get s =

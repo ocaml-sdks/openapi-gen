@@ -2,7 +2,10 @@
    3.1), without calling the API: a Messages request built with make, a
    typical response decoded, and the two kinds of paginated lists. *)
 module M = Anthropic_test_api.Messages
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let () =
   let op =

@@ -167,7 +167,7 @@ Effects give the monadic half in direct style. They do not recover applicative s
 
 ### API
 
-The handler is a functor over a runner (`Openapi_runtime.RUNNER`): between rounds it only sends a batch and waits for the replies, which any runner can do, so it returns the runner's `'a io`. With Eio that is `'a` itself; with Lwt it is `'a Lwt.t`, and the fibres still run in direct style inside the handler.
+The handler is a functor over a runner (`Openapi_runner.RUNNER`): between rounds it only sends a batch and waits for the replies, which any runner can do, so it returns the runner's `'a io`. With Eio that is `'a` itself; with Lwt it is `'a Lwt.t`, and the fibres still run in direct style inside the handler.
 
 ```ocaml
 val Github.run : Client.t -> (unit -> 'a) -> 'a io

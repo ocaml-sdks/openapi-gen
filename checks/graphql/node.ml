@@ -1,7 +1,7 @@
 (* node node.bc.js BASE_URL: the GraphQL checks (cases.ml) with the fetch
    backend (openapi-lwt-js). *)
 module Api = struct
-  include Openapi_runtime.Default_api
+  include Openapi_runner.Default_api
 
   let retry_rules = Cases.rules
 end
@@ -19,4 +19,4 @@ let () =
         (fun s ->
           print_string s;
           flush stdout)
-        (C.run (M.Client.make ~base_url (Openapi_runtime.Headers [])) ~id))
+        (C.run (M.Client.make ~base_url (Openapi_runner.Headers [])) ~id))

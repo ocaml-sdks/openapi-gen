@@ -1,6 +1,6 @@
 (* The github profile's code: responses by status, and the Api. *)
 module G = Gen_test_github
-module R = Openapi_runtime
+module R = Openapi_runner
 
 let () =
   let stats status body =

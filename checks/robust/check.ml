@@ -3,7 +3,10 @@
    cohttp) and with fetch (node). [now] gives the time in seconds. *)
 
 let ( let* ) = Lwt.bind
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let hits_jsont = Jsont.Object.map Fun.id |> Jsont.Object.mem "hits" Jsont.int ~enc:Fun.id |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
