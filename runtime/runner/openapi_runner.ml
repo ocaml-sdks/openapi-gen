@@ -181,7 +181,7 @@ let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth (op : _ op
     | Some (Json_body (t, v)) -> (
         match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
         | Ok s -> (Some s, [ ("Content-Type", "application/json") ])
-        | Error e -> invalid_arg ("Openapi_runtime.to_http: " ^ e))
+        | Error e -> invalid_arg ("Openapi_runner.to_http: " ^ e))
     | Some (Raw_body { content_type; data }) -> (Some data, [ ("Content-Type", content_type) ])
     | Some (Multipart_body parts) ->
         let content_type, data = Multipart.encode parts in
@@ -204,8 +204,8 @@ let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth (op : _ op
   let headers = auth_headers @ content_type @ user_agent @ op.headers in
   List.iter
     (fun (k, v) ->
-      check_header_name ~what:"Openapi_runtime.to_http" k;
-      check_header_value ~what:"Openapi_runtime.to_http" v)
+      check_header_name ~what:"Openapi_runner.to_http" k;
+      check_header_value ~what:"Openapi_runner.to_http" v)
     headers;
   let base_url = strip_trailing_slash base_url in
   { meth; url = base_url ^ op.path ^ query; headers; body }
@@ -378,12 +378,12 @@ module Retry = struct
 
   let make ?(max_retries = default.max_retries) ?(initial_delay = default.initial_delay) ?(max_delay = default.max_delay)
       ?(max_retry_after = default.max_retry_after) ?rate_limit_delay () =
-    if max_retries < 0 then invalid_arg "Openapi_runtime.Retry.make: max_retries < 0";
-    if not (initial_delay >= 0.) then invalid_arg "Openapi_runtime.Retry.make: initial_delay < 0";
-    if not (max_delay >= 0.) then invalid_arg "Openapi_runtime.Retry.make: max_delay < 0";
-    if not (max_retry_after >= 0.) then invalid_arg "Openapi_runtime.Retry.make: max_retry_after < 0";
+    if max_retries < 0 then invalid_arg "Openapi_runner.Retry.make: max_retries < 0";
+    if not (initial_delay >= 0.) then invalid_arg "Openapi_runner.Retry.make: initial_delay < 0";
+    if not (max_delay >= 0.) then invalid_arg "Openapi_runner.Retry.make: max_delay < 0";
+    if not (max_retry_after >= 0.) then invalid_arg "Openapi_runner.Retry.make: max_retry_after < 0";
     (match rate_limit_delay with
-    | Some d when not (d >= 0.) -> invalid_arg "Openapi_runtime.Retry.make: rate_limit_delay < 0"
+    | Some d when not (d >= 0.) -> invalid_arg "Openapi_runner.Retry.make: rate_limit_delay < 0"
     | _ -> ());
     { max_retries; initial_delay; max_delay; max_retry_after; rate_limit_delay }
 
@@ -764,10 +764,10 @@ module Pacing = struct
   let none = { max_concurrent = None; max_concurrent_mutations = None; mutation_interval = 0. }
 
   let make ?max_concurrent ?max_concurrent_mutations ?(mutation_interval = 0.) () =
-    let check what = function Some n when n < 1 -> invalid_arg ("Openapi_runtime.Pacing.make: " ^ what ^ " < 1") | _ -> () in
+    let check what = function Some n when n < 1 -> invalid_arg ("Openapi_runner.Pacing.make: " ^ what ^ " < 1") | _ -> () in
     check "max_concurrent" max_concurrent;
     check "max_concurrent_mutations" max_concurrent_mutations;
-    if not (mutation_interval >= 0.) then invalid_arg "Openapi_runtime.Pacing.make: mutation_interval < 0";
+    if not (mutation_interval >= 0.) then invalid_arg "Openapi_runner.Pacing.make: mutation_interval < 0";
     { max_concurrent; max_concurrent_mutations; mutation_interval }
 
   let mutating meth = match String.uppercase_ascii meth with "GET" | "HEAD" | "OPTIONS" -> false | _ -> true
@@ -1119,7 +1119,7 @@ struct
       | None when P.credentials = [] -> Headers []
       | None ->
           failwith
-            (Printf.sprintf "Openapi_runtime.Env_api.config_from_env: set %s"
+            (Printf.sprintf "Openapi_runner.Env_api.config_from_env: set %s"
                (String.concat " or " (List.map fst P.credentials)))
     in
     let log = match log with Some _ -> log | None -> log_from_env ~getenv () in

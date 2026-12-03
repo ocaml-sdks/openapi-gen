@@ -276,7 +276,7 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   4 domains, 1000 reservations: distinct true, last 999
   none: 0.0
   mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true
-  Openapi_runtime.Pacing.make: max_concurrent < 1
+  Openapi_runner.Pacing.make: max_concurrent < 1
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes
@@ -297,7 +297,7 @@ x-api-key: k; anthropic-version: 2023-06-01
 == Env_api
 Token tok, http://localhost:8787, 5s, app/1, log true
 default base URL: - (the API's: https://api.github.com)
-no credentials: Openapi_runtime.Env_api.config_from_env: set GITHUB_TOKEN
+no credentials: Openapi_runner.Env_api.config_from_env: set GITHUB_TOKEN
 Default_api base URL: -
 replaced: User-Agent custom-sdk/1.0 <default>, all methods retried true, at most 4 at once
   their config_from_env: Token c, -
@@ -310,7 +310,7 @@ default headers:
   x-api-key: k; accept: application/vnd.github+json; x-github-api-version: 2022-11-28; Content-Type: application/json; User-Agent: app/1 <default>
   x-api-key: k; accept: application/vnd.github+json; x-github-api-version: 2022-11-28; User-Agent: app/1 <default>
   x-api-key: k; x-github-api-version: 2022-11-28; User-Agent: app/1 <default>; Accept: application/octet-stream; Content-Type: application/x-ndjson
-no credentials: Openapi_runtime.Env_api.config_from_env: set ANTHROPIC_API_KEY
+no credentials: Openapi_runner.Env_api.config_from_env: set ANTHROPIC_API_KEY
 == Log
 OPENAPI_LOG=-: false
 OPENAPI_LOG=debug: true
