@@ -360,7 +360,9 @@ struct
     let ack () =
       Mutex.lock t.lock;
       t.unacked <- t.unacked - 1;
-      let resume = t.blocked && t.unacked < window in
+      (* Half the window, so that a slow reader does not pause and resume
+         the transfer at each chunk. *)
+      let resume = t.blocked && t.unacked <= window / 2 in
       if resume then t.blocked <- false;
       Mutex.unlock t.lock;
       if resume then submit w (Resume t)
