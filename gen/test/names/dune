@@ -1,9 +1,9 @@
 ; Names and types in Stripe's style (the stripe profile): an enum with the
 ; value "" (Empty, after the other values' names), and a value "empty";
 ; component names kept whole (deleted_customer, not customer), in a group
-; and in library mode (its main module); a union of one type (that type),
-; unless tagged (a member with one value), and an alias when it is a
-; component of a $ref;
+; and in library mode (its main module); a union of one type (that type,
+; unless its alternative has a tag and it is a component or the
+; alternative is inline; an alias when it is a component of a $ref);
 ; alternatives that are only "" (Stripe's "unset"), constant constructors. The interface is compared with
 ; the expected one; the code is compiled and run.
 (rule

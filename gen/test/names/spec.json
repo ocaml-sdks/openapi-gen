@@ -124,7 +124,20 @@
           "default_card": {
             "anyOf": [ { "$ref": "#/components/schemas/card" } ],
             "nullable": true,
-            "description": "The default card (a tagged union of one case)."
+            "description": "The default card (a union of one type, which has a tag)."
+          },
+          "source": { "$ref": "#/components/schemas/payment_source" },
+          "note": {
+            "description": "A tagged union of one inline case.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": { "enum": [ "text" ], "type": "string" },
+                  "text": { "type": "string" }
+                }
+              }
+            ]
           },
           "gender": {
             "type": "string",
@@ -141,6 +154,10 @@
             "nullable": true
           }
         }
+      },
+      "payment_source": {
+        "description": "A payment source: a tagged union, of one case so far.",
+        "oneOf": [ { "$ref": "#/components/schemas/card" } ]
       },
       "wrapped_address": {
         "description": "An address, as a union of one type.",

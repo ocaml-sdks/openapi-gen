@@ -305,6 +305,9 @@ type state = {
       (** the modules of component schemas defined elsewhere
           ([Profile.external_schema]): the name of the schema's module
           here, and whether it is an enum *)
+  mutable tagged_unions : json list option;
+      (** the component schemas that are tagged unions of one case (see
+          [single_alternative]), once computed *)
 }
 
 let component st kind name =
@@ -341,18 +344,46 @@ let one_value_member st j =
   in
   go 0 j
 
+(* The component schemas that are unions of one alternative with a tag. *)
+let tagged_unions st =
+  match st.tagged_unions with
+  | Some l -> l
+  | None ->
+      let l =
+        match Option.bind (member "components" st.spec) (member "schemas") with
+        | Some (`Assoc cs) ->
+            List.filter_map
+              (fun (_, c) ->
+                match (member "anyOf" c, member "oneOf" c) with
+                | Some (`List [ b ]), None | None, Some (`List [ b ]) when one_value_member st b -> Some c
+                | _ -> None)
+              cs
+        | _ -> []
+      in
+      st.tagged_unions <- Some l;
+      l
+
 (* A union of one type is that type: an [anyOf]/[oneOf] with only one
    alternative, as the spec uses them to attach keys to a $ref (Stripe's
    [anyOf: [{$ref}]] with [nullable] and a description), is rewritten as
    OpenAPI 3.1's with a [null] alternative are (see Openapi31): a $ref in a
    single-branch [allOf], or the alternative's members, then the schema's
-   own (its description, [nullable]...). Not when the alternative has a
-   tag (a member with one value): a tagged union of one case stays one. *)
+   own (its description, [nullable]...). A union whose alternative has a
+   tag (a member with one value) stays a tagged union of one case, its
+   constructor filling the tag (the alternative's own type has it as a
+   string), when it is declared as one: a component (Cloudflare's queues'
+   event-destination), an inline alternative, or a [discriminator]. A
+   union of one $ref where it is used (Stripe's, of objects with an
+   [object] member) is that type. *)
 let single_alternative st j =
   match j with
   | `Assoc kv -> (
       match (List.assoc_opt "anyOf" kv, List.assoc_opt "oneOf" kv) with
-      | Some (`List [ b ]), None | None, Some (`List [ b ]) when not (constraint_only [ b ] || one_value_member st b) -> (
+      | Some (`List [ b ]), None | None, Some (`List [ b ])
+        when not
+               (constraint_only [ b ]
+               || List.memq j (tagged_unions st)
+               || ((member "$ref" b = None || List.mem_assoc "discriminator" kv) && one_value_member st b)) -> (
           let outer = List.filter (fun (k, _) -> k <> "anyOf" && k <> "oneOf") kv in
           if List.exists (fun (k, _) -> List.mem k [ "allOf"; "properties"; "additionalProperties"; "items" ]) outer then None
           else
@@ -1694,7 +1725,7 @@ let map_op f op =
    [prefix], component names lose their area prefix unless [strip_area] is
    false (see [strip_prefix]). *)
 let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec ~group ~prefix () =
-  let st = { spec; prefix; strip_area; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 } in
+  let st = { spec; prefix; strip_area; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None } in
   let ops, skipped = operations st ~group in
   List.iter
     (fun name ->
@@ -1706,7 +1737,7 @@ let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec ~grou
 (* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
 let make_state ?(strip_area = true) ~(profile : Profile.t) ~spec ~prefix () =
-  { spec; prefix; strip_area; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8 }
+  { spec; prefix; strip_area; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None }
 
 (* The definitions of component schemas [names] (and of the types they
    define inline), for a front end placing them in modules of their own

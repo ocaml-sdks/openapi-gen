@@ -67,7 +67,9 @@ let () =
   print_endline (Result.get_ok (Jsont_bytesrw.encode_string C.Update_body_metadata.jsont Empty))
 
 let () =
-  match R.decode_json C.Customer.jsont {|{"id":"cus_1","object":"customer","default_card":{"id":"card_1","object":"card","last4":"4242"}}|} with
-  | Ok { default_card = Some { id; object_ = Card; _ }; _ } -> Printf.printf "default card: %s\n" id
-  | Ok _ -> print_endline "default card: ?"
+  let card = {|{"id":"card_1","object":"card","last4":"4242"}|} in
+  match R.decode_json C.Customer.jsont (Printf.sprintf {|{"id":"cus_1","object":"customer","default_card":%s,"source":%s}|} card card) with
+  | Ok { default_card = Some (c : C.Card.t); source = Some { id; object_ = Card; _ }; _ } ->
+      Printf.printf "default card: %s (%s), source: card %s\n" c.id c.object_ id
+  | Ok _ -> print_endline "default card, source: ?"
   | Error e -> print_endline e

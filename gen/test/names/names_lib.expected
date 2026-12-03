@@ -17,7 +17,9 @@ module Customers = Customers
 
 module Address = Schemas_customers.Address
 module Wrapped_address = Schemas_customers.Wrapped_address
-module Customer_default_card = Schemas_customers.Customer_default_card
+module Card = Schemas_customers.Card
+module Payment_source = Schemas_customers.Payment_source
+module Customer_note = Schemas_customers.Customer_note
 module Customer_level = Schemas_customers.Customer_level
 module Customer_tax_exempt = Schemas_customers.Customer_tax_exempt
 module Customer = Schemas_customers.Customer

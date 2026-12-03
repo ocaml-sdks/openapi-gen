@@ -28,8 +28,27 @@ end
 (** An address, as a union of one type. *)
 module Wrapped_address = Address
 
-(** The default card (a tagged union of one case). *)
-module Customer_default_card : sig
+(** Type of the [default_card] member of {!Customer.t}. *)
+module Card : sig
+  type t = {
+    id : string;
+    object_ : string;
+    last4 : string option;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    id:string ->
+    object_:string ->
+    ?last4:string ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
+(** A payment source: a tagged union, of one case so far. *)
+module Payment_source : sig
   type case =
     | Card
     | Other of Jsont.json
@@ -48,6 +67,29 @@ module Customer_default_card : sig
     id:string ->
     ?last4:string ->
     object_:case ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
+(** A tagged union of one inline case. *)
+module Customer_note : sig
+  type case =
+    | Text
+    | Other of Jsont.json
+        (** A [type] that was not known when these bindings were generated: the
+            object's members other than the common ones, [type] included. *)
+
+  type t = {
+    text : string option;
+    type_ : case;  (** The member [type] selects the case. *)
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?text:string ->
+    type_:case ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)
@@ -97,7 +139,9 @@ module Customer : sig
     object_ : string;
     address : Address.t option; (** The customer's address. *)
     billing_address : Wrapped_address.t option; (** An address, as a union of one type. *)
-    default_card : Customer_default_card.t option; (** The default card (a tagged union of one case). *)
+    default_card : Card.t option; (** The default card (a union of one type, which has a tag). *)
+    source : Payment_source.t option; (** A payment source: a tagged union, of one case so far. *)
+    note : Customer_note.t option; (** A tagged union of one inline case. *)
     gender : string option; (** The person's gender ("male" or "female"). *)
     level : Customer_level.t option; (** A level, where "empty" is not "". *)
     tax_exempt : Customer_tax_exempt.t option;
@@ -110,7 +154,9 @@ module Customer : sig
     object_:string ->
     ?address:Address.t ->
     ?billing_address:Wrapped_address.t ->
-    ?default_card:Customer_default_card.t ->
+    ?default_card:Card.t ->
+    ?source:Payment_source.t ->
+    ?note:Customer_note.t ->
     ?gender:string ->
     ?level:Customer_level.t ->
     ?tax_exempt:Customer_tax_exempt.t ->

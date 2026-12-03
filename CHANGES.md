@@ -282,10 +282,14 @@ it generates.
   - A union of one type (an `anyOf`/`oneOf` with one alternative) is that
     type, not a variant of one constructor and `Other` (342 of Stripe's
     types, 2 of GitHub's, 14 of Cloudflare's); its description and
-    `nullable` describe the use, as a single-branch `allOf`'s. A tagged
-    union of one case (its alternative has a member with one value, such
-    as Stripe's `object`) stays one, its tag a constructor
-    (`Normalise.ref_name`: `schema_ref_name` through such unions). A
+    `nullable` describe the use, as a single-branch `allOf`'s. A union
+    whose alternative has a tag (a member with one value) stays a tagged
+    union of one case, its tag a constructor, when it is declared as one: a
+    component, an inline alternative or a `discriminator` (Cloudflare's 15,
+    as before); a union of one `$ref` where it is used is that type even
+    then (Stripe's, of objects with an `object` member: `discount :
+    Discount.t option`). `Normalise.ref_name` is `schema_ref_name` through
+    unions of one type. A
     component that is an untagged union of one `$ref` is another name for
     that type (`module X = Y`), not a second identical record (Cloudflare's
     `cc_ApplicationDurableObjectsConfiguration` and 3 more).

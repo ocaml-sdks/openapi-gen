@@ -54,8 +54,10 @@ own copy of the schemas it uses. The profiles are `default`,
   - Unions of scalars collapse to the scalar, and a union of one type
     (an `anyOf`/`oneOf` with one alternative: Stripe's `anyOf: [{$ref}]`
     with `nullable`, 342 of its types) is that type, keeping the union's
-    description and `nullable`; unless it is tagged (its alternative has
-    a member with one value), as a union of several cases would be. A
+    description and `nullable`. A union whose alternative has a tag (a
+    member with one value) is still a tagged union of one case when it is
+    declared as one (a component, an inline alternative, a
+    `discriminator`), not when it is a `$ref` where it is used. A
     component that is such a union of a `$ref` is an alias of that type
     (`module X = Y`).
   - **Untagged unions** (463 in Cloudflare's API) become variants with one
