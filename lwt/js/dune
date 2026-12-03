@@ -2,5 +2,5 @@
  (name openapi_lwt_js)
  (public_name openapi-lwt-js)
  (implements openapi_lwt)
- (libraries js_of_ocaml js_of_ocaml-lwt)
+ (libraries openapi_runtime openapi_runner lwt js_of_ocaml js_of_ocaml-lwt)
  (preprocess (pps js_of_ocaml-ppx)))

@@ -4,4 +4,4 @@
  (name openapi_lwt_cohttp)
  (public_name openapi-lwt-cohttp)
  (implements openapi_lwt)
- (libraries cohttp cohttp-lwt cohttp-lwt-unix lwt lwt.unix unix uri))
+ (libraries openapi_runtime openapi_runner cohttp cohttp-lwt cohttp-lwt-unix http lwt lwt.unix unix uri))

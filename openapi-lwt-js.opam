@@ -2,10 +2,11 @@
 opam-version: "2.0"
 synopsis: "Backend of openapi-lwt using fetch (js_of_ocaml / wasm_of_ocaml)"
 description:
-  "Uses Js_of_ocaml.Fetch, Js_of_ocaml.Promise and Js_of_ocaml_lwt.Promise, released in js_of_ocaml 6.4.0."
+  "An implementation of the openapi-lwt virtual library, for js_of_ocaml and wasm_of_ocaml: the fetch API, through Js_of_ocaml.Fetch, Js_of_ocaml.Promise and Js_of_ocaml_lwt.Promise (js_of_ocaml >= 6.4.0)."
 maintainer: ["Jérôme Vouillon <jerome.vouillon@gmail.com>"]
 authors: ["Jérôme Vouillon"]
 license: "ISC"
+tags: ["openapi" "http" "lwt" "javascript"]
 homepage: "https://github.com/ocaml-sdks/openapi-gen"
 doc: "https://ocaml-sdks.github.io/openapi-gen/"
 bug-reports: "https://github.com/ocaml-sdks/openapi-gen/issues"
@@ -13,6 +14,8 @@ depends: [
   "ocaml" {>= "4.14"}
   "dune" {>= "3.18"}
   "openapi-lwt" {= version}
+  "openapi-runtime" {= version}
+  "lwt" {>= "5.7.0"}
   "js_of_ocaml" {>= "6.4.0"}
   "js_of_ocaml-ppx" {>= "6.4.0"}
   "js_of_ocaml-lwt" {>= "6.4.0"}

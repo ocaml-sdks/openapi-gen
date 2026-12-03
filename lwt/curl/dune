@@ -6,4 +6,4 @@
  (public_name openapi-lwt-curl)
  (implements openapi_lwt)
  (private_modules openapi_curl)
- (libraries curl lwt lwt.unix threads.posix unix))
+ (libraries openapi_runtime openapi_runner curl lwt lwt.unix threads.posix unix))

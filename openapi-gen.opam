@@ -6,6 +6,7 @@ description:
 maintainer: ["Jérôme Vouillon <jerome.vouillon@gmail.com>"]
 authors: ["Jérôme Vouillon"]
 license: "ISC"
+tags: ["openapi" "codegen" "rest" "bindings"]
 homepage: "https://github.com/ocaml-sdks/openapi-gen"
 doc: "https://ocaml-sdks.github.io/openapi-gen/"
 bug-reports: "https://github.com/ocaml-sdks/openapi-gen/issues"
@@ -18,6 +19,7 @@ depends: [
   "graphql-select-openapi" {= version & with-test}
   "jsont" {>= "0.4.0" & with-test}
   "bytesrw" {>= "0.1.0" & with-test}
+  "ptime" {>= "1.2.0" & with-test}
   "odoc" {with-doc}
 ]
 build: [
