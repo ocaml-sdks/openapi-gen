@@ -13,3 +13,4 @@ address[city]=Paris&metadata[a]=1&tags[0]=x&tags[1]=y
 "x": Other
 {"a":"1"}: Map
 ""
+default card: card_1

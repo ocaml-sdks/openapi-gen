@@ -325,17 +325,34 @@ let constraint_only l =
       | _ -> false)
     l
 
+(* Does a schema have a member that is a string enum of one value, its own
+   or from [allOf]? A union of it alone is then tagged (see [union_def]). *)
+let one_value_member st j =
+  let rec follow depth j =
+    match ref_target j with Some (k, n) when depth < 16 -> follow (depth + 1) (component st k n) | _ -> j
+  in
+  let rec go depth j =
+    let j = follow depth j in
+    depth < 16
+    && ((match member "properties" j with
+        | Some (`Assoc l) -> List.exists (fun (_, p) -> List.length (strings "enum" (follow depth p)) = 1) l
+        | _ -> false)
+       || match member "allOf" j with Some (`List l) -> List.exists (go (depth + 1)) l | _ -> false)
+  in
+  go 0 j
+
 (* A union of one type is that type: an [anyOf]/[oneOf] with only one
    alternative, as the spec uses them to attach keys to a $ref (Stripe's
    [anyOf: [{$ref}]] with [nullable] and a description), is rewritten as
    OpenAPI 3.1's with a [null] alternative are (see Openapi31): a $ref in a
    single-branch [allOf], or the alternative's members, then the schema's
-   own (its description, [nullable]...). *)
-let single_alternative j =
+   own (its description, [nullable]...). Not when the alternative has a
+   tag (a member with one value): a tagged union of one case stays one. *)
+let single_alternative st j =
   match j with
   | `Assoc kv -> (
       match (List.assoc_opt "anyOf" kv, List.assoc_opt "oneOf" kv) with
-      | Some (`List [ b ]), None | None, Some (`List [ b ]) when not (constraint_only [ b ]) -> (
+      | Some (`List [ b ]), None | None, Some (`List [ b ]) when not (constraint_only [ b ] || one_value_member st b) -> (
           let outer = List.filter (fun (k, _) -> k <> "anyOf" && k <> "oneOf") kv in
           if List.exists (fun (k, _) -> List.mem k [ "allOf"; "properties"; "additionalProperties"; "items" ]) outer then None
           else
@@ -359,7 +376,7 @@ let rec deref ?(seen = []) st j =
       | Some (`List [ single ])
         when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
           deref ~seen st single
-      | _ -> ( match single_alternative j with Some b -> deref ~seen st b | None -> j))
+      | _ -> ( match single_alternative st j with Some b -> deref ~seen st b | None -> j))
 
 (* The single-alternative unions [deref] unwraps from [j] ([j] included):
    their keys describe the use, as the union's did (a description,
@@ -375,7 +392,7 @@ let union_wrappers st j =
         | Some (`List [ single ])
           when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
             go seen single acc
-        | _ -> ( match single_alternative j with Some b -> go seen b (j :: acc) | None -> acc))
+        | _ -> ( match single_alternative st j with Some b -> go seen b (j :: acc) | None -> acc))
   in
   List.rev (go [] j [])
 
@@ -387,9 +404,21 @@ let rec schema_ref_name ?(seen = []) j =
       match member "allOf" j with
       | Some (`List [ single ]) when member "properties" j = None && List.length seen < 32 ->
           schema_ref_name ~seen:(() :: seen) single
+      | _ -> None)
+
+(* The component a schema refers to, as [schema_ref_name], through unions
+   of one type too (see [single_alternative]). *)
+let rec ref_name ?(seen = []) st j =
+  match ref_target j with
+  | Some ("schemas", n) -> Some n
+  | Some _ -> None
+  | None -> (
+      match member "allOf" j with
+      | Some (`List [ single ]) when member "properties" j = None && List.length seen < 32 ->
+          ref_name ~seen:(() :: seen) st single
       | _ -> (
-          match single_alternative j with
-          | Some b when List.length seen < 32 -> schema_ref_name ~seen:(() :: seen) b
+          match single_alternative st j with
+          | Some b when List.length seen < 32 -> ref_name ~seen:(() :: seen) st b
           | _ -> None))
 
 (* With an empty [prefix], strip the area prefix of the component name
@@ -584,7 +613,7 @@ let named st = function
   | `Cycle m -> ( match st.defining with m' :: _ when m' = m -> Self | _ -> Named m)
 
 let rec ty_of st ~hint j : ty =
-  match schema_ref_name j with
+  match ref_name st j with
   | Some cname when (not (is_simple st j)) && st.profile.external_schema cname <> None ->
       let m = Option.get (st.profile.external_schema cname) in
       let v = flatten st j in
@@ -785,7 +814,7 @@ and union_def st ~mname v branches =
           (fun i (b, vb) ->
             let target = deref st b in
             let with_member =
-              match (str "title" target, schema_ref_name b) with
+              match (str "title" target, ref_name st b) with
               | None, None -> distinguishing i vb
               | _ -> None
             in
@@ -813,7 +842,7 @@ and union_def st ~mname v branches =
               | Self -> mname
             in
             let base =
-              match (with_member, str "title" target, schema_ref_name b) with
+              match (with_member, str "title" target, ref_name st b) with
               | Some p, _, _ -> module_name ("with_" ^ p)
               | None, Some t, None when snake t <> "" -> module_name (snake t)
               | _ -> base
@@ -880,7 +909,7 @@ and union_def st ~mname v branches =
               if own = [] then None
               else
                 let base =
-                  match schema_ref_name b with
+                  match ref_name st b with
                   | Some n -> module_name (strip_prefix st n)
                   | None -> mname ^ "_" ^ constr
                 in
@@ -912,7 +941,7 @@ and union_def st ~mname v branches =
    operation: [module Update_body = Get_result]. *)
 let role_ty st ~hint j =
   let jd = deref st j in
-  if schema_ref_name j <> None || is_simple st jd then ty_of st ~hint j
+  if ref_name st j <> None || is_simple st jd then ty_of st ~hint j
   else
     let key = "i:" ^ Yojson.Safe.to_string jd in
     let reused = Hashtbl.mem st.keys key && not (Hashtbl.mem st.in_progress key) in

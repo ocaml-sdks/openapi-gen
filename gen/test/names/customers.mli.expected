@@ -25,6 +25,31 @@ module Address : sig
   (** A {!type-t}, from its fields. *)
 end
 
+(** The default card (a tagged union of one case). *)
+module Customer_default_card : sig
+  type case =
+    | Card
+    | Other of Jsont.json
+        (** A [object] that was not known when these bindings were generated: the
+            object's members other than the common ones, [object] included. *)
+
+  type t = {
+    id : string;
+    last4 : string option;
+    object_ : case;  (** The member [object] selects the case. *)
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    id:string ->
+    ?last4:string ->
+    object_:case ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
 (** A level, where "empty" is not "". *)
 module Customer_level : sig
   type t =
@@ -68,6 +93,7 @@ module Customer : sig
     id : string;
     object_ : string;
     address : Address.t option; (** The customer's address. *)
+    default_card : Customer_default_card.t option; (** The default card (a tagged union of one case). *)
     gender : string option; (** The person's gender ("male" or "female"). *)
     level : Customer_level.t option; (** A level, where "empty" is not "". *)
     tax_exempt : Customer_tax_exempt.t option;
@@ -79,6 +105,7 @@ module Customer : sig
     id:string ->
     object_:string ->
     ?address:Address.t ->
+    ?default_card:Customer_default_card.t ->
     ?gender:string ->
     ?level:Customer_level.t ->
     ?tax_exempt:Customer_tax_exempt.t ->

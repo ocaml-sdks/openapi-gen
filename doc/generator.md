@@ -53,7 +53,8 @@ own copy of the schemas it uses. The profiles are `default`,
   - Unions of scalars collapse to the scalar, and a union of one type
     (an `anyOf`/`oneOf` with one alternative: Stripe's `anyOf: [{$ref}]`
     with `nullable`, 342 of its types) is that type, keeping the union's
-    description and `nullable`.
+    description and `nullable`; unless it is tagged (its alternative has
+    a member with one value), as a union of several cases would be.
   - **Untagged unions** (463 in Cloudflare's API) become variants with one
     constructor per alternative, plus `Other of Jsont.json`. Decoding
     (`Openapi_runtime.Untagged`) only tries alternatives of the value's

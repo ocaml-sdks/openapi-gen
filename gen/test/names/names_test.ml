@@ -65,3 +65,9 @@ let () =
   metadata {|"x"|};
   metadata {|{"a":"1"}|};
   print_endline (Result.get_ok (Jsont_bytesrw.encode_string C.Update_body_metadata.jsont Empty))
+
+let () =
+  match R.decode_json C.Customer.jsont {|{"id":"cus_1","object":"customer","default_card":{"id":"card_1","object":"card","last4":"4242"}}|} with
+  | Ok { default_card = Some { id; object_ = Card; _ }; _ } -> Printf.printf "default card: %s\n" id
+  | Ok _ -> print_endline "default card: ?"
+  | Error e -> print_endline e

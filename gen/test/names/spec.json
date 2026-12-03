@@ -99,6 +99,15 @@
           "country": { "type": "string", "nullable": true }
         }
       },
+      "card": {
+        "type": "object",
+        "required": [ "id", "object" ],
+        "properties": {
+          "id": { "type": "string" },
+          "object": { "enum": [ "card" ], "type": "string" },
+          "last4": { "type": "string" }
+        }
+      },
       "customer": {
         "description": "A customer.",
         "type": "object",
@@ -110,6 +119,11 @@
             "anyOf": [ { "$ref": "#/components/schemas/address" } ],
             "nullable": true,
             "description": "The customer's address."
+          },
+          "default_card": {
+            "anyOf": [ { "$ref": "#/components/schemas/card" } ],
+            "nullable": true,
+            "description": "The default card (a tagged union of one case)."
           },
           "gender": {
             "type": "string",
