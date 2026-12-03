@@ -20,8 +20,8 @@ type stream_response = {
   s_headers : (string * string) list;
   chunks : string Lwt_stream.t;  (** The body, as it arrives. *)
   abort : unit -> unit;
-      (** Stop the transfer now and release what it holds (connection,
-          thread). Idempotent. [chunks] may then end or fail: callers that
+      (** Stop the transfer now and release what it holds (connection or
+          stream). Idempotent. [chunks] may then end or fail: callers that
           abort must not trust what they read afterwards. *)
 }
 

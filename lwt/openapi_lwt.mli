@@ -62,7 +62,7 @@ type download = {
           waits, or no read is made). It never ends early. *)
   close : unit -> unit;
       (** Stop the transfer now, e.g. to give up on a body: the connection
-          (and, with the curl backend, its thread) is released at once,
+          (or, with the curl backend, its HTTP/2 stream) is released at once,
           instead of when the timeout expires. Reads then fail. Idempotent;
           not needed once the body has been read to the end. *)
 }

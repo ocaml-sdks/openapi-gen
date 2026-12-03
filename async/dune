@@ -1,5 +1,5 @@
-; Run OpenAPI operations with Async: libcurl, each transfer in a thread of
-; its own; the transfer is shared with openapi-lwt-curl.
+; Run OpenAPI operations with Async: libcurl, one multi handle driven by a
+; worker thread; the transfer is shared with openapi-lwt-curl.
 (copy_files# ../curl/openapi_curl.ml)
 
 ; (cohttp-async is not used: its TLS goes through async_ssl, which does not

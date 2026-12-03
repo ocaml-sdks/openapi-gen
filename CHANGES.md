@@ -239,8 +239,24 @@ it generates.
     `ocaml-cloudflare-`); `Openapi_eio.make`'s messages name it.
   - The libcurl transfer is one source file (`curl/openapi_curl.ml`),
     copied into `openapi-lwt-curl` and `openapi-async` (no new package).
-  - Docs: libcurl transfers run in threads of their own (not a pool);
-    native backends do not reuse connections.
+- libcurl backends (`openapi-lwt-curl`, `openapi-async`): one multi handle
+  per program (per backend), owned by a worker thread, instead of an easy
+  handle and a thread per transfer. Requests reuse connections
+  (keep-alive), share HTTP/2 connections (multiplexing; requests started
+  together wait for the first connection, `CURLOPT_PIPEWAIT`), and the
+  DNS and TLS session caches; up to 32 idle connections are kept. No
+  thread per transfer. The worker never waits for the event loop: events
+  come back through `Lwt_preemptive.run_in_main_dont_wait` and Async's
+  external jobs (`Async_kernel_scheduler.Private`); commands reach it
+  through a pipe watched by `curl_multi_poll` (ocurl has no
+  `curl_multi_wakeup`). Response bodies are paused
+  (`CURL_WRITEFUNC_PAUSE`) when 16 chunks are unread, request bodies
+  while the next chunk is awaited; cancelling removes the transfer at
+  once. The worker is stopped at exit, and started anew in a forked
+  child. Streamed uploads (`upload`) still use a fresh connection: on a
+  reused connection that the server has closed, libcurl sends the
+  request again, which a stream cannot. Same outcomes and error messages
+  in `checks/robust`.
 - GitHub support in the runners:
   - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
     an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or

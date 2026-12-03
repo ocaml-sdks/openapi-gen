@@ -1,8 +1,9 @@
 (** Run operations generated from OpenAPI specifications with Async.
 
-    Requests go through libcurl, each transfer in a thread of its own
-    (not Async's pool, which long transfers would exhaust), with a new
-    connection (connections are not reused). libcurl verifies
+    Requests go through libcurl: one multi handle for the program, driven
+    by a worker thread (not Async's pool), so connections are reused and
+    HTTP/2 connections multiplexed ({!upload} opens a connection of its
+    own). libcurl verifies
     the certificate chain and the host name. Failures raise
     {!Openapi_runtime.Error} (to the current monitor: catch it with
     [Monitor.try_with ~extract_exn:true]).
@@ -47,7 +48,7 @@ type download = {
           case-insensitively). *)
   body : string Pipe.Reader.t;
       (** The body, as it arrives. Closing it aborts the transfer at once
-          (and releases its thread). The pipe has a size budget: a slow
+          (and releases its connection or stream). The pipe has a size budget: a slow
           reader slows the transfer down. *)
   transfer : (unit, Openapi_runtime.error) result Deferred.t;
       (** Determined when the transfer is over: [Error] if it did not

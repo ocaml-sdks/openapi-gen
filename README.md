@@ -186,17 +186,20 @@ For GitHub, also:
 | `openapi-runtime.graphql` | `Openapi_graphql`: GraphQL requests as operations (GitHub's API v4): replies, errors, rate limits, connections |
 | `openapi-runtime.graphql-selection` | `Openapi_graphql_selection`: typed GraphQL selections (queries as values: printed, sent with `Openapi_graphql`, decoded with errors routed by path) |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
-| `openapi-lwt-curl` | Native backend: libcurl (ocurl), each transfer in a thread of its own |
+| `openapi-lwt-curl` | Native backend: libcurl (ocurl), one multi handle driven by a worker thread: connections reused, HTTP/2 multiplexed |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
 | `openapi-lwt-js` | `fetch` backend, for js_of_ocaml and wasm_of_ocaml (≥ 6.4.0) |
 | `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
-| `openapi-async` | `Openapi_async`: the same with Async (libcurl, each transfer in a thread of its own) |
+| `openapi-async` | `Openapi_async`: the same with Async (libcurl, as `openapi-lwt-curl`) |
 
 The runners are functors over an API (`Openapi_runtime.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
 include the instance for `Openapi_runtime.Default_api` (`OPENAPI_TOKEN`,
-no default base URL). The native backends open a connection for each
-request (no keep-alive, no TLS session reuse); fetch pools connections
+no default base URL). The libcurl backends (`openapi-lwt-curl`,
+`openapi-async`) share one pool of connections per program (keep-alive,
+HTTP/2 multiplexing, DNS and TLS session caches); a streamed upload
+(`upload`) still opens a connection of its own. The cohttp and Eio
+backends open a connection for each request; fetch pools connections
 itself.
 
 ## Documentation

@@ -1,6 +1,5 @@
 module R = Openapi_runtime
 open Async_kernel
-open Openapi_curl
 
 let ( let* ) d f = Deferred.bind d ~f
 let return = Deferred.return
@@ -18,16 +17,27 @@ let no_retry = R.Retry.none
 let sleep s = Clock_ns.after (Core.Time_ns.Span.of_sec s)
 let now = Unix.gettimeofday
 
-(* The curl side: runs in a helper thread, which does not hold the Async
-   lock, and reaches Async with [in_async]. *)
+(* The curl side: the transfers share one multi handle, driven by a
+   worker thread (Openapi_curl). Its events come back as external jobs of
+   the scheduler: thread-safe, and they never wait for the Async lock, so
+   the worker never waits for Async. (Thread_safe.run_in_async would take
+   the lock: the worker would stall while a cycle runs, and could deadlock
+   with an [exit] made while holding it, which joins the worker.) The
+   scheduler is the one current when this module is initialised. *)
+module Curl_transfer = Openapi_curl.Make (struct
+  let scheduler = Async_kernel_scheduler.Private.t ()
 
-let in_async f = Async_unix.Thread_safe.run_in_async_wait_exn f
+  let post f =
+    Async_kernel_scheduler.Private.thread_safe_enqueue_external_job scheduler Execution_context.main f ()
+
+  let error e = Monitor.send_exn Monitor.main e
+end)
 
 type transfer = {
   head : (int * (string * string) list, string) result Ivar.t;
   chunks : string Pipe.Reader.t;
   finished : (unit, string) result Deferred.t;
-  abort : bool Atomic.t;
+  curl : Curl_transfer.t;
   aborted : unit Ivar.t;
   mutable last : float;  (** The last progress (see [start]). *)
   mutable failure : R.error option;  (** Why the transfer was aborted. *)
@@ -35,52 +45,35 @@ type transfer = {
   mutable watched : bool;  (** Under the idle timeout already (see [watch]). *)
 }
 
-(* [in_thread f]: [f ()] in a thread of its own, not in Async's pool: a
-   transfer occupies its thread for as long as it lasts, and a pool would
-   make other requests wait (with their timeouts running), or run out. *)
-let in_thread f =
-  let result = Ivar.create () in
-  ignore
-    (Thread.create
-       (fun () ->
-         let r = match f () with v -> Ok v | exception e -> Error e in
-         in_async (fun () -> return (Ivar.fill_if_empty result r)))
-       ());
-  Deferred.map (Ivar.read result) ~f:(function Ok v -> v | Error e -> raise e)
-
 (* Progress, for the idle timeout: data arriving, the reader taking it
    (a write into the pipe completing), and upload chunks being taken. *)
 let start ?upload (r : R.http_request) =
+  (* Async's scheduler, made now (in Async) if need be, so that the
+     worker's jobs wake it up. *)
+  ignore (Async_unix.Thread_safe.am_holding_async_lock () : bool);
   let head = Ivar.create () in
   let chunks, writer = Pipe.create () in
   Pipe.set_size_budget writer 16;
-  let abort = Atomic.make false in
   let aborted = Ivar.create () in
+  let finished = Ivar.create () in
   let t_ref = ref None in
   let touch () = Option.iter (fun t -> t.last <- now ()) !t_ref in
-  let on_head h = in_async (fun () -> return (Ivar.fill_if_empty head (Ok h))) in
-  let on_data d =
-    (not (Atomic.get abort))
-    && in_async (fun () ->
-           touch ();
-           if Pipe.is_closed writer then return false
-           else
-             Deferred.choose
-               [
-                 Deferred.choice (Pipe.write writer d) (fun () ->
-                     touch ();
-                     true);
-                 Deferred.choice (Ivar.read aborted) (fun () -> false);
-               ])
+  let on_head h = Ivar.fill_if_empty head (Ok h) in
+  let on_data d ack =
+    touch ();
+    if Ivar.is_full aborted || Pipe.is_closed writer then ack ()
+    else
+      upon (Pipe.write writer d) (fun () ->
+          touch ();
+          ack ())
   in
   let upload =
     Option.map
       (fun (length, body) ->
         ( length,
-          fun () ->
-            if Atomic.get abort then raise Aborted;
-            (* [""] ends the body for curl: skip empty chunks; wake up if
-               cancelled while waiting on a stalled pipe. *)
+          fun k ->
+            (* Skip empty chunks; stop waiting if cancelled while waiting
+               on a stalled pipe. *)
             let rec next () =
               Deferred.bind
                 (Deferred.choose
@@ -89,40 +82,41 @@ let start ?upload (r : R.http_request) =
                      Deferred.choice (Ivar.read aborted) (fun () -> `Aborted);
                    ])
                 ~f:(function
-                  | `Aborted -> return `Aborted
+                  | `Aborted -> return ()
                   | `Read `Eof ->
                       touch ();
-                      return `Eof
+                      return (k Openapi_curl.End)
                   | `Read (`Ok "") -> next ()
                   | `Read (`Ok s) ->
                       touch ();
-                      return (`Chunk s))
+                      return (k (Openapi_curl.Chunk s)))
             in
-            match in_async next with `Aborted -> raise Aborted | `Eof -> "" | `Chunk s -> s ))
+            don't_wait_for
+              (Deferred.map
+                 (Monitor.try_with ~extract_exn:true next)
+                 ~f:(function Ok () -> () | Error _ -> k Openapi_curl.Failed)) ))
       upload
   in
+  let on_done res = Ivar.fill_if_empty finished res in
+  let curl = Curl_transfer.start ?upload ~on_head ~on_data ~on_done r in
   let finished =
-    in_thread (fun () ->
-        match perform ?upload ~abort ~on_head ~on_data r with
-        | () -> Ok ()
-        | exception e -> Error (error_message e))
-  in
-  let finished =
-    Deferred.map finished ~f:(fun res ->
+    Deferred.map (Ivar.read finished) ~f:(fun res ->
         (match res with Error m -> Ivar.fill_if_empty head (Error m) | Ok () -> ());
         Option.iter (fun t -> t.over <- true) !t_ref;
         Pipe.close writer;
         res)
   in
-  let t = { head; chunks; finished; abort; aborted; last = now (); failure = None; over = false; watched = false } in
+  let t = { head; chunks; finished; curl; aborted; last = now (); failure = None; over = false; watched = false } in
   t_ref := Some t;
+  (* A pull still waiting on the body (the response came first) stops. *)
+  upon finished (fun _ -> Ivar.fill_if_empty aborted ());
   t
 
 (* Abort [t], with [error] as the reason (the first one stays). *)
 let abort_with t error =
   if t.failure = None then t.failure <- Some error;
-  Atomic.set t.abort true;
   Ivar.fill_if_empty t.aborted ();
+  Curl_transfer.abort t.curl;
   Pipe.close_read t.chunks
 
 
