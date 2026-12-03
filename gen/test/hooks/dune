@@ -30,9 +30,11 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff things.mli.expected things.mli)))
 
 ; Shared.plan for a front end's groups (a schema inlined among the roots).
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff shared.txt.expected shared.txt)))

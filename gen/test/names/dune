@@ -15,6 +15,7 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff customers.mli.expected customers.mli)))
 
 (library
@@ -40,4 +41,5 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff names_lib.expected names_lib.txt)))

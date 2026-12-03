@@ -16,6 +16,7 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff shared.dune.expected shared.dune)))
 
 (library

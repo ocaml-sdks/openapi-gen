@@ -17,6 +17,7 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action
   (progn
    (diff pets.mli.expected pets.mli)
@@ -37,6 +38,7 @@
 ; --chunk must be at least 1 (0 made empty units).
 (rule
  (alias runtest)
+ (package openapi-gen)
  (deps spec.json)
  (action
   (with-stderr-to chunk0.txt
@@ -45,4 +47,5 @@
 
 (rule
  (alias runtest)
+ (package openapi-gen)
  (action (diff chunk0.expected chunk0.txt)))
