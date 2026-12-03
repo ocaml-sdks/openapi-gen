@@ -9,13 +9,14 @@
     {b Logs.} At debug level, the [tls] library's [Logs] source
     ["tls.tracing"] logs every decrypted TLS record and the handshake
     secrets: credentials and response bodies included. In production, do
-    not set every [Logs] source to debug, or keep that one above debug:
+    not set every [Logs] source to debug, or keep that one above debug,
+    after any [Logs.set_level], which sets every source's level:
     {[
       List.iter
         (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
         (Logs.Src.list ())
     ]}
-    This module itself never logs request headers.
+    This module's own log events never contain request headers.
 
     Requests are retried on rate limits (whatever their method), and on
     transport errors (including timeouts), 408 and 5xx when they are
