@@ -256,7 +256,10 @@ it generates.
   child. Streamed uploads (`upload`) still use a fresh connection: on a
   reused connection that the server has closed, libcurl sends the
   request again, which a stream cannot. Same outcomes and error messages
-  in `checks/robust`.
+  in `checks/robust`. Known: that resending also applies to a request
+  with a body in memory, a `POST` included, when the reused connection
+  closes before any byte of the response (the runners' retry rules do
+  not see it); TLS handshakes now run one at a time, in the worker.
 - GitHub support in the runners:
   - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
     an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or
