@@ -1,6 +1,6 @@
 (* interface Starrable: implemented by Gist, Repository, Topic. *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.starrable
 

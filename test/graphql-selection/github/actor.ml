@@ -1,7 +1,7 @@
 (* interface Actor: implemented by Bot, EnterpriseUserAccount, Mannequin,
    Organization, User. *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.actor
 

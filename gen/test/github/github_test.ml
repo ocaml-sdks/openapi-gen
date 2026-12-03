@@ -38,7 +38,7 @@ let () =
   in
   List.iter (fun (k, v) -> if k <> "User-Agent" && k <> "Authorization" then Printf.printf "with the credentials' Accept: %s: %s\n" k v) r.headers;
   (* GraphQL's rate limits, by the Api's rules. *)
-  let op = Openapi_graphql.op ~query:"{ viewer { login } }" Jsont.json in
+  let op = Graphql_select_openapi.op ~query:"{ viewer { login } }" Jsont.json in
   match
     R.Retry.decode ~rules:G.Api.retry_rules ~now:0. ~headers:[ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "30") ] op
       ~status:200 {|{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}|}

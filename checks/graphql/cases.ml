@@ -3,7 +3,8 @@
    and a 2-page connection. [run client ~id]: one line per case, its
    outcome first ("ok" or "error"). *)
 module R = Openapi_runtime
-module G = Openapi_graphql
+module G = Graphql_select_openapi
+module Response = Graphql_select.Response
 
 (* GitHub's rules (the github profile's Api): GraphQL's rate limits. *)
 let rules = { R.Retry.github_rules with classify = G.classify R.Retry.github_rules.classify }
@@ -22,7 +23,7 @@ let followers_query =
   "query($after: String) { viewer { followers(first: 2, after: $after) { nodes { login } pageInfo { hasNextPage endCursor } } } }"
 
 let followers_jsont =
-  viewer (Jsont.Object.map Fun.id |> Jsont.Object.mem "followers" (G.connection_jsont user_jsont) ~enc:Fun.id |> Jsont.Object.finish)
+  viewer (Jsont.Object.map Fun.id |> Jsont.Object.mem "followers" (Graphql_select.Connection.jsont user_jsont) ~enc:Fun.id |> Jsont.Object.finish)
 
 module Make (Runner : R.RUNNER) = struct
   module P = G.Make (Runner)
@@ -37,7 +38,7 @@ module Make (Runner : R.RUNNER) = struct
       match G.errors e with
       | [] -> Format.asprintf "error: %a" R.pp_error e
       | l ->
-          Printf.sprintf "error: %s%s" (String.concat "; " (List.map (Format.asprintf "%a" G.pp_error) l))
+          Printf.sprintf "error: %s%s" (String.concat "; " (List.map (Format.asprintf "%a" Response.pp_error) l))
             (match e with R.Rate_limited _ -> " (rate limited)" | _ -> "")
     in
     let case name ?(query = query) c =
@@ -47,7 +48,7 @@ module Make (Runner : R.RUNNER) = struct
         | Ok { data = Some (Some u); errors } -> Printf.sprintf "ok, login %s, %d error(s)" u.login (List.length errors)
         | Ok { data; errors } ->
             Printf.sprintf "ok, %s, %s" (if data = Some None then "viewer null" else "no data")
-              (String.concat "; " (List.map (Format.asprintf "%a" G.pp_error) errors))
+              (String.concat "; " (List.map (Format.asprintf "%a" Response.pp_error) errors))
         | Error e -> error e);
       Runner.Io.return ()
     in
@@ -60,7 +61,7 @@ module Make (Runner : R.RUNNER) = struct
     let* () = case "mutation, 502 (not sent again)" ~query:"mutation { viewer { login } }" "timeout_mutation" in
     let* r =
       P.fold_connection client ~path:(path "connection") ~query:followers_query followers_jsont
-        ~connection:(function Some c -> c | None -> ([], { G.has_next_page = false; end_cursor = None }))
+        ~connection:(function Some c -> c | None -> ([], { Graphql_select.Connection.has_next_page = false; end_cursor = None }))
         (fun acc l -> Runner.Io.return (acc @ List.map (fun u -> u.login) l))
         []
     in

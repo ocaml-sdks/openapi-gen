@@ -66,7 +66,7 @@ type t = {
   libraries : string list;
       (** Other libraries the generated code uses (public names), for
           generated dune files: those of its [retry_rules] (GitHub's:
-          [openapi-runtime.graphql]). *)
+          [graphql-select.openapi]). *)
   generator : string;  (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
@@ -438,11 +438,11 @@ let github =
     integer = `Int64;
     (* GitHub's rules (its 403 rate limits, at least a minute after a
        secondary limit without Retry-After), and GraphQL's rate limits too
-       (a 200 with errors: Openapi_graphql). *)
+       (a 200 with errors: Graphql_select_openapi). *)
     retry_rules =
       Some
-        "{ Retry.github_rules with classify = Openapi_graphql.classify Retry.github_rules.classify }";
-    libraries = [ "openapi-runtime.graphql" ];
+        "{ Retry.github_rules with classify = Graphql_select_openapi.classify Retry.github_rules.classify }";
+    libraries = [ "graphql-select.openapi" ];
     pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
     (* As GitHub recommends: its media type and the API version (that of
        its OpenAPI description, which does not say it: the documentation's

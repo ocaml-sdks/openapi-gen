@@ -108,31 +108,34 @@ answer); `~follow_redirects` says otherwise. An API can pace its requests
 (`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
 sends at most 4 at once, mutations one at a time and a second apart.
 
-GitHub's GraphQL API (v4) is not OpenAPI: `Openapi_graphql`
-(`openapi-runtime.graphql`) makes its requests operations, which every
-runner, retry rule and pacing apply to:
+GitHub's GraphQL API (v4) is not OpenAPI: the `graphql-select` package
+(in this repository) types its queries, and `graphql-select.openapi`
+(`Graphql_select_openapi`, built when openapi-runtime is installed) makes
+its requests operations, which every runner, retry rule and pacing apply
+to:
 
 ```ocaml
-module P = Openapi_graphql.Make (Github.Runner)
+module P = Graphql_select_openapi.Make (Github.Runner)
 
 let viewer_login client =
   let data = Jsont.(Object.map Fun.id |> Object.mem "viewer" (Object.map Fun.id |> Object.mem "login" string ~enc:Fun.id |> Object.skip_unknown |> Object.finish) ~enc:Fun.id |> Object.finish) in
-  Github.Runner.run client (Openapi_graphql.op ~query:"{ viewer { login } }" data)
+  Github.Runner.run client (Graphql_select_openapi.op ~query:"{ viewer { login } }" data)
 ```
 
-Its answer is `{ data; errors }` (a partial result if both); errors
-without data fail the operation (`Openapi_graphql.errors` gives them);
-GitHub's rate limits in a 200 are rate limits (`Openapi_graphql.classify`,
-in the `github` profile's rules); `P.fold_connection` follows a
-connection's pages (`pageInfo { hasNextPage endCursor }`, an `after`
-variable). The `github` profile also sends GitHub's recommended headers
-(`Accept: application/vnd.github+json`, `X-GitHub-Api-Version`).
+Its answer is `{ data; errors }` (`Graphql_select.Response.reply`: a
+partial result if both); errors without data fail the operation
+(`Graphql_select_openapi.errors` gives them); GitHub's rate limits in a
+200 are rate limits (`Graphql_select_openapi.classify`, in the `github`
+profile's rules); `P.fold_connection` follows a connection's pages
+(`pageInfo { hasNextPage endCursor }`, an `after` variable). The `github`
+profile also sends GitHub's recommended headers (`Accept:
+application/vnd.github+json`, `X-GitHub-Api-Version`).
 
-`Openapi_graphql_selection` (`openapi-runtime.graphql-selection`) types
-GraphQL queries: a selection is an applicative over the fields of one
-GraphQL type (a phantom type), so code generated from a schema (one module
-per type, one value per field) gives queries that are valid by
-construction, and `and+` combines them into one request:
+`Graphql_select` (`graphql-select`, depending only on jsont) types GraphQL
+queries: a selection is an applicative over the fields of one GraphQL type
+(a phantom type), so code generated from a schema (one module per type,
+one value per field) gives queries that are valid by construction, and
+`and+` combines them into one request:
 
 ```ocaml
 let issue =
@@ -144,17 +147,16 @@ let q =
   and+ opam = Query.repository ~owner:"ocaml" ~name:"opam" Repository.stargazer_count in
   (dune, opam)
 
-module Run = Openapi_graphql_selection.Make (Github.Runner)
-
-let run client = Run.run client (Query.op q)  (* (_, Error.t) result Lwt.t *)
+let run client = P.run client (Graphql_select_openapi.Query.op q)
+(* (_, Graphql_select_openapi.failure) result Lwt.t *)
 ```
 
 The document is printed with fields merged or aliased and every argument
 a variable; the response is decoded by alias, each error attributed to
-the `null` it explains (`Error.Field`, with GitHub's error type), and a
-response without data is `Error.Rejected`. The generator is to come;
-`test/graphql-selection/github` has a few types written as it is to emit
-them.
+the `null` it explains (`` `Field ``, with GitHub's error type), and a
+response without data is `` `Rejected ``; a failed request is
+`` `Failed ``. The generator is to come; `test/graphql-selection/github`
+has a few types written as it is to emit them.
 
 For GitHub, also:
 
@@ -183,14 +185,14 @@ For GitHub, also:
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library (`Openapi_gen`), for other front ends |
 | `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events) and what the runners share (requests, errors, retries, logs, settings) |
-| `openapi-runtime.graphql` | `Openapi_graphql`: GraphQL requests as operations (GitHub's API v4): replies, errors, rate limits, connections |
-| `openapi-runtime.graphql-selection` | `Openapi_graphql_selection`: typed GraphQL selections (queries as values: printed, sent with `Openapi_graphql`, decoded with errors routed by path) |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
 | `openapi-lwt-curl` | Native backend: libcurl (ocurl), each transfer in a thread of its own |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
 | `openapi-lwt-js` | `fetch` backend, for js_of_ocaml and wasm_of_ocaml (≥ 6.4.0) |
 | `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
 | `openapi-async` | `Openapi_async`: the same with Async (libcurl, each transfer in a thread of its own) |
+| `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) and GraphQL's wire types; only jsont |
+| `graphql-select.openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |
 
 The runners are functors over an API (`Openapi_runtime.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
@@ -212,11 +214,13 @@ itself.
   to an intermediate representation, `emit.ml`: `.mli`/`.ml` output,
   `overrides.ml`, `main.ml`: `openapi-gen`), and its tests (`gen/test`: a
   3.1 specification, Anthropic's, and schemas shared by two groups).
-- `runtime/`: `Openapi_runtime` (and `runtime/graphql`: `Openapi_graphql`;
-  `runtime/graphql-selection`: `Openapi_graphql_selection`); `lwt/` (with `curl/`, `cohttp/`, `js/`),
+- `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
-- `test/`: the runtime's tests (`test/graphql-selection`: typed
-  selections, with a few of GitHub's types).
+- `graphql-select/`: `Graphql_select` (and `graphql-select/openapi`:
+  `Graphql_select_openapi`).
+- `test/`: the runtime's tests, and `graphql-select`'s (`test/graphql`,
+  `test/graphql-selection`: typed selections, with a few of GitHub's
+  types).
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
   redirects, pacing, timeouts and streamed bodies against a
   fault-injection server, with every runner (`run.sh`; CI runs it).

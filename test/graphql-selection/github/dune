@@ -1,5 +1,7 @@
-; A few of GitHub's GraphQL types, written as openapi-gen's GraphQL
-; generator is to emit them: one module per type, one value per field.
+; A few of GitHub's GraphQL types, written as a GraphQL generator is to
+; emit them: one module per type, one value per field. (Its int64 and date
+; codecs are openapi-runtime's.)
 (library
  (name github_graphql)
- (libraries openapi-runtime.graphql-selection openapi-runtime.graphql openapi-runtime jsont ptime))
+ (optional)
+ (libraries graphql-select openapi-runtime jsont ptime))

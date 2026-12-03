@@ -1,11 +1,11 @@
-; GraphQL (Openapi_graphql) with every runner, against a fake server
+; GraphQL (Graphql_select_openapi) with every runner, against a fake server
 ; (server.py): data, errors, a partial result, rate limits in a 200 (as
 ; GitHub's), a 502 and a 2-page connection. run.sh runs them.
 (library
  (name graphql_cases)
  (modules cases)
  (wrapped false)
- (libraries openapi-runtime openapi-runtime.graphql jsont))
+ (libraries openapi-runtime graphql-select.openapi jsont))
 
 (executable
  (name native)

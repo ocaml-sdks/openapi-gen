@@ -242,7 +242,7 @@ mutation($input: AddStarInput!) {
 == a missing key
   error: cannot decode at repository.issues.nodes.0.number: no member number
 == an HTTP failure
-  Failed (HTTP 502, unexpected response: Expected JSON value but found end of text)
+  `Failed (HTTP 502, unexpected response: Expected JSON value but found end of text)
 == a nullable author: null
   ok: Some #1 by None
 == a nullable author, nulled by an error under it

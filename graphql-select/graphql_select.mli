@@ -5,9 +5,12 @@
     of one GraphQL type and how to decode them. It is an applicative,
     indexed by a phantom type naming the GraphQL type: selections combine
     with [let+] and [and+], nest through object fields, and the root
-    selections ({!Query.t}, {!Mutation.t}) are complete operations, sent as
-    one request through {!Openapi_graphql.op}, so that every runner, retry
-    rule and pacing applies.
+    selections ({!Query.t}, {!Mutation.t}) are complete operations: one
+    document ({!Query.request}), whose response {!Query.decode} reads.
+    Sending it is a transport's: [graphql-select.openapi]
+    ([Graphql_select_openapi]) makes it an openapi-runtime operation, so
+    that every runner (Lwt, Eio, Async, fetch), retry rule and pacing
+    applies.
 
     Code generated from a schema (one module per GraphQL type, one value
     per field) builds selections with {!Field}; users combine them:
@@ -41,13 +44,47 @@
     {b Decoding.} Each decoder reads the response key the printer gave
     its field. A [null] that some error's path extends is that error's
     (GraphQL reports an error at the failing field, and nulls its nearest
-    nullable ancestor): the selection fails with {!Error.Field}, not
-    [None]. A response without data fails as a whole ({!Error.Rejected}).
+    nullable ancestor): the selection fails with [`Field], not [None]. A
+    response without data fails as a whole ([`Rejected]).
 
-    This layer has no I/O and is not specific to GitHub, except for the
-    error kinds ({!Error.val-kind}) that GitHub reports. *)
+    This library has no I/O, depends only on jsont, and is not specific to
+    GitHub, except for the error kinds ({!Error.val-kind}) that GitHub
+    reports. *)
 
-type path = Openapi_graphql.path_item list
+(** {1 Responses}
+
+    GraphQL over HTTP: a request is [{"query", "variables",
+    "operationName"}] ({!Request}), its response [{"data", "errors"}]. *)
+
+module Response : sig
+  type location = { line : int; column : int }
+  type path_item = Field of string | Index of int
+
+  type error = {
+    message : string;
+    kind : string option;  (** [type] ([NOT_FOUND], [RATE_LIMITED]...: GitHub's) *)
+    path : path_item list;  (** The field the error is about. *)
+    locations : location list;  (** In the query. *)
+    extensions : Jsont.json option;
+  }
+
+  val pp_error : Format.formatter -> error -> unit
+  val error_jsont : error Jsont.t
+
+  val errors_jsont : error list Jsont.t
+  (** The [errors] of a response (absent or [null]: none), whatever else it
+      has. *)
+
+  type 'a reply = { data : 'a option; errors : error list }
+  (** A response: [data] ([None] if absent or [null]) and [errors] (a
+      partial result, if both). *)
+
+  val reply_jsont : 'a Jsont.t -> 'a reply Jsont.t
+
+  type t = Jsont.json reply
+end
+
+type path = Response.path_item list
 (** A path in the response: response keys (aliases) and list indices. *)
 
 type query
@@ -77,40 +114,36 @@ module Error : sig
       [INSUFFICIENT_SCOPES], [MAX_NODE_LIMIT_EXCEEDED], [UNPROCESSABLE]);
       any other is [`Unknown]. *)
 
-  val kind : Openapi_graphql.error -> kind option
+  val kind : Response.error -> kind option
   (** An error's [type], if it has one. *)
 
   type t =
-    | Failed of Openapi_runtime.error
-        (** The request failed: no response, an error status (GitHub's
-            timeouts are a 502 or a 504), a rate limit. *)
-    | Rejected of Openapi_graphql.error list
-        (** A response without data: the whole document failed (a parse or
-            validation error, [MAX_NODE_LIMIT_EXCEEDED]...). The paths of
-            these errors are not response paths (GitHub's validation
-            errors have paths in the document, [["query"; "repository";
-            "stars"]]). *)
-    | Field of { path : path; errors : Openapi_graphql.error list }
-        (** A value the selection reads is [null] at [path] because of
-            [errors], at [path] or under it. Also the errors of a response
-            with data that no [null] the selection reads explains, with
-            [path] [[]]. *)
-    | Null of path
-        (** [null] without an error, where the selection needs a value
-            ({!Selection.required}, or a non-null field). *)
-    | Decode of { path : path; message : string }
-        (** A value that does not decode, or a missing response key. *)
+    [ `Rejected of Response.error list
+      (** A response without data: the whole document failed (a parse or
+          validation error, [MAX_NODE_LIMIT_EXCEEDED]...). The paths of
+          these errors are not response paths (GitHub's validation errors
+          have paths in the document, [["query"; "repository"; "stars"]]). *)
+    | `Field of path * Response.error list
+      (** [`Field (path, errors)]: a value the selection reads is [null] at
+          [path] because of [errors], at [path] or under it. Also the
+          errors of a response with data that no [null] the selection
+          reads explains, with path [[]]. *)
+    | `Null of path
+      (** [null] without an error, where the selection needs a value
+          ({!Selection.required}, or a non-null field). *)
+    | `Decode of path * string
+      (** [`Decode (path, message)]: a value that does not decode, or a
+          missing response key. *) ]
+  (** How a response fails to give a selection's value. A polymorphic
+      variant, so that what sends documents extends it with its own
+      failures (no response, an error status...: [Graphql_select_openapi]'s
+      [`Failed]), in one flat type. *)
 
-  val errors : t -> Openapi_graphql.error list
+  val errors : t -> Response.error list
   (** The GraphQL errors of a failure, if any. *)
 
   val kinds : t -> kind list
   (** The kinds of {!val-errors}, those without a [type] left out. *)
-
-  val of_failure : Openapi_runtime.error -> t
-  (** A failed request ([Openapi_runtime.Unexpected], a response without
-      data whose body has GraphQL errors) is {!Rejected}; anything else,
-      a rate limit included, is {!Failed}. *)
 
   val pp : Format.formatter -> t -> unit
 end
@@ -133,13 +166,13 @@ module Selection : sig
   (** All of them, in order. *)
 
   val required : ('a option, 'k) t -> ('a, 'k) t
-  (** A [null] fails decoding ({!Error.Null}), at the field's path when
+  (** A [null] fails decoding ([`Null]), at the field's path when
       the selection is a field (or a field mapped). *)
 
   val catch : ('a, 'k) t -> (('a, Error.t) result, 'k) t
   (** The failure of a part of the result, rather than of the whole
-      query: e.g. a repository that does not exist ({!Error.Field}, of
-      kind [`Not_found]) among others that do. *)
+      query: e.g. a repository that does not exist ([`Field], of kind
+      [`Not_found]) among others that do. *)
 
   val typename : (string, 'k) t
   (** [__typename]. *)
@@ -164,13 +197,23 @@ end
 (** Relay connections: [{ nodes pageInfo { hasNextPage endCursor } }].
     Connection types' other fields ([totalCount], [edges]) are theirs. *)
 module Connection : sig
+  type page_info = { has_next_page : bool; end_cursor : string option }
+
   val nodes : ('a, 'n) Selection.t -> ('a list, ('n, 'c) connection) Selection.t
   (** The nodes, with the same selection each. [null] nodes (and a [null]
       list) are left out, unless an error is about them. *)
 
-  val page_info : (Openapi_graphql.page_info, ('n, 'c) connection) Selection.t
+  val page_info : (page_info, ('n, 'c) connection) Selection.t
   (** [pageInfo { hasNextPage endCursor }]: the next page's [after]
       argument is [end_cursor]. *)
+
+  (** For documents written by hand, decoded with codecs. *)
+
+  val page_info_jsont : page_info Jsont.t
+
+  val jsont : 'a Jsont.t -> ('a list * page_info) Jsont.t
+  (** [{ nodes { ... } pageInfo { hasNextPage endCursor } }]; [null] nodes
+      are left out. *)
 end
 
 (** Input objects, built by generated [make] functions with optional
@@ -207,6 +250,10 @@ module Request : sig
 
   val to_json : t -> Jsont.json
   (** [{"query", "variables", "operationName"}]. *)
+
+  val is_mutation : string -> bool
+  (** Whether a document is a mutation (begins with [mutation], after
+      blanks and comments). *)
 end
 
 (** The queries' root: a query is a selection on {!query}. Combining
@@ -217,46 +264,24 @@ module Query : sig
   val request : ?operation_name:string -> 'a t -> Request.t
   (** The document and its variables. *)
 
-  val decode : 'a t -> Jsont.json Openapi_graphql.reply -> ('a, Error.t) result
-  (** The result of a reply to {!request}. *)
+  val decode : 'a t -> Response.t -> ('a, Error.t) result
+  (** The result of a response to {!request}. *)
 
-  val op :
-    ?base_url:string ->
-    ?path:string ->
-    ?operation_name:string ->
-    'a t ->
-    ('a, Error.t) result Openapi_runtime.op
-  (** The operation ({!Openapi_graphql.op}), idempotent: retried after a
-      502 or 504, as GitHub's rules say. Runners fail with responses
-      without data ({!Error.of_failure} and {!result} make that an
-      {!Error.Rejected}). *)
+  val prepare : ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
+  (** {!request} and {!decode}, the document printed once (for
+      transports). *)
 end
 
 (** The mutations' root, as {!Query}, except that fields are never merged
-    (two identical mutations are two aliased fields, run in order) and
-    that the operation is not idempotent. *)
+    (two identical mutations are two aliased fields, run in order). A
+    mutation is not to be sent again after a failure that it may have
+    survived (a timeout). *)
 module Mutation : sig
   type 'a t = ('a, mutation) Selection.t
 
   val request : ?operation_name:string -> 'a t -> Request.t
-  val decode : 'a t -> Jsont.json Openapi_graphql.reply -> ('a, Error.t) result
-
-  val op :
-    ?base_url:string ->
-    ?path:string ->
-    ?operation_name:string ->
-    'a t ->
-    ('a, Error.t) result Openapi_runtime.op
-end
-
-val result : (('a, Error.t) result, Openapi_runtime.error) result -> ('a, Error.t) result
-(** A runner's result for {!Query.op} or {!Mutation.op}, its failure
-    {!Error.of_failure}. *)
-
-(** Running operations with a runner. *)
-module Make (Runner : Openapi_runtime.RUNNER) : sig
-  val run : Runner.client -> ('a, Error.t) result Openapi_runtime.op -> ('a, Error.t) result Runner.Io.t
-  (** [run client (Query.op q)]. *)
+  val decode : 'a t -> Response.t -> ('a, Error.t) result
+  val prepare : ?operation_name:string -> 'a t -> Request.t * (Response.t -> ('a, Error.t) result)
 end
 
 (** {1 For generated code}

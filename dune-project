@@ -14,6 +14,14 @@
  (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0)) (ptime (>= 1.1.0))))
 
 (package
+ (name graphql-select)
+ (synopsis "Typed GraphQL queries: selections as values, printed as documents, responses decoded")
+ (description "An applicative over the fields of a GraphQL type, indexed by a phantom type, from which code generated from a schema builds queries that are valid by construction: documents printed with fields merged or aliased and every argument a variable, responses decoded by response key with errors attributed by path. No I/O; depends only on jsont. With openapi-runtime installed, graphql-select.openapi sends documents as openapi-runtime operations (every runner: Lwt, Eio, Async, fetch; retries, GitHub's rate limits, pacing).")
+ (depends (ocaml (>= 5.1)) dune (jsont (>= 0.4.0)) (bytesrw (and (>= 0.1.0) :with-test)) (ptime (and (>= 1.1.0) :with-test)))
+ (depopts openapi-runtime)
+ (conflicts (openapi-runtime (<> :version))))
+
+(package
  (name openapi-lwt)
  (synopsis "Run OpenAPI operations with Lwt, natively and in JavaScript")
  (description "A dune virtual library: link one of openapi-lwt-curl, openapi-lwt-cohttp (native) or openapi-lwt-js (js_of_ocaml / wasm_of_ocaml).")
@@ -53,4 +61,4 @@
  (name openapi-gen)
  (synopsis "Generate OCaml bindings from OpenAPI specifications")
  (description "Types with jsont codecs and operations (requests, responses, pages, unions) for each group of operations of an OpenAPI 3.0 or 3.1 specification, calling openapi-runtime; profiles say how an API groups, names and wraps its operations. Also a library, for other front ends.")
- (depends (ocaml (>= 5.1)) dune (cmarkit (>= 0.3.0)) (yojson (>= 2.0.0)) (openapi-runtime (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test)) (bytesrw (and (>= 0.1.0) :with-test))))
+ (depends (ocaml (>= 5.1)) dune (cmarkit (>= 0.3.0)) (yojson (>= 2.0.0)) (openapi-runtime (and (= :version) :with-test)) (graphql-select (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test)) (bytesrw (and (>= 0.1.0) :with-test))))
