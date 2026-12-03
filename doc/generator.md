@@ -50,7 +50,10 @@ own copy of the schemas it uses. The profiles are `default`,
       codec records it on a stack (`Openapi_runtime.Tagged`), which
       nested unions use in LIFO order. This costs no measurable decoding
       time.
-  - Unions of scalars collapse to the scalar.
+  - Unions of scalars collapse to the scalar, and a union of one type
+    (an `anyOf`/`oneOf` with one alternative: Stripe's `anyOf: [{$ref}]`
+    with `nullable`, 342 of its types) is that type, keeping the union's
+    description and `nullable`.
   - **Untagged unions** (463 in Cloudflare's API) become variants with one
     constructor per alternative, plus `Other of Jsont.json`. Decoding
     (`Openapi_runtime.Untagged`) only tries alternatives of the value's

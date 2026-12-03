@@ -5,3 +5,5 @@ tax_exempt=
 tax_exempt=exempt
 get: customer cus_1
 get: deleted customer cus_1 (true)
+address: Paris
+address: none

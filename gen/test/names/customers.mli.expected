@@ -8,7 +8,7 @@
 
 (** {1 Types} *)
 
-(** An alternative of {!Customer_address.t}. *)
+(** Type of the [address] member of {!Customer.t}. *)
 module Address : sig
   type t = {
     city : string option;
@@ -23,16 +23,6 @@ module Address : sig
     unit ->
     t
   (** A {!type-t}, from its fields. *)
-end
-
-(** The customer's address. *)
-module Customer_address : sig
-  type t =
-    | Address of Address.t
-    | Other of Jsont.json  (** A value that matches none of the alternatives. *)
-
-  val jsont : t Jsont.t
-  (** JSON codec. *)
 end
 
 module Customer_level : sig
@@ -77,7 +67,7 @@ module Customer : sig
   type t = {
     id : string;
     object_ : string;
-    address : Customer_address.t option; (** The customer's address. *)
+    address : Address.t option; (** The customer's address. *)
     gender : string option [@ocaml.doc "The person's gender (\"male\" or \"female\")."];
     level : Customer_level.t option [@ocaml.doc "A level, where \"empty\" is not \"\"."];
     tax_exempt : Customer_tax_exempt.t option;
@@ -88,7 +78,7 @@ module Customer : sig
   val make :
     id:string ->
     object_:string ->
-    ?address:Customer_address.t ->
+    ?address:Address.t ->
     ?gender:string ->
     ?level:Customer_level.t ->
     ?tax_exempt:Customer_tax_exempt.t ->

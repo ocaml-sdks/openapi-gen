@@ -309,8 +309,40 @@ let component st kind name =
       | None -> failwith ("missing component " ^ kind ^ "/" ^ name))
   | None -> failwith "no components"
 
+(* A [oneOf]/[anyOf] whose alternatives only list required members (e.g.
+   "either [a] or [b] is needed") constrains values without describing
+   them. *)
+let constraint_only l =
+  List.for_all
+    (function
+      | `Assoc kv -> List.for_all (fun (k, _) -> List.mem k [ "required"; "not"; "description"; "title" ]) kv
+      | _ -> false)
+    l
+
+(* A union of one type is that type: an [anyOf]/[oneOf] with only one
+   alternative, as the spec uses them to attach keys to a $ref (Stripe's
+   [anyOf: [{$ref}]] with [nullable] and a description), is rewritten as
+   OpenAPI 3.1's with a [null] alternative are (see Openapi31): a $ref in a
+   single-branch [allOf], or the alternative's members, then the schema's
+   own (its description, [nullable]...). *)
+let single_alternative j =
+  match j with
+  | `Assoc kv -> (
+      match (List.assoc_opt "anyOf" kv, List.assoc_opt "oneOf" kv) with
+      | Some (`List [ b ]), None | None, Some (`List [ b ]) when not (constraint_only [ b ]) -> (
+          let outer = List.filter (fun (k, _) -> k <> "anyOf" && k <> "oneOf") kv in
+          if List.exists (fun (k, _) -> List.mem k [ "allOf"; "properties"; "additionalProperties"; "items" ]) outer then None
+          else
+            match b with
+            | `Assoc b' when List.mem_assoc "$ref" b' -> Some (`Assoc (outer @ [ ("allOf", `List [ b ]) ]))
+            | `Assoc b -> Some (`Assoc (List.filter (fun (k, _) -> not (List.mem_assoc k outer)) b @ outer))
+            | _ -> None)
+      | _ -> None)
+  | _ -> None
+
 (* Follow $ref, and unwrap single-branch [allOf] wrappers, which the spec
-   uses to attach extra keys (description, x-...) to a $ref. *)
+   uses to attach extra keys (description, x-...) to a $ref, and
+   single-alternative unions. *)
 let rec deref ?(seen = []) st j =
   match ref_target j with
   | Some (k, n) ->
@@ -321,7 +353,25 @@ let rec deref ?(seen = []) st j =
       | Some (`List [ single ])
         when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
           deref ~seen st single
-      | _ -> j)
+      | _ -> ( match single_alternative j with Some b -> deref ~seen st b | None -> j))
+
+(* The single-alternative unions [deref] unwraps from [j] ([j] included):
+   their keys describe the use, as the union's did (a description,
+   [nullable]). *)
+let union_wrappers st j =
+  let rec go seen j acc =
+    match ref_target j with
+    | Some (k, n) ->
+        let key = k ^ "/" ^ n in
+        if List.mem key seen then acc else go (key :: seen) (component st k n) acc
+    | None -> (
+        match member "allOf" j with
+        | Some (`List [ single ])
+          when member "properties" j = None && member "oneOf" j = None && member "anyOf" j = None ->
+            go seen single acc
+        | _ -> ( match single_alternative j with Some b -> go seen b (j :: acc) | None -> acc))
+  in
+  List.rev (go [] j [])
 
 let rec schema_ref_name ?(seen = []) j =
   match ref_target j with
@@ -331,7 +381,10 @@ let rec schema_ref_name ?(seen = []) j =
       match member "allOf" j with
       | Some (`List [ single ]) when member "properties" j = None && List.length seen < 32 ->
           schema_ref_name ~seen:(() :: seen) single
-      | _ -> None)
+      | _ -> (
+          match single_alternative j with
+          | Some b when List.length seen < 32 -> schema_ref_name ~seen:(() :: seen) b
+          | _ -> None))
 
 (* With an empty [prefix], strip the area prefix of the component name
    ("dns-records_dns-record-post" -> "dns-record-post", Cloudflare's), unless
@@ -365,16 +418,6 @@ let schema_type j =
         | _ -> (
             if List.exists has [ "minLength"; "maxLength"; "pattern" ] then Some "string"
             else match member "example" j with Some (`String _) -> Some "string" | _ -> None))
-
-(* A [oneOf]/[anyOf] whose alternatives only list required members (e.g.
-   "either [a] or [b] is needed") constrains values without describing
-   them. *)
-let constraint_only l =
-  List.for_all
-    (function
-      | `Assoc kv -> List.for_all (fun (k, _) -> List.mem k [ "required"; "not"; "description"; "title" ]) kv
-      | _ -> false)
-    l
 
 let num_member k j =
   match member k j with Some (`Float f) -> Some f | Some (`Int i) -> Some (float i) | _ -> None
@@ -545,7 +588,10 @@ let rec ty_of st ~hint j : ty =
   | Some cname when not (is_simple st j) ->
       named st
         (define st ~key:("c:" ^ cname) ~mname:(module_name (strip_prefix st cname)) (fun mname ->
-             def_of st ~mname (deref st j)))
+             let def, doc = def_of st ~mname (deref st j) in
+             (* A component that is a union of one type keeps its doc. *)
+             let own = union_wrappers st (component st "schemas" cname) in
+             (def, match List.find_map (str "description") own with Some d -> Some d | None -> doc)))
   | Some cname -> simple st ~hint:(module_name (strip_prefix st cname)) (deref st j)
   | None ->
       let j = deref st j in
@@ -585,7 +631,7 @@ and simple st ~hint j =
 (* A list item or map value, which may be null. *)
 and item_ty st ~hint s =
   let t = ty_of st ~hint s in
-  if bool "nullable" s || bool "nullable" (deref st s) then Nullable t else t
+  if List.exists (bool "nullable") ((s :: union_wrappers st s) @ [ deref st s ]) then Nullable t else t
 
 and enum_constrs values =
   (* [""] takes a name no other value has ([Empty_2] if a value is
@@ -629,8 +675,10 @@ and fields_of st ~parent ~required props =
     (fun acc (k, s) ->
       let name = uniq (List.map (fun f -> f.name) acc) (value_name k) in
       let target = deref st s in
-      let doc = match str "description" s with Some d -> Some d | None -> str "description" target in
-      let example = match member "example" s with Some e -> Some e | None -> member "example" target in
+      (* The member's schema, then the unions of one type it is, then their type. *)
+      let schemas = (s :: union_wrappers st s) @ [ target ] in
+      let doc = List.find_map (str "description") schemas in
+      let example = List.find_map (member "example") schemas in
       let ty = ty_of st ~hint:(parent ^ "_" ^ snake k) s in
       acc
       @ [ {
@@ -638,11 +686,11 @@ and fields_of st ~parent ~required props =
             name;
             ty;
             required = List.mem k required;
-            nullable = bool "nullable" target || bool "nullable" s;
+            nullable = List.exists (bool "nullable") schemas;
             doc;
             example;
-            deprecated = bool "deprecated" s || bool "deprecated" target;
-            read_only = bool "readOnly" s || bool "readOnly" target;
+            deprecated = List.exists (bool "deprecated") schemas;
+            read_only = List.exists (bool "readOnly") schemas;
             keeps_null = false;
             sent = false;
             absent = (if bool "x-zero-default" s then absent_value st ty target else None);

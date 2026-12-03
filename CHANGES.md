@@ -277,3 +277,8 @@ it generates.
     the area prefix of Cloudflare's names is not one of Stripe's.
     `Normalise.run`, `Normalise.make_state`, `Normalise.schemas` and
     `Shared.plan` take `?strip_area` (default `true`, as before).
+  - A union of one type (an `anyOf`/`oneOf` with one alternative) is that
+    type, not a variant of one constructor and `Other` (342 of Stripe's
+    types, 2 of GitHub's, 29 of Cloudflare's, 15 of them tagged unions of
+    one case, now records whose tag is a string); its description and
+    `nullable` describe the use, as a single-branch `allOf`'s.

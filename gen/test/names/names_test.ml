@@ -1,5 +1,6 @@
 (* The generated code of spec.json (the stripe profile): enums with the
-   value "", a deleted customer, and form bodies. *)
+   value "", a deleted customer, a nullable member that is a union of one
+   type (that type), and form bodies. *)
 module C = Gen_test_names.Customers
 module R = Openapi_runtime
 
@@ -33,3 +34,13 @@ let () =
   in
   get {|{"id":"cus_1","object":"customer"}|};
   get {|{"id":"cus_1","object":"customer","deleted":true}|}
+
+let () =
+  let address s =
+    match R.decode_json C.Customer.jsont s with
+    | Ok { address = Some (a : C.Address.t); _ } -> Printf.printf "address: %s\n" (Option.value ~default:"-" a.city)
+    | Ok { address = None; _ } -> print_endline "address: none"
+    | Error e -> print_endline e
+  in
+  address {|{"id":"cus_1","object":"customer","address":{"city":"Paris","country":null}}|};
+  address {|{"id":"cus_1","object":"customer","address":null}|}
