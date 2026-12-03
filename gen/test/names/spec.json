@@ -1,0 +1,142 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Names", "version": "1" },
+  "paths": {
+    "/v1/customers/{customer}": {
+      "get": {
+        "operationId": "GetCustomersCustomer",
+        "description": "Retrieves a customer, or a \"deleted\" one.",
+        "parameters": [
+          { "name": "customer", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "A customer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/customer" },
+                    { "$ref": "#/components/schemas/deleted_customer" }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "PostCustomersCustomer",
+        "description": "Updates a customer: a \"5\" screen\" (an unbalanced quote).",
+        "parameters": [
+          { "name": "customer", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "encoding": {
+                "address": { "explode": true, "style": "deepObject" },
+                "metadata": { "explode": true, "style": "deepObject" },
+                "tags": { "explode": true, "style": "deepObject" }
+              },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "anyOf": [
+                      {
+                        "title": "optional_fields_address",
+                        "type": "object",
+                        "properties": {
+                          "city": { "type": "string" },
+                          "country": { "type": "string" }
+                        }
+                      },
+                      { "enum": [ "" ], "type": "string" }
+                    ],
+                    "description": "The customer's address."
+                  },
+                  "metadata": {
+                    "anyOf": [
+                      { "additionalProperties": { "type": "string" }, "type": "object" },
+                      { "enum": [ "" ], "type": "string" }
+                    ],
+                    "description": "Set of key-value pairs. All keys can be unset by posting an empty value to `metadata`."
+                  },
+                  "tags": {
+                    "anyOf": [
+                      { "items": { "type": "string" }, "type": "array" },
+                      { "enum": [ "" ], "type": "string" }
+                    ]
+                  },
+                  "tax_exempt": {
+                    "enum": [ "", "exempt", "none", "reverse" ],
+                    "type": "string",
+                    "description": "The customer's tax exemption. One of `none`, `exempt`, or `reverse`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The customer.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/customer" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "address": {
+        "type": "object",
+        "properties": {
+          "city": { "type": "string", "nullable": true },
+          "country": { "type": "string", "nullable": true }
+        }
+      },
+      "customer": {
+        "description": "A customer.",
+        "type": "object",
+        "required": [ "id", "object" ],
+        "properties": {
+          "id": { "type": "string" },
+          "object": { "enum": [ "customer" ], "type": "string" },
+          "address": {
+            "anyOf": [ { "$ref": "#/components/schemas/address" } ],
+            "nullable": true,
+            "description": "The customer's address."
+          },
+          "gender": {
+            "type": "string",
+            "description": "The person's gender (\"male\" or \"female\")."
+          },
+          "level": {
+            "enum": [ "empty", "", "full" ],
+            "type": "string",
+            "description": "A level, where \"empty\" is not \"\"."
+          },
+          "tax_exempt": {
+            "enum": [ "", "exempt", "none", "reverse" ],
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "deleted_customer": {
+        "description": "A deleted customer.",
+        "type": "object",
+        "required": [ "deleted", "id", "object" ],
+        "properties": {
+          "deleted": { "enum": [ true ], "type": "boolean" },
+          "id": { "type": "string" },
+          "object": { "enum": [ "customer" ], "type": "string" }
+        }
+      }
+    }
+  }
+}

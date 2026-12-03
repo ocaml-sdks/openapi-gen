@@ -268,3 +268,7 @@ it generates.
   - `Env_api`'s docs: its `User-Agent`, retry rules and pacing are
     replaced by redefining them after an `include` (as generated `Api`s
     do), its parameter being unchanged.
+- Names and types in Stripe's bindings:
+  - The enum value `""` (Stripe's "unset") is the constructor `Empty` (it
+    was `M`), after the other values' names (`Empty_2` if a value is
+    `"empty"`).

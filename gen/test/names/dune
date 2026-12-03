@@ -1,0 +1,26 @@
+; Names and types in Stripe's style (the stripe profile): an enum with the
+; value "" (Empty, after the other values' names), and a value "empty". The
+; interface is compared with the expected one; the code is compiled and
+; run.
+(rule
+ (targets customers.ml customers.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group stripe spec.json customers customers .))))
+
+(rule
+ (alias runtest)
+ (action (diff customers.mli.expected customers.mli)))
+
+(library
+ (name gen_test_names)
+ (modules customers)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name names_test)
+ (modules names_test)
+ (package openapi-gen)
+ (libraries gen_test_names openapi-runtime jsont jsont.bytesrw))

@@ -269,10 +269,11 @@ let module_name s =
   let m = String.capitalize_ascii s in
   if List.mem m reserved_modules then m ^ "_" else m
 
-(* Enum values and tags: keep upper-case values as they are ("AAAA"). *)
+(* Enum values and tags: keep upper-case values as they are ("AAAA"); the
+   empty string (Stripe's "unset") is [Empty]. *)
 let constr_name s =
   let ok = String.for_all (fun c -> (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_') s in
-  if ok && s <> "" && s.[0] >= 'A' && s.[0] <= 'Z' then s else module_name s
+  if s = "" then "Empty" else if ok && s.[0] >= 'A' && s.[0] <= 'Z' then s else module_name s
 
 let uniq used base =
   let rec go i =
@@ -583,9 +584,13 @@ and item_ty st ~hint s =
   if bool "nullable" s || bool "nullable" (deref st s) then Nullable t else t
 
 and enum_constrs values =
+  (* [""] takes a name no other value has ([Empty_2] if a value is
+     "empty"), wherever it is in the list. *)
+  let others = List.filter_map (fun v -> if v = "" then None else Some (constr_name v)) values in
   List.fold_left
     (fun acc v ->
       let used = List.map snd acc @ [ "Other" ] in
+      let used = if v = "" then used @ others else used in
       acc @ [ (v, uniq used (constr_name v)) ])
     [] values
 

@@ -1,0 +1,5 @@
+customer cus_1: tax_exempt Empty, level Empty_2
+customer cus_2: tax_exempt exempt, level Empty
+Empty: "empty", Empty_2: ""
+tax_exempt=
+tax_exempt=exempt
