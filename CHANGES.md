@@ -265,3 +265,6 @@ it generates.
     applies wherever no logger is given; it was honoured only by
     `Client.from_env`, which still makes it the client's base URL
     (overriding the operations' own). An explicit `~base_url` wins.
+  - `Env_api`'s docs: its `User-Agent`, retry rules and pacing are
+    replaced by redefining them after an `include` (as generated `Api`s
+    do), its parameter being unchanged.

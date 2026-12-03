@@ -1110,7 +1110,27 @@ end
     wins. [NAME_BASE_URL] is read once, when the functor is applied
     ([base_url] is a value), [NAME_LOG] on the first request without a
     logger, and both again by each [config_from_env] (from its
-    [?getenv]). *)
+    [?getenv]).
+
+    Its other values can be replaced: the runners take them from the
+    module they are given, and nothing in [Env_api] depends on them. For
+    instance, an SDK's library part of the [User-Agent], its retry rules
+    and its pacing (as generated [Api]s do with a profile's [retry_rules]
+    and [pacing]):
+    {[
+      module Api : Openapi_runtime.API = struct
+        include Openapi_runtime.Env_api (struct
+          let name = "EXAMPLE"
+          let base_url = Some "https://api.example.com"
+          let credentials = [ ("EXAMPLE_TOKEN", fun t -> Openapi_runtime.Token t) ]
+          let headers = []
+        end)
+
+        let user_agent = "example-sdk/1.0 " ^ Openapi_runtime.default_user_agent
+        let retry_rules = Openapi_runtime.Retry.github_rules
+        let pacing = Openapi_runtime.Pacing.make ~max_concurrent:4 ()
+      end
+    ]} *)
 module Env_api (_ : sig
   val name : string  (** e.g. ["GITHUB"] *)
 

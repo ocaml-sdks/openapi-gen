@@ -579,6 +579,20 @@ module Env_test = R.Env_api (struct
   let headers = []
 end)
 
+(* An SDK's User-Agent, retry rules and pacing, replacing Env_api's. *)
+module Custom : R.API = struct
+  include R.Env_api (struct
+    let name = "CUSTOM"
+    let base_url = Some "https://api.example.com"
+    let credentials = [ ("CUSTOM_TOKEN", fun t -> R.Token t) ]
+    let headers = []
+  end)
+
+  let user_agent = "custom-sdk/1.0 " ^ R.default_user_agent
+  let retry_rules = { R.Retry.default_rules with retry_all_methods = true }
+  let pacing = R.Pacing.make ~max_concurrent:4 ()
+end
+
 (* An API key in a header, and a version header sent by default. *)
 module Anthropic = R.Env_api (struct
   let name = "ANTHROPIC"
@@ -605,6 +619,10 @@ let config () =
   Printf.printf "Default_api base URL: %s\n" (show R.Default_api.base_url);
   (* OPENAPI_TEST_BASE_URL is set by the test's action (with blanks
      around it): the API's base URL, an explicit one winning. *)
+  Printf.printf "replaced: User-Agent %s, all methods retried %b, at most %d at once\n" (ua Custom.user_agent)
+    Custom.retry_rules.retry_all_methods (Option.value ~default:0 Custom.pacing.max_concurrent);
+  let c = Custom.config_from_env ~getenv:(getenv [ ("CUSTOM_TOKEN", "c") ]) () in
+  Printf.printf "  their config_from_env: %s, %s\n" (pp_auth c.auth) (show c.base_url);
   let get = R.make ~meth:`GET ~path:"/x" ~response:R.Empty () in
   Printf.printf "NAME_BASE_URL: the API's %s, a request's %s (with its own: %s), with ~base_url %s\n"
     (show Env_test.base_url)
