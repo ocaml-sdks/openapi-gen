@@ -311,6 +311,43 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
     member is absent when the value is [None] (with [~dec_absent:None]
     and [~enc_omit:Option.is_none]). *)
 
+(** {1 Merge patches}
+
+    JSON merge patches (RFC 7396), the bodies of the operations a profile
+    selects ([Profile.merge_patch]): a member left out is unchanged, one
+    [null] is removed, objects (nested objects, maps) are merged member by
+    member, anything else (arrays included) is replaced. The [patch]
+    constructors and [patch_of] functions generated in the modules of the
+    records these bodies reach call this module. *)
+
+module Patch : sig
+  type member
+  (** A member of a patch: left out, [null], or a value. *)
+
+  val value : string -> 'a Jsont.t -> 'a option option -> member
+  (** [value name codec x]: left out if [x] is [None], [null] if
+      [Some None], [v] encoded if [Some (Some v)]. Raises
+      [Invalid_argument] if [v] does not encode. *)
+
+  val map : string -> 'a Jsont.t -> 'a option String_map.t option option -> member
+  (** A map: as {!value}, each entry of [Some (Some m)] being set ([Some v])
+      or removed ([None], sent as [null]); the other entries are left as
+      they are. *)
+
+  val make : member list -> Jsont.json
+  (** The JSON object of the members not left out, in order. *)
+
+  val diff : 'a Jsont.t -> ?before:'a -> 'a -> Jsont.json
+  (** [diff codec ~before after]: the JSON merge patch turning [before]
+      into [after], both encoded with [codec]: a member equal in both is
+      left out ([Jsont.Json.equal]: numbers as floats), one [after] lacks
+      is [null], two objects (nested objects, maps) are diffed member by
+      member, anything else (arrays included) is [after]'s value. Without
+      [before], [after] encoded: what it has is set, the rest left as it
+      is. Raises [Invalid_argument] if a value does not encode, or does
+      not encode to an object. *)
+end
+
 (** {1 Formats}
 
     Codecs for scalars that JSON carries as strings: OpenAPI's [byte]

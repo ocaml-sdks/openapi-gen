@@ -327,6 +327,69 @@ let decode_json codec s =
 let nullable t =
   Jsont.map ~kind:"nullable" ~dec:Option.some ~enc:(function Some v -> v | None -> None) (Jsont.option t)
 
+(* JSON merge patches (RFC 7396), built by the generated [patch]
+   constructors and [patch_of] functions: JSON objects. *)
+module Patch = struct
+  type member = (string * Jsont.json) option
+
+  let encode name c v =
+    match Tagged.protect (fun () -> Jsont.Json.encode c v) with
+    | Ok j -> j
+    | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.Patch: %s: %s" name e)
+
+  let value name c = function
+    | None -> None
+    | Some None -> Some (name, Jsont.Json.null ())
+    | Some (Some v) -> Some (name, encode name c v)
+
+  let map name c = function
+    | None -> None
+    | Some None -> Some (name, Jsont.Json.null ())
+    | Some (Some m) ->
+        Some
+          ( name,
+            Jsont.Json.object'
+              (List.map
+                 (fun (k, v) ->
+                   (Jsont.Json.name k, match v with None -> Jsont.Json.null () | Some v -> encode (name ^ "." ^ k) c v))
+                 (String_map.bindings m)) )
+
+  let make members =
+    Jsont.Json.object' (List.filter_map (Option.map (fun (n, v) -> (Jsont.Json.name n, v))) members)
+
+  (* RFC 7396's patch generation: members equal in both left out, those
+     [a] lacks null, two objects diffed member by member, anything else
+     (arrays included) [a]'s value. *)
+  let rec diff_json (b : Jsont.json) (a : Jsont.json) =
+    match (b, a) with
+    | Object (bm, _), Object (am, meta) ->
+        let find n ms = List.find_map (fun ((n', _), v) -> if n' = n then Some v else None) ms in
+        let changed =
+          List.filter_map
+            (fun (((n, _) as name), av) ->
+              match find n bm with
+              | Some bv when Jsont.Json.equal bv av -> None
+              | Some (Object _ as bv) when (match av with Object _ -> true | _ -> false) -> Some (name, diff_json bv av)
+              | _ -> Some (name, av))
+            am
+        and removed =
+          List.filter_map
+            (fun ((n, _), _) -> if find n am = None then Some (Jsont.Json.name n, Jsont.Json.null ()) else None)
+            bm
+        in
+        Jsont.Object (changed @ removed, meta)
+    | _ -> a
+
+  let diff c ?before after =
+    let obj what v =
+      match encode what c v with
+      | Object _ as j -> j
+      | _ -> invalid_arg ("Openapi_runtime.Patch.diff: " ^ what ^ " is not an object")
+    in
+    let a = obj "after" after in
+    match before with None -> a | Some b -> diff_json (obj "before" b) a
+end
+
 (* Integers carried as strings: see Integers. *)
 let int64_string = Integers.int64_string
 let uint64_to_string = Integers.uint64_to_string

@@ -1,0 +1,49 @@
+; Merge patches (RFC 7396) on a synthetic specification (spec.json), as
+; gcloud's test (gcloud's gen/test/patch, from a Discovery document, the
+; same JSON bodies): a PATCH whose body can be
+; application/merge-patch+json and is a record (scalars, an enum, int64,
+; a date-time and a duration, maps of strings, of int64 and of objects,
+; arrays, an inline nested object with one nested in it, a schema of its
+; own, a recursive one, two mutually recursive ones, any JSON, a
+; read-only member), one whose body is defined inline (reaching a shared
+; schema), and those that keep their body: with a field-mask parameter,
+; with a mask in the request (the test profile's rule, gcloud's), with a
+; map as body, a PUT.
+;
+; patch_gen.ml generates them as a front end with shared schemas does
+; (gcloud's); patch_test prints parts of the interfaces and the JSON
+; bodies sent. cli/: the same specification through openapi-gen's
+; library and --group modes.
+(executable
+ (name patch_gen)
+ (modules patch_gen)
+ (libraries openapi_gen yojson))
+
+(rule
+ (targets
+  schemas_widgets.ml
+  schemas_widgets.mli
+  schemas_gadgets.ml
+  schemas_gadgets.mli
+  widgets.ml
+  widgets.mli
+  gadgets.ml
+  gadgets.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to
+   gen.log
+   (run %{exe:patch_gen.exe} spec.json))))
+
+(library
+ (name gen_test_patch)
+ (modules durations schemas_widgets schemas_gadgets widgets gadgets)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name patch_test)
+ (modules patch_test)
+ (package openapi-gen)
+ (deps gen.log schemas_widgets.mli widgets.mli gadgets.mli)
+ (libraries gen_test_patch openapi-runtime openapi-runtime.runner jsont jsont.bytesrw ptime))

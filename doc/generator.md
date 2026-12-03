@@ -196,6 +196,75 @@ own copy of the schemas it uses. The profiles are `default`,
   sent and a value read is sent back as it was; a required member the
   server sets (`readOnly`) is optional in `make`, and left out of the JSON
   while it holds the zero value `make` gives it.
+- **Merge patches** (RFC 7396): the operations whose JSON body is a merge
+  patch (`Profile.merge_patch`, see below; `openapi-gen --merge-patch`:
+  every `PATCH` too) take a patch of their body's schema, when it is a
+  record, instead of the record: Cloudflare's Workers `edit` operations,
+  whose body can be `application/merge-patch+json`. Each record reachable
+  from such a body through its members (not through lists or map values,
+  sent whole; aliases followed) has four more items in its module:
+
+  ```ocaml
+  module Widget : sig
+    type t = { ... }                              (* unchanged *)
+    ...
+    type patch = private Jsont.json
+    val patch_jsont : patch Jsont.t
+    val patch :
+      ?name:string option ->
+      ?labels:(string option Openapi_runtime.String_map.t) option ->
+      ?parts:(Part.t list) option ->
+      ?owner:Owner.patch option ->
+      ...
+      unit -> patch
+    val patch_of : ?before:t -> t -> patch
+  end
+
+  val patch : name:string -> body:Widget.patch -> unit -> Widget.t Openapi_runtime.op
+  ```
+
+  - `patch`'s arguments are the members not read-only. Left out, a member
+    is unchanged; `~x:None` sends `null` (removes it); `~x:(Some v)` sets
+    it. A map is a map of options: `Some (Some v)` sets an entry, `Some
+    None` removes it, entries not named are unchanged, `~labels:None`
+    removes the map, `Some String_map.empty` changes nothing; a map of
+    records takes records, each sent whole. A nested record takes its own
+    patch; a list is replaced whole. `None` is a request, not a
+    guarantee: some servers ignore `null` for some members, or clear a
+    member only when given its zero value (`false`, `""`; Google's Storage
+    and BigQuery, seen live by gcloud).
+  - `patch_of ~before after` is RFC 7396's patch generation on the two
+    records' JSON (`Openapi_runtime.Patch.diff`): members equal in both
+    left out, those `after` lacks `null`, objects diffed member by
+    member, anything else `after`'s value. `after` is meant to be a
+    changed copy of `before`: a record built from scratch removes
+    everything it lacks. Without `before`, the members `after` has are
+    set (a merge, as sending the record would be).
+  - A patch is JSON (`Openapi_runtime.Patch`: `value`, `map`, `make`,
+    `diff`), abstract outside its module and coercible to read it
+    (`(p :> Jsont.json)`); the constructor is one line per member, and a
+    nested patch is sent as it is. In a group of mutually recursive
+    records, the codec of a nested patch of the group is `Jsont.json`
+    (their `patch_jsont` may not be defined yet), elsewhere its module's
+    `patch_jsont`.
+  - The operation's body is replaced, not doubled: a record is sent as
+    `patch_of r`. Operations not selected, and bodies that are not records
+    (a map, a union), keep their type. The request still says
+    `Content-Type: application/json`, which the APIs seen take for these
+    bodies (Cloudflare lists both types; Google's merge patches are
+    `application/json`).
+  - A record's module defines only `t`, `jsont` and `make` besides, so
+    the names do not clash (a member named `patch` is a label); a schema
+    named `Patch` gives `Patch.patch`, the runtime's module being always
+    qualified (`Openapi_runtime.Patch`).
+  - The patched modules are computed from the operations
+    (`Normalise.patch_roots`, `Normalise.patches`) by `Emit.generate`; a
+    front end with shared schemas gives `Shared.plan ~patch_roots` the
+    component schemas that merge-patch bodies reach, and the groups
+    `Emit.generate ~patches:shared.patched`, as `openapi-gen`'s library
+    mode does. `gen/test/patch` checks the JSON bodies (those of gcloud's
+    test, byte for byte), `gen/test/patch/cli` the library and `--group`
+    modes.
 - **Shared schemas** (library mode): the component schemas that the
   operations use are generated once, not in each group using them.
   Stripe's bindings had 89,236 type modules across 78 groups (4.2 million
@@ -348,6 +417,16 @@ own copy of the schemas it uses. The profiles are `default`,
     6570's `{+name}`, which also keeps `?`, `#`, `[`, `]` and `%XX`.
     Off in the profiles here (Cloudflare's R2 object keys declare
     `allowReserved`, and their encoding would change).
+  - **Merge patches** (`merge_patch`): whether an operation's JSON body
+    is a merge patch (see **Merge patches**), from a
+    `Profile.operation`: its method, path and operation object, its
+    parameters (with the path item's, `$ref`s followed, so their
+    `schema`'s `format` is there), its body's media types, and the
+    members of its JSON body's schema (`allOf` merged, `$ref`s
+    followed). Default (`Profile.content_type_merge_patch`): the body can
+    be `application/merge-patch+json`. gcloud's rule (a `PATCH` of an API
+    it lists, with members, and no field mask as a parameter or a member)
+    is written with it in `gen/test/patch/patch_gen.ml`.
 
   Cloudflare's profile (in `cloudflare-gen`) adds its `x-fern-sdk-*`
   groups and names, the `{success, errors, messages, result,

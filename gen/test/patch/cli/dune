@@ -1,0 +1,45 @@
+; The specification of ../ through openapi-gen itself, with the default
+; profile, whose rule takes every operation whose body can be
+; application/merge-patch+json (patch_masked and patch_wrapped too): in
+; library mode, in units of one schema (--chunk 1: patches of schemas in
+; other units, a recursive pair in one unit, a body defined in a group
+; reaching a shared schema); with --group (the schemas in the group's
+; module); and with --group --merge-patch (every PATCH: patch_plain too).
+(rule
+ (targets patch_cli_api.ml api.ml api.mli widgets.ml widgets.mli gadgets.ml gadgets.mli
+  schemas_widgets.ml schemas_widgets.mli schemas_widgets_2.ml schemas_widgets_2.mli
+  schemas_widgets_3.ml schemas_widgets_3.mli schemas_widgets_4.ml schemas_widgets_4.mli
+  schemas_widgets_5.ml schemas_widgets_5.mli schemas_widgets_6.ml schemas_widgets_6.mli
+  schemas_widgets_7.ml schemas_widgets_7.mli schemas_widgets_8.ml schemas_widgets_8.mli
+  schemas_widgets_9.ml schemas_widgets_9.mli schemas_gadgets.ml schemas_gadgets.mli
+  schemas_gadgets_2.ml schemas_gadgets_2.mli)
+ (deps ../spec.json)
+ (action
+  (progn
+   (with-stdout-to gen.log
+    (run %{exe:../../../main.exe} --chunk 1 default ../spec.json lib patch_cli_api))
+   (system "for f in lib/*.ml*; do mv $f .; done; rm lib/dune"))))
+
+(rule
+ (targets widgets_group.ml widgets_group.mli gadgets_group.ml gadgets_group.mli widgets_forced.ml widgets_forced.mli)
+ (deps ../spec.json)
+ (action
+  (progn
+   (run %{exe:../../../main.exe} --group default ../spec.json widgets widgets_group .)
+   (run %{exe:../../../main.exe} --group default ../spec.json gadgets gadgets_group .)
+   (run %{exe:../../../main.exe} --merge-patch --group default ../spec.json widgets widgets_forced .))))
+
+(library
+ (name patch_cli)
+ (modules patch_cli_api api widgets gadgets schemas_widgets schemas_widgets_2 schemas_widgets_3 schemas_widgets_4
+  schemas_widgets_5 schemas_widgets_6 schemas_widgets_7 schemas_widgets_8 schemas_widgets_9 schemas_gadgets
+  schemas_gadgets_2 widgets_group gadgets_group widgets_forced)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
+
+(test
+ (name patch_cli_test)
+ (modules patch_cli_test)
+ (package openapi-gen)
+ (deps schemas_widgets_8.mli widgets.mli gadgets.mli widgets_group.mli widgets_forced.mli)
+ (libraries patch_cli openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))

@@ -1,6 +1,7 @@
-(* openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
-   openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR
-   openapi-gen [--overrides FILE] [--int64] --api PROFILE SPEC LIBRARY OUTDIR
+(* openapi-gen [OPTIONS] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
+   openapi-gen [OPTIONS] --group PROFILE SPEC GROUP MODULE OUTDIR
+   openapi-gen [OPTIONS] --api PROFILE SPEC LIBRARY OUTDIR
+   OPTIONS: [--overrides FILE] [--int64] [--merge-patch]
 
    Bindings for an OpenAPI specification (3.0 or 3.1): one module per
    group of operations (from tags or paths, see Profile), the schemas they
@@ -11,7 +12,10 @@
    anthropic, github or stripe; overrides (see Overrides) are corrections
    to the specification. With --int64, integers without a format saying
    otherwise are int64s whatever the profile (Profile.integer): for
-   js_of_ocaml (32-bit ints) and wasm_of_ocaml (31-bit ones). *)
+   js_of_ocaml (32-bit ints) and wasm_of_ocaml (31-bit ones). With
+   --merge-patch, the JSON bodies of all PATCH operations are merge patches
+   (RFC 7396), besides those the profile selects (Profile.merge_patch:
+   by default, a body that can be application/merge-patch+json). *)
 
 open Openapi_gen
 
@@ -86,7 +90,7 @@ let library ~(profile : Profile.t) spec outdir lib =
   let placeholder = "\000" in
   let is_placeholder m = String.length m > 0 && m.[0] = '\000' in
   let schema_of m = String.sub m 1 (String.length m - 1) in
-  let refs = ref [] in
+  let refs = ref [] and patch_roots = ref [] in
   let gprofile =
     {
       profile with
@@ -111,6 +115,14 @@ let library ~(profile : Profile.t) spec outdir lib =
             else Option.iter (fun e -> List.iter visit (deps e)) (Hashtbl.find_opt local m))
         in
         List.iter visit (body_modules ops);
+        (* The schemas merge-patch bodies reach (see Normalise.patches),
+           directly or through definitions of the group. *)
+        ignore
+          (patches
+             ~external_:(fun m ->
+               if is_placeholder m then patch_roots := schema_of m :: !patch_roots;
+               false)
+             entries (Normalise.patch_roots ops));
         { Shared.name = group; module_name = m; roots = List.sort_uniq compare !refs; sent = !sent })
       named
   in
@@ -122,7 +134,10 @@ let library ~(profile : Profile.t) spec outdir lib =
     | Some (`Assoc l) -> List.filter (Hashtbl.mem reached) (List.map fst l)
     | _ -> []
   in
-  let shared = Shared.plan ~chunk:!chunk ~strip_area ~profile ~spec ~used:!used ~names runs in
+  let shared =
+    Shared.plan ~chunk:!chunk ~strip_area ~patch_roots:(List.sort_uniq compare !patch_roots) ~profile ~spec ~used:!used
+      ~names runs
+  in
   (* The units. *)
   List.iter
     (fun (u, mli, ml) ->
@@ -152,7 +167,10 @@ let library ~(profile : Profile.t) spec outdir lib =
       let resolve m = if is_placeholder m then name (shared.module_of (schema_of m)) else m in
       let gentries = List.map (map_entry resolve) gentries and ops = List.map (map_op resolve) ops in
       let externals = List.map (fun (e : entry) -> { e with mname = name e.mname }) enums in
-      let mli, ml = Emit.generate ~aliases ~externals ~profile ~title:g.name ~group:g.name (gentries, ops, skipped) in
+      let mli, ml =
+        Emit.generate ~aliases ~externals ~patches:shared.patched ~profile ~title:g.name ~group:g.name
+          (gentries, ops, skipped)
+      in
       let f = String.lowercase_ascii g.module_name in
       write outdir (f ^ ".mli") mli;
       write outdir (f ^ ".ml") ml;
@@ -189,13 +207,14 @@ let library ~(profile : Profile.t) spec outdir lib =
 
 let usage () =
   prerr_endline
-    "usage: openapi-gen [--overrides FILE] [--int64] [--chunk N] PROFILE SPEC OUTDIR LIBRARY\n\
-    \       openapi-gen [--overrides FILE] [--int64] --group PROFILE SPEC GROUP MODULE OUTDIR\n\
-    \       openapi-gen [--overrides FILE] [--int64] --api PROFILE SPEC LIBRARY OUTDIR";
+    "usage: openapi-gen [OPTIONS] [--chunk N] PROFILE SPEC OUTDIR LIBRARY\n\
+    \       openapi-gen [OPTIONS] --group PROFILE SPEC GROUP MODULE OUTDIR\n\
+    \       openapi-gen [OPTIONS] --api PROFILE SPEC LIBRARY OUTDIR\n\
+    \       OPTIONS: [--overrides FILE] [--int64] [--merge-patch]";
   exit 2
 
 let () =
-  let overrides = ref None and int64 = ref false in
+  let overrides = ref None and int64 = ref false and merge_patch = ref false in
   let rec options = function
     | "--overrides" :: file :: rest ->
         overrides := Some file;
@@ -210,13 +229,17 @@ let () =
     | "--int64" :: rest ->
         int64 := true;
         options rest
+    | "--merge-patch" :: rest ->
+        merge_patch := true;
+        options rest
     | args -> args
   in
   let args = options (List.tl (Array.to_list Sys.argv)) in
   let overrides = !overrides in
   let profile_of_name name =
     let p = profile_of_name name in
-    if !int64 then { p with integer = `Int64 } else p
+    let p = if !int64 then { p with integer = `Int64 } else p in
+    if !merge_patch then { p with merge_patch = (fun o -> o.meth = "patch" || p.merge_patch o) } else p
   in
   match args with
   | [ "--group"; profile; spec; g; modname; outdir ] ->

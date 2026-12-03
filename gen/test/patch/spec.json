@@ -1,0 +1,621 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Patch test",
+  "version": "1"
+ },
+ "paths": {
+  "/v1/{name}": {
+   "get": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "get",
+    "description": "Gets a widget.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Widget"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "patch",
+    "description": "Patches a widget: a merge patch.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Widget"
+       }
+      },
+      "application/merge-patch+json": {
+       "schema": {
+        "$ref": "#/components/schemas/Widget"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Widget"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "update",
+    "description": "Replaces a widget.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Widget"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Widget"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/{name}:masked": {
+   "patch": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "patchMasked",
+    "description": "Updates the members in the mask.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "updateMask",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "google-fieldmask"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/merge-patch+json": {
+       "schema": {
+        "$ref": "#/components/schemas/Widget"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Widget"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/{name}:wrapped": {
+   "patch": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "patchWrapped",
+    "description": "Updates the members in the request's mask.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/merge-patch+json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateWidgetRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Widget"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/{name}/settings": {
+   "patch": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "patchSettings",
+    "description": "A map body.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "allowReserved": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/merge-patch+json": {
+       "schema": {
+        "$ref": "#/components/schemas/Settings"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/{name}:plain": {
+   "patch": {
+    "tags": [
+     "widgets"
+    ],
+    "operationId": "patchPlain",
+    "description": "A PATCH whose body is only application/json: a merge patch with openapi-gen --merge-patch only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/name"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Owner"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Owner"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/gadgets/{id}": {
+   "get": {
+    "tags": [
+     "gadgets"
+    ],
+    "operationId": "get",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Gadget"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "gadgets"
+    ],
+    "operationId": "edit",
+    "description": "Edits a gadget: a body defined inline, as Cloudflare's Workers'.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "allOf": [
+         {
+          "$ref": "#/components/schemas/Gadget"
+         },
+         {
+          "type": "object"
+         }
+        ]
+       }
+      },
+      "application/merge-patch+json": {
+       "schema": {
+        "allOf": [
+         {
+          "$ref": "#/components/schemas/Gadget"
+         },
+         {
+          "type": "object"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Gadget"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "parameters": {
+   "name": {
+    "name": "name",
+    "in": "path",
+    "required": true,
+    "allowReserved": true,
+    "schema": {
+     "type": "string"
+    }
+   }
+  },
+  "schemas": {
+   "Widget": {
+    "type": "object",
+    "description": "A widget.",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Its name."
+     },
+     "id": {
+      "type": "string",
+      "readOnly": true,
+      "description": "Set by the server."
+     },
+     "size": {
+      "type": "integer",
+      "format": "int32"
+     },
+     "count": {
+      "type": "integer",
+      "format": "int64"
+     },
+     "ratio": {
+      "type": "number",
+      "format": "double"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "expireTime": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "ttl": {
+      "type": "string",
+      "format": "duration"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "STATE_UNSPECIFIED",
+       "ACTIVE",
+       "RETIRED"
+      ]
+     },
+     "labels": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "limits": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "integer",
+       "format": "int64"
+      }
+     },
+     "parts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Part"
+      }
+     },
+     "attrs": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/components/schemas/Part"
+      }
+     },
+     "config": {
+      "type": "object",
+      "description": "Inline.",
+      "properties": {
+       "mode": {
+        "type": "string"
+       },
+       "depth": {
+        "type": "integer",
+        "format": "int32"
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "inner": {
+        "type": "object",
+        "properties": {
+         "flag": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     },
+     "owner": {
+      "$ref": "#/components/schemas/Owner"
+     },
+     "tree": {
+      "$ref": "#/components/schemas/Node"
+     },
+     "ping": {
+      "$ref": "#/components/schemas/Ping"
+     },
+     "extra": {
+      "description": "Any JSON value."
+     }
+    }
+   },
+   "Part": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "weight": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   },
+   "Owner": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "string"
+     },
+     "team": {
+      "type": "string"
+     }
+    }
+   },
+   "Node": {
+    "type": "object",
+    "description": "Recursive.",
+    "properties": {
+     "value": {
+      "type": "string"
+     },
+     "child": {
+      "$ref": "#/components/schemas/Node"
+     },
+     "children": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Node"
+      }
+     }
+    }
+   },
+   "Ping": {
+    "type": "object",
+    "description": "Mutually recursive with Pong.",
+    "properties": {
+     "pong": {
+      "$ref": "#/components/schemas/Pong"
+     },
+     "n": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   },
+   "Pong": {
+    "type": "object",
+    "properties": {
+     "ping": {
+      "$ref": "#/components/schemas/Ping"
+     },
+     "n": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   },
+   "UpdateWidgetRequest": {
+    "type": "object",
+    "properties": {
+     "widget": {
+      "$ref": "#/components/schemas/Widget"
+     },
+     "updateMask": {
+      "type": "string",
+      "format": "google-fieldmask"
+     }
+    }
+   },
+   "Settings": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "string"
+    }
+   },
+   "Gadget": {
+    "type": "object",
+    "description": "A gadget.",
+    "properties": {
+     "label": {
+      "type": "string"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/GadgetSpec"
+     },
+     "serial": {
+      "type": "string",
+      "readOnly": true
+     }
+    }
+   },
+   "GadgetSpec": {
+    "type": "object",
+    "properties": {
+     "color": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   }
+  }
+ }
+}

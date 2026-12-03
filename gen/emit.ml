@@ -15,9 +15,15 @@ type env = {
           definitions [M]: their [M_rec] modules, whose codec is [self],
           lazy *)
   bytes_codec : string option;  (** the codec of [Prim Bytes] (cloudflare-gen-workers' [x-bytes]) *)
+  patches : string -> bool;
+      (** whether a module (as the code refers to it) has merge-patch items
+          ([Normalise.patches]): emitted in its definition, taken by
+          merge-patch operations and by the [patch] of records with a
+          member of its type *)
 }
 
-let env ?(canonical = fun _ -> None) ?bytes_codec ~runtime () = { rt = runtime; canonical; in_group = []; bytes_codec }
+let env ?(canonical = fun _ -> None) ?bytes_codec ?(patches = fun _ -> false) ~runtime () =
+  { rt = runtime; canonical; in_group = []; bytes_codec; patches }
 
 (* ---------------------------------------------------------------------- *)
 (* Docs *)
@@ -77,7 +83,7 @@ let rec ty_s env = function
 
 and ty_atom env t = match t with List _ | Map _ | Nullable _ -> "(" ^ ty_s env t ^ ")" | _ -> ty_s env t
 
-let rec codec env = function
+let rec codec ?(self = "(Jsont.rec' self)") env = function
   | Prim String -> "Jsont.string"
   | Prim Int -> "Jsont.int"
   | Prim Int64 -> env.rt ^ ".int64"
@@ -89,10 +95,10 @@ let rec codec env = function
   | Prim (Scalar s) -> s.codec
   | Named m when List.mem_assoc m env.in_group -> "(Jsont.rec' " ^ rec_name env m ^ ".self)"
   | Named m -> m ^ ".jsont"
-  | List t -> "(Jsont.list " ^ codec env t ^ ")"
-  | Map t -> "(Jsont.Object.as_string_map " ^ codec env t ^ ")"
-  | Nullable t -> "(Jsont.option " ^ codec env t ^ ")"
-  | Self -> "(Jsont.rec' self)"
+  | List t -> "(Jsont.list " ^ codec ~self env t ^ ")"
+  | Map t -> "(Jsont.Object.as_string_map " ^ codec ~self env t ^ ")"
+  | Nullable t -> "(Jsont.option " ^ codec ~self env t ^ ")"
+  | Self -> self
 
 (* The value a required member decodes to when it is null or absent
    (Go SDK behaviour). Named types (records, unions, enums) have none: they
@@ -376,6 +382,74 @@ let make_ml env (e : entry) =
               args))
         (String.concat "; " (List.map fst args))
 
+(* Merge patches (RFC 7396): the items of a record's module that
+   [env.patches] selects (see [Normalise.patches]), after its [make]: the
+   patch type (JSON, abstract outside), its codec, a constructor taking
+   each member not read-only, and [patch_of], the difference of two
+   records. A nested record with patches takes its patch; a map has its
+   entries set or removed one by one; anything else (a list included) is
+   given whole. *)
+let has_patch env (e : entry) = match e.def with Record _ -> env.patches e.mname | _ -> false
+
+(* Each argument of [patch]: its name, its type (in the interface), and the
+   member's code (in the implementation, where the codec of a nested patch
+   of the same group of mutually recursive definitions is [Jsont.json]: its
+   [patch_jsont] may not be defined yet). In code, the type itself is
+   [jsont], so that no member's name can shadow [self]. *)
+let patch_args env (e : entry) =
+  let fields = match e.def with Record fs -> List.filter (fun (f : field) -> not f.read_only) fs | _ -> [] in
+  List.map
+    (fun (f : field) ->
+      let value t c = (f.name, t, Printf.sprintf "%s.Patch.value %S %s %s" env.rt f.json_name c f.name) in
+      match f.ty with
+      | Self -> value "patch" "Jsont.json"
+      | Named n when env.patches n ->
+          value (n ^ ".patch") (if List.mem_assoc n env.in_group then "Jsont.json" else n ^ ".patch_jsont")
+      | Map v ->
+          ( f.name,
+            Printf.sprintf "%s option %s.String_map.t" (ty_atom env v) env.rt,
+            Printf.sprintf "%s.Patch.map %S %s %s" env.rt f.json_name (codec ~self:"jsont" env v) f.name )
+      | t -> value (ty_s env t) (codec ~self:"jsont" env t))
+    fields
+
+let patch_mli env (e : entry) =
+  if not (has_patch env e) then ""
+  else
+    Printf.sprintf
+      "\n\
+      \  type patch = private Jsont.json\n\
+      \  (** A JSON merge patch (RFC 7396) of a {!type-t}. *)\n\n\
+      \  val patch_jsont : patch Jsont.t\n\
+      \  (** JSON codec of patches. *)\n\n\
+      \  val patch :\n\
+       %s    unit ->\n\
+      \    patch\n\
+      \  (** [Some v] sets a member, [None] removes it (sent as [null]; a request, which some servers ignore, or \
+       honour only for a zero value), one left out is unchanged; a nested object takes its own patch, a map has \
+       its entries set ([Some v]) or removed ([None]) one by one, an array is replaced whole. Read-only members \
+       are left out. *)\n\n\
+      \  val patch_of : ?before:t -> t -> patch\n\
+      \  (** [patch_of ~before after]: the patch turning [before] into [after] ([%s.Patch.diff]), [after] being \
+       a changed copy of [before]: a member [after] lacks is removed (a record built from scratch removes \
+       everything it does not have). Without [before], the members [after] has, set. *)\n"
+      (String.concat ""
+         (List.map
+            (fun (n, t, _) -> Printf.sprintf "    ?%s:%s option ->\n" n (if String.contains t ' ' then "(" ^ t ^ ")" else t))
+            (patch_args env e)))
+      env.rt
+
+let patch_ml env (e : entry) =
+  if not (has_patch env e) then ""
+  else
+    let args = patch_args env e in
+    Printf.sprintf
+      "\n  type patch = Jsont.json\n\n  let patch_jsont = Jsont.json\n\n  let patch %s() =\n    %s.Patch.make [\n%s    ]\n\n\
+      \  let patch_of ?before after = %s.Patch.diff jsont ?before after\n"
+      (String.concat "" (List.map (fun (n, _, _) -> "?" ^ n ^ " ") args))
+      env.rt
+      (String.concat "" (List.map (fun (_, _, c) -> Printf.sprintf "      %s;\n" c) args))
+      env.rt
+
 (* Does a definition refer to itself? *)
 let recursive (e : entry) =
   let rec self = function Self -> true | List t | Map t | Nullable t -> self t | Prim _ | Named _ -> false in
@@ -588,6 +662,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
         env.rt
         (String.concat "; " (List.map (fun c -> "make case_" ^ c.constr) cases)));
   Buffer.add_string mli (make_mli env e);
+  Buffer.add_string mli (patch_mli env e);
   Printf.bprintf mli "end%s\n\n" after;
   let body = Buffer.contents ml in
   if e.recursive <> [] then (
@@ -613,6 +688,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
      Buffer.add_string module_ml "  )\n\n  let jsont = Lazy.force self\n")
    else Buffer.add_string module_ml body);
   Buffer.add_string module_ml (make_ml env e);
+  Buffer.add_string module_ml (patch_ml env e);
   Buffer.add_string module_ml "end\n\n")
 
 (* The definitions, a group of mutually recursive ones followed by their
@@ -633,8 +709,8 @@ let emit_entries env ~fallback mli ml entries =
           List.iteri (fun i e -> emit_entry env ~first_in_group:(i = 0) ~fallback (Buffer.create 0) ml e) members;
           List.iter
             (fun (e : entry) ->
-              Printf.bprintf ml "module %s = struct\n  include %s\n\n  let jsont = Lazy.force self\n%send\n\n" e.mname
-                (rec_name env e.mname) (make_ml env e))
+              Printf.bprintf ml "module %s = struct\n  include %s\n\n  let jsont = Lazy.force self\n%s%send\n\n" e.mname
+                (rec_name env e.mname) (make_ml env e) (patch_ml env e))
             members
       | _ -> ())
     entries
@@ -697,7 +773,11 @@ let response_ty env = function
   | Redirect_response -> env.rt ^ ".raw"
   | Custom_response c -> c.custom_ty
 
-let op_doc (op : op) =
+(* The module of a merge-patch operation's body, if it takes a patch. *)
+let patch_body env (op : op) =
+  match op.body with Some (Json_body (Named m)) when op.merge_patch && env.patches m -> Some m | _ -> None
+
+let op_doc ?patch (op : op) =
   let summary =
     Option.map
       (fun s -> if String.ends_with ~suffix:"." s then s else s ^ ".")
@@ -720,6 +800,19 @@ let op_doc (op : op) =
              | [] -> ""
              | q -> "?" ^ String.concat "&" (List.map (fun (k, v) -> if v = "" then k else k ^ "=" ^ v) q))) ]
     @ op.extra_docs
+    @
+    match patch with
+    | None -> []
+    | Some m ->
+        [
+          Printf.sprintf
+            "{b Merge patch:} [body] says what changes (%s, or %s for the difference of two records): a member left \
+             out is unchanged, one given as [None] is removed (sent as [null]: some servers ignore it, or clear a \
+             member only with its zero value), a map's entries are set or removed one by one, nested objects are \
+             patched, arrays replaced."
+            (Markdown_odoc.code_span (m ^ ".patch"))
+            (Markdown_odoc.code_span (m ^ ".patch_of"));
+        ]
   in
   join_paragraphs
     (Option.to_list summary @ Option.to_list (md op.description) @ meta
@@ -735,16 +828,18 @@ let emit_op env entries mli ml (op : op) =
     Printf.sprintf "%s%s:%s" (if p.prequired then "" else "?") p.label
       (ty_s env p.pty)
   in
+  let patch = patch_body env op in
   let args =
     List.map arg_ty ordered
     @ (match op.body with
+      | Some (Json_body _) when patch <> None -> [ "body:" ^ Option.get patch ^ ".patch" ]
       | Some (Json_body t) -> [ "body:" ^ ty_s env t ]
       | Some (Raw_body _) -> [ "body:string" ]
       | Some (Multipart_body m | Form_body m) -> [ "body:" ^ m ^ ".t" ]
       | None -> [])
     @ [ "unit" ]
   in
-  let before, after = item_doc ~indent:"" (op_doc op) in
+  let before, after = item_doc ~indent:"" (op_doc ?patch op) in
   Buffer.add_string mli before;
   Printf.bprintf mli "val %s :\n  %s ->\n  %s %s.op%s\n\n" op.fn (String.concat " ->\n  " args)
     (let t = response_ty env op.response in
@@ -771,6 +866,8 @@ let emit_op env entries mli ml (op : op) =
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
       (String.concat "" (List.map (fun p -> "      " ^ param_code env entries p ^ ";\n") header_params));
   (match op.body with
+  | Some (Json_body _) when patch <> None ->
+      Printf.bprintf ml "    ~body:(%s.Json_body (%s.patch_jsont, body))\n" env.rt (Option.get patch)
   | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" env.rt (codec env t)
   | Some (Raw_body ct) -> Printf.bprintf ml "    ~body:(%s.Raw_body { content_type = %S; data = body })\n" env.rt ct
   | Some (Multipart_body m) -> Printf.bprintf ml "    ~body:(%s.Multipart_body (%s.to_parts body))\n" env.rt m
@@ -884,8 +981,19 @@ let fallback_docs env entries ops =
    sent with its [to_string]). [header]: the interface's first doc comment
    (odoc), instead of the default one; sections without contents are then
    left out. *)
-let generate ?env ?(aliases = []) ?(externals = []) ?header ~(profile : Profile.t) ~title ~group (entries, ops, skipped) =
-  let env = match env with Some e -> e | None -> { rt = profile.runtime; canonical = (fun _ -> None); in_group = []; bytes_codec = None } in
+let generate ?env ?(aliases = []) ?(externals = []) ?patches ?header ~(profile : Profile.t) ~title ~group (entries, ops, skipped) =
+  let env =
+    match env with
+    | Some e -> e
+    | None -> { rt = profile.runtime; canonical = (fun _ -> None); in_group = []; bytes_codec = None; patches = (fun _ -> false) }
+  in
+  (* Merge patches: those of these definitions, from the operations, and
+     those of the modules defined elsewhere ([patches], else [env]'s). *)
+  let external_ = match patches with Some p -> p | None -> env.patches in
+  let local = Hashtbl.create 64 in
+  List.iter (fun (e : entry) -> Hashtbl.replace local e.mname false) entries;
+  List.iter (fun m -> Hashtbl.replace local m true) (Normalise.patches ~external_ entries (Normalise.patch_roots ops));
+  let env = { env with patches = (fun m -> match Hashtbl.find_opt local m with Some b -> b | None -> external_ m) } in
   let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
   let fallback = fallback_docs env entries ops in
   let front_end_header = header <> None in

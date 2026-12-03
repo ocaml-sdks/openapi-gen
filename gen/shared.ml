@@ -36,10 +36,17 @@ type t = {
   top : string -> string;  (** a schema's name in the main module *)
   reached : string list -> string list;  (** the schemas reachable from these components (modules) *)
   used : string list;  (** the names given: the units', with those of [plan]'s [used] *)
+  patched : string -> bool;
+      (** whether a schema's module (named alone, or by its [path]) has
+          merge-patch items: those reached from [plan]'s [patch_roots]
+          ([Normalise.patches]); for [Emit.generate ~patches] *)
 }
 
-(* [strip_area]: as [Normalise.run]'s. *)
-let plan ?(chunk = 100) ?strip_area ~(profile : Profile.t) ~spec ~used ~names groups =
+(* [strip_area]: as [Normalise.run]'s. [patch_roots]: the component
+   schemas that are the bodies of merge-patch operations
+   ([Profile.merge_patch]), directly or through definitions of a group
+   (main.ml's library mode). *)
+let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~spec ~used ~names groups =
   if chunk < 1 then invalid_arg "Shared.plan: chunk < 1";
   let used = ref used in
   let fresh base =
@@ -57,6 +64,8 @@ let plan ?(chunk = 100) ?strip_area ~(profile : Profile.t) ~spec ~used ~names gr
     match Hashtbl.find_opt module_of c with Some m -> m | None -> failwith ("schema without a module: " ^ c)
   in
   let entries = mark_sent entries (List.concat_map (fun g -> modules_of g.sent) groups) in
+  let patched = Hashtbl.create 64 in
+  List.iter (fun m -> Hashtbl.replace patched m ()) (patches entries (modules_of patch_roots));
   (* Each schema's class: the groups using it, directly or not. *)
   let deps_of = Hashtbl.create 1024 in
   List.iter (fun (e : entry) -> Hashtbl.replace deps_of e.mname (deps e)) entries;
@@ -131,14 +140,22 @@ let plan ?(chunk = 100) ?strip_area ~(profile : Profile.t) ~spec ~used ~names gr
     List.iter visit (modules_of roots);
     List.sort compare (Hashtbl.fold (fun m () acc -> m :: acc) seen [])
   in
-  { entries; units; module_of; path; top = Hashtbl.find top; reached; used = !used }
+  let patched m =
+    Hashtbl.mem patched m
+    || match String.rindex_opt m '.' with
+       | Some i -> (
+           let base = String.sub m (i + 1) (String.length m - i - 1) in
+           Hashtbl.mem patched base && match Hashtbl.find_opt home base with Some u -> m = u ^ "." ^ base | None -> false)
+       | None -> false
+  in
+  { entries; units; module_of; path; top = Hashtbl.find top; reached; used = !used; patched }
 
 (* The interface and implementation of each unit, in which odoc shows each
    schema at its alias in the main module [libmod] ([@canonical]); [header]
    gives the unit's doc comment (odoc), from its name. *)
 let emit_units ~(profile : Profile.t) ~libmod ~header t =
   let canonical m = match t.top m with n -> Some (libmod ^ "." ^ n) | exception Not_found -> None in
-  let env = Emit.env ~canonical ~runtime:profile.runtime () in
+  let env = Emit.env ~canonical ~patches:t.patched ~runtime:profile.runtime () in
   let fallback = Emit.fallback_docs env t.entries [] in
   let home = Hashtbl.create 1024 in
   List.iter (fun (u, es) -> List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es) t.units;
