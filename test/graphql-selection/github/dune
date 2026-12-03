@@ -3,5 +3,4 @@
 ; codecs are openapi-runtime's.)
 (library
  (name github_graphql)
- (optional)
  (libraries graphql-select openapi-runtime jsont ptime))

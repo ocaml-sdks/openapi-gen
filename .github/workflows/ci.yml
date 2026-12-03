@@ -19,15 +19,16 @@ jobs:
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
           ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam ./graphql-select.opam
+          ./graphql-select-openapi.opam
       # The opam files (generated from dune-project) as opam-repository
       # checks them.
       - run: opam lint *.opam
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,graphql-select
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,graphql-select,graphql-select-openapi
           @install
-      # graphql-select alone: its core, without openapi-runtime.
-      - run: opam exec -- dune build -p graphql-select @install
+      # graphql-select alone (jsont only), with its test.
+      - run: opam exec -- dune build -p graphql-select @install @test/graphql-select/runtest
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       - run: opam exec -- dune test
       # The API documentation, with no odoc warning.
@@ -57,8 +58,8 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./graphql-select.opam
-      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,graphql-select @install
+      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./graphql-select.opam ./graphql-select-openapi.opam
+      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,graphql-select,graphql-select-openapi @install
       # The robustness checks with fetch, in node.
       - run: opam exec -- dune build ./checks/robust/node.bc.js
       - run: checks/robust/run.sh node

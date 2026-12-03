@@ -19,10 +19,10 @@
  (name gen_test_github)
  (modules repos api)
  (flags (:standard -w -a))
- (libraries openapi-runtime graphql-select.openapi jsont ptime))
+ (libraries openapi-runtime graphql-select-openapi jsont ptime))
 
 (test
  (name github_test)
  (modules github_test)
  (package openapi-gen)
- (libraries gen_test_github openapi-runtime graphql-select.openapi jsont))
+ (libraries gen_test_github openapi-runtime graphql-select-openapi jsont))

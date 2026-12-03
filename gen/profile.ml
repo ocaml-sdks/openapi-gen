@@ -66,7 +66,7 @@ type t = {
   libraries : string list;
       (** Other libraries the generated code uses (public names), for
           generated dune files: those of its [retry_rules] (GitHub's:
-          [graphql-select.openapi]). *)
+          [graphql-select-openapi]). *)
   generator : string;  (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
@@ -442,7 +442,7 @@ let github =
     retry_rules =
       Some
         "{ Retry.github_rules with classify = Graphql_select_openapi.classify Retry.github_rules.classify }";
-    libraries = [ "graphql-select.openapi" ];
+    libraries = [ "graphql-select-openapi" ];
     pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
     (* As GitHub recommends: its media type and the API version (that of
        its OpenAPI description, which does not say it: the documentation's

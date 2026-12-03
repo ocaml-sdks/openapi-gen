@@ -307,7 +307,7 @@ own copy of the schemas it uses. The profiles are `default`,
     `Profile.stripe` (`default` otherwise) sends an `Idempotency-Key`.
   - **Libraries** (`libraries`): other libraries the generated code uses,
     in generated dune files (`Profile.github`'s retry rules:
-    `graphql-select.openapi`).
+    `graphql-select-openapi`).
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
     schemas**).

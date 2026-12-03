@@ -7,7 +7,7 @@
     with [let+] and [and+], nest through object fields, and the root
     selections ({!Query.t}, {!Mutation.t}) are complete operations: one
     document ({!Query.request}), whose response {!Query.decode} reads.
-    Sending it is a transport's: [graphql-select.openapi]
+    Sending it is a transport's: [graphql-select-openapi]
     ([Graphql_select_openapi]) makes it an openapi-runtime operation, so
     that every runner (Lwt, Eio, Async, fetch), retry rule and pacing
     applies.

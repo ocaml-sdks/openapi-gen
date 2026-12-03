@@ -108,11 +108,10 @@ answer); `~follow_redirects` says otherwise. An API can pace its requests
 (`Api.pacing`, `Openapi_runtime.Pacing`): GitHub's (`github` profile)
 sends at most 4 at once, mutations one at a time and a second apart.
 
-GitHub's GraphQL API (v4) is not OpenAPI: the `graphql-select` package
-(in this repository) types its queries, and `graphql-select.openapi`
-(`Graphql_select_openapi`, built when openapi-runtime is installed) makes
-its requests operations, which every runner, retry rule and pacing apply
-to:
+GitHub's GraphQL API (v4) is not OpenAPI: two packages of this
+repository take it, `graphql-select`, which types its queries, and
+`graphql-select-openapi` (`Graphql_select_openapi`), which makes its
+requests operations, which every runner, retry rule and pacing apply to:
 
 ```ocaml
 module P = Graphql_select_openapi.Make (Github.Runner)
@@ -192,7 +191,7 @@ For GitHub, also:
 | `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
 | `openapi-async` | `Openapi_async`: the same with Async (libcurl, as `openapi-lwt-curl`) |
 | `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) and GraphQL's wire types; only jsont |
-| `graphql-select.openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |
+| `graphql-select-openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |
 
 The runners are functors over an API (`Openapi_runtime.API`: its default
 base URL, `User-Agent`, logger and settings from the environment), and
@@ -222,9 +221,10 @@ itself.
   3.1 specification, Anthropic's, and schemas shared by two groups).
 - `runtime/`: `Openapi_runtime`; `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
-- `graphql-select/`: `Graphql_select` (and `graphql-select/openapi`:
-  `Graphql_select_openapi`).
-- `test/`: the runtime's tests, and `graphql-select`'s (`test/graphql`,
+- `graphql-select/`: `Graphql_select`; `graphql-select-openapi/`:
+  `Graphql_select_openapi`.
+- `test/`: the runtime's tests, `graphql-select`'s (`test/graphql-select`)
+  and `graphql-select-openapi`'s (`test/graphql`,
   `test/graphql-selection`: typed selections, with a few of GitHub's
   types).
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,

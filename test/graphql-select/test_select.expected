@@ -1,0 +1,31 @@
+query($owner: String!, $name: String!, $first: Int, $owner_2: String!, $name_2: String!) {
+  repository_1: repository(owner: $owner, name: $name) {
+    name
+    issues(first: $first) {
+      nodes {
+        title
+        state
+        item {
+          __typename
+          ... on PullRequest {
+            state
+          }
+        }
+      }
+    }
+  }
+  repository_2: repository(owner: $owner_2, name: $name_2) {
+    name
+  }
+}
+  $owner = "ocaml"
+  $name = "dune"
+  $first = 2
+  $owner_2 = "ocaml"
+  $name_2 = "nope"
+ok: dune [A]; Error (null at repository_2:
+                       no such repository (NOT_FOUND) at repository_2); 1 issue(s)
+error: null at repository_1.issues.nodes.0.item:
+         boom at repository_1.issues.nodes.0.item.state
+error: rejected: Field 'x' doesn't exist at query.x
+error: cannot decode at repository_1.issues.nodes.0.state: no member state

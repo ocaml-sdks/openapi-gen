@@ -1,7 +1,6 @@
 ; GraphQL over openapi-runtime's operations: every runner, retry rule and
-; pacing (optional: only with openapi-runtime installed).
+; pacing.
 (library
  (name graphql_select_openapi)
- (public_name graphql-select.openapi)
- (optional)
+ (public_name graphql-select-openapi)
  (libraries graphql-select openapi-runtime jsont))

@@ -164,9 +164,10 @@ it generates.
   (`Shared.plan`, `Shared.emit_units`), for other front ends; `openapi-gen`
   uses it (output unchanged).
 - GitHub:
-  - GraphQL is a package of its own, `graphql-select` (it was
-    `openapi-runtime.graphql` and `openapi-runtime.graphql-selection`;
-    `openapi-runtime` has nothing of GraphQL left):
+  - GraphQL has packages of its own, `graphql-select` and
+    `graphql-select-openapi` (it was `openapi-runtime.graphql` and
+    `openapi-runtime.graphql-selection`; `openapi-runtime` has nothing of
+    GraphQL left):
     - `Graphql_select` (`graphql-select`, depending only on jsont): typed
       GraphQL selections, the runtime of code to be generated from GraphQL
       schemas, and GraphQL's wire types (`Response`: errors with paths,
@@ -185,8 +186,8 @@ it generates.
       objects with explicit nulls. `test/graphql-selection`: a few of
       GitHub's types written as the generator is to emit them, documents
       and canned responses.
-    - `Graphql_select_openapi` (`graphql-select.openapi`, with
-      openapi-runtime: an optional dependency): GraphQL requests as
+    - `Graphql_select_openapi` (`graphql-select-openapi`, depending on
+      `graphql-select` and `openapi-runtime`): GraphQL requests as
       openapi-runtime operations, for every runner (`op ~query ?variables
       data`; `Query.op`, `Mutation.op` for selections: queries idempotent,
       mutations not, never merged), errors without data failing the
@@ -194,7 +195,7 @@ it generates.
       `Make (Runner).run`, which add `` `Failed `` for failed requests),
       GitHub's rate limits in a 200 classified as rate limits (`classify`,
       in the `github` profile's rules, whose `libraries` is now
-      `graphql-select.openapi`), connections followed
+      `graphql-select-openapi`), connections followed
       (`Make (Runner).fold_connection`). `checks/graphql`: a fake server,
       with every runner.
   - The `github` profile sends `Accept: application/vnd.github+json` and

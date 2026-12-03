@@ -1,0 +1,7 @@
+; Graphql_select alone (jsont only): a document printed (merging, aliases,
+; variables, type conditions) and responses decoded (errors by path, catch,
+; required, a response without data), with fields defined in place.
+(test
+ (name test_select)
+ (package graphql-select)
+ (libraries graphql-select jsont jsont.bytesrw))

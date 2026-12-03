@@ -5,7 +5,7 @@
  (name graphql_cases)
  (modules cases)
  (wrapped false)
- (libraries openapi-runtime graphql-select.openapi jsont))
+ (libraries openapi-runtime graphql-select-openapi jsont))
 
 (executable
  (name native)
