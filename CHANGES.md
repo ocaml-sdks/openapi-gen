@@ -37,6 +37,21 @@ it generates.
   and its response cache (`Cache.lru`) has no lock: use it from one
   thread, as the Lwt runners do. `Openapi_runtime.rng` is `unit ->
   Random.State.t` (it was a `Domain.DLS.key`).
+- Merge patches (RFC 7396): operations whose JSON body is a merge patch
+  (`Profile.merge_patch`, by default a body that can be
+  `application/merge-patch+json`; `openapi-gen --merge-patch` adds every
+  `PATCH`) take `M.patch`, built by `M.patch` (an optional argument per
+  member: `None` sends `null`, maps set or remove entries one by one,
+  nested records take their patch) or `M.patch_of ~before after` (RFC
+  7396's diff), in the module of each record their body reaches;
+  `Openapi_runtime.Patch` underneath. From gcloud's patch constructors
+  (same JSON bodies), which edited generated code to add them.
+- A JSON request body that cannot be `application/json` (only
+  `application/merge-patch+json`, or another `+json` type, listed:
+  Cloudflare's SCIM operations, `application/scim+json`) is sent with its
+  own `Content-Type`, an operation header; it was sent as
+  `application/json`. Of several JSON types, `application/json` is
+  preferred, then `application/merge-patch+json`.
 - Generated libraries have an `Api` module for the runners
   (`Openapi_lwt.Make (Github_api.Api)`): the base URL from the
   specification's servers, credentials from environment variables (from

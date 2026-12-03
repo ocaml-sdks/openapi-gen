@@ -1,0 +1,170 @@
+== report
+units: Schemas_widgets, Schemas_gadgets
+patch types: Schemas_widgets.Widget_config_inner, Schemas_widgets.Widget_config, Schemas_widgets.Owner, Schemas_widgets.Node, Schemas_widgets.Pong, Schemas_widgets.Ping, Schemas_widgets.Widget, Schemas_gadgets.Gadget_spec, Schemas_gadgets.Patch
+Widgets.patch: merge patch, body Schemas_widgets.Widget.patch
+Gadgets.edit: merge patch, body Edit_body.patch
+== interfaces
+module Widget : sig
+  type t = {
+    name : string option; (** Its name. *)
+    id : string option; (** Set by the server. *)
+    size : int option;
+    count : int64 option;
+    ratio : float option;
+    enabled : bool option;
+    expire_time : Ptime.t option;
+    ttl : Ptime.Span.t option;
+    state : Widget_state.t option;
+    labels : (string Openapi_runtime.String_map.t) option;
+    limits : (int64 Openapi_runtime.String_map.t) option;
+    parts : (Part.t list) option;
+    attrs : (Part.t Openapi_runtime.String_map.t) option;
+    config : Widget_config.t option; (** Inline. *)
+    owner : Owner.t option;
+    tree : Node.t option; (** Recursive. *)
+    ping : Ping.t option; (** Mutually recursive with Pong. *)
+    extra : Jsont.json option; (** Any JSON value. *)
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?name:string ->
+    ?id:string ->
+    ?size:int ->
+    ?count:int64 ->
+    ?ratio:float ->
+    ?enabled:bool ->
+    ?expire_time:Ptime.t ->
+    ?ttl:Ptime.Span.t ->
+    ?state:Widget_state.t ->
+    ?labels:string Openapi_runtime.String_map.t ->
+    ?limits:int64 Openapi_runtime.String_map.t ->
+    ?parts:Part.t list ->
+    ?attrs:Part.t Openapi_runtime.String_map.t ->
+    ?config:Widget_config.t ->
+    ?owner:Owner.t ->
+    ?tree:Node.t ->
+    ?ping:Ping.t ->
+    ?extra:Jsont.json ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+
+  type patch = private Jsont.json
+  (** A JSON merge patch (RFC 7396) of a {!type-t}. *)
+
+  val patch_jsont : patch Jsont.t
+  (** JSON codec of patches. *)
+
+  val patch :
+    ?name:string option ->
+    ?size:int option ->
+    ?count:int64 option ->
+    ?ratio:float option ->
+    ?enabled:bool option ->
+    ?expire_time:Ptime.t option ->
+    ?ttl:Ptime.Span.t option ->
+    ?state:Widget_state.t option ->
+    ?labels:(string option Openapi_runtime.String_map.t) option ->
+    ?limits:(int64 option Openapi_runtime.String_map.t) option ->
+    ?parts:(Part.t list) option ->
+    ?attrs:(Part.t option Openapi_runtime.String_map.t) option ->
+    ?config:Widget_config.patch option ->
+    ?owner:Owner.patch option ->
+    ?tree:Node.patch option ->
+    ?ping:Ping.patch option ->
+    ?extra:Jsont.json option ->
+    unit ->
+    patch
+  (** [Some v] sets a member, [None] removes it (sent as [null]; a request, which some servers ignore, or honour only for a zero value), one left out is unchanged; a nested object takes its own patch, a map has its entries set ([Some v]) or removed ([None]) one by one, an array is replaced whole. Read-only members are left out. *)
+
+  val patch_of : ?before:t -> t -> patch
+  (** [patch_of ~before after]: the patch turning [before] into [after] ([Openapi_runtime.Patch.diff]), [after] being a changed copy of [before]: a member [after] lacks is removed (a record built from scratch removes everything it does not have). Without [before], the members [after] has, set. *)
+end
+val patch :
+  name:string ->
+  body:Schemas_widgets.Widget.patch ->
+  unit ->
+  Schemas_widgets.Widget.t Openapi_runtime.op
+val patch_masked :
+  name:string ->
+  ?update_mask:string ->
+  body:Schemas_widgets.Widget.t ->
+  unit ->
+  Schemas_widgets.Widget.t Openapi_runtime.op
+val patch_wrapped :
+  name:string ->
+  body:Schemas_widgets.Update_widget_request.t ->
+  unit ->
+  Schemas_widgets.Widget.t Openapi_runtime.op
+val patch_settings :
+  name:string ->
+  body:string Openapi_runtime.String_map.t ->
+  unit ->
+  (string Openapi_runtime.String_map.t) Openapi_runtime.op
+val patch_plain :
+  name:string ->
+  body:Schemas_widgets.Owner.t ->
+  unit ->
+  Schemas_widgets.Owner.t Openapi_runtime.op
+val update :
+  name:string ->
+  body:Schemas_widgets.Widget.t ->
+  unit ->
+  Schemas_widgets.Widget.t Openapi_runtime.op
+  val patch :
+    ?label:string option ->
+    ?spec:Schemas_gadgets.Gadget_spec.patch option ->
+    ?tags:(string option Openapi_runtime.String_map.t) option ->
+    ?notes:Schemas_gadgets.Patch.patch option ->
+    unit ->
+    patch
+val edit :
+  id:string ->
+  body:Edit_body.patch ->
+  unit ->
+  Schemas_gadgets.Gadget.t Openapi_runtime.op
+== constructors
+nothing: {}
+scalars set: {"name":"w","size":3,"count":"9007199254740993","ratio":0.5,"enabled":false,"expireTime":"2026-12-03T10:00:00.5Z","ttl":"90s","state":"ACTIVE","extra":[1]}
+scalars removed: {"name":null,"size":null,"count":null,"expireTime":null,"ttl":null,"state":null,"extra":null}
+an entry removed, one set: {"labels":{"env":null,"team":"a"}}
+a key with a dot removed: {"labels":{"a.b":null}}
+the whole map removed: {"labels":null}
+no entry: nothing changes: {"labels":{}}
+int64 values: {"limits":{"cpu":"4","ram":null}}
+objects in a map, sent whole: {"attrs":{"x":{"weight":2},"y":null}}
+an array replaced: {"parts":[{"name":"a"},{"weight":1}]}
+an array removed: {"parts":null}
+nested objects patched: {"config":{"depth":null,"tags":["t"],"inner":{"flag":true}}}
+a nested object removed: {"owner":null}
+a nested object set from a record (merged): {"owner":{"email":"e@x"}}
+a nested object replaced (diffed): {"owner":{"email":"f@x","team":null}}
+recursion: {"tree":{"child":{"value":"c","child":null},"children":[{"value":"d"}]}}
+mutual recursion: {"ping":{"pong":{"ping":{"n":null}}}}
+== patch_of
+unchanged: {}
+changed: {"size":4,"count":"5","labels":{"env":"prod","team":null},"parts":[{"name":"a"},{"name":"b"}],"config":{"inner":{"flag":null},"depth":null},"owner":null}
+without before: {"name":"w","id":"1","size":3,"labels":{"env":"dev","keep":"k","team":"a"},"parts":[{"name":"a"}],"config":{"mode":"m","depth":2,"inner":{"flag":true}},"owner":{"email":"e@x"}}
+== requests
+patch: PATCH https://x/v1/widgets/w {"size":1,"labels":{"env":null},"owner":null}
+  Content-Type: application/json
+patch_masked (unchanged): PATCH https://x/v1/widgets/w:masked?updateMask=size%2Clabels {"size":1}
+  Content-Type: application/merge-patch+json
+patch_wrapped (unchanged): PATCH https://x/v1/widgets/w:wrapped {"widget":{"size":1},"updateMask":"size"}
+  Content-Type: application/merge-patch+json
+update (PUT, unchanged): PUT https://x/v1/widgets/w {"size":1}
+  Content-Type: application/json
+patch_plain (application/json only, unchanged): PATCH https://x/v1/widgets/w:plain {"team":"t"}
+  Content-Type: application/json
+report (not a patch, only another +json type): POST https://x/v1/widgets/w:report {"team":"t"}
+  Content-Type: application/vnd.patchtest.report+json
+patch_settings (a map, unchanged): PATCH https://x/v1/widgets/w/settings {"a":"1"}
+  Content-Type: application/merge-patch+json
+edit (a body defined inline): PATCH https://x/v1/gadgets/g {"label":null,"spec":{"color":null,"size":2},"tags":{"a":"x","b":null}}
+  Content-Type: application/json
+edit (names: a schema Patch, members patch, self and jsont): PATCH https://x/v1/gadgets/g {"notes":{"patch":"p","self":null,"jsont":"j","items":[{"self":"s"}],"next":{"patch":null}}}
+  Content-Type: application/json
+== codec
+patch_jsont: {"size":2}

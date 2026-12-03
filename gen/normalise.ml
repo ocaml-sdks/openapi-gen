@@ -171,6 +171,13 @@ type op = {
   description : string option;
   deprecated : bool;
   extra_docs : string list;  (** paragraphs from the profile ([Profile.docs]) *)
+  merge_patch : bool;
+      (** its JSON body is a merge patch ([Profile.merge_patch]): sent as
+          the [patch] of its schema's module if a record (see [patches]) *)
+  json_content_type : string option;
+      (** the media type of its JSON body when the body cannot be
+          [application/json] (only [application/merge-patch+json], or
+          another [+json] type, listed): the request's [Content-Type] *)
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
@@ -1103,9 +1110,19 @@ let form_body st ~hint ~urlencoded ?(deep = []) = function
 
 let methods = [ "get"; "post"; "put"; "patch"; "delete" ]
 
+let media_type ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct)))
+
 let is_json ct =
-  let ct = String.trim (String.lowercase_ascii (List.hd (String.split_on_char ';' ct))) in
+  let ct = media_type ct in
   ct = "application/json" || String.ends_with ~suffix:"+json" ct
+
+(* The JSON content of a request body, of those listed: [application/json],
+   else [application/merge-patch+json], else the first [+json] one. *)
+let json_content l =
+  let find p = List.find_opt (fun (ct, _) -> p (media_type ct)) l in
+  match find (( = ) "application/json") with
+  | Some c -> Some c
+  | None -> ( match find (( = ) "application/merge-patch+json") with Some c -> Some c | None -> find is_json)
 
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
@@ -1245,7 +1262,7 @@ let operations st ~group =
                        that body, and gets a second function for the
                        multipart one. *)
                     let variant = match form with Some (false, s) -> Some (`Variant s) | _ -> None in
-                    match List.find_opt (fun (ct, _) -> is_json ct) l with
+                    match json_content l with
                     | Some (_, c) -> (
                         match member "schema" c with
                         | Some s -> (Ok (Some (Json_body (role_ty st ~hint:(hint ^ "_body") s))), variant)
@@ -1401,16 +1418,16 @@ let operations st ~group =
               in
               (match (body, response) with
               | Ok body, Ok response ->
-                  let params =
-                    (* Parameters may be declared on the path item and
-                       refined by the operation. *)
+                  (* Parameters may be declared on the path item and
+                     refined by the operation. *)
+                  let all =
                     let key p = let p = deref st p in (str "name" p, str "in" p) in
                     let op_params = match member "parameters" o with Some (`List l) -> l | _ -> [] in
                     let path_params = match member "parameters" item with Some (`List l) -> l | _ -> [] in
-                    let all =
-                      List.filter (fun p -> not (List.exists (fun q -> key q = key p) op_params)) path_params
-                      @ op_params
-                    in
+                    List.filter (fun p -> not (List.exists (fun q -> key q = key p) op_params)) path_params
+                    @ op_params
+                  in
+                  let params =
                     match Some (`List all) with
                     | Some (`List l) ->
                         List.filter_map
@@ -1452,14 +1469,45 @@ let operations st ~group =
                   let body_doc =
                     Option.bind (member "requestBody" o) (fun rb -> str "description" (deref st rb))
                   in
+                  let merge_patch =
+                    match (body, body_content) with
+                    | Some (Json_body _), Some (`Assoc l) ->
+                        let body_members =
+                          match json_content l with
+                          | Some (_, c) -> (
+                              match member "schema" c with
+                              | Some s -> List.map (fun (k, v) -> (k, deref st v)) (flatten st s).props
+                              | None -> [])
+                          | None -> []
+                        in
+                        st.profile.merge_patch
+                          {
+                            Profile.meth;
+                            path = spec_path;
+                            operation = o;
+                            parameters = List.map (deref st) all;
+                            content_types = List.map (fun (c, _) -> media_type c) l;
+                            body_members;
+                          }
+                    | _ -> false
+                  in
+                  let json_content_type =
+                    match (body, body_content) with
+                    | Some (Json_body _), Some (`Assoc l) -> (
+                        match json_content l with
+                        | Some (ct, _) when media_type ct <> "application/json" -> Some (media_type ct)
+                        | _ -> None)
+                    | _ -> None
+                  in
                   ops :=
                     ( {
-                        fn; meth; path; fixed_query; params; body; body_doc; response;
+                        fn; meth; path; fixed_query; params; body; body_doc; response; json_content_type;
                         base_url = st.profile.base_url ~spec:st.spec o;
                         summary = str "summary" o;
                         description = str "description" o;
                         deprecated = bool "deprecated" o;
                         extra_docs = st.profile.docs o;
+                        merge_patch;
                       },
                       deferred )
                     :: !ops
@@ -1676,6 +1724,48 @@ let mark_sent entries roots =
 
 (* In the types reachable from a request body, see [mark_sent]. *)
 let mark_nulls entries ops = mark_sent entries (body_modules ops)
+
+(* Merge patches ([op.merge_patch]): the modules of the bodies of the
+   operations whose body is one. *)
+let patch_roots ops =
+  List.filter_map
+    (fun op -> match op.body with Some (Json_body (Named m)) when op.merge_patch -> Some m | _ -> None)
+    ops
+
+(* The modules that get merge-patch items ([type patch], [patch_jsont],
+   [patch], [patch_of]: see Emit): the records reachable from modules
+   [roots] through members not read-only (not through lists or maps, sent
+   whole), and the aliases of such records. [external_ m]: whether a
+   module not in [entries] (defined elsewhere) has them, asked once for
+   each one reached. *)
+let patches ?(external_ = fun _ -> false) entries roots =
+  let tbl = Hashtbl.create 64 in
+  List.iter (fun e -> Hashtbl.replace tbl e.mname e) entries;
+  let result = Hashtbl.create 64 in
+  let rec visit m =
+    match Hashtbl.find_opt result m with
+    | Some b -> b
+    | None -> (
+        match Hashtbl.find_opt tbl m with
+        | None ->
+            let b = external_ m in
+            Hashtbl.replace result m b;
+            b
+        | Some { def = Alias t; _ } ->
+            Hashtbl.replace result m false;
+            let b = visit t in
+            Hashtbl.replace result m b;
+            b
+        | Some { def = Record fs; _ } ->
+            Hashtbl.replace result m true;
+            List.iter (fun (f : field) -> match f.ty with Named n when not f.read_only -> ignore (visit n) | _ -> ()) fs;
+            true
+        | Some _ ->
+            Hashtbl.replace result m false;
+            false)
+  in
+  List.iter (fun m -> ignore (visit m)) roots;
+  List.filter (fun e -> Hashtbl.find_opt result e.mname = Some true) entries |> List.map (fun e -> e.mname)
 
 (* The modules named in a type, a definition or an operation, renamed by
    [f] (for a front end placing definitions in other modules). *)

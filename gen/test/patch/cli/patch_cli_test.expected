@@ -1,0 +1,96 @@
+== library mode
+  val patch :
+    ?name:string option ->
+    ?size:int option ->
+    ?count:int64 option ->
+    ?ratio:float option ->
+    ?enabled:bool option ->
+    ?expire_time:Ptime.t option ->
+    ?ttl:string option ->
+    ?state:Schemas_widgets.Widget_state.t option ->
+    ?labels:(string option Openapi_runtime.String_map.t) option ->
+    ?limits:(int64 option Openapi_runtime.String_map.t) option ->
+    ?parts:(Schemas_widgets_2.Part.t list) option ->
+    ?attrs:(Schemas_widgets_2.Part.t option Openapi_runtime.String_map.t) option ->
+    ?config:Schemas_widgets_4.Widget_config.patch option ->
+    ?owner:Schemas_widgets_5.Owner.patch option ->
+    ?tree:Schemas_widgets_6.Node.patch option ->
+    ?ping:Schemas_widgets_7.Ping.patch option ->
+    ?extra:Jsont.json option ->
+    unit ->
+    patch
+val patch :
+  name:string ->
+  body:Widget.patch ->
+  unit ->
+  Widget.t Openapi_runtime.op
+val patch_masked :
+  name:string ->
+  ?update_mask:string ->
+  body:Widget.patch ->
+  unit ->
+  Widget.t Openapi_runtime.op
+val patch_wrapped :
+  name:string ->
+  body:Update_widget_request.patch ->
+  unit ->
+  Widget.t Openapi_runtime.op
+val patch_settings :
+  name:string ->
+  body:string Openapi_runtime.String_map.t ->
+  unit ->
+  (string Openapi_runtime.String_map.t) Openapi_runtime.op
+val patch_plain :
+  name:string ->
+  body:Owner.t ->
+  unit ->
+  Owner.t Openapi_runtime.op
+val update :
+  name:string ->
+  body:Widget.t ->
+  unit ->
+  Widget.t Openapi_runtime.op
+val edit :
+  id:string ->
+  body:Edit_body.patch ->
+  unit ->
+  Gadget.t Openapi_runtime.op
+== --group
+val patch :
+  name:string ->
+  body:Widget.patch ->
+  unit ->
+  Widget.t Openapi_runtime.op
+val patch_plain :
+  name:string ->
+  body:Owner.t ->
+  unit ->
+  Owner.t Openapi_runtime.op
+== --group --merge-patch
+val patch_plain :
+  name:string ->
+  body:Owner.patch ->
+  unit ->
+  Owner.t Openapi_runtime.op
+val update :
+  name:string ->
+  body:Widget.t ->
+  unit ->
+  Widget.t Openapi_runtime.op
+== requests
+library mode: PATCH https://x/v1/w {"count":5,"labels":{"env":null},"owner":{"team":null},"ping":{"pong":{"n":1}}}
+  Content-Type: application/json
+library mode, inline body: PATCH https://x/v1/gadgets/g {"spec":{"color":null}}
+  Content-Type: application/json
+--group: PATCH https://x/v1/w {"name":"b","labels":null}
+  Content-Type: application/json
+--group --merge-patch: PATCH https://x/v1/w:plain {"email":"e@x","team":null}
+  Content-Type: application/json
+library mode, merge-patch+json only: PATCH https://x/v1/w:masked {"size":null}
+  Content-Type: application/merge-patch+json
+--group --merge-patch, application/json only: PATCH https://x/v1/w:plain {}
+  Content-Type: application/json
+--group, another +json type only: POST https://x/v1/w:report {"email":"e@x"}
+  Content-Type: application/vnd.patchtest.report+json
+a call's Content-Type wins: POST https://x/v1/w:report {}
+  Content-Type: application/json

@@ -55,6 +55,23 @@ type scalar = {
   zero : string option;  (** What an absent required member decodes to, if anything. *)
 }
 
+(* An operation, as [merge_patch] sees it. *)
+type operation = {
+  meth : string;  (** Its method, in lowercase ([patch]). *)
+  path : string;  (** Its path, as in the specification. *)
+  operation : json;  (** The operation object. *)
+  parameters : json list;
+      (** Its parameters and its path's (the operation's winning), [$ref]s
+          followed: each [schema] (with its [format]) as given. *)
+  content_types : string list;
+      (** The media types of its request body, in lowercase, without
+          parameters ([application/merge-patch+json]). *)
+  body_members : (string * json) list;
+      (** The members of the schema of its JSON request body (the one
+          generated), [allOf] merged and [$ref]s followed; [] without JSON
+          body. *)
+}
+
 (* How an environment variable gives credentials. *)
 type credential =
   | Bearer  (** a bearer token *)
@@ -144,6 +161,15 @@ type t = {
           [Openapi_runtime.path_reserved] as Google's Go client does: not
           RFC 6570's [{+name}], which also keeps [?], [#], [\[], [\]] and
           [%XX]; otherwise they are encoded as one segment. *)
+  merge_patch : operation -> bool;
+      (** Whether an operation's JSON body is a merge patch (RFC 7396: a
+          member left out is unchanged, one [null] removed, objects
+          merged). Its body is then built by the [patch] constructor of its
+          schema's module (or [patch_of]) instead of being the schema's
+          record, when that schema is a record; the records it reaches
+          through their members get these constructors too. Default
+          ([content_type_merge_patch]): the request body can be
+          [application/merge-patch+json]. *)
 }
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
@@ -366,6 +392,11 @@ let path_scope ~name path =
   let segs = match segs with _ :: rest -> rest | [] -> [] in
   String.concat "_" (List.filter (fun w -> not (List.exists (same w) nws)) segs)
 
+(* The default rule for merge patches: the request body can be
+   [application/merge-patch+json] (Cloudflare's Workers declare it next
+   to [application/json]). *)
+let content_type_merge_patch o = List.mem "application/merge-patch+json" o.content_types
+
 (* A plain OpenAPI specification: one group per tag (the first one), or,
    without tags, per first segment of the path; names from operationIds;
    responses as they are. *)
@@ -413,6 +444,7 @@ let default =
     integer = `Int;
     base_url = (fun ~spec:_ _ -> None);
     reserved_paths = false;
+    merge_patch = content_type_merge_patch;
   }
 
 (* Anthropic's API (its specification is plain): the version header is the
