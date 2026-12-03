@@ -1,7 +1,7 @@
 ## Unreleased
 
 First release, extracted from
-[cloudflare-ocaml](https://github.com/vouillon/cloudflare), whose bindings
+[cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare), whose bindings
 it generates.
 
 - `openapi-gen`: bindings for OpenAPI specifications (3.0 and 3.1), one

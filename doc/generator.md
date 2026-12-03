@@ -2,7 +2,7 @@
 
 How `openapi-gen` turns an OpenAPI specification (3.0 or 3.1) into OCaml
 bindings. It was written for Cloudflare's API (3,951 operations, the
-bindings of [cloudflare-ocaml](https://github.com/vouillon/cloudflare)),
+bindings of [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare)),
 then checked on Anthropic's and GitHub's specifications; the numbers below
 are Cloudflare's.
 

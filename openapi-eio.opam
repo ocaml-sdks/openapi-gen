@@ -6,8 +6,8 @@ description:
 maintainer: ["Jérôme Vouillon <jerome.vouillon@gmail.com>"]
 authors: ["Jérôme Vouillon"]
 license: "ISC"
-homepage: "https://github.com/vouillon/openapi-gen"
-bug-reports: "https://github.com/vouillon/openapi-gen/issues"
+homepage: "https://github.com/ocaml-sdks/openapi-gen"
+bug-reports: "https://github.com/ocaml-sdks/openapi-gen/issues"
 depends: [
   "ocaml" {>= "5.1"}
   "dune" {>= "3.18"}
@@ -39,5 +39,5 @@ build: [
     "@doc" {with-doc}
   ]
 ]
-dev-repo: "git+https://github.com/vouillon/openapi-gen.git"
+dev-repo: "git+https://github.com/ocaml-sdks/openapi-gen.git"
 x-maintenance-intent: ["(latest)"]

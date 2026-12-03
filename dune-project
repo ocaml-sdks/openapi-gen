@@ -4,7 +4,7 @@
 (license ISC)
 (authors "Jérôme Vouillon")
 (maintainers "Jérôme Vouillon <jerome.vouillon@gmail.com>")
-(source (github vouillon/openapi-gen))
+(source (github ocaml-sdks/openapi-gen))
 (maintenance_intent "(latest)")
 
 (package

@@ -19,7 +19,7 @@ Async.
   and names its operations, wraps its responses, or paginates.
 
 It generates the bindings of the whole Cloudflare API
-([cloudflare-ocaml](https://github.com/vouillon/cloudflare): 3,686
+([cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare): 3,686
 operations), and has been tried on Anthropic's and GitHub's
 specifications (1,287 of GitHub's 1,288 operations generate and compile).
 
@@ -28,7 +28,7 @@ specifications (1,287 of GitHub's 1,288 operations generate and compile).
 The packages are not released yet: pin them from this repository.
 
 ```sh
-opam pin add -n git+https://github.com/vouillon/openapi-gen.git
+opam pin add -n git+https://github.com/ocaml-sdks/openapi-gen.git
 opam install openapi-gen openapi-lwt-curl
 ```
 
