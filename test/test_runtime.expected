@@ -302,6 +302,10 @@ Default_api base URL: -
 API key: Headers x-api-key=k; default headers: Headers x-api-key=k, anthropic-version=2023-06-01
 set by the credentials: Headers Anthropic-Version=2024-01-01
 with a token: Headers Authorization=Bearer t, anthropic-version=2023-06-01
+default headers:
+  x-api-key: k; accept: application/vnd.github+json; x-github-api-version: 2022-11-28; Content-Type: application/json; User-Agent: app/1 <default>
+  x-api-key: k; accept: application/vnd.github+json; x-github-api-version: 2022-11-28; User-Agent: app/1 <default>
+  x-api-key: k; x-github-api-version: 2022-11-28; User-Agent: app/1 <default>; Accept: application/octet-stream; Content-Type: application/x-ndjson
 no credentials: Openapi_runtime.Env_api.config_from_env: set ANTHROPIC_API_KEY
 == Log
 OPENAPI_LOG=-: false

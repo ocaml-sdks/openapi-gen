@@ -821,7 +821,10 @@ let rec pp_error ppf = function
 
 type auth = Token of string | Headers of (string * string) list
 
+(* A default Content-Type or User-Agent is dropped: [to_http] gives the
+   body's and the computed one, which it would replace once merged. *)
 let with_headers defaults auth =
+  let defaults = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) [ "content-type"; "user-agent" ])) defaults in
   match defaults with
   | [] -> auth
   | _ ->

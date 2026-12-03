@@ -601,6 +601,21 @@ let config () =
   Printf.printf "set by the credentials: %s\n"
     (pp_auth (R.with_headers Anthropic.headers (R.Headers [ ("Anthropic-Version", "2024-01-01") ])));
   Printf.printf "with a token: %s\n" (pp_auth (R.with_headers Anthropic.headers (R.Token "t")));
+  (* Default headers yield to the body's Content-Type, the User-Agent, the
+     credentials and a call's headers. *)
+  let defaults =
+    [ ("content-type", "text/plain"); ("User-Agent", "defaults/1"); ("accept", "application/vnd.github+json");
+      ("x-github-api-version", "2022-11-28"); ("x-api-key", "default") ]
+  in
+  let post = R.make ~meth:`POST ~path:"/x" ~body:(R.Json_body (Jsont.int, 1)) ~response:R.Empty () in
+  let headers ?(call = []) op =
+    let r = R.to_http ~base_url ~user_agent:"app/1" ~auth:(R.with_headers defaults (R.Headers [ ("x-api-key", "k") ])) (R.add_headers call op) in
+    print_endline ("  " ^ String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ ua v) r.headers))
+  in
+  print_endline "default headers:";
+  headers post;
+  headers (op ());
+  headers ~call:[ ("Accept", "application/octet-stream"); ("Content-Type", "application/x-ndjson") ] post;
   match Anthropic.config_from_env ~getenv:(getenv []) () with
   | _ -> print_endline "no credentials: accepted?"
   | exception Failure m -> Printf.printf "no credentials: %s\n" m

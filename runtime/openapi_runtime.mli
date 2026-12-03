@@ -537,7 +537,11 @@ type auth =
 
 val with_headers : (string * string) list -> auth -> auth
 (** [with_headers defaults auth]: the credentials [auth], with the headers
-    of [defaults] that they do not set (e.g. an API version). *)
+    of [defaults] that they do not set (e.g. an API version), except a
+    [Content-Type] or a [User-Agent] (in any case): {!to_http} gives the
+    body's and the computed one, which a default would replace once
+    merged into the credentials. A default [Content-Type] is thus not
+    sent with a request without a body either. *)
 
 type http_request = {
   meth : string;
@@ -550,7 +554,15 @@ val to_http : base_url:string -> ?agent:string -> ?user_agent:string -> auth:aut
 (** The HTTP request for an operation. The [User-Agent] is [agent]
     (default {!default_user_agent}: the library's), after [user_agent] if
     given (an application's name and version), unless the operation sets
-    one. *)
+    one.
+
+    Its headers, by precedence (a header replaces those of the same name,
+    in any case, below it): the operation's (its header parameters, then a
+    call's [?headers]: {!add_headers}); the credentials' ([auth], with the
+    API's default headers that they do not set: {!with_headers}); the
+    body's [Content-Type] and the [User-Agent]. The defaults merged by
+    {!with_headers} never include a [Content-Type] or a [User-Agent], so
+    they do not replace the body's or the computed one. *)
 
 val version : string
 (** This library's version (["dev"] outside releases). *)
@@ -857,8 +869,9 @@ val add_headers : (string * string) list -> 'a op -> 'a op
 (** [add_headers hs op]: [op] with the headers [hs] (a call's [?headers]),
     replacing the operation's of the same names (in any case). A request's
     headers are then, by precedence: the call's, the operation's, the
-    credentials', the API's defaults (so a call's [Authorization] replaces
-    the client's). *)
+    credentials', the body's [Content-Type] and the [User-Agent], the API's
+    defaults (so a call's [Authorization] replaces the client's, and a
+    call's [Accept] the API's default one; see {!to_http}). *)
 
 val poll_interval : (string * string) list -> float option
 (** GitHub's [X-Poll-Interval] (seconds): how long to wait before polling
@@ -1038,7 +1051,10 @@ module type API = sig
 
   val headers : (string * string) list
   (** Headers sent with every request (e.g. an API version), unless the
-      credentials or the operation set them (see {!Openapi_runtime.with_headers}). *)
+      credentials, the operation or a call's [?headers] set them (see
+      {!Openapi_runtime.with_headers}). A [Content-Type] or a [User-Agent]
+      here is ignored: a body's and the computed one win (the API's part
+      of the latter is {!user_agent}). *)
 
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   (** The logger, if none is given (see {!Openapi_runtime.Log.resolver}). *)

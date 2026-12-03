@@ -252,3 +252,9 @@ it generates.
   - `int64`, `int64_string`, `uint64_string` and `Uint32.jsont` reject a
     number with a fraction (`1.5` read as `1` before); `unix_time` keeps
     fractions.
+- Runtime fixes:
+  - An API's default headers (`API.headers`) no longer replace a body's
+    `Content-Type` or the `User-Agent`: `with_headers` drops a default
+    `Content-Type` or `User-Agent`. Precedence documented (`to_http`):
+    the operation's headers and a call's, the credentials', the body's
+    `Content-Type` and the `User-Agent`, the API's defaults.
