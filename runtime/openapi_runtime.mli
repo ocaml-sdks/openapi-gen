@@ -907,7 +907,12 @@ module Cache : sig
       thread). *)
 
   val key : http_request -> string
-  (** An entry's key: the method, the URL and a digest of the headers. *)
+  (** An entry's key: the method, the URL (with its query) and the MD5
+      digest (hex) of every request header (names in lower case, sorted),
+      separated by spaces. MD5 is not meant to resist chosen collisions:
+      do not share one store between users who do not trust each other.
+      Credentials carried in the URL (an API key as a query parameter) are
+      in the key in clear: mind it if the store is persisted or shared. *)
 
   val prepare :
     t option ->
