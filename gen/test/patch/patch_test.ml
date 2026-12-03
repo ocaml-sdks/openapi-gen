@@ -131,6 +131,7 @@ let () =
        ~body:
          (G.Edit_body.patch ~label:None
             ~spec:(Some (Gen_test_patch.Schemas_gadgets.Gadget_spec.patch ~size:(Some 2) ~color:None ()))
+            ~tags:(Some (map [ ("a", Some "x"); ("b", None) ]))
             ())
        ());
   print_endline "== codec";

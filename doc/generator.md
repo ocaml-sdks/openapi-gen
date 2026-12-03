@@ -199,8 +199,10 @@ own copy of the schemas it uses. The profiles are `default`,
 - **Merge patches** (RFC 7396): the operations whose JSON body is a merge
   patch (`Profile.merge_patch`, see below; `openapi-gen --merge-patch`:
   every `PATCH` too) take a patch of their body's schema, when it is a
-  record, instead of the record: Cloudflare's Workers `edit` operations,
-  whose body can be `application/merge-patch+json`. Each record reachable
+  record, instead of the record: Cloudflare's six Workers operations
+  whose body can be `application/merge-patch+json` (the `edit`s of
+  workers, previews, their deployments and versions, the secrets'
+  `bulk_edit`s). Each record reachable
   from such a body through its members (not through lists or map values,
   sent whole; aliases followed) has four more items in its module:
 
@@ -227,8 +229,9 @@ own copy of the schemas it uses. The profiles are `default`,
     is unchanged; `~x:None` sends `null` (removes it); `~x:(Some v)` sets
     it. A map is a map of options: `Some (Some v)` sets an entry, `Some
     None` removes it, entries not named are unchanged, `~labels:None`
-    removes the map, `Some String_map.empty` changes nothing; a map of
-    records takes records, each sent whole. A nested record takes its own
+    removes the map, `Some String_map.empty` changes nothing (a map whose
+    values may be `null` takes the same: an entry `null` is removed); a
+    map of records takes records, each sent whole. A nested record takes its own
     patch; a list is replaced whole. `None` is a request, not a
     guarantee: some servers ignore `null` for some members, or clear a
     member only when given its zero value (`false`, `""`; Google's Storage

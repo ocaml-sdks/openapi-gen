@@ -116,6 +116,7 @@ val update :
   val patch :
     ?label:string option ->
     ?spec:Schemas_gadgets.Gadget_spec.patch option ->
+    ?tags:(string option Openapi_runtime.String_map.t) option ->
     unit ->
     patch
 val edit :
@@ -151,6 +152,6 @@ patch_masked (unchanged): PATCH https://x/v1/widgets/w:masked?updateMask=size%2C
 patch_wrapped (unchanged): PATCH https://x/v1/widgets/w:wrapped {"widget":{"size":1},"updateMask":"size"}
 update (PUT, unchanged): PUT https://x/v1/widgets/w {"size":1}
 patch_settings (a map, unchanged): PATCH https://x/v1/widgets/w/settings {"a":"1"}
-edit (a body defined inline): PATCH https://x/v1/gadgets/g {"label":null,"spec":{"color":null,"size":2}}
+edit (a body defined inline): PATCH https://x/v1/gadgets/g {"label":null,"spec":{"color":null,"size":2},"tags":{"a":"x","b":null}}
 == codec
 patch_jsont: {"size":2}

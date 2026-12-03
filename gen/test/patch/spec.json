@@ -601,6 +601,14 @@
      "serial": {
       "type": "string",
       "readOnly": true
+     },
+     "tags": {
+      "type": "object",
+      "description": "Values may be null (an entry null is removed all the same).",
+      "additionalProperties": {
+       "type": "string",
+       "nullable": true
+      }
      }
     }
    },

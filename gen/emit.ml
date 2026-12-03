@@ -406,6 +406,9 @@ let patch_args env (e : entry) =
       | Named n when env.patches n ->
           value (n ^ ".patch") (if List.mem_assoc n env.in_group then "Jsont.json" else n ^ ".patch_jsont")
       | Map v ->
+          (* An entry [null] is removed: a map whose values may be [null]
+             takes the same options. *)
+          let v = match v with Nullable t -> t | t -> t in
           ( f.name,
             Printf.sprintf "%s option %s.String_map.t" (ty_atom env v) env.rt,
             Printf.sprintf "%s.Patch.map %S %s %s" env.rt f.json_name (codec ~self:"jsont" env v) f.name )
