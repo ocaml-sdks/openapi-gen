@@ -76,7 +76,27 @@ let slow_source =
   fun ~clock ~every ~n ->
     (Eio.Resource.T ({ Slow_source.clock; every; left = n; pending = 0 }, ops) :> Eio.Flow.source_ty Eio.Resource.t)
 
+(* Every message logged at any level, to check that none carries the
+   token or a response body (cohttp-eio's IO logged both at debug level). *)
+let logged = ref []
+
 let () =
+  Logs.set_level (Some Logs.Debug);
+  Logs.set_reporter
+    { Logs.report = (fun _src _level ~over k msgf -> msgf (fun ?header:_ ?tags:_ fmt -> Format.kasprintf (fun m -> logged := m :: !logged; over (); k ()) fmt)) }
+
+let contains s sub =
+  let n = String.length sub in
+  let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+  go 0
+
+let () =
+  at_exit (fun () ->
+      match List.filter (fun m -> contains m "Bearer unused" || contains m {|"hits"|}) !logged with
+      | [] -> ()
+      | m :: _ ->
+          Printf.eprintf "a log message carries the token or a response body: %s\n%!" m;
+          exit 1);
   Eio_main.run @@ fun env ->
   let client = Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
   let base_url = Sys.argv.(1) in

@@ -156,7 +156,12 @@ val request_base_url : ?override:string -> default:string option -> 'a op -> str
     else [default] (the API's). *)
 
 val path_segment : string -> string
-(** Percent-encode a path parameter. *)
+(** Percent-encode a path parameter.
+
+    Raises [Invalid_argument] if it is ["."] or [".."]: whatever their
+    encoding, libcurl and fetch would resolve such a segment against the
+    rest of the path, so that the request would name another resource
+    ([DELETE /b/my-bucket/o/..] sent as [DELETE /b/my-bucket/]). *)
 
 val path_reserved : string -> string
 (** Percent-encode a path parameter that may span several segments
@@ -167,7 +172,11 @@ val path_reserved : string -> string
     That is how Google's Go client sends them: Pub/Sub, for one, takes
     [%2B] literally, so [+] must be sent as such. Not RFC 6570's reserved
     expansion ([{+name}]), which also keeps [?], [#], [\[], [\]] and
-    [%XX] triplets: [?] and [#] would change the URL. *)
+    [%XX] triplets: [?] and [#] would change the URL.
+
+    Raises [Invalid_argument] if a segment of it is ["."] or [".."], as
+    {!path_segment}: [../../tenant-b/secrets/s] cannot climb out of its
+    place in the path. *)
 
 (** Query string helpers used by the generated code. *)
 module Query : sig

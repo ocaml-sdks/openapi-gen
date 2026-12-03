@@ -37,7 +37,7 @@
  (modules native_eio)
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-eio jsont
   (select native_eio.ml from
-   (eio eio_main cstruct -> native_eio.real.ml)
+   (eio eio_main cstruct logs -> native_eio.real.ml)
    (-> native_eio.missing.ml))))
 
 (executable

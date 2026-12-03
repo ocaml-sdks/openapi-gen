@@ -225,10 +225,20 @@ let percent_encode ~slash s =
     s;
   Buffer.contents b
 
-let path_segment s = percent_encode ~slash:false s
+(* "." and ".." are refused, not encoded: libcurl and WHATWG URL parsers
+   (fetch) take "%2E" and "%2E%2E" for dot segments too and remove them,
+   and the Eio backend would send them raw, for the server to resolve. A
+   parameter could otherwise climb out of its place in the template. *)
+let check_dot_segment ~what seg =
+  if seg = "." || seg = ".." then invalid_arg (Printf.sprintf "%s: %S is not a valid path segment" what seg)
+
+let path_segment s =
+  check_dot_segment ~what:"Openapi_runtime.path_segment" s;
+  percent_encode ~slash:false s
 (* RFC 3986's pchar and '/' kept, everything else ('%' too) encoded: as
    Google's Go client (Pub/Sub takes "%2B" literally). *)
 let path_reserved s =
+  List.iter (check_dot_segment ~what:"Openapi_runtime.path_reserved") (String.split_on_char '/' s);
   let b = Buffer.create (String.length s) in
   String.iter
     (fun c ->

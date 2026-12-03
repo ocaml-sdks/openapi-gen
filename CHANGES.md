@@ -23,6 +23,13 @@ it generates.
   `openapi-eio`, `openapi-async`. `checks/robust` checks their retries,
   timeouts and streamed bodies against a fault-injection server (fetch
   under node).
+- `openapi-eio` writes and reads HTTP/1.1 without `cohttp-eio`, whose IO
+  logs every line at `Logs` debug level (bearer tokens and response bodies
+  included, past `Log`'s redaction): the dependency is gone.
+- `path_segment` and `path_reserved` raise `Invalid_argument` on a
+  segment `.` or `..`: libcurl and fetch resolve such segments, encoded
+  (`%2E%2E`) or not, so that a parameter would name another resource
+  (`DELETE /b/my-bucket/o/..` sent as `DELETE /b/my-bucket/`).
 - OCaml versions: OCaml >= 4.14 for `openapi-runtime`, `openapi-gen`,
   `graphql-select`, `graphql-select-openapi`, `openapi-lwt` and its
   backends; OCaml >= 5.1 for `openapi-eio` and `openapi-async`. On 4.14,

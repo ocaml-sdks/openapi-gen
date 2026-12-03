@@ -52,8 +52,8 @@
 (package
  (name openapi-eio)
  (synopsis "Run OpenAPI operations with Eio (natively)")
- (description "cohttp-eio, with TLS from tls-eio and the system's CA certificates.")
- (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (eio (>= 1.0)) (cohttp (>= 6.0.0)) (cohttp-eio (>= 6.0.0)) (tls (>= 2.0.0)) (tls-eio (>= 2.0.0)) (ca-certs (>= 1.0.0)) (mirage-crypto-rng (>= 2.0.0)) cstruct x509 domain-name uri http))
+ (description "cohttp's HTTP/1.1 codec on Eio flows, with TLS from tls-eio and the system's CA certificates.")
+ (depends (ocaml (>= 5.1)) dune (openapi-runtime (= :version)) (eio (>= 1.0)) (cohttp (>= 6.0.0)) (tls (>= 2.0.0)) (tls-eio (>= 2.0.0)) (ca-certs (>= 1.0.0)) (mirage-crypto-rng (>= 2.0.0)) cstruct x509 domain-name uri http))
 
 (package
  (name openapi-async)

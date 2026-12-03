@@ -246,13 +246,48 @@ let target url =
 
 let with_target url (req : Cohttp.Request.t) = { req with Http.Request.resource = target url }
 
-module Request_io = Cohttp.Request.Private.Make (Cohttp_eio.Private.IO)
+(* cohttp-eio's IO, without its logging: [Cohttp_eio.Private.IO] logs
+   every line written and read at [Logs] debug level (the source
+   "cohttp.eio.io"), credentials and response bodies included, past this
+   library's redaction; a reporter that ships logs through this backend
+   would also feed on its own requests. *)
+module Quiet_io = struct
+  type 'a t = 'a
+
+  let ( >>= ) v f = f v
+  let return v = v
+
+  type ic = Eio.Buf_read.t
+  type oc = Eio.Buf_write.t
+  type conn = Eio.Switch.t * Eio.Net.Sockaddr.stream
+
+  let refill ic =
+    match Eio.Buf_read.(ensure ic (buffered_bytes ic + 1)) with () -> `Ok | exception End_of_file -> `Eof
+
+  let with_input_buffer ic ~f =
+    let contents = Eio.Buf_read.peek ic in
+    let res, consumed = f (Cstruct.to_string contents) ~pos:0 ~len:(Cstruct.length contents) in
+    Eio.Buf_read.consume ic consumed;
+    res
+
+  let read_line ic = match Eio.Buf_read.line ic with line -> Some line | exception End_of_file -> None
+
+  let read ic len =
+    match Eio.Buf_read.ensure ic 1 with
+    | exception End_of_file -> ""
+    | () -> Eio.Buf_read.take (Int.min len (Eio.Buf_read.buffered_bytes ic)) ic
+
+  let write oc s = Eio.Buf_write.string oc s
+  let flush = Eio.Buf_write.flush
+end
+
+module Request_io = Cohttp.Request.Private.Make (Quiet_io)
 
 (* cohttp-eio's IO, noting when the input ends: cohttp's body readers take
    the end of the connection in the middle of a chunked body, or before the
    Content-Length, for the end of the body. *)
 module Eof_io = struct
-  module IO = Cohttp_eio.Private.IO
+  module IO = Quiet_io
 
   type 'a t = 'a IO.t
 

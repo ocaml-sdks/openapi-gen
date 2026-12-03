@@ -205,7 +205,7 @@ For GitHub, also:
 | `openapi-lwt-curl` | Native backend: libcurl (ocurl), one multi handle driven by a worker thread: connections reused, HTTP/2 multiplexed |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
 | `openapi-lwt-js` | `fetch` backend, for js_of_ocaml and wasm_of_ocaml (≥ 6.4.0) |
-| `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp-eio, TLS from tls-eio) |
+| `openapi-eio` | `Openapi_eio`: the same with Eio, natively (cohttp's HTTP/1.1 codec, TLS from tls-eio) |
 | `openapi-async` | `Openapi_async`: the same with Async (libcurl, as `openapi-lwt-curl`) |
 | `graphql-select` | `Graphql_select`: typed GraphQL selections (queries as values: documents printed, responses decoded with errors routed by path) , GraphQL's wire types, codecs of scalars (`int64`, Ptime); only jsont and ptime |
 | `graphql-select-openapi` | `Graphql_select_openapi`, with openapi-runtime: GraphQL requests and selections as operations (GitHub's API v4), errors, rate limits, connections |

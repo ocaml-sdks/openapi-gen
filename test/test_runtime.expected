@@ -29,6 +29,19 @@ fractions:
   path_reserved "users/sa@p.iam.gserviceaccount.com:x" -> users/sa@p.iam.gserviceaccount.com:x
   path_reserved "!$&'()*,;=" -> !$&'()*,;=
   path_reserved "\195\169" -> %C3%A9
+  path_segment "." -> Invalid_argument: Openapi_runtime.path_segment: "." is not a valid path segment
+  path_segment ".." -> Invalid_argument: Openapi_runtime.path_segment: ".." is not a valid path segment
+  path_segment "..." -> ...
+  path_segment ".a" -> .a
+  path_segment "a/.." -> a%2F..
+  path_segment "%2E%2E" -> %252E%252E
+  path_reserved "../../tenant-b/secrets/s" -> Invalid_argument: Openapi_runtime.path_reserved: ".." is not a valid path segment
+  path_reserved "projects/p/./x" -> Invalid_argument: Openapi_runtime.path_reserved: "." is not a valid path segment
+  path_reserved "projects/p/.." -> Invalid_argument: Openapi_runtime.path_reserved: ".." is not a valid path segment
+  path_reserved "projects/..p/x" -> projects/..p/x
+  path_reserved "./" -> Invalid_argument: Openapi_runtime.path_reserved: "." is not a valid path segment
+  path_reserved "a..b/c" -> a..b/c
+  path_reserved "%2E%2E/x" -> %252E%252E/x
 base64:
   "aGVsbG8=" -> "hello" -> "aGVsbG8="
   "aGVsbG8" -> "hello" -> "aGVsbG8="

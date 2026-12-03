@@ -920,6 +920,13 @@ let formats () =
   List.iter
     (fun s -> Printf.printf "  path_reserved %S -> %s\n" s (R.path_reserved s))
     [ "projects/p/topics/r+s~t%41"; "a b?c#d[e]f"; "users/sa@p.iam.gserviceaccount.com:x"; "!$&'()*,;="; "\xC3\xA9" ];
+  (* Dot segments are refused: no backend would send them as they are. *)
+  let try_path name f s =
+    Printf.printf "  %s %S -> %s\n" name s (match f s with v -> v | exception Invalid_argument m -> "Invalid_argument: " ^ m)
+  in
+  List.iter (try_path "path_segment" R.path_segment) [ "."; ".."; "..."; ".a"; "a/.."; "%2E%2E" ];
+  List.iter (try_path "path_reserved" R.path_reserved)
+    [ "../../tenant-b/secrets/s"; "projects/p/./x"; "projects/p/.."; "projects/..p/x"; "./"; "a..b/c"; "%2E%2E/x" ];
   print_endline "base64:";
   let bytes = String.init 256 Char.chr in
   List.iter
