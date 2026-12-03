@@ -103,11 +103,77 @@ jobs:
           ./checks/graphql/node.bc.js
       - run: checks/graphql/run.sh native native_cohttp node
 
+  lower-bounds:
+    # The oldest versions the opam files allow (as opam-repository's
+    # lower-bounds check): the packages must build, and their tests pass,
+    # with them. Two legs, at the lowest OCaml of each set: the Lwt side
+    # on 4.14, Eio and Async on 5.1 (kept apart: conduit-lwt-unix 6.1.0,
+    # openapi-lwt-cohttp's lowest, conflicts with the tls >= 0.16 that
+    # openapi-eio needs).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ocaml: "4.14"
+            packages: openapi-runtime,openapi-gen,graphql-select,graphql-select-openapi,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
+          - ocaml: "5.1"
+            packages: openapi-runtime,openapi-eio,openapi-async
+    runs-on: ubuntu-latest
+    env:
+      OPAMCRITERIA: "+removed,+count[version-lag,solution]"
+      OPAMFIXUPCRITERIA: "+removed,+count[version-lag,solution]"
+      OPAMUPGRADECRITERIA: "+removed,+count[version-lag,solution]"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ${{ matrix.ocaml }}
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+      - run: opam install --deps-only --with-test $(echo "${{ matrix.packages }}" | sed 's/\([^,]*\)/.\/\1.opam/g; s/,/ /g')
+      # What the solver chose, to compare with the opam files' bounds.
+      - run: opam list --installed --columns=name,version
+      # (The tests include test/dates and test/integers under node: the
+      # 4.14 leg has js_of_ocaml, at its lowest version.)
+      - run: opam exec -- dune build -p ${{ matrix.packages }} @install @runtest
+
+  opam-install:
+    # Each package installed by opam from this checkout, as
+    # opam-repository's CI builds it: alone (dune build -p), with only the
+    # dependencies its opam file declares installed, which catches one
+    # missing from it; then its tests, with its test dependencies. (A
+    # dependency that another one brings anyway is not caught.)
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - openapi-runtime
+          - openapi-gen
+          - graphql-select
+          - graphql-select-openapi
+          - openapi-lwt
+          - openapi-lwt-curl
+          - openapi-lwt-cohttp
+          - openapi-lwt-js
+          - openapi-eio
+          - openapi-async
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+      # Every package of the checkout pinned (the package's siblings are not
+      # on opam yet), none installed.
+      - run: opam pin add -n --yes --kind=path .
+      - run: opam install --yes ${{ matrix.package }}
+      - run: opam reinstall --yes --with-test ${{ matrix.package }}
+
   # The API documentation (built by the native job) on GitHub Pages, once
   # every job has passed on main.
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [native, js, ocaml-4_14]
+    needs: [native, js, ocaml-4_14, lower-bounds, opam-install]
     runs-on: ubuntu-latest
     permissions:
       pages: write
