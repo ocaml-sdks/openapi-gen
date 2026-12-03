@@ -4,4 +4,4 @@
 (test
  (name test_selection)
  (package graphql-select-openapi)
- (libraries github_graphql graphql-select graphql-select-openapi openapi-runtime jsont jsont.bytesrw ptime))
+ (libraries github_graphql graphql-select graphql-select-openapi openapi-runtime openapi-runtime.runner jsont jsont.bytesrw ptime))

@@ -3,7 +3,10 @@
    recursive pair, each used by one group; a shared enum as a query
    parameter and as a part; a schema sent by one group. *)
 module S = Shared_test_api
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 (* The same types under the groups and the main module. *)
 let _ : S.Pets.Pet.t -> S.Owners.Pet.t = Fun.id

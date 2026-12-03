@@ -100,13 +100,13 @@ type t = {
           bearer token). *)
   retry_rules : string option;
       (** The generated [Api]'s retry rules ([retry_rules], an
-          [Openapi_runtime.Retry.rules]): an OCaml expression, in the scope
-          of the runtime module (e.g. ["{ Retry.default_rules with
+          [Openapi_runner.Retry.rules]): an OCaml expression, in the scope
+          of [Openapi_runner] (e.g. ["{ Retry.default_rules with
           rate_limit_delay = 60. }"]); default: [Retry.default_rules]. *)
   pacing : string option;
       (** The generated [Api]'s pacing ([pacing], an
-          [Openapi_runtime.Pacing.t]): an OCaml expression, in the scope of
-          the runtime module; default: [Pacing.none]. *)
+          [Openapi_runner.Pacing.t]): an OCaml expression, in the scope of
+          [Openapi_runner]; default: [Pacing.none]. *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -120,6 +120,13 @@ type t = {
   formats : typ:string -> format:string -> scalar option;
       (** Scalars for schemas of a type ([string], [integer]...) and format
           ([date-time], [int64]...); [None]: the type's usual one. *)
+  param_formats : typ:string -> format:string -> scalar option;
+      (** Scalars for the schemas of parameters (and of their items), tried
+          before [formats]; [None]: [formats]'s. Members of types (named
+          or not) never use them, even when a parameter's schema refers
+          to the type. Google's: [uint32] parameters are range-checked
+          [int]s ([~max_results:10]), members stay [Uint32.t]s (decoded,
+          beyond 2{^30} in Compute). Default: none. *)
   integer : [ `Int | `Int64 ];
       (** What an [integer] is when neither its format ([int64], or one
           [formats] maps) nor its [maximum] says: an OCaml [int] (63 bits
@@ -402,6 +409,7 @@ let default =
     (* openapi-gen's library mode sets it, see main.ml. *)
     external_schema = (fun _ -> None);
     formats = standard_formats;
+    param_formats = (fun ~typ:_ ~format:_ -> None);
     integer = `Int;
     base_url = (fun ~spec:_ _ -> None);
     reserved_paths = false;

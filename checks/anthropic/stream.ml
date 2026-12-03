@@ -55,6 +55,6 @@ let () =
          Lwt.return_unit)
        (function
          | Anthropic.Error e ->
-             Format.printf "error: %a@." Openapi_runtime.pp_error e;
+             Format.printf "error: %a@." Openapi_runner.pp_error e;
              Lwt.return_unit
          | e -> Lwt.fail e))

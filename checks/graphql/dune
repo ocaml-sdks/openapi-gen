@@ -5,7 +5,7 @@
  (name graphql_cases)
  (modules cases)
  (wrapped false)
- (libraries openapi-runtime graphql-select-openapi jsont))
+ (libraries openapi-runtime openapi-runtime.runner graphql-select-openapi jsont))
 
 (executable
  (name native)
@@ -28,7 +28,7 @@
 (executable
  (name native_eio)
  (modules native_eio)
- (libraries graphql_cases openapi-runtime openapi-eio
+ (libraries graphql_cases openapi-runtime openapi-runtime.runner openapi-eio
   (select native_eio.ml from
    (eio eio_main -> native_eio.real.ml)
    (-> native_eio.missing.ml))))
@@ -36,4 +36,4 @@
 (executable
  (name native_async)
  (modules native_async)
- (libraries graphql_cases openapi-runtime openapi-async async_kernel async_unix))
+ (libraries graphql_cases openapi-runtime openapi-runtime.runner openapi-async async_kernel async_unix))

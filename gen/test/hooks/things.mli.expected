@@ -32,6 +32,8 @@ module Thing : sig
     sizes : int Openapi_runtime.String_map.t;
     created : Ptime.t option;
     extra : Jsont.json option;
+    asn : Openapi_runtime.Uint32.t option;
+    limit : Openapi_runtime.Uint32.t option;
   }
   val jsont : t Jsont.t
   (** JSON codec. *)
@@ -44,6 +46,8 @@ module Thing : sig
     ?sizes:int Openapi_runtime.String_map.t ->
     ?created:Ptime.t ->
     ?extra:Jsont.json ->
+    ?asn:Openapi_runtime.Uint32.t ->
+    ?limit:Openapi_runtime.Uint32.t ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)
@@ -76,6 +80,9 @@ val get :
 
 (** {b Request:} [GET /things] *)
 val list :
+  ?max_results:int ->
+  ?ids:int list ->
+  ?limit:int ->
   unit ->
   (Thing.t list) Openapi_runtime.op
 

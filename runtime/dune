@@ -1,5 +1,5 @@
-; What code generated from an OpenAPI specification needs, whatever the API,
-; and what the runners share.
+; What code generated from an OpenAPI specification needs, whatever the API
+; (what the runners share is Openapi_runner, in runner/).
 (library
  (name openapi_runtime)
  (public_name openapi-runtime)

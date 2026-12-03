@@ -8,11 +8,16 @@ it generates.
   module per group of operations, with profiles (`default`, `anthropic`)
   and overrides; also a library, for other front ends. Tried on
   Cloudflare's, Anthropic's and GitHub's specifications.
-- `openapi-runtime`: operations, codecs (tagged and untagged unions,
-  lenient decoding, `null` in requests), pages (cursors, page numbers,
-  backward paging, `Link` headers), server-sent events, and what the
-  runners share: requests, errors, retries, logs, settings, and `API`
-  (`Env_api`: an API configured by environment variables).
+- `openapi-runtime`: `Openapi_runtime`, what generated code refers to:
+  operations, codecs (tagged and untagged unions, lenient decoding, `null`
+  in requests), pages (cursors, page numbers, backward paging, `Link`
+  headers), server-sent events; and, in `openapi-runtime.runner`,
+  `Openapi_runner`, what the runners share: errors, credentials,
+  requests, retries, logs, settings, and `API` (`Env_api`: an API
+  configured by environment variables). The two have nothing in common,
+  so that an SDK's runtime can include the first and define its own
+  errors without shadowing any (odoc 3.2.1 kept both `Error` exceptions,
+  and references to its own were ambiguous: `test/doc`), or include both.
 - Runners, functors over an API: `openapi-lwt` (with the
   `openapi-lwt-curl`, `openapi-lwt-cohttp` and `openapi-lwt-js` backends),
   `openapi-eio`, `openapi-async`. `checks/robust` checks their retries,
@@ -56,7 +61,7 @@ it generates.
 - Alternatives between lists of objects are lists of alternatives (GitHub's
   stargazers); an optional request body without a schema is left out, so
   all 1,288 of GitHub's operations generate.
-- Rate limits and retries (`Openapi_runtime.Retry`), after GitHub's
+- Rate limits and retries (`Openapi_runner.Retry`), after GitHub's
   guidance; every runner (`run`, `download`, ...) behaves the same, the
   decisions being the runtime's:
   - The API's rules (`Retry.rules`, a new `API.retry_rules`; `Env_api`
@@ -104,7 +109,7 @@ it generates.
 - `list_page_jsont ~in_last_item:true` (Stripe's lists) read `has_more`
   in the last item instead of the page: every page seemed to have a next
   one.
-- Redirects are followed by the runners (`Openapi_runtime.Redirect`), the
+- Redirects are followed by the runners (`Openapi_runner.Redirect`), the
   same way with every backend: 301, 302, 307, 308 with the same method and
   body, 303 as a `GET`; at most 5; credentials (`Authorization`, `Cookie`,
   `Headers` credentials) only on the same origin; logged (a new
@@ -113,7 +118,7 @@ it generates.
   (`run`, `fold_pages`, `all`, `download`, `exchange`, and the `Client`
   functions). In a browser, fetch hides redirects: they fail with a
   transport error.
-- Pacing, per API (`API.pacing`, `Openapi_runtime.Pacing`; none by
+- Pacing, per API (`API.pacing`, `Openapi_runner.Pacing`; none by
   default): requests and mutations in flight at most, and an interval
   between mutations, per `Client.t` (now a record in every runner) and per
   `Make` instance for the functions without client. The `github` profile:
@@ -122,7 +127,7 @@ it generates.
   in decimal), `param` and its other string members (`details`: Stripe's
   `decline_code`, `doc_url`, ...); `pp_error` prints the code and the
   parameter.
-- The runners share their retry and redirect loop (`Openapi_runtime.Loop`).
+- The runners share their retry and redirect loop (`Openapi_runner.Loop`).
 - A message about a secondary rate limit (GitHub's "secondary rate limit",
   or the older "abuse detection") without `Retry-After` now means waiting
   at least 60 s (then twice as long) whatever the API's
@@ -163,6 +168,9 @@ it generates.
   `Normalise.field.absent`): plain, absent or `null` decoded as the zero
   (an enum's first value), the zero not sent, `make` defaulting to it.
 - `Emit.generate ?header`: a front end's doc comment for a group's module.
+- `Profile.param_formats`: scalars for parameters' formats, tried before
+  `formats` (gcloud's `uint32` parameters are `int`s, its members
+  `Uint32.t`s); none by default.
 - Codecs for scalars carried as strings: `Openapi_runtime.int64_string`,
   `uint64_string` (and `uint64_to_string`), `base64` (and
   `base64_encode`: read in the standard or URL-safe alphabet), for
@@ -259,7 +267,7 @@ it generates.
     and not doubled (Async).
   - A URL without host fails (cohttp and Eio connected to localhost).
   - `Openapi_eio.S` and `Openapi_async.S` have `exception Error`, as
-    `Openapi_lwt.S` (the same as `Openapi_runtime.Error`).
+    `Openapi_lwt.S` (the same as `Openapi_runner.Error`).
   - Multipart boundaries start with `ocaml-openapi-` (not
     `ocaml-cloudflare-`); `Openapi_eio.make`'s messages name it.
   - The libcurl transfer is one source file (`curl/openapi_curl.ml`),
@@ -290,7 +298,7 @@ it generates.
   messages in `checks/robust`. TLS handshakes now run one at a time, in
   the worker.
 - GitHub support in the runners:
-  - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
+  - Conditional requests: `Client.make ?cache` (`Openapi_runner.Cache`,
     an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or
     `If-Modified-Since` with a `GET` answered before (with an `ETag` or
     `Last-Modified`), and decodes the stored response on a `304`
@@ -300,7 +308,7 @@ it generates.
   - Per-call `?headers` (every runner function and `Client.*`), replacing
     the operation's of the same names (`Openapi_runtime.add_headers`).
   - Per-call `?on_response`, called with the status and headers of every
-    response; `Openapi_runtime.poll_interval` reads `X-Poll-Interval`.
+    response; `Openapi_runner.poll_interval` reads `X-Poll-Interval`.
   - README: GitHub's advice on failing requests, and 404s for private
     resources.
 - From the gcloud SDK's review:

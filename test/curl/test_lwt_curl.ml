@@ -1,5 +1,8 @@
 (* openapi-lwt-curl: which requests reuse a connection (see dune). *)
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let ( let* ) = Lwt.bind
 let base_url = Reuse_server.start ()

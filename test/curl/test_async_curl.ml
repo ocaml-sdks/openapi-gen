@@ -1,5 +1,8 @@
 (* openapi-async: which requests reuse a connection (see dune). *)
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 open Async_kernel
 

@@ -18,10 +18,10 @@
  (name anthropic_test_api)
  (modules messages models files api)
  (flags (:standard -w -a))
- (libraries openapi-runtime jsont))
+ (libraries openapi-runtime openapi-runtime.runner jsont))
 
 (test
  (name anthropic_test)
  (modules anthropic_test)
  (package openapi-gen)
- (libraries anthropic_test_api openapi-runtime jsont))
+ (libraries anthropic_test_api openapi-runtime openapi-runtime.runner jsont))

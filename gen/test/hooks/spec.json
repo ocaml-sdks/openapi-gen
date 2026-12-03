@@ -47,6 +47,34 @@
           "things"
         ],
         "operationId": "things/list",
+        "parameters": [
+          {
+            "name": "maxResults",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "uint32"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Things.",
@@ -163,6 +191,13 @@
           },
           "extra": {
             "x-zero-default": true
+          },
+          "asn": {
+            "type": "integer",
+            "format": "uint32"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Limit"
           }
         }
       },
@@ -179,6 +214,10 @@
         "additionalProperties": {
           "type": "string"
         }
+      },
+      "Limit": {
+        "type": "integer",
+        "format": "uint32"
       }
     }
   }

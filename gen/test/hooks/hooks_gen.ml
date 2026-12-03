@@ -6,7 +6,9 @@
    ([x-enum-descriptions], [x-enum-deprecated]); a response the driver
    writes ([Custom_response], here for [x-custom] operations). Members
    whose absence stands for their zero value ([x-zero-default]) need no
-   hook. The module's doc is the driver's ([Emit.generate ~header]). *)
+   hook. The module's doc is the driver's ([Emit.generate ~header]).
+   [uint32] parameters are [int]s ([Profile.param_formats], as gcloud's,
+   which checks their range), members [Uint32.t]s. *)
 open Openapi_gen
 
 let profile =
@@ -14,6 +16,12 @@ let profile =
     Profile.default with
     base_url = (fun ~spec:_ o -> Profile.str "x-base-url" o);
     reserved_paths = true;
+    param_formats =
+      (fun ~typ ~format ->
+        match (typ, format) with
+        | "integer", "uint32" ->
+            Some { ocaml = "int"; codec = "Jsont.int"; to_text = "Stdlib.string_of_int"; zero = Some "0" }
+        | _ -> None);
   }
 
 let () =

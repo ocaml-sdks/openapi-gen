@@ -1,5 +1,8 @@
 (* native_async BASE_URL: the checks of check.ml, with Openapi_async. *)
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 open Async_kernel
 
 let ( let* ) d f = Deferred.bind d ~f

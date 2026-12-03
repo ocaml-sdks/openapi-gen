@@ -1,9 +1,10 @@
 (* The [Api] module of a generated library: what the runners need to know of
-   the API (Openapi_runtime.API), from the specification and the profile.
+   the API (Openapi_runner.API), from the specification and the profile.
    Its base URL is the first server's; its credentials come from
    environment variables, given by the profile, else by the specification's
    security schemes, else NAME_TOKEN (a bearer token); it sends the
-   profile's client headers. *)
+   profile's client headers. It refers to Openapi_runner, whatever the
+   profile's runtime (generated code proper refers to the latter only). *)
 
 open Profile
 
@@ -97,7 +98,7 @@ let generate ~(profile : Profile.t) ~spec ~library =
   let name = env_name ~profile library in
   let base = base_url spec in
   let creds = credentials ~profile ~name spec in
-  let rt = profile.runtime in
+  let rt = "Openapi_runner" in
   let modname = String.capitalize_ascii library in
   let mli =
     Printf.sprintf

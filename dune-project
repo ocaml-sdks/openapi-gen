@@ -10,7 +10,7 @@
 (package
  (name openapi-runtime)
  (synopsis "Runtime of the OCaml code generated from OpenAPI specifications by openapi-gen")
- (description "Operations that describe requests and decode responses with jsont codecs, without performing any I/O; pages, unions, server-sent events; and what the runners share: HTTP requests and responses, errors, retries, logs and settings. Run operations with openapi-lwt, openapi-eio or openapi-async.")
+ (description "Operations that describe requests and decode responses with jsont codecs, without performing any I/O; pages, unions, server-sent events (Openapi_runtime, what generated code refers to); and what the runners share, in openapi-runtime.runner (Openapi_runner): errors, credentials, HTTP requests and responses, retries, logs, settings. Run operations with openapi-lwt, openapi-eio or openapi-async.")
  (depends (ocaml (>= 4.14)) dune (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0)) (ptime (>= 1.1.0)) (ppx_devtools-optcomp (and (>= 0.1) :with-test))))
 
 (package

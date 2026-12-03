@@ -334,10 +334,10 @@ struct
      outcome, once. [upload]: the optional length of the request body, and
      a function that gets its next chunk and passes it on (once per
      call). [idempotent]: whether the request may be sent twice (the
-     runner's notion, Openapi_runtime.Retry.prepare: by its method, the
+     runner's notion, Openapi_runner.Retry.prepare: by its method, the
      caller's or operation's say, an idempotency key, or rules that retry
      every method); by default, whether its method is idempotent. *)
-  let start ?upload ?idempotent ~on_head ~on_data ~on_done (r : Openapi_runtime.http_request) =
+  let start ?upload ?idempotent ~on_head ~on_data ~on_done (r : Openapi_runner.http_request) =
     let w = worker () in
     let easy = Curl.init () in
     let t =
@@ -379,7 +379,7 @@ struct
       Curl.set_followlocation easy false;
       (* HTTP and HTTPS only (not file://, ...), also if a redirect were
          ever followed by curl (the runners follow them, see
-         Openapi_runtime.Redirect). *)
+         Openapi_runner.Redirect). *)
       Curl.set_protocols easy [ Curl.CURLPROTO_HTTP; Curl.CURLPROTO_HTTPS ];
       Curl.set_redirprotocols easy [ Curl.CURLPROTO_HTTP; Curl.CURLPROTO_HTTPS ];
       (* Requests started together wait for the first connection to know

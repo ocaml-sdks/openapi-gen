@@ -1,7 +1,10 @@
 (* Graphql_select_openapi without a network: requests, decoded replies, the
    classification of rate limits in a 200, and a connection folded over a
    fake runner answering canned pages. *)
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 module G = Graphql_select_openapi
 module Response = Graphql_select.Response
 

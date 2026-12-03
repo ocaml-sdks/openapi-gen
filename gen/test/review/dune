@@ -26,13 +26,13 @@
  (name gen_test_review)
  (modules pets odd)
  (flags (:standard -w -a))
- (libraries openapi-runtime jsont ptime))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
 
 (test
  (name review_test)
  (modules review_test)
  (package openapi-gen)
- (libraries gen_test_review openapi-runtime jsont jsont.bytesrw))
+ (libraries gen_test_review openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))
 
 ; --chunk must be at least 1 (0 made empty units).
 (rule

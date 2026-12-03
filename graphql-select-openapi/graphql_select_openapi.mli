@@ -11,7 +11,7 @@
       ({!Graphql_select.Response.reply}): [data] and [errors] (a partial
       result, if any errors);
     - without data, its errors fail the operation (with the runners'
-      [Openapi_runtime.Unexpected] error, status 200, whose body {!val-errors}
+      [Openapi_runner.Unexpected] error, status 200, whose body {!val-errors}
       decodes), so that the API's retry rules classify them: {!classify}
       makes rate limits reported in a 200 rate limits (by their code:
       GitHub's [RATE_LIMITED], Linear's [RATELIMITED], Shopify's
@@ -50,7 +50,7 @@ val var : 'a Jsont.t -> 'a -> Jsont.json
 val data : 'a Graphql_select.Response.reply -> ('a, Graphql_select.Response.error list) result
 (** The data, if complete (no errors). *)
 
-val errors : Openapi_runtime.error -> Graphql_select.Response.error list
+val errors : Openapi_runner.error -> Graphql_select.Response.error list
 (** The GraphQL errors of a failed operation (a response without data):
     none for other failures. *)
 
@@ -61,13 +61,13 @@ val rate_limit_codes : string list
 
 val classify :
   ?codes:string list ->
-  (now:float -> status:int -> headers:(string * string) list -> string -> Openapi_runtime.Retry.verdict) ->
+  (now:float -> status:int -> headers:(string * string) list -> string -> Openapi_runner.Retry.verdict) ->
   now:float ->
   status:int ->
   headers:(string * string) list ->
   string ->
-  Openapi_runtime.Retry.verdict
-(** [classify base]: an API's classification ({!Openapi_runtime.Retry.rules}),
+  Openapi_runner.Retry.verdict
+(** [classify base]: an API's classification ({!Openapi_runner.Retry.rules}),
     with GraphQL's rate limits in a 2xx response (an error whose code is
     one of [codes], by default {!rate_limit_codes}, which [codes]
     replaces: [rate_limit_codes @ [...]] extends it; or, as GitHub's, errors
@@ -79,14 +79,14 @@ val classify :
 
     {!Graphql_select}'s queries and mutations as operations. *)
 
-type failure = [ Graphql_select.Error.t | `Failed of Openapi_runtime.error ]
+type failure = [ Graphql_select.Error.t | `Failed of Openapi_runner.error ]
 (** A selection's failure ({!Graphql_select.Error.t}: a response without
     data is [`Rejected]), or the request's: no response, an error status
     (GitHub's timeouts are a 502 or a 504), a rate limit. *)
 
-val failure : Openapi_runtime.error -> failure
+val failure : Openapi_runner.error -> failure
 (** A failed request: [`Rejected] if it is a response without data whose
-    body has GraphQL errors ([Openapi_runtime.Unexpected]), else
+    body has GraphQL errors ([Openapi_runner.Unexpected]), else
     [`Failed], a rate limit included. *)
 
 val failure_errors : failure -> Graphql_select.Response.error list
@@ -119,13 +119,13 @@ module Mutation : sig
   (** As {!Query.op}, not idempotent. *)
 end
 
-val result : (('a, Graphql_select.Error.t) result, Openapi_runtime.error) result -> ('a, failure) result
+val result : (('a, Graphql_select.Error.t) result, Openapi_runner.error) result -> ('a, failure) result
 (** A runner's result for {!Query.op} or {!Mutation.op}, its failure
     {!val-failure}. *)
 
 (** {1 Runners} *)
 
-module Make (Runner : Openapi_runtime.RUNNER) : sig
+module Make (Runner : Openapi_runner.RUNNER) : sig
   val run : Runner.client -> ('a, Graphql_select.Error.t) result Openapi_runtime.op -> ('a, failure) result Runner.Io.t
   (** [run client (Query.op q)]: the result. *)
 
@@ -141,7 +141,7 @@ module Make (Runner : Openapi_runtime.RUNNER) : sig
     connection:('a -> 'item list * Graphql_select.Connection.page_info) ->
     ('acc -> 'item list -> 'acc Runner.Io.t) ->
     'acc ->
-    ('acc, [ `Request of Openapi_runtime.error | `Graphql of Graphql_select.Response.error list ]) result Runner.Io.t
+    ('acc, [ `Request of Openapi_runner.error | `Graphql of Graphql_select.Response.error list ]) result Runner.Io.t
   (** [fold_connection client ~query data ~connection f acc]: runs the
       query (a document written by hand, its connections decoded with
       {!Graphql_select.Connection.jsont}), then again with variable

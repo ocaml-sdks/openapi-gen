@@ -3,7 +3,10 @@
    type (that type), and form bodies whose members may be "" (to unset
    them: the constant constructor Empty). *)
 module C = Gen_test_names.Customers
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let () =
   let customer s =

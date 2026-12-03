@@ -22,10 +22,10 @@
  (name shared_test_api)
  (modules shared_test_api api pets owners schemas_pets schemas_owners schemas_3b746829 schemas_3b746829_2 schemas_3b746829_3)
  (flags (:standard -w -a))
- (libraries openapi-runtime jsont))
+ (libraries openapi-runtime openapi-runtime.runner jsont))
 
 (test
  (name shared_test)
  (modules shared_test)
  (package openapi-gen)
- (libraries shared_test_api openapi-runtime jsont))
+ (libraries shared_test_api openapi-runtime openapi-runtime.runner jsont))

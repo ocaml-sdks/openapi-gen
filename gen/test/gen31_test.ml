@@ -19,8 +19,8 @@ let () =
 let () =
   let show name op body =
     let headers = [ ("Link", {|<https://x/v1/things/all?per_page=1&page=2>; rel="next"|}) ] in
-    match Openapi_runtime.of_http ~headers op ~status:200 body with
-    | Error e -> Format.printf "%s: %a@." name Openapi_runtime.pp_error e
+    match Openapi_runner.of_http ~headers op ~status:200 body with
+    | Error e -> Format.printf "%s: %a@." name Openapi_runner.pp_error e
     | Ok (p : M.Thing.t Openapi_runtime.page) ->
         Printf.printf "%s: %d item(s), total %s, next %s\n" name (List.length p.items)
           (match p.info with Some { total_count = Some n; _ } -> string_of_int n | _ -> "-")
@@ -43,8 +43,8 @@ let () =
       let c = A.config_from_env ~getenv:(fun v -> List.assoc_opt v vars) () in
       Printf.printf "%s: %s\n" (String.concat ", " (List.map fst vars))
         (match c.auth with
-        | Openapi_runtime.Token t -> "Token " ^ t
-        | Openapi_runtime.Headers h -> "Headers " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h)))
+        | Openapi_runner.Token t -> "Token " ^ t
+        | Openapi_runner.Headers h -> "Headers " ^ String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h)))
     [ [ ("THINGS_TOKEN", "t") ]; [ ("THINGS_API_KEY", "k") ]; [ ("THINGS_TOKEN", "t"); ("THINGS_API_KEY", "k") ] ];
   match A.config_from_env ~getenv:(fun _ -> None) () with
   | _ -> print_endline "none: accepted?"
@@ -56,8 +56,8 @@ let () =
   let op = M.stars ~per_page:2 () in
   List.iter
     (fun body ->
-      match Openapi_runtime.of_http op ~status:200 body with
-      | Error e -> Format.printf "stars: %a@." Openapi_runtime.pp_error e
+      match Openapi_runner.of_http op ~status:200 body with
+      | Error e -> Format.printf "stars: %a@." Openapi_runner.pp_error e
       | Ok p ->
           Printf.printf "stars: %s\n"
             (String.concat ", "
@@ -108,8 +108,8 @@ let () =
   show (C.list_refunds ~charge:"ch_1" ());
   show (C.create_refund ~charge:"ch_1" ());
   let op = C.list ~limit:2 () in
-  match Openapi_runtime.of_http op ~status:200 {|{"object":"list","data":[{"id":"ch_1"},{"id":"ch_2"}],"has_more":true}|} with
-  | Error e -> Format.printf "page: %a@." Openapi_runtime.pp_error e
+  match Openapi_runner.of_http op ~status:200 {|{"object":"list","data":[{"id":"ch_1"},{"id":"ch_2"}],"has_more":true}|} with
+  | Error e -> Format.printf "page: %a@." Openapi_runner.pp_error e
   | Ok p -> (
       match Openapi_runtime.next_page op p with
       | Some op' -> show op'

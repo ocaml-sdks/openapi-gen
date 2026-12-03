@@ -37,6 +37,9 @@ jobs:
           set -o pipefail
           opam exec -- dune build @doc 2>&1 | tee doc.log
           ! grep -q -i warning doc.log
+      # The documentation of SDK runtimes built on openapi-runtime
+      # (test/doc: odoc's warnings are fatal there): no ambiguous reference.
+      - run: opam exec -- dune build @test/doc/doc-private
       # Retries, Retry-After, timeouts and streamed bodies against a
       # fault-injection server: the same outcomes with every native runner.
       - run: opam install eio_main

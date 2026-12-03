@@ -2,7 +2,8 @@
 ; (hooks_gen.ml's profile): operations with their own base URL, path
 ; parameters keeping their slashes, docs of enum values, a response
 ; written by the driver; members whose absence is their zero value; the
-; driver's doc for the module; Shared.plan for a front end's groups.
+; driver's doc for the module; Shared.plan for a front end's groups;
+; parameter-only formats (uint32 parameters as ints).
 ; things.mli is compared with things.mli.expected.
 (executable
  (name hooks_gen)
@@ -19,13 +20,13 @@
  (name gen_test_hooks)
  (modules things)
  (flags (:standard -w -a))
- (libraries openapi-runtime jsont ptime))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
 
 (test
  (name hooks_test)
  (modules hooks_test)
  (package openapi-gen)
- (libraries gen_test_hooks openapi-runtime jsont jsont.bytesrw))
+ (libraries gen_test_hooks openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))
 
 (rule
  (alias runtest)

@@ -1,6 +1,9 @@
 (* GraphQL over openapi-runtime's operations: see the interface. *)
 
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 module S = Graphql_select
 module Response = S.Response
 

@@ -5,4 +5,4 @@
  (name openapi_lwt)
  (public_name openapi-lwt)
  (virtual_modules openapi_http)
- (libraries openapi_runtime lwt))
+ (libraries openapi_runtime openapi_runner lwt))

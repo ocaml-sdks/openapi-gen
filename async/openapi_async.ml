@@ -1,4 +1,7 @@
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 open Async_kernel
 
 let ( let* ) d f = Deferred.bind d ~f
@@ -211,7 +214,7 @@ module L = R.Loop (struct
   let fail e = raise e
 end)
 
-(* Pacing (Openapi_runtime.Pacing), with Async's throttles. *)
+(* Pacing (Openapi_runner.Pacing), with Async's throttles. *)
 type limiter = {
   pacing : R.Pacing.t;
   all : unit Throttle.t option;
@@ -238,7 +241,7 @@ let pace lim ~meth f =
         if d > 0. then Deferred.bind (sleep d) ~f:(fun () -> use lim.all f) else use lim.all f)
   else use lim.all f
 
-(* The retry and redirect loop (Openapi_runtime.Loop). *)
+(* The retry and redirect loop (Openapi_runner.Loop). *)
 let loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
   L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now ~sleep
     ~pace:(pace limiter) request once

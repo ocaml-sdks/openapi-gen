@@ -110,7 +110,7 @@ own copy of the schemas it uses. The profiles are `default`,
       encoded with the jsont codec of its type;
     - `additionalProperties` (parts with names chosen by the user) is a
       list of named parts.
-    Text and JSON parts come before files. `Openapi_runtime.to_http`
+    Text and JSON parts come before files. `Openapi_runner.to_http`
     encodes the parts, with a random boundary chosen not to occur
     in them, so runners send forms like any other body. Form bodies are
     typed after the group's other types, so that they do not move
@@ -294,11 +294,11 @@ own copy of the schemas it uses. The profiles are `default`,
   - **Extra schemas** (`extra_schemas`): schemas no operation refers to,
     generated nonetheless: Anthropic's stream events, which `Sse.decode`
     decodes.
-  - **Pacing** (`pacing`): the `Api`'s (`Openapi_runtime.Pacing.t`), an
+  - **Pacing** (`pacing`): the `Api`'s (`Openapi_runner.Pacing.t`), an
     OCaml expression; by default `Pacing.none`. `Profile.github`: at most
     4 requests at once, mutations one at a time and a second apart.
   - **Retry rules** (`retry_rules`): the `Api`'s
-    (`Openapi_runtime.Retry.rules`), an OCaml expression; by default
+    (`Openapi_runner.Retry.rules`), an OCaml expression; by default
     `Retry.default_rules`. `Profile.anthropic` retries 409 and every
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
     waits at least 60 s after any rate limit without a delay, then twice
@@ -326,6 +326,12 @@ own copy of the schemas it uses. The profiles are `default`,
     it, for code that names only its own runtime (gcloud's
     `Gcloud_runtime`). Another profile can map its own formats to the
     same codecs.
+  - **Parameter formats** (`param_formats`): the same, for the schemas
+    of parameters (and their items, and simple schemas they refer to),
+    tried before `formats`; members of types never use them, even those
+    of a type a parameter refers to. None by default. gcloud's: `uint32`
+    parameters are `int`s, range-checked when the request is built
+    (`~max_results:10`), while members stay `Uint32.t`s.
   - **Base URLs of operations** (`base_url`): the base URL an operation
     carries (`Openapi_runtime.make ~base_url`, `op.base_url`), from the
     specification and the operation object, for APIs whose operations are
@@ -348,7 +354,7 @@ own copy of the schemas it uses. The profiles are `default`,
   result_info}` envelope, token permissions and plans in the docs, and
   `_account`/`_zone` suffixes.
 - **`Api`** (`Api_emit`): every generated library has a module `Api`, an
-  `Openapi_runtime.API` for the runners (`Openapi_lwt.Make (Lib.Api)`):
+  `Openapi_runner.API` for the runners (`Openapi_lwt.Make (Lib.Api)`):
   - its base URL is the first server's (variables replaced by their
     defaults);
   - its credentials come from environment variables: the profile's
@@ -363,15 +369,33 @@ own copy of the schemas it uses. The profiles are `default`,
     `pacing`).
 
   `openapi-gen --api PROFILE SPEC LIBRARY OUTDIR` generates it alone.
-- **The runtime** (`openapi-runtime`): `Openapi_runtime` is what generated
-  code needs, whatever the API (operations, path and query encoding,
-  multipart bodies, union and lenient codecs, pages, server-sent events),
-  and what the runners share (requests and responses, errors, retries,
-  logs, settings). The runners (`openapi-lwt`, `openapi-eio`,
-  `openapi-async`) are functors over an `Openapi_runtime.API`: its default
-  base URL, `User-Agent`, logger, settings from the environment, and retry
-  rules. `Env_api` makes one from environment variables (`GITHUB_TOKEN`,
-  ...).
+- **The runtime** (`openapi-runtime`), two libraries with nothing in
+  common:
+  - `Openapi_runtime` (`openapi-runtime`) is what generated code needs,
+    whatever the API: operations, path and query encoding, multipart
+    bodies, union and lenient codecs, formats (dates, integers, base64),
+    pages, server-sent events. Generated code refers to nothing else but
+    in its `Api`.
+  - `Openapi_runner` (`openapi-runtime.runner`) is what the runners share:
+    errors (`error`, `exception Error`), credentials (`auth`), HTTP
+    requests and responses (`to_http`, `of_http`), retries, redirects,
+    pacing, the response cache, logs, settings (`Config`), and the
+    `API`s they are instantiated with. The runners (`openapi-lwt`,
+    `openapi-eio`, `openapi-async`) are functors over an
+    `Openapi_runner.API`: its default base URL, `User-Agent`, logger,
+    settings from the environment, and retry rules. `Env_api` makes one
+    from environment variables (`GITHUB_TOKEN`, ...); generated `Api`s
+    are such instances, and refer to `Openapi_runner` (their
+    `retry_rules` and `pacing` expressions are in its scope), so a
+    generated library depends on both.
+
+  An SDK's runtime (the profile's `runtime`) that keeps the runners' errors
+  includes both (Cloudflare's); one with errors or credentials of its own
+  includes `Openapi_runtime` only, refers to `Openapi_runner`, or aliases
+  the modules it keeps (`module Retry = Openapi_runner.Retry`), so that no
+  definition is shadowed (odoc 3.2.1 keeps a shadowed exception in an
+  include's expansion, and `{!Sdk_runtime.Error}` would be ambiguous).
+  `test/doc` checks both shapes' documentation.
 - **Bodies cut short** (the connection ends before the end of a chunked
   body, or before its `Content-Length`) are transport errors, retried
   where allowed, with every backend: curl and fetch report them; the
@@ -382,7 +406,7 @@ own copy of the schemas it uses. The profiles are `default`,
   parameters replaced (`API.log_redact`, by default `Log.default_redact`:
   `key`, `api_key`, `access_token`, `token`, `upload_id`, signatures,
   ...). Request headers are never logged.
-- **Retries** (`Openapi_runtime.Retry`): the runtime decides, the runners
+- **Retries** (`Openapi_runner.Retry`): the runtime decides, the runners
   only call it (`Retry.prepare` before the first attempt, `Retry.decode`
   or `Retry.failure` on a response, `Retry.decide` after a failure), so
   that all runners, and their `download`, behave the same.
@@ -417,10 +441,10 @@ own copy of the schemas it uses. The profiles are `default`,
   - Errors: a rate limit is `Rate_limited { error; retry_after; reset;
     headers }`, around the response's error, with its rate-limit headers
     and request ids (`rate_limit_headers`); `Log.Response` has them too.
-- **The runners' loop** (`Openapi_runtime.Loop`, a functor over each
+- **The runners' loop** (`Openapi_runner.Loop`, a functor over each
   runner's monad): attempts, retries, redirects, pacing and logs, the
   runners only making one attempt (an exchange with their backend).
-  - **Redirects** (`Openapi_runtime.Redirect`; the backends never follow
+  - **Redirects** (`Openapi_runner.Redirect`; the backends never follow
     them): 301, 302, 307 and 308 keep the method and body, 303 becomes a
     `GET` without body; the `Location` is resolved against the request's
     URL (RFC 3986); credentials (`Authorization`, `Cookie`, the headers of
@@ -430,7 +454,7 @@ own copy of the schemas it uses. The profiles are `default`,
     request idempotent. By default `run` follows them unless the
     operation's response is `Raw`, `download` follows them, `exchange`
     does not, `upload` never does (`?follow_redirects`).
-  - **Pacing** (`Openapi_runtime.Pacing`, `API.pacing`): a cap on requests
+  - **Pacing** (`Openapi_runner.Pacing`, `API.pacing`): a cap on requests
     in flight, another on mutations in flight, and a minimum interval
     between the starts of mutations, with each runner's primitives
     (`Lwt_pool`, `Eio.Semaphore`, Async's `Throttle`). Every attempt is

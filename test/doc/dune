@@ -1,0 +1,16 @@
+; The documentation of SDK runtimes built on openapi-runtime: references to
+; what they define and what they re-export resolve without ambiguity
+; (odoc 3.2.1 keeps an included exception that a later one shadows, so a
+; runtime that included one with an [Error] and defined its own had two).
+; Checked by CI: dune build @test/doc/doc-private, with no warning
+; (warnings are fatal here).
+(library
+ (name front_end)
+ (wrapped false)
+ (modules front_end both other)
+ (libraries openapi_runtime openapi_runner))
+
+(env
+ (_
+  (odoc
+   (warnings fatal))))

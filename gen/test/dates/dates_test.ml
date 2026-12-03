@@ -1,7 +1,10 @@
 (* Dates and times in generated code (spec.json): decoding, encoding (round
    trips compare instants), parameters and forms. *)
 module E = Gen_test_dates.Events
-module R = Openapi_runtime
+module R = struct
+  include Openapi_runtime
+  include Openapi_runner
+end
 
 let ts t = R.date_time_to_string t
 let opt f = function Some v -> f v | None -> "-"
