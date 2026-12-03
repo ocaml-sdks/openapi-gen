@@ -36,11 +36,12 @@ let load ?overrides spec =
   let spec = match overrides with Some file -> Overrides.apply ~file spec | None -> spec in
   Alternatives.lists (Openapi31.apply spec)
 
-(* Component names lose their area prefix (Cloudflare's dns-records_), but
-   not Stripe's (deleted_customer, bank_account): see Normalise.strip_prefix. *)
-let strip_area profile = profile <> "stripe"
+(* Component names are kept whole (deleted_customer, BashTool_20250124):
+   the area prefix that Normalise strips by default is Cloudflare's
+   (dns-records_), which none of these profiles' specifications have. *)
+let strip_area = false
 
-let group ~strip_area ~profile spec group modname outdir =
+let group ~profile spec group modname outdir =
   let ir = Normalise.run ~strip_area ~profile ~spec ~group ~prefix:"" () in
   let mli, ml = Emit.generate ~profile ~title:group ~group ir in
   write outdir (modname ^ ".mli") mli;
@@ -57,7 +58,7 @@ let api ~profile spec outdir lib =
    (Github_api.Issues.Issue). *)
 let chunk = ref 100
 
-let library ~strip_area ~(profile : Profile.t) spec outdir lib =
+let library ~(profile : Profile.t) spec outdir lib =
   let open Normalise in
   let groups = Hashtbl.create 64 in
   (match member "paths" spec with
@@ -219,8 +220,8 @@ let () =
   in
   match args with
   | [ "--group"; profile; spec; g; modname; outdir ] ->
-      group ~strip_area:(strip_area profile) ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir
+      group ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir
   | [ "--api"; profile; spec; lib; outdir ] -> api ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
   | [ profile; spec; outdir; lib ] when profile <> "" && profile.[0] <> '-' ->
-      library ~strip_area:(strip_area profile) ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
+      library ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
   | _ -> usage ()

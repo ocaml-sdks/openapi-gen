@@ -26,9 +26,10 @@ own copy of the schemas it uses. The profiles are `default`,
 - **Schemas:**
   - Component schemas are modules named after them, without the area
     prefix of Cloudflare's names (`dns-records_dns-record-post`:
-    `Dns_record_post`), except with the `stripe` profile, whose names are
-    kept whole (`deleted_customer`, `bank_account`: `customer` and
-    `account` are other schemas).
+    `Dns_record_post`) by default (`Normalise.run ?strip_area`, for
+    cloudflare-gen); `openapi-gen` keeps them whole (Stripe's
+    `deleted_customer` and `bank_account`: `customer` and `account` are
+    other schemas; Anthropic's `BashTool_20250124`).
   - `$ref`s are JSON pointers in a URI fragment: percent-decoded, then
     unescaped (RFC 6901: `~1` is `/`, `~0` is `~`), so that a component
     named `Owner/record` is `#/components/schemas/Owner~1record`.
