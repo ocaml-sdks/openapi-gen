@@ -134,6 +134,18 @@ let () =
             ~tags:(Some (map [ ("a", Some "x"); ("b", None) ]))
             ())
        ());
+  body "edit (names: a schema Patch, members patch, self and jsont)"
+    (G.edit ~id:"g"
+       ~body:
+         (G.Edit_body.patch
+            ~notes:
+              (Some
+                 (Gen_test_patch.Schemas_gadgets.Patch.patch ~patch:(Some "p") ~self:None ~jsont:(Some "j")
+                    ~items:(Some [ Gen_test_patch.Schemas_gadgets.Patch.make ~self:"s" () ])
+                    ~next:(Some (Gen_test_patch.Schemas_gadgets.Patch.patch ~patch:None ()))
+                    ()))
+            ())
+       ());
   print_endline "== codec";
   Printf.printf "patch_jsont: %s\n"
     (match Jsont_bytesrw.encode_string P.Widget.patch_jsont (P.Widget.patch ~size:(Some 2) ()) with

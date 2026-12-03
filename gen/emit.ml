@@ -394,8 +394,9 @@ let has_patch env (e : entry) = match e.def with Record _ -> env.patches e.mname
 (* Each argument of [patch]: its name, its type (in the interface), and the
    member's code (in the implementation, where the codec of a nested patch
    of the same group of mutually recursive definitions is [Jsont.json]: its
-   [patch_jsont] may not be defined yet). In code, the type itself is
-   [jsont], so that no member's name can shadow [self]. *)
+   [patch_jsont] may not be defined yet). In code, the codec of the type
+   itself is [jsont'], bound to [jsont] before the arguments, which may be
+   named [jsont] or [self] (no member's name has a quote). *)
 let patch_args env (e : entry) =
   let fields = match e.def with Record fs -> List.filter (fun (f : field) -> not f.read_only) fs | _ -> [] in
   List.map
@@ -411,9 +412,16 @@ let patch_args env (e : entry) =
           let v = match v with Nullable t -> t | t -> t in
           ( f.name,
             Printf.sprintf "%s option %s.String_map.t" (ty_atom env v) env.rt,
-            Printf.sprintf "%s.Patch.map %S %s %s" env.rt f.json_name (codec ~self:"jsont" env v) f.name )
-      | t -> value (ty_s env t) (codec ~self:"jsont" env t))
+            Printf.sprintf "%s.Patch.map %S %s %s" env.rt f.json_name (codec ~self:"jsont'" env v) f.name )
+      | t -> value (ty_s env t) (codec ~self:"jsont'" env t))
     fields
+
+(* Whether [patch]'s code needs the type's own codec ([jsont']). *)
+let patch_self (e : entry) =
+  let rec self = function Self -> true | List t | Map t | Nullable t -> self t | Prim _ | Named _ -> false in
+  match e.def with
+  | Record fs -> List.exists (fun (f : field) -> (not f.read_only) && f.ty <> Self && self f.ty) fs
+  | _ -> false
 
 let patch_mli env (e : entry) =
   if not (has_patch env e) then ""
@@ -446,9 +454,10 @@ let patch_ml env (e : entry) =
   else
     let args = patch_args env e in
     Printf.sprintf
-      "\n  type patch = Jsont.json\n\n  let patch_jsont = Jsont.json\n\n  let patch %s() =\n    %s.Patch.make [\n%s    ]\n\n\
+      "\n  type patch = Jsont.json\n\n  let patch_jsont = Jsont.json\n\n  let patch %s\n    %s.Patch.make [\n%s    ]\n\n\
       \  let patch_of ?before after = %s.Patch.diff jsont ?before after\n"
-      (String.concat "" (List.map (fun (n, _, _) -> "?" ^ n ^ " ") args))
+      (let params = String.concat "" (List.map (fun (n, _, _) -> "?" ^ n ^ " ") args) ^ "()" in
+       if patch_self e then Printf.sprintf "=\n    let jsont' = jsont in\n    fun %s ->" params else params ^ " =")
       env.rt
       (String.concat "" (List.map (fun (_, _, c) -> Printf.sprintf "      %s;\n" c) args))
       env.rt
@@ -776,7 +785,8 @@ let response_ty env = function
   | Redirect_response -> env.rt ^ ".raw"
   | Custom_response c -> c.custom_ty
 
-(* The module of a merge-patch operation's body, if it takes a patch. *)
+(* The module of a merge-patch operation's body, if it takes a patch (its
+   [patch], with codec [patch_jsont]). *)
 let patch_body env (op : op) =
   match op.body with Some (Json_body (Named m)) when op.merge_patch && env.patches m -> Some m | _ -> None
 
@@ -977,6 +987,18 @@ let fallback_docs env entries ops =
     entries;
   Hashtbl.find_opt tbl
 
+(* The modules with merge-patch items in a group's module ([env.patches]
+   for [generate]): those of its definitions, from its operations
+   ([Normalise.patches]), and those of modules defined elsewhere, as
+   [patches] says ([Shared.t.patched]). With [patch_body], a front end
+   emitting operations of its own (gcloud's media variants) gives them the
+   same bodies. *)
+let group_patches ?(patches = fun _ -> false) entries ops =
+  let local = Hashtbl.create 64 in
+  List.iter (fun (e : entry) -> Hashtbl.replace local e.mname false) entries;
+  List.iter (fun m -> Hashtbl.replace local m true) (Normalise.patches ~external_:patches entries (Normalise.patch_roots ops));
+  fun m -> match Hashtbl.find_opt local m with Some b -> b | None -> patches m
+
 (* A group's module. [aliases] (module, path) are module aliases at the
    start of its types (definitions it uses from other modules); [externals]
    are such definitions, by their paths ([Profile.external_schema]): they
@@ -990,13 +1012,7 @@ let generate ?env ?(aliases = []) ?(externals = []) ?patches ?header ~(profile :
     | Some e -> e
     | None -> { rt = profile.runtime; canonical = (fun _ -> None); in_group = []; bytes_codec = None; patches = (fun _ -> false) }
   in
-  (* Merge patches: those of these definitions, from the operations, and
-     those of the modules defined elsewhere ([patches], else [env]'s). *)
-  let external_ = match patches with Some p -> p | None -> env.patches in
-  let local = Hashtbl.create 64 in
-  List.iter (fun (e : entry) -> Hashtbl.replace local e.mname false) entries;
-  List.iter (fun m -> Hashtbl.replace local m true) (Normalise.patches ~external_ entries (Normalise.patch_roots ops));
-  let env = { env with patches = (fun m -> match Hashtbl.find_opt local m with Some b -> b | None -> external_ m) } in
+  let env = { env with patches = group_patches ~patches:(match patches with Some p -> p | None -> env.patches) entries ops } in
   let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
   let fallback = fallback_docs env entries ops in
   let front_end_header = header <> None in

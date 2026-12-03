@@ -103,9 +103,15 @@ let () =
           shared.entries));
   List.iter
     (fun (group, m) ->
-      let ((_, ops, _) as ir) = Normalise.run ~profile:gprofile ~spec ~group ~prefix:"" () in
+      let ((entries, ops, _) as ir) = Normalise.run ~profile:gprofile ~spec ~group ~prefix:"" () in
+      (* The bodies Emit gives the operations, as a front end emitting
+         some of its own would find them. *)
+      let env = Emit.env ~patches:(Emit.group_patches ~patches:shared.patched entries ops) ~runtime:profile.runtime () in
       List.iter
-        (fun (op : Normalise.op) -> if op.merge_patch then Printf.printf "%s.%s: merge patch\n" m op.fn)
+        (fun (op : Normalise.op) ->
+          if op.merge_patch then
+            Printf.printf "%s.%s: merge patch, body %s\n" m op.fn
+              (match Emit.patch_body env op with Some b -> b ^ ".patch" | None -> "unchanged"))
         ops;
       let mli, ml = Emit.generate ~patches:shared.patched ~profile ~title:group ~group ir in
       let f = String.lowercase_ascii m in

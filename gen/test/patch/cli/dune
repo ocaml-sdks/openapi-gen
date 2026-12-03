@@ -12,7 +12,7 @@
   schemas_widgets_5.ml schemas_widgets_5.mli schemas_widgets_6.ml schemas_widgets_6.mli
   schemas_widgets_7.ml schemas_widgets_7.mli schemas_widgets_8.ml schemas_widgets_8.mli
   schemas_widgets_9.ml schemas_widgets_9.mli schemas_gadgets.ml schemas_gadgets.mli
-  schemas_gadgets_2.ml schemas_gadgets_2.mli)
+  schemas_gadgets_2.ml schemas_gadgets_2.mli schemas_gadgets_3.ml schemas_gadgets_3.mli)
  (deps ../spec.json)
  (action
   (progn
@@ -33,7 +33,7 @@
  (name patch_cli)
  (modules patch_cli_api api widgets gadgets schemas_widgets schemas_widgets_2 schemas_widgets_3 schemas_widgets_4
   schemas_widgets_5 schemas_widgets_6 schemas_widgets_7 schemas_widgets_8 schemas_widgets_9 schemas_gadgets
-  schemas_gadgets_2 widgets_group gadgets_group widgets_forced)
+  schemas_gadgets_2 schemas_gadgets_3 widgets_group gadgets_group widgets_forced)
  (flags (:standard -w -a))
  (libraries openapi-runtime openapi-runtime.runner jsont ptime))
 

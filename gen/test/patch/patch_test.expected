@@ -1,8 +1,8 @@
 == report
 units: Schemas_widgets, Schemas_gadgets
-patch types: Schemas_widgets.Widget_config_inner, Schemas_widgets.Widget_config, Schemas_widgets.Owner, Schemas_widgets.Node, Schemas_widgets.Pong, Schemas_widgets.Ping, Schemas_widgets.Widget, Schemas_gadgets.Gadget_spec
-Widgets.patch: merge patch
-Gadgets.edit: merge patch
+patch types: Schemas_widgets.Widget_config_inner, Schemas_widgets.Widget_config, Schemas_widgets.Owner, Schemas_widgets.Node, Schemas_widgets.Pong, Schemas_widgets.Ping, Schemas_widgets.Widget, Schemas_gadgets.Gadget_spec, Schemas_gadgets.Patch
+Widgets.patch: merge patch, body Schemas_widgets.Widget.patch
+Gadgets.edit: merge patch, body Edit_body.patch
 == interfaces
 module Widget : sig
   type t = {
@@ -117,6 +117,7 @@ val update :
     ?label:string option ->
     ?spec:Schemas_gadgets.Gadget_spec.patch option ->
     ?tags:(string option Openapi_runtime.String_map.t) option ->
+    ?notes:Schemas_gadgets.Patch.patch option ->
     unit ->
     patch
 val edit :
@@ -153,5 +154,6 @@ patch_wrapped (unchanged): PATCH https://x/v1/widgets/w:wrapped {"widget":{"size
 update (PUT, unchanged): PUT https://x/v1/widgets/w {"size":1}
 patch_settings (a map, unchanged): PATCH https://x/v1/widgets/w/settings {"a":"1"}
 edit (a body defined inline): PATCH https://x/v1/gadgets/g {"label":null,"spec":{"color":null,"size":2},"tags":{"a":"x","b":null}}
+edit (names: a schema Patch, members patch, self and jsont): PATCH https://x/v1/gadgets/g {"notes":{"patch":"p","self":null,"jsont":"j","items":[{"self":"s"}],"next":{"patch":null}}}
 == codec
 patch_jsont: {"size":2}

@@ -609,6 +609,9 @@
        "type": "string",
        "nullable": true
       }
+     },
+     "notes": {
+      "$ref": "#/components/schemas/Patch"
      }
     }
    },
@@ -621,6 +624,30 @@
      "size": {
       "type": "integer",
       "format": "int32"
+     }
+    }
+   },
+   "Patch": {
+    "type": "object",
+    "description": "Named like the runtime's module, with members named like the items of its module and the codec of a recursive type.",
+    "properties": {
+     "patch": {
+      "type": "string"
+     },
+     "self": {
+      "type": "string"
+     },
+     "jsont": {
+      "type": "string"
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Patch"
+      }
+     },
+     "next": {
+      "$ref": "#/components/schemas/Patch"
      }
     }
    }

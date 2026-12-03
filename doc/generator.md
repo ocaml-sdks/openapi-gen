@@ -259,7 +259,13 @@ own copy of the schemas it uses. The profiles are `default`,
   - A record's module defines only `t`, `jsont` and `make` besides, so
     the names do not clash (a member named `patch` is a label); a schema
     named `Patch` gives `Patch.patch`, the runtime's module being always
-    qualified (`Openapi_runtime.Patch`).
+    qualified (`Openapi_runtime.Patch`). The codecs in `patch` name no
+    value an argument could shadow: a list of the type itself is
+    `Jsont.list jsont'`, `jsont'` bound before the arguments (members
+    named `jsont` or `self`). `gen/test/patch` has these names.
+  - A front end emitting operations of its own (gcloud's media variants)
+    finds their bodies with `Emit.patch_body` and `Emit.group_patches`,
+    as `Emit.generate` does.
   - The patched modules are computed from the operations
     (`Normalise.patch_roots`, `Normalise.patches`) by `Emit.generate`; a
     front end with shared schemas gives `Shared.plan ~patch_roots` the
