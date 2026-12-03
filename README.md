@@ -227,6 +227,12 @@ turns out to be closed. The cohttp and Eio
 backends open a connection for each request; fetch pools connections
 itself.
 
+With the libcurl backends, a transfer that is cancelled or times out
+closes its connection at once: a test server in the same process that is
+still writing the response gets `SIGPIPE`, which kills the process unless
+the server ignores it (`Sys.set_signal Sys.sigpipe Sys.Signal_ignore`, as
+servers do).
+
 ## Documentation
 
 - [The generator](doc/generator.md): from the specification to OCaml,

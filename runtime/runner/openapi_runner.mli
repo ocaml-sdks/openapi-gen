@@ -672,6 +672,12 @@ end
     logger, and both again by each [config_from_env] (from its
     [?getenv]).
 
+    So [base_url] is [NAME_BASE_URL] when it is set, whatever the
+    parameter: an API that must keep no default base URL (one whose
+    operations all carry their own, as Google's) sets
+    [let base_url = None] after the include; [config_from_env] still reads
+    [NAME_BASE_URL] for a client's base URL.
+
     Its other values can be replaced: the runners take them from the
     module they are given, and nothing in [Env_api] depends on them. For
     instance, an SDK's library part of the [User-Agent], its retry rules

@@ -5,7 +5,9 @@
     HTTP/2 connections multiplexed (a request that may not be sent twice,
     one the retry rules would not retry, and {!upload} open a connection
     of their own: libcurl sends a request again when a reused connection
-    turns out to be closed). libcurl verifies
+    turns out to be closed). A transfer cancelled or timed out closes
+    its connection at once: a test server in the same process, still
+    writing, gets [SIGPIPE] unless it ignores it. libcurl verifies
     the certificate chain and the host name. Failures raise
     {!Openapi_runner.Error} (to the current monitor: catch it with
     [Monitor.try_with ~extract_exn:true]).

@@ -474,6 +474,20 @@ val add_headers : (string * string) list -> 'a op -> 'a op
     defaults (so a call's [Authorization] replaces the client's, and a
     call's [Accept] the API's default one; see {!Openapi_runner.to_http}). *)
 
+(** {1 Locks} *)
+
+type lock
+(** A lock for state shared between domains, as the response cache's
+    ([Openapi_runner.Cache.lru]): a mutex on OCaml 5 (in JavaScript, one
+    that never waits); nothing on OCaml 4.14, which has one domain (no
+    protection against systhreads there). *)
+
+val lock : unit -> lock
+
+val locked : lock -> (unit -> 'a) -> 'a
+(** [locked l f] runs [f] holding [l], released when [f] returns or
+    raises. Not reentrant: [f] must not take [l] again. *)
+
 (**/**)
 
 (* For Openapi_runner and SDKs' runtimes (Cloudflare_runtime). *)
@@ -488,9 +502,3 @@ val plain : string -> string
 val set_query : string -> string -> (string * string) list -> (string * string) list
 val pct_decode : string -> string
 
-(* The response cache's lock (Compat's): a mutex on OCaml 5, none on
-   OCaml 4.14. *)
-type lock
-
-val lock : unit -> lock
-val locked : lock -> (unit -> 'a) -> 'a
