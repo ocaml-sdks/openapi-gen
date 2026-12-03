@@ -128,6 +128,34 @@ connection's pages (`pageInfo { hasNextPage endCursor }`, an `after`
 variable). The `github` profile also sends GitHub's recommended headers
 (`Accept: application/vnd.github+json`, `X-GitHub-Api-Version`).
 
+`Openapi_graphql_selection` (`openapi-runtime.graphql-selection`) types
+GraphQL queries: a selection is an applicative over the fields of one
+GraphQL type (a phantom type), so code generated from a schema (one module
+per type, one value per field) gives queries that are valid by
+construction, and `and+` combines them into one request:
+
+```ocaml
+let issue =
+  let+ number = Issue.number and+ title = Issue.title in
+  (number, title)
+
+let q =
+  let+ dune = Query.repository ~owner:"ocaml" ~name:"dune" (Repository.issues ~first:10 (Connection.nodes issue))
+  and+ opam = Query.repository ~owner:"ocaml" ~name:"opam" Repository.stargazer_count in
+  (dune, opam)
+
+module Run = Openapi_graphql_selection.Make (Github.Runner)
+
+let run client = Run.run client (Query.op q)  (* (_, Error.t) result Lwt.t *)
+```
+
+The document is printed with fields merged or aliased and every argument
+a variable; the response is decoded by alias, each error attributed to
+the `null` it explains (`Error.Field`, with GitHub's error type), and a
+response without data is `Error.Rejected`. The generator is to come;
+`test/graphql-selection/github` has a few types written as it is to emit
+them.
+
 For GitHub, also:
 
 - **Conditional requests**: a client made with a cache
@@ -156,6 +184,7 @@ For GitHub, also:
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library (`Openapi_gen`), for other front ends |
 | `openapi-runtime` | `Openapi_runtime`: what generated code needs (operations, codecs, pages, server-sent events) and what the runners share (requests, errors, retries, logs, settings) |
 | `openapi-runtime.graphql` | `Openapi_graphql`: GraphQL requests as operations (GitHub's API v4): replies, errors, rate limits, connections |
+| `openapi-runtime.graphql-selection` | `Openapi_graphql_selection`: typed GraphQL selections (queries as values: printed, sent with `Openapi_graphql`, decoded with errors routed by path) |
 | `openapi-lwt` | `Openapi_lwt`: `run`, `fold_pages`, `all`, `download`, `upload`. A dune virtual library: link one of the three backends below |
 | `openapi-lwt-curl` | Native backend: libcurl (ocurl), each transfer in a thread of its own |
 | `openapi-lwt-cohttp` | Native backend: cohttp-lwt-unix. With OpenSSL 4, needs ssl ≥ 0.8.1 |
@@ -183,9 +212,11 @@ itself.
   to an intermediate representation, `emit.ml`: `.mli`/`.ml` output,
   `overrides.ml`, `main.ml`: `openapi-gen`), and its tests (`gen/test`: a
   3.1 specification, Anthropic's, and schemas shared by two groups).
-- `runtime/`: `Openapi_runtime` (and `runtime/graphql`: `Openapi_graphql`); `lwt/` (with `curl/`, `cohttp/`, `js/`),
+- `runtime/`: `Openapi_runtime` (and `runtime/graphql`: `Openapi_graphql`;
+  `runtime/graphql-selection`: `Openapi_graphql_selection`); `lwt/` (with `curl/`, `cohttp/`, `js/`),
   `eio/`, `async/`: the runners.
-- `test/`: the runtime's tests.
+- `test/`: the runtime's tests (`test/graphql-selection`: typed
+  selections, with a few of GitHub's types).
 - `checks/robust`: retries, `Retry-After`, rate limits, idempotency,
   redirects, pacing, timeouts and streamed bodies against a
   fault-injection server, with every runner (`run.sh`; CI runs it).

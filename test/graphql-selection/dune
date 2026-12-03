@@ -1,0 +1,6 @@
+; Typed selections (Openapi_graphql_selection), with a few of GitHub's
+; types (./github): printed documents and canned responses.
+(test
+ (name test_selection)
+ (package openapi-runtime)
+ (libraries github_graphql openapi_graphql_selection openapi_graphql openapi_runtime jsont jsont.bytesrw ptime))
