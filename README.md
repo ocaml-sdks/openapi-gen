@@ -197,8 +197,11 @@ base URL, `User-Agent`, logger and settings from the environment), and
 include the instance for `Openapi_runtime.Default_api` (`OPENAPI_TOKEN`,
 no default base URL). The libcurl backends (`openapi-lwt-curl`,
 `openapi-async`) share one pool of connections per program (keep-alive,
-HTTP/2 multiplexing, DNS and TLS session caches); a streamed upload
-(`upload`) still opens a connection of its own. The cohttp and Eio
+HTTP/2 multiplexing, DNS and TLS session caches); a request that may not
+be sent twice (one the retry rules would not retry, e.g. a `POST` without
+idempotency key) and a streamed upload (`upload`) open a connection of
+their own, since libcurl sends a request again when a reused connection
+turns out to be closed. The cohttp and Eio
 backends open a connection for each request; fetch pools connections
 itself.
 

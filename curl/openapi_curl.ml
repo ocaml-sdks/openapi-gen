@@ -54,6 +54,9 @@ let format_header (k, v) = if v = "" then k ^ ";" else k ^ ": " ^ v
 let has_header name headers =
   List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
 
+(* Methods that may be sent twice (RFC 9110, 9.2.2). *)
+let idempotent_method = function "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" -> true | _ -> false
+
 (* What the event loop gives for the next chunk of a request body. *)
 type chunk = Chunk of string | End | Failed
 
@@ -330,8 +333,11 @@ struct
      body, with a function to call once it is consumed; [on_done] the
      outcome, once. [upload]: the optional length of the request body, and
      a function that gets its next chunk and passes it on (once per
-     call). *)
-  let start ?upload ~on_head ~on_data ~on_done (r : Openapi_runtime.http_request) =
+     call). [idempotent]: whether the request may be sent twice (the
+     runner's notion, Openapi_runtime.Retry.prepare: by its method, the
+     caller's or operation's say, an idempotency key, or rules that retry
+     every method); by default, whether its method is idempotent. *)
+  let start ?upload ?idempotent ~on_head ~on_data ~on_done (r : Openapi_runtime.http_request) =
     let w = worker () in
     let easy = Curl.init () in
     let t =
@@ -379,18 +385,21 @@ struct
       (* Requests started together wait for the first connection to know
          whether it multiplexes (HTTP/2), rather than open one each. *)
       Curl.set_pipewait easy true;
+      (* When a reused connection turns out to be dead (closed by the
+         server as the request went), libcurl sends the request again on
+         another, unseen by the runners' retry rules. So a request that
+         must not be sent twice goes on a new connection (which may be
+         reused afterwards). So does a streamed body, which libcurl could
+         not send again (no rewinding a stream: "Send failed since
+         rewinding of the data stream failed"). *)
+      let idempotent = match idempotent with Some b -> b | None -> idempotent_method r.meth in
+      if upload <> None || not idempotent then Curl.set_freshconnect easy true;
       (* A GET with a body stays a GET (set_postfields would make it a POST). *)
       (match (r.meth, r.body) with "GET", None -> () | m, _ -> Curl.set_customrequest easy m);
       let headers = List.map format_header r.headers in
       (match (t.upload, r.body) with
       | Some u, _ ->
           Curl.set_upload easy true;
-          (* On a new connection: when a reused one turns out to be dead
-             (closed by the server as the request went), libcurl sends
-             the request again on another, which needs the body from its
-             start, and a stream cannot rewind ("Send failed since
-             rewinding of the data stream failed"). *)
-          Curl.set_freshconnect easy true;
           Option.iter (fun n -> Curl.set_infilesizelarge easy (Int64.of_int n)) u.length;
           Curl.set_readfunction2 easy (fun n ->
               if Atomic.get t.cancelled || u.failed then Curl.Abort

@@ -1,0 +1,66 @@
+(* openapi-async: which requests reuse a connection (see dune). *)
+module R = Openapi_runtime
+
+open Async_kernel
+
+let ( let* ) d f = Deferred.bind d ~f
+let base_url = Reuse_server.start ()
+let auth = R.Token "unused"
+
+module Api (Rules : sig
+  val rules : R.Retry.rules
+end) =
+struct
+  include R.Default_api
+
+  let retry_rules = Rules.rules
+end
+
+module Stripe = Openapi_async.Make (Api (struct
+  let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" }
+end))
+
+module Cloudflare = Openapi_async.Make (Api (struct
+  let rules = { R.Retry.default_rules with retry_all_methods = true }
+end))
+
+let op ?idempotent meth = R.make ~meth ~path:"/" ?idempotent ~response:R.Text ()
+
+let case name f =
+  let* (r : R.raw) = f () in
+  Printf.printf "%-50s %s\n%!" name (Reuse_server.verdict r.body);
+  return ()
+
+let main () =
+  let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
+     let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
+     let* () =
+       case "GET, ~idempotent:false" (fun () -> Openapi_async.exchange ~base_url ~idempotent:false ~auth (op `GET))
+     in
+     let* () = case "POST" (fun () -> Openapi_async.exchange ~base_url ~auth (op `POST)) in
+     let* () = case "PATCH" (fun () -> Openapi_async.exchange ~base_url ~auth (op `PATCH)) in
+     let* () = case "PUT" (fun () -> Openapi_async.exchange ~base_url ~auth (op `PUT)) in
+     let* () = case "DELETE" (fun () -> Openapi_async.exchange ~base_url ~auth (op `DELETE)) in
+     let* () =
+       case "POST, ~idempotent:true" (fun () -> Openapi_async.exchange ~base_url ~idempotent:true ~auth (op `POST))
+     in
+     let* () =
+       case "POST, an idempotent operation" (fun () -> Openapi_async.exchange ~base_url ~auth (op ~idempotent:true `POST))
+     in
+     let* () =
+       case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
+           Openapi_async.exchange ~base_url ~idempotent:false ~auth (op ~idempotent:true `POST))
+     in
+     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange ~base_url ~auth (op `POST)) in
+     let* () =
+       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange ~base_url ~auth (op `POST))
+     in
+     let* () =
+       case "PUT, streamed body" (fun () ->
+           Deferred.map
+             ~f:(fun body -> { R.status = 200; headers = []; body })
+             (Openapi_async.upload ~base_url ~length:3 ~auth (Pipe.of_list [ "abc" ]) (op `PUT)))
+     in
+     case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET))
+
+let () = Async_unix.Thread_safe.block_on_async_exn main

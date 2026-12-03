@@ -1,0 +1,63 @@
+(* openapi-lwt-curl: which requests reuse a connection (see dune). *)
+module R = Openapi_runtime
+
+let ( let* ) = Lwt.bind
+let base_url = Reuse_server.start ()
+let auth = R.Token "unused"
+
+module Api (Rules : sig
+  val rules : R.Retry.rules
+end) =
+struct
+  include R.Default_api
+
+  let retry_rules = Rules.rules
+end
+
+module Stripe = Openapi_lwt.Make (Api (struct
+  let rules = { R.Retry.default_rules with idempotency_key = Some "Idempotency-Key" }
+end))
+
+module Cloudflare = Openapi_lwt.Make (Api (struct
+  let rules = { R.Retry.default_rules with retry_all_methods = true }
+end))
+
+let op ?idempotent meth = R.make ~meth ~path:"/" ?idempotent ~response:R.Text ()
+
+let case name f =
+  let* (r : R.raw) = f () in
+  Printf.printf "%-50s %s\n%!" name (Reuse_server.verdict r.body);
+  Lwt.return ()
+
+let () =
+  Lwt_main.run
+    (let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
+     let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
+     let* () =
+       case "GET, ~idempotent:false" (fun () -> Openapi_lwt.exchange ~base_url ~idempotent:false ~auth (op `GET))
+     in
+     let* () = case "POST" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `POST)) in
+     let* () = case "PATCH" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `PATCH)) in
+     let* () = case "PUT" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `PUT)) in
+     let* () = case "DELETE" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `DELETE)) in
+     let* () =
+       case "POST, ~idempotent:true" (fun () -> Openapi_lwt.exchange ~base_url ~idempotent:true ~auth (op `POST))
+     in
+     let* () =
+       case "POST, an idempotent operation" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op ~idempotent:true `POST))
+     in
+     let* () =
+       case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
+           Openapi_lwt.exchange ~base_url ~idempotent:false ~auth (op ~idempotent:true `POST))
+     in
+     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange ~base_url ~auth (op `POST)) in
+     let* () =
+       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange ~base_url ~auth (op `POST))
+     in
+     let* () =
+       case "PUT, streamed body" (fun () ->
+           Lwt.map
+             (fun body -> { R.status = 200; headers = []; body })
+             (Openapi_lwt.upload ~base_url ~length:3 ~auth (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
+     in
+     case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)))

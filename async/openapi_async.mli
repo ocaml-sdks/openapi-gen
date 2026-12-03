@@ -2,8 +2,10 @@
 
     Requests go through libcurl: one multi handle for the program, driven
     by a worker thread (not Async's pool), so connections are reused and
-    HTTP/2 connections multiplexed ({!upload} opens a connection of its
-    own). libcurl verifies
+    HTTP/2 connections multiplexed (a request that may not be sent twice,
+    one the retry rules would not retry, and {!upload} open a connection
+    of their own: libcurl sends a request again when a reused connection
+    turns out to be closed). libcurl verifies
     the certificate chain and the host name. Failures raise
     {!Openapi_runtime.Error} (to the current monitor: catch it with
     [Monitor.try_with ~extract_exn:true]).

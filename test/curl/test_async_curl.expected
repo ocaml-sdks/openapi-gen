@@ -1,0 +1,14 @@
+GET                                                a new connection
+GET                                                a reused connection
+GET, ~idempotent:false                             a new connection
+POST                                               a new connection
+PATCH                                              a new connection
+PUT                                                a reused connection
+DELETE                                             a reused connection
+POST, ~idempotent:true                             a reused connection
+POST, an idempotent operation                      a reused connection
+POST, ~idempotent:false (on an idempotent op)      a new connection
+POST, an idempotency key (Stripe's rules)          a reused connection
+POST, every method retried (Cloudflare's rules)    a reused connection
+PUT, streamed body                                 a new connection
+GET                                                a reused connection

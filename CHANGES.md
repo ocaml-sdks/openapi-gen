@@ -253,13 +253,17 @@ it generates.
   (`CURL_WRITEFUNC_PAUSE`) when 16 chunks are unread, request bodies
   while the next chunk is awaited; cancelling removes the transfer at
   once. The worker is stopped at exit, and started anew in a forked
-  child. Streamed uploads (`upload`) still use a fresh connection: on a
-  reused connection that the server has closed, libcurl sends the
-  request again, which a stream cannot. Same outcomes and error messages
-  in `checks/robust`. Known: that resending also applies to a request
-  with a body in memory, a `POST` included, when the reused connection
-  closes before any byte of the response (the runners' retry rules do
-  not see it); TLS handshakes now run one at a time, in the worker.
+  child. When a reused connection turns out to be closed by the server
+  before any byte of the response, libcurl sends the request again on
+  another, unseen by the runners' retry rules: so a request they would
+  not retry (not idempotent by `Retry.prepare`: its method, `?idempotent`
+  or the operation's, an idempotency key, rules retrying every method)
+  goes on a new connection, as does a streamed upload (`upload`: a stream
+  cannot be sent again); the connection may be reused afterwards
+  (`test/curl`). `Openapi_http.send` and `send_stream` (the backend
+  interface of `openapi-lwt`) take `?idempotent`. Same outcomes and error
+  messages in `checks/robust`. TLS handshakes now run one at a time, in
+  the worker.
 - GitHub support in the runners:
   - Conditional requests: `Client.make ?cache` (`Openapi_runtime.Cache`,
     an in-memory LRU by default: `Cache.lru`) sends `If-None-Match` or

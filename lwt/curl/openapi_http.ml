@@ -30,11 +30,11 @@ module Curl_transfer = Openapi_curl.Make (struct
   let error e = !Lwt.async_exception_hook e
 end)
 
-let send (r : Openapi_runtime.http_request) =
+let send ?idempotent (r : Openapi_runtime.http_request) =
   let p, w = Lwt.task () in
   let head = ref None and buf = Buffer.create 1024 in
   let t =
-    Curl_transfer.start
+    Curl_transfer.start ?idempotent
       ~on_head:(fun h -> if !head = None then head := Some h)
       ~on_data:(fun d ack ->
         Buffer.add_string buf d;
@@ -54,7 +54,7 @@ let send (r : Openapi_runtime.http_request) =
 
 let sleep = Lwt_unix.sleep
 
-let send_stream ?body (r : Openapi_runtime.http_request) =
+let send_stream ?idempotent ?body (r : Openapi_runtime.http_request) =
   let head, head_w = Lwt.task () in
   let head_sent = ref false and stopped = ref false in
   let aborted, abort_w = Lwt.wait () in
@@ -114,7 +114,7 @@ let send_stream ?body (r : Openapi_runtime.http_request) =
       push None
     end
   in
-  t := Some (Curl_transfer.start ?upload ~on_head:(fun h -> send_head (Ok h)) ~on_data ~on_done r);
+  t := Some (Curl_transfer.start ?upload ?idempotent ~on_head:(fun h -> send_head (Ok h)) ~on_data ~on_done r);
   if !stopped then Option.iter Curl_transfer.abort !t;
   Lwt.map
     (function

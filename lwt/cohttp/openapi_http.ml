@@ -241,7 +241,7 @@ let once s =
       sent := true;
       Lwt.return (Some s))
 
-let send (r : Openapi_runtime.http_request) =
+let send ?idempotent:_ (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let body = Option.map (fun b -> (Some (String.length b), once b)) r.body in
@@ -273,7 +273,7 @@ type stream_response = {
   abort : unit -> unit;
 }
 
-let send_stream ?body (r : Openapi_runtime.http_request) =
+let send_stream ?idempotent:_ ?body (r : Openapi_runtime.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let body =
