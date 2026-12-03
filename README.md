@@ -32,6 +32,14 @@ opam pin add -n git+https://github.com/vouillon/openapi-gen.git
 opam install openapi-gen openapi-lwt-curl
 ```
 
+The libcurl backends (`openapi-lwt-curl`, `openapi-async`) build ocurl
+(opam's `curl` package) against the system's libcurl. On Debian and
+Ubuntu, install its OpenSSL flavour, `libcurl4-openssl-dev`, as CI does,
+not the GnuTLS one, `libcurl4-gnutls-dev`, which opam's `conf-libcurl`
+asks for (`opam install --assume-depexts` then goes on without it):
+built with GnuTLS, libcurl cannot verify Stripe's certificate chain
+(DigiCert's 2026 cross-signs), and every request to Stripe fails.
+
 In a dune project, generate bindings for a specification, here GitHub's
 ([`descriptions/api.github.com/api.github.com.json`](https://github.com/github/rest-api-description/tree/main/descriptions/api.github.com)),
 as library `github_api` in directory `github/`:
