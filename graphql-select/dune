@@ -1,0 +1,6 @@
+; GraphQL selections, typed: documents printed and responses decoded,
+; without I/O (graphql-select.openapi sends them).
+(library
+ (name graphql_select)
+ (public_name graphql-select)
+ (libraries jsont))

@@ -1,6 +1,6 @@
 request:
   POST https://api.github.com/graphql idempotent=true
-  {"query":"query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name stargazerCount } }","variables":{"name":"dune","owner":"ocaml"}}
+  {"query":"query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name stargazerCount } }","variables":{"owner":"ocaml","name":"dune"}}
   mutation: idempotent=false
 replies:
   data: data dune (1700), 0 error(s)

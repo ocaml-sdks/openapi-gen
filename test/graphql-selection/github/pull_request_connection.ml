@@ -1,6 +1,6 @@
 (* type PullRequestConnection: nodes and pageInfo are Connection's. *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.pull_request_connection
 

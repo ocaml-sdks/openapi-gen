@@ -1,8 +1,9 @@
-(* Openapi_graphql without a network: requests, decoded replies, the
+(* Graphql_select_openapi without a network: requests, decoded replies, the
    classification of rate limits in a 200, and a connection folded over a
    fake runner answering canned pages. *)
 module R = Openapi_runtime
-module G = Openapi_graphql
+module G = Graphql_select_openapi
+module Response = Graphql_select.Response
 
 type repo = { name : string; stars : int }
 
@@ -32,13 +33,13 @@ let show name body =
       Printf.printf "  %s: data %s, %d error(s)%s\n" name
         (match data with Some (Some r) -> Printf.sprintf "%s (%d)" r.name r.stars | Some None -> "null repository" | None -> "-")
         (List.length errors)
-        (String.concat "" (List.map (fun e -> Format.asprintf "; %a" G.pp_error e) errors))
+        (String.concat "" (List.map (fun e -> Format.asprintf "; %a" Response.pp_error e) errors))
   | Error e ->
       Format.printf "  %s: error %a@." name R.pp_error e;
       List.iter
-        (fun (e : G.error) ->
-          Format.printf "    %a, locations [%s], extensions %s@." G.pp_error e
-            (String.concat "; " (List.map (fun (l : G.location) -> Printf.sprintf "%d:%d" l.line l.column) e.locations))
+        (fun (e : Response.error) ->
+          Format.printf "    %a, locations [%s], extensions %s@." Response.pp_error e
+            (String.concat "; " (List.map (fun (l : Response.location) -> Printf.sprintf "%d:%d" l.line l.column) e.locations))
             (match e.extensions with Some j -> Result.get_ok (Jsont_bytesrw.encode_string Jsont.json j) | None -> "-"))
         (G.errors e)
 
@@ -121,7 +122,7 @@ let () =
   let viewer_jsont =
     Jsont.Object.map Fun.id
     |> Jsont.Object.mem "viewer"
-         (Jsont.Object.map Fun.id |> Jsont.Object.mem "repositories" (G.connection_jsont repo_jsont) ~enc:Fun.id |> Jsont.Object.finish)
+         (Jsont.Object.map Fun.id |> Jsont.Object.mem "repositories" (Graphql_select.Connection.jsont repo_jsont) ~enc:Fun.id |> Jsont.Object.finish)
          ~enc:Fun.id
     |> Jsont.Object.finish
   in

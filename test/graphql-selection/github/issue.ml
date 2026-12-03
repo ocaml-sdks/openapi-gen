@@ -1,6 +1,6 @@
 (* type Issue *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.issue
 

@@ -1,1 +1,1 @@
-include Openapi_graphql_selection.Selection
+include Graphql_select.Selection

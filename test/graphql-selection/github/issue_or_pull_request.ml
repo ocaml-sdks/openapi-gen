@@ -1,6 +1,6 @@
 (* union IssueOrPullRequest = Issue | PullRequest *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.issue_or_pull_request
 

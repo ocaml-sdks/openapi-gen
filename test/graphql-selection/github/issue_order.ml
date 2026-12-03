@@ -1,6 +1,6 @@
 (* input IssueOrder: ways in which lists of issues can be ordered upon return. *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.issue_order
 

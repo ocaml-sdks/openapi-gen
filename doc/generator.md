@@ -303,11 +303,11 @@ own copy of the schemas it uses. The profiles are `default`,
     method (as Anthropic's SDKs); `Profile.github` (`default` otherwise)
     waits at least 60 s after any rate limit without a delay, then twice
     as long, and takes GraphQL's rate limits (a 200 with an error of type
-    `RATE_LIMITED`: `Openapi_graphql.classify`) for rate limits;
+    `RATE_LIMITED`: `Graphql_select_openapi.classify`) for rate limits;
     `Profile.stripe` (`default` otherwise) sends an `Idempotency-Key`.
   - **Libraries** (`libraries`): other libraries the generated code uses,
     in generated dune files (`Profile.github`'s retry rules:
-    `openapi-runtime.graphql`).
+    `graphql-select.openapi`).
   - **External schemas** (`external_schema`): component schemas defined
     in another module, and the module to refer to (see **Shared
     schemas**).

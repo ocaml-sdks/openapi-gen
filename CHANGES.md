@@ -164,30 +164,39 @@ it generates.
   (`Shared.plan`, `Shared.emit_units`), for other front ends; `openapi-gen`
   uses it (output unchanged).
 - GitHub:
-  - `Openapi_graphql` (`openapi-runtime.graphql`): GraphQL requests as
-    operations (`op ~query ?variables data`), replies with data and
-    errors (partial results), errors without data failing the operation
-    (`errors`), GitHub's rate limits in a 200 classified as rate limits
-    (`classify`, in the `github` profile's rules), connections followed
-    (`Make (Runner).fold_connection`). `checks/graphql`: a fake server,
-    with every runner.
-  - `Openapi_graphql_selection` (`openapi-runtime.graphql-selection`):
-    typed GraphQL selections, the runtime of code to be generated from
-    GraphQL schemas. Selections are an applicative (`let+`, `and+`)
-    indexed by a phantom type (the GraphQL type), nested through object
-    fields; queries and mutations are root selections, printed as one
-    document (fields with equal arguments merged, others aliased
-    `f_1`...`f_n`, every argument a typed variable, `__typename` where a
-    type condition is used or a selection set would be empty) and decoded
-    by response key, errors routed by path (an error-induced `null` is its
-    error's, not `None`; responses without data are `Rejected`; GitHub's
-    error types are a variant). Type conditions (`on`, `cases` with a
-    mandatory `other`), connections (`Connection.nodes`, `page_info`),
-    IDs with a phantom type, input objects with explicit nulls.
-    Operations are `Openapi_graphql` ones (queries idempotent, mutations
-    not, never merged). `test/graphql-selection`: a few of GitHub's types
-    written as the generator is to emit them, documents and canned
-    responses.
+  - GraphQL is a package of its own, `graphql-select` (it was
+    `openapi-runtime.graphql` and `openapi-runtime.graphql-selection`;
+    `openapi-runtime` has nothing of GraphQL left):
+    - `Graphql_select` (`graphql-select`, depending only on jsont): typed
+      GraphQL selections, the runtime of code to be generated from GraphQL
+      schemas, and GraphQL's wire types (`Response`: errors with paths,
+      replies; `Connection.jsont`). Selections are an applicative (`let+`,
+      `and+`) indexed by a phantom type (the GraphQL type), nested
+      through object fields; queries and mutations are root selections,
+      printed as one document (fields with equal arguments merged, others
+      aliased `f_1`...`f_n`, every argument a typed variable, `__typename`
+      where a type condition is used or a selection set would be empty)
+      and decoded by response key, errors routed by path (an
+      error-induced `null` is its error's, not `None`; responses without
+      data are `` `Rejected ``; GitHub's error types are a variant).
+      `Error.t` is a polymorphic variant, which transports extend. Type
+      conditions (`on`, `cases` with a mandatory `other`), connections
+      (`Connection.nodes`, `page_info`), IDs with a phantom type, input
+      objects with explicit nulls. `test/graphql-selection`: a few of
+      GitHub's types written as the generator is to emit them, documents
+      and canned responses.
+    - `Graphql_select_openapi` (`graphql-select.openapi`, with
+      openapi-runtime: an optional dependency): GraphQL requests as
+      openapi-runtime operations, for every runner (`op ~query ?variables
+      data`; `Query.op`, `Mutation.op` for selections: queries idempotent,
+      mutations not, never merged), errors without data failing the
+      operation (`errors`; `` `Rejected `` with `result` and
+      `Make (Runner).run`, which add `` `Failed `` for failed requests),
+      GitHub's rate limits in a 200 classified as rate limits (`classify`,
+      in the `github` profile's rules, whose `libraries` is now
+      `graphql-select.openapi`), connections followed
+      (`Make (Runner).fold_connection`). `checks/graphql`: a fake server,
+      with every runner.
   - The `github` profile sends `Accept: application/vnd.github+json` and
     `X-GitHub-Api-Version: 2022-11-28`.
   - Operations answering other 2xx statuses with other schemas return a

@@ -1,7 +1,7 @@
 (* interface Node: an object with an ID (here: Issue, Label, PullRequest,
    Repository, User, among others). *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.node
 

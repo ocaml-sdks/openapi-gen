@@ -1,6 +1,6 @@
 (* input AddStarInput *)
 
-open Openapi_graphql_selection
+open Graphql_select
 
 type t = Types.add_star_input
 

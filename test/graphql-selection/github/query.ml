@@ -1,7 +1,7 @@
 (* type Query: the query root. *)
 
-open Openapi_graphql_selection
-include Openapi_graphql_selection.Query
+open Graphql_select
+include Graphql_select.Query
 
 (* node(id: ID!): Node *)
 let node ~(id : _ Id.t) (sel : ('a, Types.node) Selection.t) : ('a option, Types.query) Selection.t =

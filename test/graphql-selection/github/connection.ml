@@ -1,1 +1,1 @@
-include Openapi_graphql_selection.Connection
+include Graphql_select.Connection

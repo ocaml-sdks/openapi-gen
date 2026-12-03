@@ -7,15 +7,77 @@
    decoder takes the array of its parent's resolutions and the offset of
    its own first node. *)
 
-module G = Openapi_graphql
-module R = Openapi_runtime
+(* GraphQL's wire types and codecs. *)
+module Response = struct
+  type location = { line : int; column : int }
+  type path_item = Field of string | Index of int
+
+  type error = {
+    message : string;
+    kind : string option;
+    path : path_item list;
+    locations : location list;
+    extensions : Jsont.json option;
+  }
+
+  type 'a reply = { data : 'a option; errors : error list }
+  type t = Jsont.json reply
+
+  let location_jsont =
+    Jsont.Object.map ~kind:"location" (fun line column -> { line; column })
+    |> Jsont.Object.mem "line" Jsont.int ~dec_absent:0 ~enc:(fun l -> l.line)
+    |> Jsont.Object.mem "column" Jsont.int ~dec_absent:0 ~enc:(fun l -> l.column)
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+  let path_item_jsont =
+    let field = Jsont.map ~kind:"path item" ~dec:(fun s -> Field s) Jsont.string in
+    let index = Jsont.map ~kind:"path item" ~dec:(fun i -> Index i) Jsont.int in
+    Jsont.any ~kind:"path item" ~dec_string:field ~dec_number:index
+      ~enc:(function
+        | Field _ -> Jsont.map ~enc:(function Field s -> s | Index i -> string_of_int i) Jsont.string
+        | Index _ -> Jsont.map ~enc:(function Index i -> i | Field _ -> 0) Jsont.int)
+      ()
+
+  (* Lenient: absent or null lists are empty. *)
+  let list t = Jsont.map ~dec:(Option.value ~default:[]) ~enc:Option.some (Jsont.option (Jsont.list t))
+
+  let error_jsont =
+    Jsont.Object.map ~kind:"GraphQL error" (fun message kind path locations extensions ->
+        { message; kind = Option.join kind; path; locations; extensions = Option.join extensions })
+    |> Jsont.Object.mem "message" Jsont.string ~dec_absent:"" ~enc:(fun e -> e.message)
+    |> Jsont.Object.opt_mem "type" (Jsont.option Jsont.string) ~enc:(fun e -> Some e.kind)
+    |> Jsont.Object.mem "path" (list path_item_jsont) ~dec_absent:[] ~enc:(fun e -> e.path)
+    |> Jsont.Object.mem "locations" (list location_jsont) ~dec_absent:[] ~enc:(fun e -> e.locations)
+    |> Jsont.Object.opt_mem "extensions" (Jsont.option Jsont.json) ~enc:(fun e -> Some e.extensions)
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+  let errors_jsont =
+    Jsont.Object.map ~kind:"GraphQL response" Fun.id
+    |> Jsont.Object.mem "errors" (list error_jsont) ~dec_absent:[] ~enc:Fun.id
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+  let reply_jsont data =
+    Jsont.Object.map ~kind:"GraphQL response" (fun data errors -> { data = Option.join data; errors })
+    |> Jsont.Object.opt_mem "data" (Jsont.option data) ~enc:(fun r -> Some r.data)
+    |> Jsont.Object.mem "errors" (list error_jsont) ~dec_absent:[] ~enc:(fun r -> r.errors)
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+  let path_to_string path = String.concat "." (List.map (function Field f -> f | Index i -> string_of_int i) path)
+
+  let pp_error ppf e =
+    Format.fprintf ppf "%s%s%s" e.message
+      (match e.kind with Some k -> " (" ^ k ^ ")" | None -> "")
+      (match e.path with [] -> "" | p -> " at " ^ path_to_string p)
+end
+
+module G = Response
 
 type path = G.path_item list
 type query
 type mutation
 type (+'node, +'self) connection
 
-let path_to_string path = String.concat "." (List.map (function G.Field f -> f | G.Index i -> string_of_int i) path)
+let path_to_string = G.path_to_string
 
 module Error = struct
   type kind =
@@ -40,34 +102,23 @@ module Error = struct
       e.kind
 
   type t =
-    | Failed of R.error
-    | Rejected of G.error list
-    | Field of { path : path; errors : G.error list }
-    | Null of path
-    | Decode of { path : path; message : string }
+    [ `Rejected of G.error list
+    | `Field of path * G.error list
+    | `Null of path
+    | `Decode of path * string ]
 
-  let errors = function
-    | Rejected l | Field { errors = l; _ } -> l
-    | Failed e -> G.errors e
-    | Null _ | Decode _ -> []
-
+  let errors : t -> _ = function `Rejected l | `Field (_, l) -> l | `Null _ | `Decode _ -> []
   let kinds e = List.filter_map kind (errors e)
-
-  let of_failure (e : R.error) =
-    match e with
-    | Unexpected _ -> ( match G.errors e with [] -> Failed e | l -> Rejected l)
-    | _ -> Failed e
 
   let at = function [] -> "" | p -> " at " ^ path_to_string p
   let pp_errors ppf l = Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf ";@ ") G.pp_error ppf l
 
-  let pp ppf = function
-    | Failed e -> Format.fprintf ppf "request failed: %a" R.pp_error e
-    | Rejected l -> Format.fprintf ppf "@[<hov 2>rejected:@ %a@]" pp_errors l
-    | Field { path = []; errors } -> Format.fprintf ppf "@[<hov 2>errors:@ %a@]" pp_errors errors
-    | Field { path; errors } -> Format.fprintf ppf "@[<hov 2>null%s:@ %a@]" (at path) pp_errors errors
-    | Null path -> Format.fprintf ppf "null%s" (at path)
-    | Decode { path; message } -> Format.fprintf ppf "cannot decode%s: %s" (at path) message
+  let pp ppf : t -> unit = function
+    | `Rejected l -> Format.fprintf ppf "@[<hov 2>rejected:@ %a@]" pp_errors l
+    | `Field ([], errors) -> Format.fprintf ppf "@[<hov 2>errors:@ %a@]" pp_errors errors
+    | `Field (path, errors) -> Format.fprintf ppf "@[<hov 2>null%s:@ %a@]" (at path) pp_errors errors
+    | `Null path -> Format.fprintf ppf "null%s" (at path)
+    | `Decode (path, message) -> Format.fprintf ppf "cannot decode%s: %s" (at path) message
 end
 
 exception Fail of Error.t
@@ -138,11 +189,11 @@ module Selection = struct
           | Some v -> v
           | None ->
               let rp = match s.nodes with [ Fld _ ] -> G.Field (key rs.(off)) :: rp | _ -> rp in
-              raise (Fail (Null (List.rev rp))));
+              raise (Fail (`Null (List.rev rp))));
     }
 
   let catch s = { s with dec = (fun env rp obj rs off -> try Ok (s.dec env rp obj rs off) with Fail e -> Error e) }
-  let fail rp message = raise (Fail (Decode { path = List.rev rp; message }))
+  let fail rp message = raise (Fail (`Decode (List.rev rp, message)))
 
   let member rp (obj : Jsont.object') k =
     match List.find_opt (fun ((n, _), _) -> n = k) obj with Some (_, v) -> v | None -> fail rp ("no member " ^ k)
@@ -166,7 +217,7 @@ let null env rpath =
         env.used.(i) <- true;
         owned := e :: !owned))
     env.errors;
-  match !owned with [] -> () | l -> raise (Fail (Field { path; errors = List.rev l }))
+  match !owned with [] -> () | l -> raise (Fail (`Field (path, List.rev l)))
 
 module Field = struct
   type ('a, 'b) typ = {
@@ -189,7 +240,7 @@ module Field = struct
   let non_null t =
     {
       wrap = (fun s -> t.wrap s ^ "!");
-      dec = (fun f env rp j -> match t.dec f env rp j with Some v -> v | None -> raise (Fail (Null (List.rev rp))));
+      dec = (fun f env rp j -> match t.dec f env rp j with Some v -> v | None -> raise (Fail (`Null (List.rev rp))));
     }
 
   let list t =
@@ -287,6 +338,8 @@ module Id = struct
 end
 
 module Connection = struct
+  type page_info = { has_next_page : bool; end_cursor : string option }
+
   (* [[T]] whatever the schema says ([[T!]!] would print the same): the
      type only tells the [nodes] fields of one object apart, which are
      all of the same type. *)
@@ -321,14 +374,29 @@ module Connection = struct
       Field.(non_null named)
       (let+ has_next_page = Field.scalar "hasNextPage" "Boolean" Field.(non_null named) Jsont.bool
        and+ end_cursor = Field.scalar "endCursor" "String" Field.named Jsont.string in
-       { G.has_next_page; end_cursor })
+       { has_next_page; end_cursor })
+
+  let page_info_jsont =
+    Jsont.Object.map ~kind:"pageInfo" (fun has_next_page end_cursor -> { has_next_page; end_cursor = Option.join end_cursor })
+    |> Jsont.Object.mem "hasNextPage" Jsont.bool ~dec_absent:false ~enc:(fun p -> p.has_next_page)
+    |> Jsont.Object.opt_mem "endCursor" (Jsont.option Jsont.string) ~enc:(fun p -> Some p.end_cursor)
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+  let jsont node =
+    Jsont.Object.map ~kind:"connection" (fun nodes page_info -> (List.filter_map Fun.id nodes, page_info))
+    |> Jsont.Object.mem "nodes" (G.list (Jsont.option node)) ~dec_absent:[] ~enc:(fun (n, _) -> List.map Option.some n)
+    |> Jsont.Object.mem "pageInfo" page_info_jsont ~dec_absent:{ has_next_page = false; end_cursor = None } ~enc:snd
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 end
 
 module Input = struct
   type 'k t = (string * Jsont.json) list
   type field = (string * Jsont.json) option
 
-  let field name codec v = Some (name, G.var codec v)
+  let field name codec v =
+    match Jsont.Json.encode codec v with
+    | Ok j -> Some (name, j)
+    | Error e -> invalid_arg (Printf.sprintf "input field %s: %s" name e)
   let opt name codec = function None -> None | Some v -> field name codec v
   let make l = List.filter_map Fun.id l
   let clear name t = List.filter (fun (n, _) -> n <> name) t @ [ (name, Jsont.Json.null ()) ]
@@ -540,6 +608,19 @@ module Request = struct
       ([ mem "query" (Jsont.Json.string r.query) ]
       @ (match r.variables with [] -> [] | l -> [ mem "variables" (Jsont.Json.object' (List.map (fun (n, v) -> mem n v) l)) ])
       @ match r.operation_name with Some o -> [ mem "operationName" (Jsont.Json.string o) ] | None -> [])
+
+  let is_mutation query =
+    let n = String.length query in
+    let rec skip i =
+      if i >= n then i
+      else
+        match query.[i] with
+        | ' ' | '\t' | '\n' | '\r' | ',' -> skip (i + 1)
+        | '#' -> ( match String.index_from_opt query i '\n' with Some j -> skip (j + 1) | None -> n)
+        | _ -> i
+    in
+    let i = skip 0 in
+    i + 8 <= n && String.sub query i 8 = "mutation"
 end
 
 type plan = { request : Request.t; res : res array }
@@ -569,8 +650,8 @@ let decode_plan plan (sel : (_, _) Selection.t) (reply : Jsont.json G.reply) =
   match reply.data with
   | None -> (
       match reply.errors with
-      | [] -> Error (Error.Decode { path = []; message = "no data" })
-      | l -> Error (Error.Rejected l))
+      | [] -> Error (`Decode ([], "no data"))
+      | l -> Error (`Rejected l))
   | Some (Object (obj, _)) -> (
       let errors = Array.of_list reply.errors in
       let env = { errors; used = Array.make (Array.length errors) false } in
@@ -578,18 +659,9 @@ let decode_plan plan (sel : (_, _) Selection.t) (reply : Jsont.json G.reply) =
       | v -> (
           match List.filteri (fun i _ -> not env.used.(i)) reply.errors with
           | [] -> Ok v
-          | errors -> Error (Error.Field { path = []; errors }))
+          | errors -> Error (`Field ([], errors)))
       | exception Fail e -> Error e)
-  | Some _ -> Error (Error.Decode { path = []; message = "data: not an object" })
-
-let op ~mutation ?base_url ?path ?operation_name sel =
-  let plan = plan ~mutation ?operation_name sel in
-  let r = plan.request in
-  let o =
-    G.op ?base_url ?path ?operation_name ~variables:r.variables ~idempotent:(not mutation) ~query:r.query Jsont.json
-  in
-  match o.response with
-  | R.Json c -> { o with response = R.Json (Jsont.map ~kind:"GraphQL response" ~dec:(decode_plan plan sel) c) }
+  | Some _ -> Error (`Decode ([], "data: not an object"))
 
 module Root (M : sig
   type k
@@ -601,7 +673,10 @@ struct
 
   let request ?operation_name sel = (plan ~mutation:M.mutation ?operation_name sel).request
   let decode sel reply = decode_plan (plan ~mutation:M.mutation sel) sel reply
-  let op ?base_url ?path ?operation_name sel = op ~mutation:M.mutation ?base_url ?path ?operation_name sel
+
+  let prepare ?operation_name sel =
+    let p = plan ~mutation:M.mutation ?operation_name sel in
+    (p.request, decode_plan p sel)
 end
 
 module Query = Root (struct
@@ -615,9 +690,3 @@ module Mutation = Root (struct
 
   let mutation = true
 end)
-
-let result = function Ok r -> r | Error e -> Error (Error.of_failure e)
-
-module Make (Runner : R.RUNNER) = struct
-  let run client op = Runner.Io.bind (Runner.run client op) (fun r -> Runner.Io.return (result r))
-end
