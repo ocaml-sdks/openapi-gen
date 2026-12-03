@@ -25,7 +25,15 @@ specifications (1,287 of GitHub's 1,288 operations generate and compile).
 
 ## Getting started
 
-The packages are not released yet: pin them from this repository.
+The packages are not on opam yet. Once released, install the generator and
+a runner (here openapi-lwt with its libcurl backend) with:
+
+```sh
+opam install openapi-gen openapi-lwt-curl
+```
+
+Until then, and for the development version, pin them from this
+repository:
 
 ```sh
 opam pin add -n git+https://github.com/ocaml-sdks/openapi-gen.git
