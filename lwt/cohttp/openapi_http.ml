@@ -41,11 +41,38 @@ let ( let* ) = Lwt.bind
 
 type response = { status : int; headers : (string * string) list; body : string }
 
+(* cohttp-lwt-unix's IO, without its logging: [Cohttp_lwt_unix.Private.IO]
+   logs every line written and read at [Logs] debug level (the source
+   "cohttp.lwt.io"), credentials and bodies included, past the runner's
+   redaction. A closed channel reads as its end, as there. *)
+module Quiet_io = struct
+  module Ic = Cohttp_lwt_unix.Private.Input_channel
+
+  type 'a t = 'a Lwt.t
+
+  let ( >>= ) = Lwt.bind
+  let return = Lwt.return
+
+  type ic = Ic.t
+  type oc = Lwt_io.output_channel
+  type conn = Conduit_lwt_unix.flow
+
+  let wrap_read f ~if_closed = Lwt.catch f (function Lwt_io.Channel_closed _ -> Lwt.return if_closed | e -> Lwt.fail e)
+  let read_line ic = wrap_read ~if_closed:None (fun () -> Ic.read_line_opt ic)
+  let read ic count = wrap_read ~if_closed:"" (fun () -> Ic.read ic (min count Sys.max_string_length))
+  let refill ic = Ic.refill ic
+  let with_input_buffer ic = Ic.with_input_buffer ic
+  let write = Lwt_io.write
+  let flush = Lwt_io.flush
+end
+
+module Request_io = Cohttp.Request.Private.Make (Quiet_io)
+
 (* cohttp's IO, noting when the input ends: cohttp's body readers take the
    end of the connection in the middle of a chunked body, or before the
    Content-Length, for the end of the body. *)
 module Eof_io = struct
-  module IO = Cohttp_lwt_unix.Private.IO
+  module IO = Quiet_io
 
   type 'a t = 'a IO.t
 
@@ -159,7 +186,7 @@ let exchange ~headers ~meth ?body ~url uri =
       Lwt.catch
         (fun () ->
           let* () =
-            Cohttp_lwt_unix.Request.write ~flush:true
+            Request_io.write ~flush:true
               (fun writer ->
                 let rec loop () =
                   if Lwt.state head <> Lwt.Sleep then Lwt.return ()
@@ -168,7 +195,7 @@ let exchange ~headers ~meth ?body ~url uri =
                     match c with
                     | None -> Lwt.return ()
                     | Some c ->
-                        let* () = Cohttp_lwt_unix.Request.write_body writer c in
+                        let* () = Request_io.write_body writer c in
                         loop ()
                 in
                 loop ())
