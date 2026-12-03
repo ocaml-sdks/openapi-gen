@@ -326,6 +326,12 @@ own copy of the schemas it uses. The profiles are `default`,
     it, for code that names only its own runtime (gcloud's
     `Gcloud_runtime`). Another profile can map its own formats to the
     same codecs.
+  - **Parameter formats** (`param_formats`): the same, for the schemas
+    of parameters (and their items, and simple schemas they refer to),
+    tried before `formats`; members of types never use them, even those
+    of a type a parameter refers to. None by default. gcloud's: `uint32`
+    parameters are `int`s, range-checked when the request is built
+    (`~max_results:10`), while members stay `Uint32.t`s.
   - **Base URLs of operations** (`base_url`): the base URL an operation
     carries (`Openapi_runtime.make ~base_url`, `op.base_url`), from the
     specification and the operation object, for APIs whose operations are

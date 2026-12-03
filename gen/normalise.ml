@@ -643,7 +643,10 @@ let named st = function
   | `Ok m -> Named m
   | `Cycle m -> ( match st.defining with m' :: _ when m' = m -> Self | _ -> Named m)
 
-let rec ty_of st ~hint j : ty =
+(* [param]: the schema of a parameter (or its items, or a simple schema it
+   refers to), whose formats may be the profile's [param_formats]; never
+   the members of a definition, which bodies and responses may share. *)
+let rec ty_of ?(param = false) st ~hint j : ty =
   match ref_name st j with
   | Some cname when (not (is_simple st j)) && st.profile.external_schema cname <> None ->
       let m = Option.get (st.profile.external_schema cname) in
@@ -670,20 +673,27 @@ let rec ty_of st ~hint j : ty =
              | None ->
                  let def, doc = def_of st ~mname (deref st j) in
                  (def, match own_doc with Some d -> Some d | None -> doc)))
-  | Some cname -> simple st ~hint:(module_name (strip_prefix st cname)) (deref st j)
+  | Some cname -> simple ~param st ~hint:(module_name (strip_prefix st cname)) (deref st j)
   | None ->
       let j = deref st j in
-      if is_simple st j then simple st ~hint j
+      if is_simple st j then simple ~param st ~hint j
       else named st (define st ~key:("i:" ^ Yojson.Safe.to_string j) ~mname:hint (fun mname -> def_of st ~mname j))
 
-and simple st ~hint j =
+and simple ~param st ~hint j =
   let prim_type, items, format, maximum, enum_vals =
     if member "allOf" j <> None then
       let v = flatten st j in
       (v.prim_type, v.items, v.format, v.maximum, v.enum)
     else (schema_type j, member "items" j, str "format" j, num_member "maximum" j, strings "enum" j)
   in
-  let scalar = match (prim_type, format) with Some typ, Some format -> st.profile.formats ~typ ~format | _ -> None in
+  let scalar =
+    match (prim_type, format) with
+    | Some typ, Some format -> (
+        match if param then st.profile.param_formats ~typ ~format else None with
+        | Some s -> Some s
+        | None -> st.profile.formats ~typ ~format)
+    | _ -> None
+  in
   match match scalar_union st j with Some k -> Some k | None -> prim_type with
   | _ when scalar <> None && List.length enum_vals < 2 -> Prim (Scalar (Option.get scalar))
   | Some "string" -> (
@@ -699,16 +709,16 @@ and simple st ~hint j =
   | Some "array" when bool "x-bytes" j -> Prim Bytes
   | Some "array" -> (
       match items with
-      | Some items -> List (item_ty st ~hint:(hint ^ "_item") items)
+      | Some items -> List (item_ty ~param st ~hint:(hint ^ "_item") items)
       | None -> List (Prim Json))
   | _ -> (
       match member "additionalProperties" j with
-      | Some (`Assoc _ as s) -> Map (item_ty st ~hint:(hint ^ "_value") s)
+      | Some (`Assoc _ as s) -> Map (item_ty ~param st ~hint:(hint ^ "_value") s)
       | _ -> Prim Json)
 
 (* A list item or map value, which may be null. *)
-and item_ty st ~hint s =
-  let t = ty_of st ~hint s in
+and item_ty ?param st ~hint s =
+  let t = ty_of ?param st ~hint s in
   if List.exists (bool "nullable") ((s :: union_wrappers st s) @ [ deref st s ]) then Nullable t else t
 
 and enum_constrs values =
@@ -1425,7 +1435,7 @@ let operations st ~group =
                                     wire_name;
                                     label = value_name wire_name;
                                     loc;
-                                    pty = ty_of st ~hint:(hint ^ "_" ^ snake wire_name) s;
+                                    pty = ty_of ~param:true st ~hint:(hint ^ "_" ^ snake wire_name) s;
                                     prequired = bool "required" p || loc = Path;
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";

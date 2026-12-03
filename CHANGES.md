@@ -168,6 +168,9 @@ it generates.
   `Normalise.field.absent`): plain, absent or `null` decoded as the zero
   (an enum's first value), the zero not sent, `make` defaulting to it.
 - `Emit.generate ?header`: a front end's doc comment for a group's module.
+- `Profile.param_formats`: scalars for parameters' formats, tried before
+  `formats` (gcloud's `uint32` parameters are `int`s, its members
+  `Uint32.t`s); none by default.
 - Codecs for scalars carried as strings: `Openapi_runtime.int64_string`,
   `uint64_string` (and `uint64_to_string`), `base64` (and
   `base64_encode`: read in the standard or URL-safe alphabet), for

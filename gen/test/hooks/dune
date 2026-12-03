@@ -2,7 +2,8 @@
 ; (hooks_gen.ml's profile): operations with their own base URL, path
 ; parameters keeping their slashes, docs of enum values, a response
 ; written by the driver; members whose absence is their zero value; the
-; driver's doc for the module; Shared.plan for a front end's groups.
+; driver's doc for the module; Shared.plan for a front end's groups;
+; parameter-only formats (uint32 parameters as ints).
 ; things.mli is compared with things.mli.expected.
 (executable
  (name hooks_gen)

@@ -59,3 +59,15 @@ let () =
       {|{"state":"NEW"}|};
     ];
   Printf.printf "  make (): %s\n" (encode (T.Thing.make ()))
+
+(* Parameter-only formats (Profile.param_formats): uint32 parameters are
+   ints, alone, in lists and through a component (Limit); members of that
+   format stay Uint32.t, inline or through the same component. *)
+let () =
+  print_endline "parameter formats:";
+  Printf.printf "  %s\n" (url ~default:(Some "https://api.example/v1") (T.list ~max_results:3 ~ids:[ 1; 2 ] ~limit:5 ()));
+  match R.decode_json T.Thing.jsont {|{"asn":4294967295,"limit":7}|} with
+  | Ok (t : T.Thing.t) ->
+      let show = function Some (u : R.Uint32.t) -> R.Uint32.to_string u | None -> "-" in
+      Printf.printf "  members: asn %s, limit %s\n" (show t.asn) (show t.limit)
+  | Error e -> Printf.printf "  error %s\n" e
