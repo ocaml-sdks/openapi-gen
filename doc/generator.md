@@ -59,6 +59,8 @@ own copy of the schemas it uses. The profiles are `default`,
     (`Openapi_runtime.Untagged`) only tries alternatives of the value's
     kind (string, number, object, …), and an enum alternative only for one
     of its values.
+    - An alternative that is a single string is a constant constructor
+      named after it (Stripe's `""` to unset a member: `Empty`).
     - For objects, it ranks the alternatives by member names: first those
       with all their required members and no unknown one, then those with
       their required members (most known members first), then the rest.

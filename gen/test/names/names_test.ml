@@ -1,6 +1,7 @@
 (* The generated code of spec.json (the stripe profile): enums with the
    value "", a deleted customer, a nullable member that is a union of one
-   type (that type), and form bodies. *)
+   type (that type), and form bodies whose members may be "" (to unset
+   them: the constant constructor Empty). *)
 module C = Gen_test_names.Customers
 module R = Openapi_runtime
 
@@ -44,3 +45,23 @@ let () =
   in
   address {|{"id":"cus_1","object":"customer","address":{"city":"Paris","country":null}}|};
   address {|{"id":"cus_1","object":"customer","address":null}|}
+
+let () =
+  let form b = print_endline (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) (C.Update_body.to_form b))) in
+  form (C.Update_body.make ~metadata:Empty ~address:Empty ~tags:Empty ());
+  form
+    (C.Update_body.make
+       ~metadata:(Map (R.String_map.of_list [ ("a", "1") ]))
+       ~address:(Optional_fields_address (C.Update_body_address_optional_fields_address.make ~city:"Paris" ()))
+       ~tags:(List [ "x"; "y" ]) ());
+  let metadata s =
+    match R.decode_json C.Update_body_metadata.jsont s with
+    | Ok Empty -> Printf.printf "%s: Empty\n" s
+    | Ok (Map _) -> Printf.printf "%s: Map\n" s
+    | Ok (Other _) -> Printf.printf "%s: Other\n" s
+    | Error e -> print_endline e
+  in
+  metadata {|""|};
+  metadata {|"x"|};
+  metadata {|{"a":"1"}|};
+  print_endline (Result.get_ok (Jsont_bytesrw.encode_string C.Update_body_metadata.jsont Empty))

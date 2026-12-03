@@ -100,6 +100,8 @@ and ukind =
   | UAny
 
 and ucase = { ucons : string; uty : ty; ukind : ukind; udoc : string option }
+(** An alternative whose kind is a single string ([UEnum [v]], of type
+    [Prim String]) is a constant constructor, [v] in JSON (see [constant]). *)
 
 type entry = {
   mname : string;
@@ -172,6 +174,10 @@ type op = {
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
+
+(* The value of an alternative that is a single string (a constant
+   constructor), if it is one. *)
+let constant c = match (c.ukind, c.uty) with UEnum [ v ], Prim String -> Some v | _ -> None
 
 (* ---------------------------------------------------------------------- *)
 (* JSON helpers *)
@@ -812,6 +818,9 @@ and union_def st ~mname v branches =
               | None, Some t, None when snake t <> "" -> module_name (snake t)
               | _ -> base
             in
+            (* A single string (Stripe's "" to unset a member) is a constant
+               constructor, named after it: Empty (see [constant]). *)
+            let base = match (ukind, uty) with UEnum [ value ], Prim String -> constr_name value | _ -> base in
             let ucons = uniq !used base in
             used := ucons :: !used;
             (* The alternative's own description first: a sibling of its

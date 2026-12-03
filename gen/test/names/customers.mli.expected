@@ -138,7 +138,7 @@ end
 module Update_body_address : sig
   type t =
     | Optional_fields_address of Update_body_address_optional_fields_address.t (** optional_fields_address *)
-    | String of string
+    | Empty
     | Other of Jsont.json  (** A value that matches none of the alternatives. *)
 
   val jsont : t Jsont.t
@@ -149,7 +149,7 @@ end
 module Update_body_metadata : sig
   type t =
     | Map of (string Openapi_runtime.String_map.t)
-    | String of string
+    | Empty
     | Other of Jsont.json  (** A value that matches none of the alternatives. *)
 
   val jsont : t Jsont.t
@@ -160,7 +160,7 @@ end
 module Update_body_tags : sig
   type t =
     | List of (string list)
-    | String of string
+    | Empty
     | Other of Jsont.json  (** A value that matches none of the alternatives. *)
 
   val jsont : t Jsont.t

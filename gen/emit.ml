@@ -451,7 +451,9 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
           (List.map
              (fun c ->
                let attr, comment = if doc then field_doc (md c.udoc) else ("", "") in
-               Printf.sprintf "    | %s of %s%s%s\n" c.ucons (ty_atom env c.uty) attr comment)
+               match constant c with
+               | Some _ -> Printf.sprintf "    | %s%s%s\n" c.ucons attr comment
+               | None -> Printf.sprintf "    | %s of %s%s%s\n" c.ucons (ty_atom env c.uty) attr comment)
              cases)
         ^
         if doc then "    | Other of Jsont.json  (** A value that matches none of the alternatives. *)\n"
@@ -484,8 +486,19 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
         \    Jsont.map ~kind:%S ~dec ~enc Jsont.json\n"
         u
         (String.concat ";\n          "
-           (List.map (fun c -> Printf.sprintf "%s.case %s %s (fun x -> %s x)" u (kind c.ukind) (codec env c.uty) c.ucons) cases))
-        (String.concat "" (List.map (fun c -> Printf.sprintf "      | %s x -> %s.encode %s x\n" c.ucons u (codec env c.uty)) cases))
+           (List.map
+              (fun c ->
+                match constant c with
+                | Some _ -> Printf.sprintf "%s.case %s Jsont.string (fun _ -> %s)" u (kind c.ukind) c.ucons
+                | None -> Printf.sprintf "%s.case %s %s (fun x -> %s x)" u (kind c.ukind) (codec env c.uty) c.ucons)
+              cases))
+        (String.concat ""
+           (List.map
+              (fun c ->
+                match constant c with
+                | Some v -> Printf.sprintf "      | %s -> %s.encode Jsont.string %S\n" c.ucons u v
+                | None -> Printf.sprintf "      | %s x -> %s.encode %s x\n" c.ucons u (codec env c.uty))
+              cases))
         e.mname
   | Parts { urlencoded; parts; named } -> emit_parts env mli ml ~urlencoded parts named
   | Alias _ -> assert false

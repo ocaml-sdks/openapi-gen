@@ -282,3 +282,9 @@ it generates.
     types, 2 of GitHub's, 29 of Cloudflare's, 15 of them tagged unions of
     one case, now records whose tag is a string); its description and
     `nullable` describe the use, as a single-branch `allOf`'s.
+  - An alternative of an untagged union that is a single string is a
+    constant constructor named after it: Stripe's `anyOf: [{...}, {enum:
+    [""]}]` ("set to "" to unset") is `Empty` (330 of them; it was `String
+    of string`, which took any string), its `trial_end` takes `Now`;
+    Cloudflare's `"off"`, `"true"`/`"false"`... are `Off`, `True`, `False`.
+    Another string decodes to `Other`.

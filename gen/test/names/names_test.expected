@@ -7,3 +7,9 @@ get: customer cus_1
 get: deleted customer cus_1 (true)
 address: Paris
 address: none
+address=&metadata=&tags=
+address[city]=Paris&metadata[a]=1&tags[0]=x&tags[1]=y
+"": Empty
+"x": Other
+{"a":"1"}: Map
+""
