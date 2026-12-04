@@ -170,6 +170,11 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     HTTP 404: Not Found
   default rules: primary 403 fail, secondary 403 fail, 429 rate limit, delay none, reset -, minimum 60
   wrapper over classify ~conflict:true: primary 403 rate limit, delay 31.000, reset 2025-12-02T10:07:10Z, plain 403 fail, 409 retry none, safe true
+  GraphQL, primary: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+  GraphQL, secondary: rate limit, delay none, reset -, minimum 60
+  GraphQL, secondary, Retry-After: rate limit, delay 5.000, reset -
+  GraphQL, secondary, remaining 0: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+  GraphQL, the message in the data: fail
   reset in 30s: 31.0s; in 3600s: give up; with max_retry_after 4000: 3601.0s
   no delay, GitHub's rules: 60.0s, give up, give up (max_retry_after 300: 120.0s, 240.0s; 3 retries: give up)
   no delay, rate_limit_delay 1 in the policy: 1.0s, 2.0s

@@ -363,9 +363,12 @@ module Retry : sig
       2xx GraphQL response that reports a rate limit is a {!Rate_limit}.
       Such a response has an error whose code is one of [codes], by default
       {!graphql_rate_limit_codes}, or has errors and
-      [x-ratelimit-remaining: 0], as GitHub sends. An error's code is its
+      [x-ratelimit-remaining: 0], as GitHub sends, or has an error whose
+      message is about a secondary rate limit or abuse detection, as
+      GitHub's secondary limits do. An error's code is its
       [extensions.code], or else its [type]. The delay is [Retry-After]'s,
-      or the time until [x-ratelimit-reset].
+      or else the time until [x-ratelimit-reset], except after a secondary
+      limit with requests remaining, where it is at least 60 s.
 
       The runners classify a 2xx response only when it fails to decode. The
       [github] profile's [Api] uses these rules, and so does graphql-gen's
