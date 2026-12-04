@@ -421,13 +421,14 @@ let with_upload_headers headers content_type =
   in
   filtered @ [ ("Content-Type", content_type); ("Connection", "close") ]
 
-(* One exchange on a connection of its own: [req] with its body from
-   [source], then the response, read whole. The response head is read while
+(* One exchange on a connection of its own (closed with [sw]): [req] with
+   its body from [source], then the response, with the chunks of its body,
+   read as they arrive (see [body_reader]). The response head is read while
    the body is written: a server may answer early (an error, typically) and
    stop reading; the body then stops, and the answer is what counts, also
    when writing failed (the server closed the connection). [touch] is
    called on progress (see [with_idle]). *)
-let exchange t ~sw ~touch ~uri req source =
+let exchange_head t ~sw ~touch ~uri req source =
   (* A switch of the exchange's own, so that cancelling it (the idle
      timeout) also cancels the fiber reading the response. *)
   Eio.Switch.run @@ fun xsw ->
@@ -496,22 +497,28 @@ let exchange t ~sw ~touch ~uri req source =
   | Error e, Ok () -> raise e
   | Ok `Eof, Ok () -> failwith "connection closed by peer"
   | Ok (`Invalid reason), Ok () -> failwith reason
-  | Ok (`Ok resp), _ ->
-      let body = Buffer.create 1024 in
-      let next = body_reader resp input in
-      let rec loop () =
-        match next () with
-        | Some s ->
-            Buffer.add_string body s;
-            loop ()
-        | None -> ()
-      in
-      loop ();
-      (resp_status resp, resp_headers resp, Buffer.contents body)
+  | Ok (`Ok resp), _ -> (resp, body_reader resp input)
 
-(* [send_request t ~sw r]: the response to [r] (its body, if any, written at
-   once), on a connection of its own (closed with [sw]), with the chunks of
-   its body, read as they arrive (see [body_reader]). *)
+(* The status, headers and whole body of the response. *)
+let read_response (resp, next) =
+  let body = Buffer.create 1024 in
+  let rec loop () =
+    match next () with
+    | Some s ->
+        Buffer.add_string body s;
+        loop ()
+    | None -> ()
+  in
+  loop ();
+  (resp_status resp, resp_headers resp, Buffer.contents body)
+
+let exchange t ~sw ~touch ~uri req source = read_response (exchange_head t ~sw ~touch ~uri req source)
+
+(* [send_request t ~sw r]: the response to [r], on a connection of its own
+   (closed with [sw]), with the chunks of its body, read as they arrive (see
+   [body_reader]). A body is sent through [exchange_head], which reads the
+   response while it sends the body: an early answer (a 401 or a 413, say)
+   is the result, not a broken pipe. *)
 let send_request t ~sw (r : R.http_request) =
   let uri = Uri.of_string r.url in
   let headers = List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") r.headers @ [ ("Connection", "close") ] in
@@ -533,14 +540,16 @@ let send_request t ~sw (r : R.http_request) =
         in
         Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers) ~chunked:false ~body_length:0L meth uri
   in
-  let conn = connect t ~sw uri in
-  Eio.Buf_write.with_flow conn (fun out ->
-      Request_io.write ~flush:true (fun writer -> Option.iter (Request_io.write_body writer) r.body) req out);
-  let ic = { Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int conn; eof = false } in
-  match Response_io.read ic with
-  | `Eof -> failwith "connection closed by peer"
-  | `Invalid reason -> failwith reason
-  | `Ok resp -> (resp, body_reader resp ic)
+  match r.body with
+  | Some b -> exchange_head t ~sw ~touch:ignore ~uri req (Eio.Flow.string_source b)
+  | None -> (
+      let conn = connect t ~sw uri in
+      Eio.Buf_write.with_flow conn (fun out -> Request_io.write ~flush:true (fun _ -> ()) req out);
+      let ic = { Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int conn; eof = false } in
+      match Response_io.read ic with
+      | `Eof -> failwith "connection closed by peer"
+      | `Invalid reason -> failwith reason
+      | `Ok resp -> (resp, body_reader resp ic))
 
 (* The same, with the body as a source. *)
 let call t ~sw r =
@@ -551,35 +560,7 @@ let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
 (* One attempt's exchange: the status, headers and body. *)
 let send_once t ~sw ~timeout (request : R.http_request) =
-  attempt t ~timeout (fun () ->
-      match request.body with
-      | Some b ->
-          (* Through [exchange], which reads the response while it sends
-             the body: an early answer (e.g. 401, 413) is the result, not a
-             broken pipe. *)
-          let headers =
-            framing_headers ~length:(Some (String.length b))
-              (List.filter (fun (k, _) -> String.lowercase_ascii k <> "connection") request.headers)
-            @ [ ("Connection", "close") ]
-          in
-          let req =
-            with_target request.url
-              (Cohttp.Request.make_for_client ~headers:(Http.Header.of_list headers)
-                 ~body_length:(Int64.of_int (String.length b)) (Http.Method.of_string request.meth)
-                 (Uri.of_string request.url))
-          in
-          exchange t ~sw ~touch:ignore ~uri:(Uri.of_string request.url) req (Eio.Flow.string_source b)
-      | None ->
-          let resp, next = send_request t ~sw request in
-          let body = Buffer.create 1024 in
-          let rec read_all () =
-            match next () with
-            | Some s ->
-                Buffer.add_string body s;
-                read_all ()
-            | None -> Buffer.contents body
-          in
-          (resp_status resp, resp_headers resp, read_all ()))
+  attempt t ~timeout (fun () -> read_response (send_request t ~sw request))
 
 let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?follow_redirects ?headers ?on_response ?cache
     ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op =

@@ -363,6 +363,12 @@ let () =
           (Openapi_eio.upload ~base_url ~timeout:5. ~length:(-1) ~auth client (Eio.Flow.string_source "abc") upload_op)
       with Invalid_argument _ -> "ok, rejected");
   let http_status status f = try "error: " ^ f () with R.Error e -> Check_headers.http_status status e in
+  scase "download, body answered early (401)" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client
+        (R.make ~meth:`PUT ~path:("/early/download/" ^ id)
+           ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' })
+           ~response:R.Text ())
+        read_all);
   scase "download, 400, long body stalled" (fun () ->
       http_status 400 (fun () -> Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stallbig") read_all));
   scase "download, 302, its body stalled" (fun () ->

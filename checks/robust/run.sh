@@ -31,6 +31,13 @@ for v in "$@"; do
   # fetch, a transport error, as without pacing), and frees its slot (the
   # next case).
   grep -Eq '^paced upload answered early \(401\) *error: (HTTP 401|transport error)' "$TMP/$v.txt"
+  # A download whose request body is answered early: the HTTP error, not a
+  # broken pipe (with node's fetch, either, as for an upload).
+  case $v in
+    node) re='(HTTP 401|transport error)' ;;
+    *) re='HTTP 401' ;;
+  esac
+  grep -Eq "^download, body answered early \(401\) *error: $re" "$TMP/$v.txt"
   # A redirect loop: an error at the limit, not retried.
   awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }

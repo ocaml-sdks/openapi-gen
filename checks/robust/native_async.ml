@@ -423,6 +423,16 @@ let main () =
     | Error e -> raise e
   in
   let* () =
+    scase "download, body answered early (401)" (fun () ->
+        let* d =
+          Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth
+            (R.make ~meth:`PUT ~path:("/early/download/" ^ id)
+               ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' })
+               ~response:R.Text ())
+        in
+        read_all d)
+  in
+  let* () =
     scase "download, 400, long body stalled" (fun () ->
         http_status 400 (fun () -> Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stallbig")))
   in
