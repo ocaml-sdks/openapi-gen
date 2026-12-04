@@ -593,7 +593,10 @@ let next_page : type a. a page op -> a page -> a page op option =
       | Some (param, c), _, _ -> Some { op with query = set_query param c op.query }
       | None, { page_param = Some param; _ }, Some true ->
           let n = Option.value info.page ~default:1 in
-          Some { op with query = set_query param (string_of_int (n + 1)) op.query }
+          let next = string_of_int (n + 1) in
+          (* Asked already: the server ignores the page number. *)
+          if List.assoc_opt param op.query = Some next then None
+          else Some { op with query = set_query param next op.query }
       | None, { offset_param = Some param; _ }, _ -> (
           let offset = Option.value (Option.bind (List.assoc_opt param op.query) int_of_string_opt) ~default:0 in
           let next = offset + n_items in

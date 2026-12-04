@@ -850,6 +850,26 @@ let pages () =
       | Some op' -> Printf.printf "  next URL's query: %s\n" (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query))
       | None -> print_endline "  next URL's query: none?!")
   | Error e -> Format.printf "  %a@." R.pp_error e);
+  (* Page numbers: the next one, until the server ignores it (page 1
+     again, for page 2). *)
+  let numbered_op query =
+    R.make ~meth:`GET ~path:"/items" ~query
+      ~paging:{ R.cursor_param = None; page_param = Some "page"; offset_param = None; backward = None }
+      ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next" item))
+      ()
+  in
+  let page_1 =
+    { R.items = [ 1 ];
+      info = Some { page = Some 1; per_page = None; count = None; total_count = None; total_pages = Some 5; cursor = None; raw = Jsont.Json.null () } }
+  in
+  List.iter
+    (fun query ->
+      Printf.printf "  page 1 of 5, for [%s]: %s\n"
+        (String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query))
+        (match R.next_page (numbered_op query) page_1 with
+        | Some op' -> "next " ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query)
+        | None -> "last page"))
+    [ []; [ ("page", "2") ] ];
   (* Empty 2xx bodies: null for an optional response, an empty page. *)
   let opt_op = R.make ~meth:`PUT ~path:"/x" ~response:(R.Json (Jsont.option Jsont.int)) () in
   (match R.of_http opt_op ~status:204 "" with

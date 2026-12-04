@@ -275,6 +275,9 @@ val next_page : 'a page op -> 'a page -> 'a page op option
       pages are full; the next offset, while it is below the response's
       [total].
 
+    The next request never has the cursor, page number or offset of [op]:
+    a server that ignores them would give the same page again and again.
+
     Raises [Invalid_argument] if [p] says there are more pages but [op]
     cannot select them with its query, as a search paginated in its request
     body. The runners' [all] then fails, rather than stop early or repeat
