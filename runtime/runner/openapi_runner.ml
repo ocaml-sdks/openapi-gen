@@ -1007,10 +1007,13 @@ module Cache = struct
               cache.add key e;
               ((e.status, e.headers, e.body), true)
           | _ ->
+              (* In any of the Cache-Control headers, which are one list. *)
               let no_store =
-                match header "cache-control" headers with
-                | Some cc -> List.exists (fun d -> String.trim (String.lowercase_ascii d) = "no-store") (String.split_on_char ',' cc)
-                | None -> false
+                List.exists
+                  (fun (k, cc) ->
+                    String.lowercase_ascii k = "cache-control"
+                    && List.exists (fun d -> String.trim (String.lowercase_ascii d) = "no-store") (String.split_on_char ',' cc))
+                  headers
               in
               if
                 status >= 200 && status < 300 && (not no_store)

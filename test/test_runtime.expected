@@ -274,6 +274,8 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   then 304: sent [If-Modified-Since: Tue, 01 Dec 2026 10:00:00 GMT], got 200 "issues" (cached)
   no-store: sent [], got 200 "ns"
   then: sent [], got 304 ""
+  no-store in a second Cache-Control: sent [], got 200 "ns2"
+  then: sent [], got 304 ""
   a 404 with an ETag: sent [], got 404 "missing"
   then: sent [], got 304 ""
   size 1: a: sent [], got 200 "aaa"

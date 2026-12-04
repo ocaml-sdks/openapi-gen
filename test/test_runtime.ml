@@ -473,6 +473,9 @@ let cache () =
   show "then 304" (exchange c (get u2) ~status:304 ~headers:[] "");
   show "no-store" (exchange c (get (u ^ "/ns")) ~status:200 ~headers:[ ("ETag", "n"); ("Cache-Control", "private, no-store") ] "ns");
   show "then" (exchange c (get (u ^ "/ns")) ~status:304 ~headers:[] "");
+  show "no-store in a second Cache-Control"
+    (exchange c (get (u ^ "/ns2")) ~status:200 ~headers:[ ("Cache-Control", "private"); ("cache-control", "no-store"); ("ETag", "n") ] "ns2");
+  show "then" (exchange c (get (u ^ "/ns2")) ~status:304 ~headers:[] "");
   show "a 404 with an ETag" (exchange c (get (u ^ "/404")) ~status:404 ~headers:[ ("ETag", "e") ] "missing");
   show "then" (exchange c (get (u ^ "/404")) ~status:304 ~headers:[] "");
   let small = R.Cache.lru ~size:1 ~max_body:3 () in
