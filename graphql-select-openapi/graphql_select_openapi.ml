@@ -38,28 +38,8 @@ let rec errors (e : R.error) =
   | Rate_limited { error; _ } -> errors error
   | _ -> []
 
-let header headers name =
-  List.find_map (fun (k, v) -> if String.lowercase_ascii k = name then Some (String.trim v) else None) headers
-
-let rate_limit_codes = [ "RATE_LIMITED"; "RATELIMITED"; "THROTTLED" ]
-
-let classify ?(codes = rate_limit_codes) base ~now ~status ~headers body =
-  let errs = if status >= 200 && status < 300 then errors_of_body body else [] in
-  let remaining_zero =
-    match Option.bind (header headers "x-ratelimit-remaining") float_of_string_opt with Some r -> r <= 0. | None -> false
-  in
-  if errs <> [] && (List.exists (fun (e : Response.error) -> match Response.code e with Some c -> List.mem c codes | None -> false) errs || remaining_zero) then
-    let reset =
-      Option.bind (Option.bind (header headers "x-ratelimit-reset") float_of_string_opt) (fun r ->
-          if r < 1e9 then Some (now +. r) else Some r)
-    in
-    let delay =
-      match R.Retry.retry_after ~now headers with
-      | Some d -> Some d
-      | None -> Option.map (fun r -> Float.max 0. (r -. now) +. 1.) reset
-    in
-    R.Retry.Rate_limit { delay; reset; minimum = None }
-  else base ~now ~status ~headers body
+let rate_limit_codes = R.Retry.graphql_rate_limit_codes
+let classify = R.Retry.graphql_rate_limits
 
 (* Selections. *)
 

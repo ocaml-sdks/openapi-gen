@@ -37,12 +37,11 @@ let () =
       (G.Repos.get ~owner:"o" ~repo:"r" ())
   in
   List.iter (fun (k, v) -> if k <> "User-Agent" && k <> "Authorization" then Printf.printf "with the credentials' Accept: %s: %s\n" k v) r.headers;
-  (* GraphQL's rate limits, by the Api's rules. *)
-  let op = Graphql_select_openapi.op ~query:"{ viewer { login } }" Jsont.json in
+  (* GraphQL's rate limits, reported in a 200, by the Api's rules. *)
   match
-    R.Retry.decode ~rules:G.Api.retry_rules ~now:0. ~headers:[ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "30") ] op
-      ~status:200 {|{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}|}
+    G.Api.retry_rules.classify ~now:0. ~status:200
+      ~headers:[ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "30") ]
+      {|{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}|}
   with
-  | `Error (_, R.Retry.Rate_limit { delay = Some d; _ }) -> Printf.printf "GraphQL RATE_LIMITED: a rate limit, retry after %gs\n" d
-  | `Error _ -> print_endline "GraphQL RATE_LIMITED: not a rate limit?"
-  | `Ok _ -> print_endline "ok?"
+  | R.Retry.Rate_limit { delay = Some d; _ } -> Printf.printf "GraphQL RATE_LIMITED: a rate limit, retry after %gs\n" d
+  | _ -> print_endline "GraphQL RATE_LIMITED: not a rate limit?"

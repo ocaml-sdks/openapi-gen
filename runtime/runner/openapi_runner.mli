@@ -269,6 +269,27 @@ module Retry : sig
       with classify = forbidden_rate_limits rules.classify }], or over
       [classify ~conflict:true]. *)
 
+  val graphql_rate_limit_codes : string list
+  (** The codes of GraphQL's rate limits: [RATE_LIMITED] (GitHub's
+      [type]), [RATELIMITED] (Linear's [extensions.code]), [THROTTLED]
+      (Shopify's). *)
+
+  val graphql_rate_limits :
+    ?codes:string list ->
+    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict
+  (** [graphql_rate_limits base]: [base], except that a GraphQL response
+      reporting a rate limit in a 2xx is a {!Rate_limit}: an error whose
+      code ([extensions.code], or else [type]) is one of [codes], by
+      default {!graphql_rate_limit_codes}, or any error with
+      [x-ratelimit-remaining: 0], as GitHub sends. The delay is
+      [Retry-After]'s, or until [x-ratelimit-reset]. The [github] profile's
+      [Api] uses it, and so does [Graphql_select_openapi.classify]. *)
+
   val github_rules : rules
   (** GitHub's: [{ default_rules with classify = forbidden_rate_limits
       default_rules.classify; rate_limit_delay = 60. }] (its 403 rate
