@@ -61,6 +61,22 @@
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont ptime))
 
+; "Groups of members": a specification with x-oneof.
+(rule
+ (enabled_if (= %{profile} dev))
+ (targets secrets.ml secrets.mli)
+ (deps secrets.json)
+ (action
+  (with-stdout-to secrets.log
+   (run %{exe:../gen/main.exe} --group default secrets.json secrets secrets .))))
+
+(library
+ (name secrets)
+ (enabled_if (= %{profile} dev))
+ (modules secrets)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
 ; "Writing a profile": a front end with a profile of its own
 ; (notes_gen.ml, whose parts the guide includes).
 (executable
@@ -98,8 +114,8 @@
 ; Excerpts of the generated code.
 (rule
  (enabled_if (= %{profile} dev))
- (targets notes_ops.txt note.txt attachment.txt note_patch.txt update_patch.txt note_colour_fixed.txt)
- (deps notes.mli schemas_notes.mli notes_patch.mli notes_fixed.mli)
+ (targets notes_ops.txt note.txt attachment.txt note_patch.txt update_patch.txt note_colour_fixed.txt secret.txt)
+ (deps notes.mli schemas_notes.mli notes_patch.mli notes_fixed.mli secrets.mli)
  (action
   (progn
    (with-stdout-to notes_ops.txt (run sed -n "/^(\\*\\* List notes/,$p" notes.mli))
@@ -108,12 +124,13 @@
    (with-stdout-to note_patch.txt
     (run sed -n "/^module Note : sig/,/^end/{/^  type patch/,/^  val patch_of/p}" notes_patch.mli))
    (with-stdout-to update_patch.txt (run sed -n "/^val update :/,/op$/p" notes_patch.mli))
-   (with-stdout-to note_colour_fixed.txt (run sed -n "/^module Note_colour : sig/,/^end/p" notes_fixed.mli)))))
+   (with-stdout-to note_colour_fixed.txt (run sed -n "/^module Note_colour : sig/,/^end/p" notes_fixed.mli))
+   (with-stdout-to secret.txt (run sed -n "/^module Secret : sig/,/^end/p" secrets.mli)))))
 
 (mdx
  (files generator.md runners.md)
  (enabled_if (= %{profile} dev))
  (deps %{bin:openapi-gen} notes.json)
- (libraries notes_api notes_patch openapi-runtime openapi-runtime.runner openapi-lwt openapi-lwt-curl
+ (libraries notes_api notes_patch secrets openapi-runtime openapi-runtime.runner openapi-lwt openapi-lwt-curl
   openapi-eio openapi-async graphql-select graphql-select-openapi github_graphql lwt lwt.unix eio
   async_kernel jsont ptime logs))

@@ -23,6 +23,9 @@ runners do.
 - Types: dates and times as Ptime values; `int64`, `uint32` and Stripe's
   Unix times; tagged and untagged unions; recursive types; enums, with
   the documentation and deprecation of their values.
+- Groups of members of which at most one is present, marked
+  `x-oneof` (protocol buffers' `oneof`), are one field of a variant type:
+  `expiration : expiration option`, with `Expire_time` and `Ttl`.
 - Request bodies: JSON, with its own `Content-Type` when it cannot be
   `application/json`; forms and multipart forms; merge patches
   (RFC 7396), with a constructor, `M.patch`, and the difference of two

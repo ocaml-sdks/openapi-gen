@@ -1,0 +1,28 @@
+; Groups of alternatives (x-oneof, x-oneof-null) on a synthetic
+; specification (spec.json, gcloud's gen/test/oneof as OpenAPI): groups of
+; a date and a string, of a string, a record and an int64, of members whose
+; zero must be sent, of a null, a string, a list and an object, named
+; result and type (escaped), with a read-only alternative, all read-only,
+; with a member named none (constructor None_); a group of one member and
+; one with an x-zero-default member (both stay fields of their own); a
+; recursive group (Node); a merge-patch PATCH and a PUT. oneof_test prints
+; the interfaces, values decoded (none, one, several, null, zero, unknown
+; alternatives) and encoded back, patches, and the bodies sent.
+(rule
+ (targets things.ml things.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json things things .))))
+
+(library
+ (name oneof_things)
+ (modules things)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name oneof_test)
+ (modules oneof_test)
+ (deps things.mli)
+ (libraries oneof_things openapi-runtime openapi-runtime.runner jsont jsont.bytesrw ptime))

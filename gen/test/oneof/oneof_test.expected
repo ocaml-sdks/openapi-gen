@@ -1,0 +1,214 @@
+== interfaces
+module Thing : sig
+  type t = {
+    name : string option; (** Its name. *)
+    expiration : expiration option; (** At most one of [expireTime], [ttl] (group [expiration]): see {!type-expiration}. *)
+    source : source option; (** At most one of [gcsUri], [blob], [size] (group [source]): see {!type-source}. *)
+    retries : retries option; (** At most one of [maxRetries], [noRetry] (group [retries]): see {!type-retries}. *)
+    kind : kind option; (** At most one of [nullValue], [stringValue], [listValue], [structValue] (group [kind]): see {!type-kind}. *)
+    result : result_ option; (** At most one of [error], [response] (group [result]): see {!type-result_}. *)
+    type_ : type_ option; (** At most one of [byUser], [byGroup] (group [type]): see {!type-type_}. *)
+    origin : origin option; (** At most one of [createdBy], [createdFrom] (group [origin]): see {!type-origin}. *)
+    status : status option; (** At most one of [code], [detail] (group [status]): see {!type-status}. *)
+    strategy : strategy option; (** At most one of [none], [all] (group [strategy]): see {!type-strategy}. *)
+    only_one : string option; (** The only member of its group: a field of its own. *)
+    priority : int; (** With x-zero-default: its group is not a union. *)
+    rank : int option;
+    unannotated : string option; (** No mark. *)
+    tree : Node.t option; (** A tree: a leaf or a node. *)
+    labels : (string Openapi_runtime.String_map.t) option;
+  }
+
+  and expiration =
+    | Expire_time of Ptime.t (** [expireTime]: When it expires. *)
+    | Ttl of string (** [ttl]: Input only. Its time to live. *)
+
+  and source =
+    | Gcs_uri of string (** [gcsUri]: A Cloud Storage URI. *)
+    | Blob of Blob.t (** [blob]. *)
+    | Size of int64 (** [size]: A size. *)
+
+  and retries =
+    | Max_retries of int (** [maxRetries]. *)
+    | No_retry of bool (** [noRetry]. *)
+
+  and kind =
+    | Null_value (** [nullValue]. *)
+    | String_value of string (** [stringValue]. *)
+    | List_value of Jsont.json list (** [listValue]. *)
+    | Struct_value of Jsont.json Openapi_runtime.String_map.t (** [structValue]. *)
+
+  and result_ =
+    | Error of Status.t (** [error]. *)
+    | Response of Jsont.json Openapi_runtime.String_map.t (** [response]. *)
+
+  and type_ =
+    | By_user of string (** [byUser]. *)
+    | By_group of string (** [byGroup]: A group. *)
+
+  and origin =
+    | Created_by of string (** [createdBy]. *)
+    | Created_from of string (** [createdFrom]. *)
+
+  and status =
+    | Code of Thing_code.t (** [code]: An enum alternative. *)
+    | Detail of string (** [detail]. *)
+
+  and strategy =
+    | None_ of bool (** [none]: Constructor None, escaped. *)
+    | All of bool (** [all]. *)
+
+  val jsont : t Jsont.t
+  val make :
+    ?name:string ->
+    ?expiration:expiration ->
+    ?source:source ->
+    ?retries:retries ->
+    ?kind:kind ->
+    ?result:result_ ->
+    ?type_:type_ ->
+    ?origin:origin ->
+    ?status:status ->
+    ?strategy:strategy ->
+    ?only_one:string ->
+    ?priority:int ->
+    ?rank:int ->
+    ?unannotated:string ->
+    ?tree:Node.t ->
+    ?labels:string Openapi_runtime.String_map.t ->
+    unit ->
+    t
+  val patch :
+    ?name:string option ->
+    ?expiration:expiration option ->
+    ?source:source option ->
+    ?retries:retries option ->
+    ?kind:kind option ->
+    ?result:result_ option ->
+    ?type_:type_ option ->
+    ?status:status option ->
+    ?strategy:strategy option ->
+    ?only_one:string option ->
+    ?priority:int option ->
+    ?rank:int option ->
+    ?unannotated:string option ->
+    ?tree:Node.patch option ->
+    ?labels:(string option Openapi_runtime.String_map.t) option ->
+    unit ->
+    patch
+module Node : sig
+  type t = {
+    label : string option;
+    kind : kind option; (** At most one of [leaf], [node] (group [kind]): see {!type-kind}. *)
+  }
+
+  and kind =
+    | Leaf of string (** [leaf]. *)
+    | Node of t (** [node]: A tree: a leaf or a node. *)
+
+  val jsont : t Jsont.t
+== decoding
+none: {"name":"a"}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"name":"a"}
+one: {"ttl":"3.5s"}
+  expiration=Ttl 3.5s source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"ttl":"3.5s"}
+one: {"expireTime":"2026-12-03T10:00:00Z"}
+  expiration=Expire_time 2026-12-03T10:00:00-00:00 source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"expireTime":"2026-12-03T10:00:00Z"}
+one, a record: {"blob":{"contentType":"text/plain"}}
+  expiration=- source=Blob {"contentType":"text/plain"} retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"blob":{"contentType":"text/plain"}}
+one, int64: {"size":"9007199254740993"}
+  expiration=- source=Size 9007199254740993L retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"size":"9007199254740993"}
+several (invalid): the first in the members' order is kept: {"ttl":"1s","expireTime":"2026-12-03T10:00:00Z","gcsUri":"gs://b/o","size":1}
+  expiration=Expire_time 2026-12-03T10:00:00-00:00 source=Gcs_uri "gs://b/o" retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"expireTime":"2026-12-03T10:00:00Z","gcsUri":"gs://b/o"}
+null alternatives are absent: {"expireTime":null,"ttl":"2s"}
+  expiration=Ttl 2s source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"ttl":"2s"}
+all null: {"expireTime":null,"ttl":null}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {}
+zeros are values: {"maxRetries":0,"gcsUri":""}
+  expiration=- source=Gcs_uri "" retries=Max_retries 0 kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"gcsUri":"","maxRetries":0}
+false: {"noRetry":false}
+  expiration=- source=- retries=No_retry false kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"noRetry":false}
+x-oneof-null: null is the value: {"nullValue":null}
+  expiration=- source=- retries=- kind=Null_value result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"nullValue":null}
+x-oneof-null, as a string: {"nullValue":"NULL_VALUE"}
+  expiration=- source=- retries=- kind=Null_value result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"nullValue":null}
+a list: {"listValue":[1,"a",null]}
+  expiration=- source=- retries=- kind=List_value (3) result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"listValue":[1,"a",null]}
+an object: {"structValue":{"a":1}}
+  expiration=- source=- retries=- kind=Struct_value (1) result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"structValue":{"a":1}}
+result: {"error":{"code":5,"message":"not found"}}
+  expiration=- source=- retries=- kind=- result=Error {"code":5,"message":"not found"} type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"error":{"code":5,"message":"not found"}}
+result: {"response":{"@type":"x"}}
+  expiration=- source=- retries=- kind=- result=Response type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"response":{"@type":"x"}}
+unknown alternative (not in the specification): skipped, as any unknown member: {"ttlDays":3}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {}
+unknown alternative and a known one: {"ttlDays":3,"ttl":"4s"}
+  expiration=Ttl 4s source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"ttl":"4s"}
+read-only alternatives: {"byGroup":"g","createdFrom":"f"}
+  expiration=- source=- retries=- kind=- result=- type=By_group g origin=Created_from f status=- strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"byGroup":"g","createdFrom":"f"}
+an enum alternative: {"code":"FAILED"}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=Code FAILED strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"code":"FAILED"}
+an enum alternative at its first value (present: sent back): {"code":"CODE_UNSPECIFIED"}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=Code CODE_UNSPECIFIED strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"code":"CODE_UNSPECIFIED"}
+an enum alternative, unknown value: {"code":"NEW_CODE"}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=Code NEW_CODE strategy=- only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"code":"NEW_CODE"}
+constructor None_: {"none":true}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=- strategy=None_ true only_one=- priority=0 rank=- unannotated=-
+  encoded back: {"none":true}
+outside groups: {"onlyOne":"o","priority":2,"rank":3,"unannotated":"u"}
+  expiration=- source=- retries=- kind=- result=- type=- origin=- status=- strategy=- only_one=o priority=2 rank=3 unannotated=u
+  encoded back: {"onlyOne":"o","priority":2,"rank":3,"unannotated":"u"}
+wrong type in an alternative: {"ttl":true}
+  error (as for any member)
+node: {"label":"a","node":{"label":"b","node":{"leaf":"c"}}}
+  {a Node {b Node {Leaf c}}}
+  encoded back: {"label":"a","node":{"label":"b","node":{"leaf":"c"}}}
+node: {"leaf":"x","node":{"leaf":"y"}}
+  {Leaf x}
+  encoded back: {"leaf":"x"}
+== encoding
+make: {}
+make ~expiration:(Ttl "90s"): {"ttl":"90s"}
+make ~expiration:(Expire_time _): {"expireTime":"2026-12-03T10:00:00Z"}
+make ~retries:(Max_retries 0) ~source:(Gcs_uri ""): {"gcsUri":"","maxRetries":0}
+make ~kind:Null_value: {"nullValue":null}
+make ~status:(Code CODE_UNSPECIFIED): {"code":"CODE_UNSPECIFIED"}
+make ~result:(Error _): {"error":{"code":5,"message":"m"}}
+make ~tree:(Node (Leaf _)): {"tree":{"node":{"leaf":"l"}}}
+a record literal: {"name":"n","size":3}
+== patches
+patch ~expiration:(Some (Ttl "3s")): {"expireTime":null,"ttl":"3s"}
+patch ~expiration:None: {"expireTime":null,"ttl":null}
+patch ~kind:(Some Null_value): {"nullValue":null,"stringValue":null,"listValue":null,"structValue":null}
+patch ~kind:None: {"nullValue":null,"stringValue":null,"listValue":null,"structValue":null}
+patch ~type_:(Some (By_group _)) (read-only: only removes the others): {"byUser":null}
+patch ~type_:(Some (By_user _)): {"byUser":"u"}
+patch_of ~before:(Expire_time _) (Ttl _): {"ttl":"3s","expireTime":null}
+patch_of ~before:(Expire_time _) (no expiration): {"expireTime":null}
+patch_of, read-only alternatives left out: {"name":"n"}
+patch_of ~before:(By_group _) (By_user _): {"byUser":"u"}
+== bodies
+patch (merge patch): PATCH https://x/things/t {"expireTime":null,"ttl":"5s","gcsUri":null,"blob":null,"size":null}
+replace (PUT): PUT https://x/things/t {"ttl":"5s","nullValue":null}

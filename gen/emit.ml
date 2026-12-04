@@ -148,7 +148,30 @@ let field_ty env ?form (f : field) =
 (* The codec of a member that is an option. *)
 let option_codec env t = if no_zero t then Printf.sprintf "(%s.optional %s)" env.rt (codec env t) else "(Jsont.option " ^ codec env t ^ ")"
 
-let field_mem env (f : field) =
+(* The codec of a [null] alternative ([alternative.null]): present (as
+   [null], or any value), [Some ()]; sent as [null]. *)
+let null_codec =
+  "(Jsont.any ~kind:\"null\" ~dec_null:(Jsont.null (Stdlib.Option.Some ())) \
+   ~dec_string:(Jsont.map ~dec:(fun _ -> Stdlib.Option.Some ()) Jsont.string) \
+   ~enc:(fun _ -> Jsont.null (Stdlib.Option.Some ())) ())"
+
+let rec field_mem env (f : field) =
+  match f.alternative with
+  | Some a ->
+      (* An alternative: decoded as an option, sent if it is the group's. *)
+      let project =
+        if a.null then Printf.sprintf "Stdlib.Option.Some %s -> Stdlib.Option.Some ()" a.constr
+        else Printf.sprintf "Stdlib.Option.Some (%s v) -> Stdlib.Option.Some v" a.constr
+      in
+      Printf.sprintf
+        "    |> Jsont.Object.mem %S %s ~dec_absent:Stdlib.Option.None ~enc_omit:Stdlib.Option.is_none\n\
+        \         ~enc:(fun (r : t) -> match r.%s with %s | _ -> Stdlib.Option.None)\n"
+        f.json_name
+        (if a.null then null_codec else option_codec env f.ty)
+        a.label project
+  | None -> field_mem_plain env f
+
+and field_mem_plain env (f : field) =
   match absent_value env f with
   | Some z ->
       (* Absent and the value it stands for are the same: not sent. *)
@@ -190,27 +213,103 @@ let field_mem env (f : field) =
       \         ~enc:(fun (r : t) -> r.%s)\n"
       f.json_name (option_codec env f.ty) f.name
 
+(* A record's fields, its groups of alternatives ([field.alternative]) as
+   one item each, where their first member is. *)
+type item = Plain_field of field | Group of alternative * field list
+
+let items fields =
+  let label (f : field) = Option.map (fun (a : alternative) -> a.label) f.alternative in
+  let seen = ref [] in
+  List.filter_map
+    (fun (f : field) ->
+      match f.alternative with
+      | None -> Some (Plain_field f)
+      | Some (a : alternative) when List.mem a.label !seen -> None
+      | Some a ->
+          seen := a.label :: !seen;
+          Some (Group (a, List.filter (fun g -> label g = Some a.label) fields)))
+    fields
+
+let groups fields = List.filter_map (function Group (a, ms) -> Some (a, ms) | Plain_field _ -> None) (items fields)
+let constr (f : field) = (Option.get f.alternative).constr
+let is_null (f : field) = match f.alternative with Some a -> a.null | None -> false
+
+let group_doc (a : alternative) ms =
+  Printf.sprintf "At most one of %s (group %s): see {!type-%s}."
+    (String.concat ", " (List.map (fun (f : field) -> Markdown_odoc.code_span f.json_name) ms))
+    (Markdown_odoc.code_span a.group) a.type_name
+
+(* The variant types of the groups, after the record's type ([and]: an
+   alternative may be of the record's type). *)
+let group_types env ?(docs = false) b fields =
+  List.iter
+    (fun ((a : alternative), ms) ->
+      Printf.bprintf b "\n  and %s =\n" a.type_name;
+      List.iter
+        (fun (f : field) ->
+          let attr, comment =
+            if docs then
+              field_doc
+                (Some
+                   (Markdown_odoc.code_span f.json_name
+                   ^ match field_docs f with Some d -> ": " ^ d | None -> "."))
+            else ("", "")
+          in
+          if is_null f then Printf.bprintf b "    | %s%s%s\n" (constr f) attr comment
+          else Printf.bprintf b "    | %s of %s%s%s\n" (constr f) (ty_s env f.ty) attr comment)
+        ms)
+    (groups fields)
+
 let record_type_mli env b fields extra =
   Buffer.add_string b "  type t = {\n";
   List.iter
-    (fun (f : field) ->
-      let attr, comment = field_doc (field_docs f) in
-      Printf.bprintf b "    %s : %s%s;%s\n" f.name (field_ty env f) attr comment)
-    fields;
+    (function
+      | Plain_field f ->
+          let attr, comment = field_doc (field_docs f) in
+          Printf.bprintf b "    %s : %s%s;%s\n" f.name (field_ty env f) attr comment
+      | Group (a, ms) ->
+          let attr, comment = field_doc (Some (group_doc a ms)) in
+          Printf.bprintf b "    %s : %s option%s;%s\n" a.label a.type_name attr comment)
+    (items fields);
   Buffer.add_string b extra;
-  Buffer.add_string b "  }\n"
+  Buffer.add_string b "  }\n";
+  group_types env ~docs:true b fields;
+  if groups fields <> [] then Buffer.add_string b "\n"
 
 let record_type_ml env b fields extra =
   Buffer.add_string b "  type t = {\n";
-  List.iter (fun (f : field) -> Printf.bprintf b "    %s : %s;\n" f.name (field_ty env f)) fields;
+  List.iter
+    (function
+      | Plain_field f -> Printf.bprintf b "    %s : %s;\n" f.name (field_ty env f)
+      | Group (a, _) -> Printf.bprintf b "    %s : %s option;\n" a.label a.type_name)
+    (items fields);
   Buffer.add_string b extra;
-  Buffer.add_string b "  }\n"
+  Buffer.add_string b "  }\n";
+  group_types env b fields
 
+(* The decoder's function: one argument per member (alternatives
+   included); a group is its first alternative present, in the members'
+   order (a value with several is invalid, the others are dropped). *)
 let constructor_fun fields extra =
   let names = List.map (fun (f : field) -> f.name) fields @ extra in
+  let record =
+    List.map
+      (function
+        | Plain_field f -> f.name
+        | Group (a, ms) ->
+            Printf.sprintf "%s = Stdlib.List.find_map Stdlib.Fun.id [ %s ]" a.label
+              (String.concat "; "
+                 (List.map
+                    (fun (f : field) ->
+                      if is_null f then Printf.sprintf "Stdlib.Option.map (fun () -> %s) %s" (constr f) f.name
+                      else Printf.sprintf "Stdlib.Option.map (fun v -> %s v) %s" (constr f) f.name)
+                    ms)))
+      (items fields)
+    @ extra
+  in
   Printf.sprintf "(fun %s -> { %s })"
     (if names = [] then "()" else String.concat " " names)
-    (String.concat "; " names)
+    (String.concat "; " record)
 
 let jsont_doc = "  val jsont : t Jsont.t\n  (** JSON codec. *)\n"
 
@@ -342,7 +441,11 @@ let make_args env (e : entry) =
     else (f.name, Optional (ty_s env f.ty))
   in
   match e.def with
-  | Record fields -> Some (List.map field fields)
+  | Record fields ->
+      Some
+        (List.map
+           (function Plain_field f -> field f | Group (a, _) -> (a.label, Optional a.type_name))
+           (items fields))
   | Union { common; tag_field; _ } -> Some (List.map field common @ [ (tag_field, Required "case") ])
   | Parts { urlencoded; parts; named } ->
       let file = if urlencoded then "string" else mp env () ^ ".file" in
@@ -400,8 +503,39 @@ let has_patch env (e : entry) = match e.def with Record _ -> env.patches e.mname
    [patch_jsont] may not be defined yet). In code, the codec of the type
    itself is [jsont'], bound to [jsont] before the arguments, which may be
    named [jsont] or [self] (no member's name has a quote). *)
-let patch_args env (e : entry) =
-  let fields = match e.def with Record fs -> List.filter (fun (f : field) -> not f.read_only) fs | _ -> [] in
+let rec patch_args env (e : entry) =
+  let fields = match e.def with Record fs -> fs | _ -> [] in
+  List.concat_map
+    (function
+      | Plain_field f -> if f.read_only then [] else patch_field env f
+      | Group (a, ms) ->
+          (* A group: [Some (Some c)] sets [c]'s member, the others [null]
+             (as [patch_of] does); [Some None] all [null]. An alternative is
+             given whole. Read-only alternatives are left out (a read-only
+             [c] only removes the others); the group, if all are. *)
+          let ms = List.filter (fun (f : field) -> not f.read_only) ms in
+          if ms = [] then []
+          else
+            [
+              ( a.label,
+                a.type_name,
+                String.concat ";\n      "
+                  (List.map
+                     (fun (f : field) ->
+                       let c, pat =
+                         if f.alternative <> None && is_null f then
+                           ("(Jsont.null ())", Printf.sprintf "%s -> Stdlib.Option.Some ()" (constr f))
+                         else (codec ~self:"jsont'" env f.ty, Printf.sprintf "%s v -> Stdlib.Option.Some v" (constr f))
+                       in
+                       Printf.sprintf
+                         "%s.Patch.value %S %s\n\
+                         \        (Stdlib.Option.map (fun g -> Stdlib.Option.bind g (function %s | _ -> Stdlib.Option.None)) %s)"
+                         env.rt f.json_name c pat a.label)
+                     ms) );
+            ])
+    (items fields)
+
+and patch_field env (f : field) =
   List.map
     (fun (f : field) ->
       let value t c = (f.name, t, Printf.sprintf "%s.Patch.value %S %s %s" env.rt f.json_name c f.name) in
@@ -417,13 +551,16 @@ let patch_args env (e : entry) =
             Printf.sprintf "%s option %s.String_map.t" (ty_atom env v) env.rt,
             Printf.sprintf "%s.Patch.map %S %s %s" env.rt f.json_name (codec ~self:"jsont'" env v) f.name )
       | t -> value (ty_s env t) (codec ~self:"jsont'" env t))
-    fields
+    [ f ]
 
 (* Whether [patch]'s code needs the type's own codec ([jsont']). *)
 let patch_self (e : entry) =
   let rec self = function Self -> true | List t | Map t | Nullable t -> self t | Prim _ | Named _ -> false in
   match e.def with
-  | Record fs -> List.exists (fun (f : field) -> (not f.read_only) && f.ty <> Self && self f.ty) fs
+  | Record fs ->
+      List.exists
+        (fun (f : field) -> (not f.read_only) && (f.ty <> Self || f.alternative <> None) && self f.ty)
+        fs
   | _ -> false
 
 (* [patch_of]'s [~omit] argument: the read-only paths, as an OCaml
@@ -451,7 +588,7 @@ let patch_mli env (e : entry) =
       \  (** [Some v] sets a member, [None] removes it (sent as [null]; a request, which some servers ignore, or \
        honour only for a zero value), one left out is unchanged; a nested object takes its own patch, a map has \
        its entries set ([Some v]) or removed ([None]) one by one, an array is replaced whole. Read-only members \
-       are left out. *)\n\n\
+       are left out.%s *)\n\n\
       \  val patch_of : ?before:t -> t -> patch\n\
       \  (** [patch_of ~before after]: the patch turning [before] into [after] ([%s.Patch.diff]), [after] being \
        a changed copy of [before]: a member [after] lacks is removed (a record built from scratch removes \
@@ -461,6 +598,10 @@ let patch_mli env (e : entry) =
          (List.map
             (fun (n, t, _) -> Printf.sprintf "    ?%s:%s option ->\n" n (if String.contains t ' ' then "(" ^ t ^ ")" else t))
             (patch_args env e)))
+      (if groups (match e.def with Record fs -> fs | _ -> []) = [] then ""
+       else
+         " A group of alternatives takes one ([Some (Some c)]: its member set, given whole, the others removed) \
+          or none ([Some None]: all removed).")
       env.rt
 
 let patch_ml env (e : entry) =

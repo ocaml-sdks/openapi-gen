@@ -308,6 +308,72 @@ Other unions become:
   Google's front end sets it on the fields of protocol buffers that have
   no presence.
 
+### Groups of members
+
+Some objects have members of which at most one is present. A secret
+expires at a time or after a duration: it has `expireTime` or `ttl`,
+never both. Protocol buffers call this a `oneof`. OpenAPI cannot say it,
+so the generator reads an extension: each member of the group is marked
+`"x-oneof"`, with the group's name.
+
+```json
+"expireTime": { "type": "string", "format": "date-time", "x-oneof": "expiration" },
+"ttl": { "type": "string", "x-oneof": "expiration" }
+```
+
+The group becomes one field, named after it, whose type is a variant
+with a constructor for each member:
+
+<!-- $MDX file=secret.txt -->
+```ocaml
+module Secret : sig
+  type t = {
+    name : string option; (** Its name. *)
+    expiration : expiration option; (** At most one of [expireTime], [ttl] (group [expiration]): see {!type-expiration}. *)
+  }
+
+  and expiration =
+    | Expire_time of Ptime.t (** [expireTime]: When it expires. *)
+    | Ttl of string (** [ttl]: How long it lives, such as "3600s". *)
+
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?name:string ->
+    ?expiration:expiration ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+```
+
+The JSON does not change: `Ttl "3600s"` is sent as `{"ttl":"3600s"}`.
+The type says that a secret cannot have both:
+
+```ocaml
+let secret = Secrets.Secret.make ~name:"db" ~expiration:(Ttl "3600s") ()
+
+let expires (s : Secrets.Secret.t) =
+  match s.expiration with Some (Expire_time t) -> Some t | Some (Ttl _) | None -> None
+```
+
+- Decoding never fails because of a group. No member gives `None`, and
+  a member set to `null` counts as absent. If the server sends several,
+  the first in the specification's order is kept, and the others are
+  dropped.
+- A member also marked `"x-oneof-null": true` holds `null`, as
+  `NullValue` does in protocol buffers. Its constructor takes no
+  argument, and is sent as `null`.
+- A group needs two members or more, none of them required or marked
+  `x-zero-default`. Otherwise its members stay fields of their own.
+- In a merge patch, `patch ~expiration:(Some (Ttl "60s"))` sets `ttl`
+  and removes the other members of the group, and `~expiration:None`
+  removes them all.
+
+Google's front end sets these marks from the protocol buffers'
+definitions.
+
 ### Dates and times
 
 A `date-time` string is a `Ptime.t`, and a `date` string a `Ptime.date`.

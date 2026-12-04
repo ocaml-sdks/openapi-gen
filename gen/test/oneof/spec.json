@@ -1,0 +1,295 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Oneof test",
+  "version": "1",
+  "description": "Groups of alternatives (x-oneof): members of which at most one is present."
+ },
+ "servers": [
+  {
+   "url": "https://oneof.example.com/"
+  }
+ ],
+ "paths": {
+  "/things/{name}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "get": {
+    "operationId": "getThing",
+    "tags": [
+     "things"
+    ],
+    "summary": "Gets a thing.",
+    "responses": {
+     "200": {
+      "description": "The thing.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Thing"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "operationId": "patchThing",
+    "tags": [
+     "things"
+    ],
+    "summary": "Patches a thing: a merge patch.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/merge-patch+json": {
+       "schema": {
+        "$ref": "#/components/schemas/Thing"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The thing.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Thing"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "replaceThing",
+    "tags": [
+     "things"
+    ],
+    "summary": "Replaces a thing.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Thing"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The thing.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Thing"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Thing": {
+    "type": "object",
+    "description": "A thing.",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Its name."
+     },
+     "expireTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it expires.",
+      "x-oneof": "expiration"
+     },
+     "ttl": {
+      "type": "string",
+      "description": "Input only. Its time to live.",
+      "x-oneof": "expiration"
+     },
+     "gcsUri": {
+      "type": "string",
+      "description": "A Cloud Storage URI.",
+      "x-oneof": "source"
+     },
+     "blob": {
+      "$ref": "#/components/schemas/Blob",
+      "x-oneof": "source"
+     },
+     "size": {
+      "type": "integer",
+      "format": "int64",
+      "description": "A size.",
+      "x-oneof": "source"
+     },
+     "maxRetries": {
+      "type": "integer",
+      "format": "int32",
+      "x-oneof": "retries"
+     },
+     "noRetry": {
+      "type": "boolean",
+      "x-oneof": "retries"
+     },
+     "nullValue": {
+      "type": "string",
+      "enum": [
+       "NULL_VALUE"
+      ],
+      "x-oneof-null": true,
+      "x-oneof": "kind"
+     },
+     "stringValue": {
+      "type": "string",
+      "x-oneof": "kind"
+     },
+     "listValue": {
+      "type": "array",
+      "items": {},
+      "x-oneof": "kind"
+     },
+     "structValue": {
+      "type": "object",
+      "additionalProperties": {},
+      "x-oneof": "kind"
+     },
+     "error": {
+      "$ref": "#/components/schemas/Status",
+      "x-oneof": "result"
+     },
+     "response": {
+      "type": "object",
+      "additionalProperties": {},
+      "x-oneof": "result"
+     },
+     "byUser": {
+      "type": "string",
+      "x-oneof": "type"
+     },
+     "byGroup": {
+      "type": "string",
+      "readOnly": true,
+      "description": "A group.",
+      "x-oneof": "type"
+     },
+     "createdBy": {
+      "type": "string",
+      "readOnly": true,
+      "x-oneof": "origin"
+     },
+     "createdFrom": {
+      "type": "string",
+      "readOnly": true,
+      "x-oneof": "origin"
+     },
+     "code": {
+      "type": "string",
+      "enum": [
+       "CODE_UNSPECIFIED",
+       "OK",
+       "FAILED"
+      ],
+      "description": "An enum alternative.",
+      "x-oneof": "status"
+     },
+     "detail": {
+      "type": "string",
+      "x-oneof": "status"
+     },
+     "none": {
+      "type": "boolean",
+      "description": "Constructor None, escaped.",
+      "x-oneof": "strategy"
+     },
+     "all": {
+      "type": "boolean",
+      "x-oneof": "strategy"
+     },
+     "onlyOne": {
+      "type": "string",
+      "description": "The only member of its group: a field of its own.",
+      "x-oneof": "single"
+     },
+     "priority": {
+      "type": "integer",
+      "x-zero-default": true,
+      "description": "With x-zero-default: its group is not a union.",
+      "x-oneof": "order"
+     },
+     "rank": {
+      "type": "integer",
+      "x-oneof": "order"
+     },
+     "unannotated": {
+      "type": "string",
+      "description": "No mark."
+     },
+     "tree": {
+      "$ref": "#/components/schemas/Node"
+     },
+     "labels": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Blob": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "type": "string"
+     },
+     "contentType": {
+      "type": "string"
+     }
+    }
+   },
+   "Status": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "integer",
+      "format": "int32"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "Node": {
+    "type": "object",
+    "description": "A tree: a leaf or a node.",
+    "properties": {
+     "label": {
+      "type": "string"
+     },
+     "leaf": {
+      "type": "string",
+      "x-oneof": "kind"
+     },
+     "node": {
+      "$ref": "#/components/schemas/Node",
+      "x-oneof": "kind"
+     }
+    }
+   }
+  }
+ }
+}

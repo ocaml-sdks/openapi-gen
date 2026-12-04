@@ -51,6 +51,25 @@ type field = {
       (** [x-zero-default]: absent (or [null]) is this value. The member is
           then plain, left out of the JSON while it holds that value, and
           defaults to it in [make]. *)
+  alternative : alternative option;
+      (** [x-oneof]: the member is one alternative of a group of members of
+          which at most one is present (protobuf's [oneof]): the record has
+          one field for the group, of a variant type (see [oneof_groups]) *)
+}
+
+(* A member of a group of alternatives ([x-oneof] on members of a record:
+   at least two, none required or with [x-zero-default]). The group is one
+   record field, [label], of type [type_name option], [type_name] being a
+   variant declared with the record's type, one constructor per member. *)
+and alternative = {
+  group : string;  (** the group's name, as the specification gives it *)
+  label : string;  (** the record field holding the group *)
+  type_name : string;  (** its variant type *)
+  constr : string;  (** this member's constructor *)
+  null : bool;
+      (** [x-oneof-null]: the member's value is [null] (protobuf's
+          [NullValue]): a constant constructor, present when the member is,
+          [null] included *)
 }
 
 type case = {
@@ -763,7 +782,7 @@ and def_of st ~mname j =
   | Some branches -> union_def st ~mname v branches
   | None ->
       if v.props = [] then (Opaque [], v.descr)
-      else (Record (fields_of st ~parent:mname ~required:v.required v.props), v.descr)
+      else (Record (oneof_groups (fields_of st ~parent:mname ~required:v.required v.props)), v.descr)
 
 and fields_of st ~parent ~required props =
   List.fold_left
@@ -789,8 +808,60 @@ and fields_of st ~parent ~required props =
             keeps_null = false;
             sent = false;
             absent = (if bool "x-zero-default" s then absent_value st ty target else None);
+            alternative =
+              (match str "x-oneof" s with
+              | Some g -> Some { group = g; label = ""; type_name = ""; constr = ""; null = bool "x-oneof-null" s }
+              | None -> None);
           } ])
     [] props
+
+(* The groups of alternatives of a record's fields ([x-oneof]): a group of
+   at least two members, none required or with [x-zero-default], gets its
+   label (after the group, unique among the record's labels), its type
+   name (also escaped if it is a type the module's code refers to:
+   [t], [patch], a predefined type) and constructors (after the members;
+   [None] and [Some] escaped). Other marks are dropped: the members stay
+   fields of their own. *)
+and oneof_groups fields =
+  let group (f : field) = Option.map (fun a -> a.group) f.alternative in
+  let groups = List.sort_uniq compare (List.filter_map group fields) in
+  let valid g =
+    let ms = List.filter (fun f -> group f = Some g) fields in
+    List.length ms >= 2 && List.for_all (fun (f : field) -> (not f.required) && f.absent = None) ms
+  in
+  let valid = List.filter valid groups in
+  let labels = ref (List.filter_map (fun (f : field) -> if group f <> None && List.mem (Option.get (group f)) valid then None else Some f.name) fields) in
+  let types = ref [ "t"; "patch"; "string"; "int"; "int32"; "int64"; "nativeint"; "float"; "bool"; "char"; "bytes";
+                    "unit"; "list"; "option"; "array"; "result"; "exn"; "ref"; "lazy_t"; "format"; "format4"; "format6";
+                    "in_channel"; "out_channel"; "seq" ] in
+  let named =
+    List.map
+      (fun g ->
+        let label = uniq !labels (value_name g) in
+        labels := label :: !labels;
+        let type_name =
+          let n = value_name g in
+          let n = if List.mem n !types then n ^ "_" else n in
+          uniq !types n
+        in
+        types := type_name :: !types;
+        (g, (label, type_name, ref [])))
+      valid
+  in
+  List.map
+    (fun (f : field) ->
+      match f.alternative with
+      | Some a when List.mem_assoc a.group named ->
+          let label, type_name, used = List.assoc a.group named in
+          let c = String.capitalize_ascii (snake f.json_name) in
+          let c = if c = "" || (c.[0] >= '0' && c.[0] <= '9') then "V" ^ c else c in
+          let c = if c = "None" || c = "Some" then c ^ "_" else c in
+          let constr = uniq !used c in
+          used := constr :: !used;
+          { f with alternative = Some { a with label; type_name; constr }; keeps_null = false }
+      | Some _ -> { f with alternative = None }
+      | None -> f)
+    fields
 
 (* What an absent member of type [ty] (schema [target]) stands for: its
    zero value, or an enum's first value; [None] for types without one
@@ -1087,6 +1158,7 @@ let parts_def st ~mname ~urlencoded ~deep j =
             keeps_null = false;
             sent = false;
             absent = None;
+            alternative = None;
           }
     | _ -> None
   in
@@ -1710,7 +1782,7 @@ let mark_sent entries roots =
   (* A member whose absence stands for a value ([absent]) is plain: no
      [null] to keep apart. *)
   let mark (f : field) =
-    { f with keeps_null = (not f.required) && f.nullable && (not f.read_only) && f.absent = None; sent = true }
+    { f with keeps_null = (not f.required) && f.nullable && (not f.read_only) && f.absent = None && f.alternative = None; sent = true }
   in
   List.map
     (fun e ->
