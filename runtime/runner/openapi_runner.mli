@@ -1,14 +1,23 @@
-(** What the runners ([Openapi_lwt], [Openapi_eio], [Openapi_async])
-    share: errors, credentials, HTTP requests and responses, retries,
-    redirects, pacing, the response cache, logs, settings, and the {!API}
-    they are instantiated with ({!Env_api}, as generated libraries' [Api]).
+(** What the runners share.
 
-    Generated code needs none of it but its [Api] module: its operations
-    are {!Openapi_runtime.op}s, which {!to_http} turns into HTTP requests
-    and {!of_http} decodes the responses of. An SDK's runtime that defines
-    its own errors includes {!Openapi_runtime} only and refers to this
-    module (or aliases its modules: [module Retry = Openapi_runner.Retry]);
-    one that keeps these includes both, which have nothing in common. *)
+    A {b runner} sends the operations of a generated library and decodes
+    their responses. There is one for each I/O library: [Openapi_lwt],
+    [Openapi_eio] and [Openapi_async]. This module holds what they have in
+    common: the errors they raise, the credentials they send, how they
+    retry, redirect and pace requests, their response cache, their logs
+    and settings, and the {!API} module type that a runner is made for.
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
+    operations} shows how to use the runners.
+
+    Generated code uses this module only in its [Api] module, which
+    {!Env_api} makes. Its operations are {!Openapi_runtime.op}s: {!to_http}
+    turns one into an HTTP request, and {!of_http} decodes the response.
+
+    An SDK's runtime that defines errors of its own includes
+    {!Openapi_runtime} only, and refers to this module or aliases its
+    modules, as in [module Retry = Openapi_runner.Retry]. A runtime that
+    keeps these errors includes both modules, which define no name in
+    common. *)
 
 open Openapi_runtime
 
@@ -19,90 +28,108 @@ type message = {
   message : string;
   documentation_url : string option;
 }
+(** An item of an error list, as Cloudflare's API sends: a code, a message,
+    and maybe a link to documentation. *)
 
+(** What went wrong with a request. {!pp_error} prints it. *)
 type error =
   | Api of { status : int; errors : message list; messages : message list }
-      (** The API answered with an error status and a list of errors
-          ([{"errors": [{"code": ..., "message": ...}], "messages": [...]}],
-          Cloudflare's). *)
+      (** The API answered with an error status and an error list, such as
+          Cloudflare's [{"errors": [{"code": ..., "message": ...}],
+          "messages": [...]}]. *)
   | Status of {
       status : int;
       kind : string option;
       message : string;
       code : string option;
-          (** The error object's [code]: a string (Stripe's [card_declined]),
-              or a number in decimal (Google's [404]). *)
-      param : string option;  (** The error object's [param] (Stripe's: the parameter at fault). *)
+          (** The error object's [code]: a string, such as Stripe's
+              [card_declined], or a number written in decimal, such as
+              Google's [404]. *)
+      param : string option;  (** The error object's [param]: for Stripe, the parameter at fault. *)
       details : (string * string) list;
           (** The error object's other members whose values are strings, in
-              order: e.g. Stripe's [decline_code], [doc_url],
-              [request_log_url]; Google's [status]. *)
+              order, such as Stripe's [decline_code], [doc_url] and
+              [request_log_url], or Google's [status]. *)
       body : string;
     }
-      (** The API answered with an error status and an error body of another
-          general form: [{"error": {"type": kind, "message": message, "code":
-          code, "param": param, ...}}] (Anthropic's, Stripe's, among
-          others), [{"error": message}] or [{"message": message}]. [body] is
-          its start (at most 64 KiB). *)
+      (** The API answered with an error status and an error body of
+          another common form. That is [{"error": {"type": kind,
+          "message": message, "code": code, "param": param, ...}}], as
+          Anthropic's and Stripe's APIs send, where a top-level [message]
+          stands in for a missing one. It can also be [{"error": message}],
+          [{"message": message}] or [{"detail": message}]. [body] holds the
+          first 64 KiB of the body. *)
   | Unexpected of { status : int; reason : string; body : string }
       (** The response body could not be decoded, or was not what the
-          operation expects. [body] is its start (at most 64 KiB). *)
-  | Transport of string  (** No HTTP response (network, TLS, ...). *)
+          operation expects, and [reason] says why. [body] holds its first
+          64 KiB. Too many redirects in a row also give this error
+          ({!Redirect.too_many}). *)
+  | Transport of string  (** No HTTP response came: a network or TLS error, or a timeout. *)
   | Runtime of string
-      (** A failure outside HTTP, reported by the platform: e.g. a call to
-          a Cloudflare Worker binding (KV, R2, ...) failed (the message of
-          the JavaScript exception), or a service reported a partial
-          failure of an operation otherwise performed. *)
+      (** A failure outside HTTP, reported by the platform. For example, a
+          call to a Cloudflare Worker binding such as KV or R2 failed, with
+          the message of the JavaScript exception, or a service reported
+          that part of an operation failed. *)
   | Rate_limited of {
-      error : error;  (** The response's error ([Api], [Status] or [Unexpected], with its status). *)
+      error : error;  (** The error itself: an [Api], [Status] or [Unexpected] error, with the status. *)
       retry_after : float option;
-          (** The wait the server asked for, in seconds, when the response
-              came: from [Retry-After] ([retry-after-ms]), or until
-              [reset]. *)
+          (** How long the server asked to wait, in seconds from when the
+              response came: from [Retry-After] or [retry-after-ms], or the
+              time until [reset]. *)
       reset : float option;
-          (** When the limit resets (seconds since the epoch), from
-              [x-ratelimit-reset] when [x-ratelimit-remaining] is 0. *)
+          (** When the limit resets, in seconds since the epoch, from
+              [x-ratelimit-reset]. *)
       headers : (string * string) list;
-          (** The response's rate-limit headers and request ids (see
-              {!rate_limit_headers}). *)
+          (** The response's rate-limit headers and request ids: see
+              {!rate_limit_headers}. *)
     }
-      (** The API rejected the request because of a rate limit, without
-          performing it (see {!Retry.val-classify}): a 429, or GitHub's 403s.
-          Reported once retries are spent, or at once when the wait is
-          longer than the retry policy accepts ([max_retry_after]). *)
+      (** The API refused the request because of a rate limit, without
+          performing it: a 429, or with GitHub's rules, one of its 403s
+          (see {!Retry.val-classify}). A runner reports it once retries are
+          spent, or at once when the wait is longer than the retry policy
+          accepts, its [max_retry_after]. *)
 
 val rate_limit_headers : (string * string) list -> (string * string) list
-(** The headers saying how a client is rate limited, or identifying a
-    request, with names in lowercase: those with [ratelimit] or
-    [rate-limit] in their name ([x-ratelimit-remaining],
-    [anthropic-ratelimit-requests-remaining], ...), [retry-after] and
-    [retry-after-ms], request ids ([x-github-request-id], [request-id],
-    [x-request-id], ...) and [cf-ray]. *)
+(** [rate_limit_headers headers] keeps the headers that say how the client
+    is rate limited or that identify the request, with their names in
+    lowercase:
+    - those whose name contains [ratelimit] or [rate-limit], such as
+      [x-ratelimit-remaining] or [anthropic-ratelimit-requests-remaining];
+    - [retry-after] and [retry-after-ms];
+    - request ids, such as [x-github-request-id], [request-id] or
+      [x-request-id], and [cf-ray]. *)
 
 val utc : float -> string
-(** A time (seconds since the epoch) in UTC, as [2026-12-02T10:15:40Z]. *)
+(** [utc t] writes the time [t], in seconds since the epoch, in UTC:
+    [2026-12-02T10:15:40Z]. A time outside the years 1970 to 9999 is
+    written as a number. *)
 
 val failure_jsont : (message list * message list) Jsont.t
-(** An error list ([errors], [messages]), as in the body of a failed
-    Cloudflare request ([success: false]). *)
+(** The codec of an error list and a message list, as in the body of a
+    failed Cloudflare request: [{"success": false, "errors": [...],
+    "messages": [...]}]. Decoding fails unless [success] is [false] or
+    [errors] is present. *)
 
 val pp_error : Format.formatter -> error -> unit
+(** Prints an error for people, such as [HTTP 404, not_found_error: Not
+    found]. *)
 
-(** {1 Transports} *)
+(** {1 Credentials and requests} *)
 
+(** The credentials sent with every request. *)
 type auth =
-  | Token of string  (** A bearer token ([Authorization: Bearer ...]). *)
+  | Token of string  (** A bearer token, sent as [Authorization: Bearer token]. *)
   | Headers of (string * string) list
-      (** Credentials as request headers: e.g. Anthropic's
-          [[("x-api-key", key); ("anthropic-version", "2023-06-01")]]. *)
+      (** Credentials sent as request headers, such as Anthropic's
+          [[("x-api-key", key); ("anthropic-version", "2023-06-01")]].
+          [Headers []] sends no credentials. *)
 
 val with_headers : (string * string) list -> auth -> auth
-(** [with_headers defaults auth]: the credentials [auth], with the headers
-    of [defaults] that they do not set (e.g. an API version), except a
-    [Content-Type] or a [User-Agent] (in any case): {!to_http} gives the
-    body's and the computed one, which a default would replace once
-    merged into the credentials. A default [Content-Type] is thus not
-    sent with a request without a body either. *)
+(** [with_headers defaults auth] adds to the credentials [auth] the headers
+    of [defaults] that they do not set, such as an API version. Header
+    names are compared in any case. A [Content-Type] or [User-Agent] in
+    [defaults] is dropped, so that it cannot replace the body's or the one
+    {!to_http} computes. *)
 
 type http_request = {
   meth : string;
@@ -110,83 +137,116 @@ type http_request = {
   headers : (string * string) list;
   body : string option;
 }
+(** An HTTP request: its method in uppercase, its absolute URL with the
+    query, its headers and its body. *)
 
 val to_http : base_url:string -> ?agent:string -> ?user_agent:string -> auth:auth -> 'a op -> http_request
-(** The HTTP request for an operation. The [User-Agent] is [agent]
-    (default {!default_user_agent}: the library's), after [user_agent] if
-    given (an application's name and version), unless the operation sets
-    one.
+(** [to_http ~base_url ~auth op] is the HTTP request of the operation [op]:
+    [base_url], without its trailing slashes, followed by the operation's
+    path and query.
 
-    Its headers, by precedence (a header replaces those of the same name,
-    in any case, below it): the operation's (its header parameters, then a
-    call's [?headers]: {!Openapi_runtime.add_headers}); the credentials' ([auth], with the
-    API's default headers that they do not set: {!with_headers}); the
-    body's [Content-Type] and the [User-Agent]. The defaults merged by
-    {!with_headers} never include a [Content-Type] or a [User-Agent], so
-    they do not replace the body's or the computed one. *)
+    A header replaces the headers of the same name, in any case, that come
+    after it in this list:
+    + the operation's headers: its header parameters, and a call's
+      [?headers], which replace those of the same names
+      ({!Openapi_runtime.add_headers});
+    + the credentials [auth], with the API's default headers that they do
+      not set ({!with_headers});
+    + the body's [Content-Type], and the [User-Agent].
+
+    The [User-Agent] is [user_agent], an application's name and version,
+    followed by [agent], the library's part, which defaults to
+    {!default_user_agent}.
+
+    Raises [Invalid_argument] if a header name or value is invalid, such as
+    a value with a line break, or if the body cannot be encoded. *)
 
 val version : string
-(** This library's version (["dev"] outside releases). *)
+(** The version of this library, or ["dev"] outside releases. *)
 
 val default_user_agent : string
-(** ["ocaml-openapi/VERSION (OCaml VERSION)"]. *)
+(** The library's part of the [User-Agent]: ["ocaml-openapi/VERSION (OCaml
+    VERSION)"]. *)
 
 val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -> ('a, error) result
-(** Decode the HTTP response (status, headers and body) of an operation. *)
+(** [of_http ~headers op ~status body] decodes the response to the
+    operation [op] from its status, headers and body. A 2xx response is
+    decoded as [op.response] says, and so is a 3xx when that response is
+    [Raw]. An empty 2xx body decodes as JSON [null]. Any other status is an
+    error: {!Api} or {!Status} when the body has one of their forms, and
+    {!Unexpected} otherwise. *)
 
-(** {1 Runners}
-
-    Shared by the runners ([Openapi_lwt], [Openapi_eio], [Openapi_async]),
-    which perform the requests. *)
+(** {1 The runners' exception} *)
 
 exception Error of error
-(** How the runners report failures: an API error, an undecodable response,
-    a transport failure (including a timeout), a rate limit, or a failed
-    Worker binding call. *)
+(** How the runners report failures. The error says what went wrong: an API
+    error, a response that could not be decoded, a network error or a
+    timeout, a rate limit, or a failed call to a Worker binding. *)
 
-(** Retries. A failed attempt is classified by the API's rules ({!Retry.rules}:
-    {!Retry.val-classify} by default) and retried, or not, by the retry policy
-    ({!Retry.t}) and the request's idempotency:
+(** {1 Retries} *)
 
-    - rate limits (429; with GitHub's rules, its 403s with
-      [x-ratelimit-remaining: 0], a [Retry-After] or a message about a
-      secondary rate limit) are
-      retried, whatever the method (the request was not performed), after
-      the server's delay ([Retry-After], or until [x-ratelimit-reset]), or
-      without one after a minimum delay, doubling (60 s after a message
-      about a secondary rate limit, whatever the API; else the API's), or
-      else exponential backoff; when the wait is longer than
-      [max_retry_after], the request fails at once, with a {!Rate_limited}
-      error saying when the limit resets;
-    - 408, 5xx and transport errors (including timeouts), which may have
-      been performed, are retried for idempotent requests only (by
-      default [GET], [PUT] and [DELETE], or with an idempotency key; some
-      APIs retry every method, as Cloudflare's and Anthropic's SDKs do);
-    - 409 only for APIs that say so (Cloudflare's);
-    - nothing else. *)
+(** How the runners retry failed requests.
+
+    When an attempt fails, the API's {b retry rules} ({!Retry.type-rules})
+    classify the failure. The client's {b retry policy} ({!Retry.type-t})
+    and the request's idempotency then decide whether to try again, and
+    when. A request is {b idempotent} when sending it twice has the same
+    effect as sending it once. With the default rules:
+
+    - A rate limit is retried whatever the method, since the request was
+      not performed. That is a 429, and with GitHub's rules, a 403 with
+      [x-ratelimit-remaining: 0], a [Retry-After] header, or a message
+      about a secondary rate limit. The runner waits as long as the server
+      asks, with [Retry-After] or until [x-ratelimit-reset]. Without such a
+      delay, it waits a minimum delay that doubles at each attempt: the
+      retry policy's if it sets one, else 60 s after a message about a
+      secondary rate limit, else the API's. Without a minimum either, it
+      uses exponential backoff. When the wait would be longer than [max_retry_after], the
+      request fails at once with a {!Rate_limited} error, which says when
+      the limit resets.
+    - A 408, a 5xx, a network error or a timeout is retried only for an
+      idempotent request, since the request may have been performed. By
+      default, [GET], [PUT] and [DELETE] requests are idempotent, and so
+      are requests with an idempotency key. Some APIs' rules count every
+      request as idempotent, as Cloudflare's and Anthropic's SDKs do.
+    - A 409 is retried only when the API's rules say so, as Cloudflare's
+      do.
+    - Nothing else is retried. *)
 module Retry : sig
   type t = {
-    max_retries : int;  (** Retries after the first attempt. *)
-    initial_delay : float;  (** Seconds before the first retry. *)
-    max_delay : float;  (** Cap on the delay between attempts (backoff). *)
+    max_retries : int;  (** How many times a request is retried after the first attempt. *)
+    initial_delay : float;  (** The delay before the first retry with backoff, in seconds. *)
+    max_delay : float;  (** The longest delay between two attempts with backoff, in seconds. *)
     max_retry_after : float;
-        (** The longest wait for a server's delay ([Retry-After], a rate
-            limit's reset) or a rate limit's minimum delay, which is then
-            waited for exactly; beyond it, the request fails instead
-            (default 60 s). *)
+        (** The longest wait the runner accepts, in seconds: for a delay
+            the server asks for, with [Retry-After] or a rate limit's
+            reset, or for the minimum delay after a rate limit. The runner
+            waits the whole delay, without shortening it at random. When
+            the wait would be longer, the request fails instead. The
+            default is 60 s. *)
     rate_limit_delay : float option;
         (** The minimum delay after a rate limit for which the server gives
-            no delay, doubling at each attempt (0: backoff), overriding
-            the response's ({!verdict}) and the API's
-            ({!rules}[.rate_limit_delay]): [None] for those. *)
+            no delay, in seconds. It doubles at each attempt, and 0 means
+            backoff. [Some d] overrides the delay that the response calls
+            for ({!verdict}) and the API's ({!type-rules}); [None] keeps
+            them. *)
   }
-  (** A retry policy: the client's choice (see {!rules} for the API's). *)
+  (** A retry policy: how many times to retry, and how long to wait. The
+      client chooses it, while the API gives its retry rules
+      ({!type-rules}).
+
+      With backoff, the delay starts at [initial_delay] and doubles at
+      each retry, up to [max_delay]. Some {b jitter} spreads the retries
+      of several clients: each delay is shortened at random, by up to a
+      quarter. *)
 
   val default : t
-  (** 2 retries, 0.5 s doubling up to 8 s; a server's delay honoured up
-      to 60 s; the API's rate-limit delay. *)
+  (** The default policy: 2 retries, with backoff from 0.5 s up to 8 s; a
+      server's delay honoured up to 60 s; the API's minimum delay after a
+      rate limit. *)
 
   val none : t
+  (** No retries: {!default} with [max_retries = 0]. *)
 
   val make :
     ?max_retries:int ->
@@ -196,63 +256,81 @@ module Retry : sig
     ?rate_limit_delay:float ->
     unit ->
     t
-  (** A policy, from {!default}'s values. *)
+  (** [make ()] is {!default} with the values given replaced, as in
+      [make ~max_retries:5 ~max_delay:30. ()]. Raises [Invalid_argument]
+      if a value is negative. *)
 
-  (** {2 What the API says} *)
+  (** {2 The API's retry rules} *)
 
   type verdict =
     | Fail  (** Not retried. *)
     | Retry of { delay : float option; safe : bool }
-        (** Retried after [delay] (the server's), else after backoff.
-            [safe]: the request was not performed, so it is retried
-            whatever its method; otherwise only if it is idempotent. *)
+        (** Retried after [delay], the server's, or else after backoff.
+            When [safe] is true, the request was not performed and is
+            retried whatever its method. Otherwise, it is retried only if
+            it is idempotent. *)
     | Rate_limit of { delay : float option; reset : float option; minimum : float option }
-        (** A rate limit (the request was not performed): retried after
-            [delay] (the server's), or without one after a minimum delay,
-            doubling at each attempt: the policy's
-            ([Retry.t.rate_limit_delay]) if set, else [minimum] (the
-            response's: GitHub's secondary limits call for 60 s), else the
-            API's ([rules.rate_limit_delay]). [reset]: when the limit
-            resets (seconds since the epoch). The error is a
-            {!Rate_limited}. *)
+        (** A rate limit, so the request was not performed. It is retried
+            after [delay], the server's. Without one, the runner waits a
+            minimum delay that doubles at each attempt: the policy's
+            [rate_limit_delay] if set, else [minimum], which the response
+            calls for, else the API's [rate_limit_delay]. GitHub's
+            secondary limits call for 60 s. [reset] is when the limit
+            resets, in seconds since the epoch. The runner reports the
+            failure as a {!Rate_limited} error. *)
   (** How a failed response is retried. *)
 
   type rules = {
     classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
-        (** The verdict on an error response: its status, headers and body
-            ([now]: the current time, in seconds since the epoch).
-            Successful responses that fail to decode are classified too
-            (with their 2xx status). *)
+        (** The verdict on a response that {!of_http} rejects, from its
+            status, headers and body: an error status, or a 2xx response
+            that fails to decode. [now] is the current time, in seconds
+            since the epoch. *)
     rate_limit_delay : float;
         (** The minimum delay after a rate limit for which neither the
-            server nor the classification gives a delay, doubling at each
-            attempt (GitHub's: 60 s); 0 for exponential backoff. *)
+            server nor the verdict gives a delay, in seconds. It doubles at
+            each attempt, and 0 means backoff. GitHub's is 60 s. *)
     retry_all_methods : bool;
-        (** Retry every request after a failure that may have been
-            performed, not only idempotent ones (Cloudflare's and
-            Anthropic's SDKs do). *)
+        (** Whether every request is idempotent, not only [GET], [PUT] and
+            [DELETE] ones. A failure that may have been performed is then
+            retried whatever the method, as Cloudflare's and Anthropic's
+            SDKs do. *)
     idempotency_key : string option;
-        (** A header taking an idempotency key (Stripe's
-            [Idempotency-Key]): runners send a new key with each [POST] and
-            [PATCH] (the same for all its attempts), unless the operation
-            sets one, and retry them as idempotent requests. *)
+        (** A header that takes an idempotency key, such as Stripe's
+            [Idempotency-Key]. The runners then send a new key with each
+            [POST] and [PATCH], the same for all its attempts, unless the
+            request already has one, and count these requests as
+            idempotent. [upload] sends no key. *)
   }
-  (** An API's retry rules ({!API.retry_rules}). *)
+  (** An API's retry rules ({!API.retry_rules}): how its failures are
+      classified, and which requests may be sent again. For example, these
+      rules retry a 409 and count every request as idempotent, as
+      Cloudflare's SDKs do:
+      {[
+        let rules =
+          {
+            Openapi_runner.Retry.default_rules with
+            classify = Openapi_runner.Retry.classify ~conflict:true;
+            retry_all_methods = true;
+          }
+      ]} *)
 
   val classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
   (** The default classification:
-      - {!Rate_limit}: 429 (not 403: in most APIs a permission error; see
-        {!forbidden_rate_limits}). The server's delay: [Retry-After] or
-        [retry-after-ms], else a second after [x-ratelimit-reset] if the
-        remaining count is 0 (epoch seconds; values before 2001 are
-        seconds from now); without either, a message about a secondary
-        rate limit sets [minimum] to 60 s, as GitHub asks, whatever the
-        API's [rate_limit_delay];
-      - [Retry { safe = false }]: 408 and 5xx, with [Retry-After];
-      - [Retry { safe = true }]: 409, with [conflict] (default [false]:
-        a conflict, e.g. GitHub's or Google's; Cloudflare's SDKs retry
-        it);
-      - {!Fail}: anything else. *)
+      - A 429 is a {!Rate_limit}. A 403 is not, since most APIs answer
+        permission errors with it: see {!forbidden_rate_limits}. The delay
+        is the server's: [Retry-After] or [retry-after-ms], or else a
+        second after [x-ratelimit-reset] when [x-ratelimit-remaining] is 0.
+        [x-ratelimit-reset] is in seconds since the epoch, or in seconds
+        from now for values before 2001. Without a delay, a message about a
+        secondary rate limit sets [minimum] to 60 s, as GitHub asks,
+        whatever the API's [rate_limit_delay].
+      - A 408 or a 5xx is [Retry { safe = false }], with the delay of
+        [Retry-After].
+      - A 409 is [Retry { safe = true }] with [~conflict:true]. The default
+        is [false], since a 409 is a conflict in most APIs, such as
+        GitHub's or Google's, but Cloudflare's SDKs retry it.
+      - Anything else is {!Fail}. *)
 
   val forbidden_rate_limits :
     (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
@@ -261,18 +339,17 @@ module Retry : sig
     headers:(string * string) list ->
     string ->
     verdict
-  (** [forbidden_rate_limits base]: [base], except that a 403 with
-      rate-limit evidence ([x-ratelimit-remaining: 0], [Retry-After] or
-      [retry-after-ms], or a message about a secondary rate limit or abuse
-      detection, GitHub's) is a {!Rate_limit}, with the delays of
-      {!val-classify}; any other response goes to [base]. E.g. [{ rules
-      with classify = forbidden_rate_limits rules.classify }], or over
-      [classify ~conflict:true]. *)
+  (** [forbidden_rate_limits base] classifies as [base] does, except that a
+      403 with signs of a rate limit is a {!Rate_limit}, with the delays of
+      {!val-classify}. The signs are GitHub's: [x-ratelimit-remaining: 0],
+      a [Retry-After] or [retry-after-ms] header, or a message about a
+      secondary rate limit or abuse detection. For example, [{ rules with
+      classify = forbidden_rate_limits rules.classify }]. *)
 
   val graphql_rate_limit_codes : string list
-  (** The codes of GraphQL's rate limits: [RATE_LIMITED] (GitHub's
-      [type]), [RATELIMITED] (Linear's [extensions.code]), [THROTTLED]
-      (Shopify's). *)
+  (** The error codes by which GraphQL APIs report a rate limit:
+      [RATE_LIMITED], GitHub's [type]; [RATELIMITED], Linear's
+      [extensions.code]; and [THROTTLED], Shopify's. *)
 
   val graphql_rate_limits :
     ?codes:string list ->
@@ -282,41 +359,47 @@ module Retry : sig
     headers:(string * string) list ->
     string ->
     verdict
-  (** [graphql_rate_limits base]: [base], except that a GraphQL response
-      reporting a rate limit in a 2xx is a {!Rate_limit}: an error whose
-      code ([extensions.code], or else [type]) is one of [codes], by
-      default {!graphql_rate_limit_codes}, or any error with
-      [x-ratelimit-remaining: 0], as GitHub sends. The delay is
-      [Retry-After]'s, or until [x-ratelimit-reset]. The [github] profile's
-      [Api] uses it, and so does graphql-gen's
+  (** [graphql_rate_limits base] classifies as [base] does, except that a
+      2xx GraphQL response that reports a rate limit is a {!Rate_limit}.
+      Such a response has an error whose code is one of [codes], by default
+      {!graphql_rate_limit_codes}, or has errors and
+      [x-ratelimit-remaining: 0], as GitHub sends. An error's code is its
+      [extensions.code], or else its [type]. The delay is [Retry-After]'s,
+      or the time until [x-ratelimit-reset].
+
+      The runners classify a 2xx response only when it fails to decode. The
+      [github] profile's [Api] uses these rules, and so does graphql-gen's
       [Graphql_select_openapi.classify]. *)
 
   val github_rules : rules
-  (** GitHub's: [{ default_rules with classify = forbidden_rate_limits
-      default_rules.classify; rate_limit_delay = 60. }] (its 403 rate
-      limits; 60 s at least after a rate limit without a delay). *)
+  (** GitHub's rules: [{ default_rules with classify =
+      forbidden_rate_limits default_rules.classify; rate_limit_delay =
+      60. }]. A 403 can be a rate limit, and the runner waits at least 60 s
+      after a rate limit without a delay. *)
 
   val default_rules : rules
-  (** {!val-classify} (a 403 is not a rate limit), no minimum delay for
-      rate limits (backoff), only
-      idempotent requests retried after a failure that may have been
-      performed, no idempotency key. *)
+  (** The default rules: {!val-classify}, where a 403 is not a rate limit;
+      backoff after a rate limit without a delay; a failure that may have
+      been performed retried only for idempotent requests; no idempotency
+      key. *)
 
   val transport : verdict
-  (** The verdict on a transport error or a timeout: [Retry { delay = None;
-      safe = false }] (the request may have been performed). *)
+  (** The verdict on a network error or a timeout: [Retry { delay = None;
+      safe = false }], since the request may have been performed. *)
 
   val idempotent_method : meth -> bool
-  (** [GET], [PUT] and [DELETE] (also [HEAD] and [OPTIONS] in HTTP); not
-      [POST] and [PATCH]. *)
+  (** Whether a method is idempotent: true for [GET], [PUT] and [DELETE],
+      false for [POST] and [PATCH]. *)
 
   val prepare : ?rules:rules -> ?idempotent:bool -> 'a op -> http_request -> http_request * bool
-  (** Before the first attempt of an operation's request (from
-      {!to_http}): the request to send at every attempt, with a new
-      idempotency key if the rules take one, and whether it is
-      idempotent: [idempotent] if given (the caller's), else the
-      operation's, else [true] if it has an idempotency key, the rules
-      retry every method or its method is idempotent. *)
+  (** [prepare op r] gets the request [r] of the operation [op], made by
+      {!to_http}, ready for its first attempt. It returns the request to
+      send at every attempt, with a new idempotency key if the rules take
+      one, and whether the request is idempotent. That is [idempotent] if
+      given, the caller's choice; else the operation's [idempotent]; else
+      true when the request has an idempotency key, when the rules count
+      every request as idempotent, or when its method is idempotent.
+      [rules] defaults to {!default_rules}. *)
 
   val decode :
     ?rules:rules ->
@@ -326,270 +409,338 @@ module Retry : sig
     status:int ->
     string ->
     [ `Ok of 'a | `Error of error * verdict ]
-  (** {!of_http}, and the rules' verdict on a failure (whose error is a
-      {!Rate_limited} for a rate limit). [rules] defaults to
-      {!default_rules}. *)
+  (** [decode ~now ~headers op ~status body] decodes a response as
+      {!of_http} does. On a failure, it also gives the rules' verdict, and
+      the error is a {!Rate_limited} when the verdict is a rate limit.
+      [rules] defaults to {!default_rules}. *)
 
   val failure :
     ?rules:rules -> now:float -> headers:(string * string) list -> status:int -> string -> error * verdict
-  (** The error for a non-2xx response with this body, and the verdict. *)
+  (** [failure ~now ~headers ~status body] is the error for a response that
+      failed, whatever the operation, and the rules' verdict. For a 2xx or
+      3xx status, it is an {!Unexpected} error with the verdict {!Fail}. *)
 
   val decide : t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option
-  (** The delay before retrying after attempt number [attempt] (from 1)
-      failed with this verdict, or [None] to give up: after the last retry;
-      after a failure that may have been performed, for a request that is
-      not idempotent; when the server's delay or the rate limit's minimum
-      delay is longer than [max_retry_after]. *)
+  (** [decide policy rules ~idempotent ~attempt verdict] is the delay
+      before the next attempt, after attempt number [attempt], counted from
+      1, failed with [verdict]. It is [None] to give up: after the last
+      retry; after a failure that may have been performed, when the request
+      is not idempotent; and when the server's delay or the rate limit's
+      minimum delay is longer than [max_retry_after]. *)
 
   val retry_after : ?now:float -> (string * string) list -> float option
-  (** The delay the server asks for, in seconds: [retry-after-ms]
-      (milliseconds), or [Retry-After], in seconds or as an HTTP date
-      (with [now], the current time in seconds since the epoch). *)
+  (** [retry_after headers] is the delay the server asks for, in seconds:
+      [retry-after-ms], in milliseconds, or else [Retry-After], in seconds
+      or as an HTTP date. An HTTP date needs [now], the current time in
+      seconds since the epoch. *)
 
   val http_date : string -> float option
-  (** An HTTP date ([Sun, 06 Nov 1994 08:49:37 GMT]), in seconds since the
-      epoch. *)
+  (** [http_date s] reads an HTTP date such as [Sun, 06 Nov 1994 08:49:37
+      GMT], in seconds since the epoch. *)
 
   val delay : t -> attempt:int -> retry_after:float option -> float option
-  (** The delay before retrying after attempt number [attempt] (from 1)
-      failed with a retryable error, or [None] to give up: the server's
-      delay ([retry_after]) if it asked for one, up to [max_retry_after]
-      (beyond it, [None]), else exponential backoff with jitter. *)
+  (** [delay policy ~attempt ~retry_after] is the delay before retrying
+      after attempt number [attempt], counted from 1, failed with an error
+      that may be retried. It is [None] to give up after the last retry.
+      When the server asked for a delay, [retry_after], it is that delay if
+      it is at most [max_retry_after], and [None] otherwise. Without one,
+      it is backoff with jitter. *)
 
   val timed_out : float -> error
+  (** [timed_out timeout] is the {!Transport} error of an attempt that
+      timed out after [timeout] seconds. *)
 end
 
-(** {1 Redirects}
+(** {1 Redirects} *)
 
-    The runners follow redirects themselves (their backends never do), so
-    that all behave the same, as GitHub asks: 301, 302, 307 and 308 with
-    the same method and body, 303 as a [GET] without body; at most
-    {!Redirect.max} in a row; credentials kept only on the same origin.
-    Each one is logged ({!Log.Redirect}), and does not count as a retry.
-    [run], [fold_pages] and [all] follow them, unless the operation's
-    response is [Raw] (operations that only redirect, e.g. GitHub's
-    downloads: their [Location] is the answer); [download] does too
-    (a download wants the body); [exchange] does not; [upload] never does
-    (its body is a stream, which cannot be sent again). Each takes
-    [?follow_redirects] to say otherwise.
+(** How the runners follow redirects.
 
-    With [openapi-lwt-js] in a browser, fetch hides redirects ([redirect:
-    "manual"] gives an opaque response, of status 0), which then fail; in
-    node, fetch gives the redirect itself, which is followed as natively
-    (checked); Cloudflare's workerd is documented to do the same (not
-    checked here). *)
+    The runners follow redirects themselves, never their backends, so that
+    they all behave the same, as GitHub asks. A 301, 302, 307 or 308 keeps
+    the method and the body, and a 303 becomes a [GET] without a body. A
+    runner follows at most {!Redirect.max} redirects in a row, and sends
+    the credentials along only when the redirect stays on the same
+    {b origin}: the same scheme, host and port. Each redirect is logged as
+    a {!Log.Redirect} event, and does not count as a retry.
+
+    [run], [fold_pages], [all] and [download] follow redirects by default.
+    [run], [fold_pages] and [all] do not when the operation's response is
+    [Raw]: such an operation only answers with a redirect, whose
+    [Location] is the answer, as GitHub's downloads do. [exchange] does
+    not follow them, and [upload] never does, since its body is a stream
+    that cannot be sent again. All but [upload] take [?follow_redirects]
+    to change the default.
+
+    With [openapi-lwt-js] in a browser, fetch hides redirects, which then
+    fail. In Node.js, fetch gives the redirect itself, which the runner
+    follows. Cloudflare's workerd is documented to do the same. *)
 module Redirect : sig
   val max : int
-  (** 5. *)
+  (** The most redirects a runner follows in a row: 5. *)
 
   val resolve : base:string -> string -> string option
-  (** [resolve ~base reference]: a [Location] (absolute, or relative to
-      [base], the request's URL), as an absolute URL without fragment
-      (RFC 3986), or [None] if [base] is not absolute. *)
+  (** [resolve ~base reference] is the absolute URL of the [Location]
+      [reference], which may be relative to [base], the request's URL. The
+      fragment is dropped. It is [None] if [base] is not an absolute URL,
+      or if [reference] has a scheme but no [//]. *)
 
   val same_origin : string -> string -> bool
-  (** Same scheme, host (in any case) and port (the scheme's default if
-      none). *)
+  (** [same_origin a b] is whether the URLs [a] and [b] have the same
+      scheme, host and port. Hosts are compared in any case, and a missing
+      port is the scheme's default. *)
 
   val credentials : auth -> string list
-  (** The headers dropped on a redirect to another origin: [Authorization],
-      [Proxy-Authorization], [Cookie], and the headers of [Headers]
-      credentials (lowercase names). *)
+  (** [credentials auth] is the list of headers dropped on a redirect to
+      another origin, in lowercase: [authorization],
+      [proxy-authorization], [cookie], and the headers of [Headers]
+      credentials. *)
 
   val next :
     ?credentials:string list -> http_request -> status:int -> headers:(string * string) list -> http_request option
-  (** The request a response redirects to, if it is a redirect (301, 302,
-      303, 307, 308 with a [Location] to an [http] or [https] URL; a 308
-      without one, as Google's resumable uploads answer, is not, nor a
-      redirect to [file:], [ftp:], ..., which is then the answer): the same request at the new URL,
-      or for a 303 a [GET] without body (nor its [Content-*] headers);
-      without the [credentials] headers (default: those of
-      [credentials (Headers [])]) if it goes to another origin. *)
+  (** [next r ~status ~headers] is the request that a response to [r]
+      redirects to, or [None] if the response is not a redirect.
+
+      A redirect is a 301, 302, 303, 307 or 308 with a [Location] to an
+      [http] or [https] URL. A 308 without [Location], as Google's
+      resumable uploads answer, is not one, nor a redirect to another
+      scheme such as [file:].
+
+      The next request is [r] at the new URL. After a 303, it is a [GET]
+      without a body, nor the headers that describe the body, unless [r]
+      is a [GET] or [HEAD] already. On a redirect to another origin, it
+      drops the headers named in [credentials], by default those of
+      [credentials (Headers [])]. *)
 
   val too_many : status:int -> error
-  (** The error when there are more than {!max} redirects in a row. *)
+  (** [too_many ~status] is the {!Unexpected} error after more than {!max}
+      redirects in a row, where [status] is the last redirect's. *)
 
   val follows : 'a op -> bool
-  (** Whether [run] follows redirects by default: unless the operation's
-      response is [Raw]. *)
+  (** [follows op] is whether [run] follows redirects by default: unless
+      the operation's response is [Raw]. *)
 end
 
-(** {1 Pacing}
+(** {1 Pacing} *)
 
-    How fast a runner's client sends requests, per API ({!API.pacing}):
-    nothing by default. GitHub wants requests serial, and mutations ([POST],
-    [PATCH], [PUT], [DELETE]) at least a second apart. Each attempt is a
-    request (retries and redirects too); the wait does not count in the
-    timeout. *)
+(** How fast a client sends requests.
+
+    An API's [Api] module can {b pace} requests ({!API.pacing}): cap how
+    many are in flight at once, how many of them are mutations, and how
+    often a mutation starts. A {b mutation} is a request with any method
+    but [GET], [HEAD] and [OPTIONS]. Nothing is paced by default. GitHub
+    asks for requests to be sent in series, and for mutations to be at
+    least a second apart.
+
+    Each attempt is paced, retries and redirects included. The time spent
+    waiting does not count in the timeout. *)
 module Pacing : sig
   type t = {
-    max_concurrent : int option;  (** Requests in flight at once, at most ([None]: no limit). *)
-    max_concurrent_mutations : int option;  (** Mutations in flight at once, at most. *)
-    mutation_interval : float;  (** Seconds between the starts of two mutations (0: none). *)
+    max_concurrent : int option;  (** The most requests in flight at once, or [None] for no limit. *)
+    max_concurrent_mutations : int option;  (** The most mutations in flight at once, or [None] for no limit. *)
+    mutation_interval : float;  (** The least time between the starts of two mutations, in seconds, or 0. *)
   }
 
   val none : t
   (** No limit. *)
 
   val make : ?max_concurrent:int -> ?max_concurrent_mutations:int -> ?mutation_interval:float -> unit -> t
+  (** [make ()] paces requests with the limits given, and no other.
+      Raises [Invalid_argument] if a count is less than 1 or the interval
+      is negative. *)
 
   val mutating : string -> bool
-  (** Any method but [GET], [HEAD] and [OPTIONS]. *)
+  (** [mutating meth] is whether a request with the method [meth] is a
+      mutation: any method but [GET], [HEAD] and [OPTIONS], in any
+      case. *)
 
   type schedule
-  (** When the next mutation may start; safe to share between domains. *)
+  (** When the next mutation may start. A schedule may be shared between
+      domains. *)
 
   val schedule : unit -> schedule
+  (** A schedule where a mutation may start at once. *)
 
   val reserve : t -> schedule -> now:float -> float
-  (** [reserve t s ~now]: how long to wait before starting a mutation, the
-      start being reserved (the next one comes [mutation_interval] later). *)
+  (** [reserve pacing s ~now] is how long to wait, from [now], before
+      starting a mutation. It reserves that start: the next mutation may
+      start [mutation_interval] seconds later. *)
 end
 
-(** {1 Poll intervals and conditional requests} *)
+(** {1 Polling and conditional requests} *)
 
 val poll_interval : (string * string) list -> float option
-(** GitHub's [X-Poll-Interval] (seconds): how long to wait before polling
-    again (notifications, events), from a response's headers (see the
-    runners' [?on_response]). *)
+(** [poll_interval headers] is GitHub's [X-Poll-Interval], in seconds,
+    from a response's headers: how long to wait before polling for
+    notifications or events again. The runners' [?on_response] gives a
+    response's headers. *)
 
-(** Conditional requests, for a client's cache ([Client.make ?cache]):
-    a [GET] whose earlier answer had an [ETag] (or [Last-Modified]) is sent
-    with [If-None-Match] (or [If-Modified-Since]); a [304] then gives the
-    stored response, decoded as if it had been received (logged as a
-    {!Log.Response} with [cached]). GitHub does not count such [304]s
-    against its primary rate limit (with credentials).
+(** A response cache, for conditional requests.
 
-    Entries are keyed by method, URL and a digest of every request header
-    (credentials, [Accept], ...): different users or representations do
-    not share them. Only [2xx] responses with an [ETag] or [Last-Modified]
-    are stored, not those with [Cache-Control: no-store]; a request whose
-    caller set [If-None-Match] or [If-Modified-Since] is left alone; the
-    cache is never used without a [304]. [run], [fold_pages] and [all]
-    use it, not [download], [exchange] nor [upload]. *)
+    A client made with a cache, as in [Client.make ~cache], sends
+    {b conditional requests}. When it has stored the answer to a [GET],
+    with an [ETag] or a [Last-Modified] header, it sends that request again
+    with [If-None-Match] or [If-Modified-Since]. If the server replies
+    [304 Not Modified], the runner decodes the stored answer, its headers
+    updated by the 304's, as if the server had sent it again. It logs the
+    response as a {!Log.Response} event with [cached] set. GitHub does
+    not count such replies against its primary rate limit, for requests
+    with credentials.
+
+    Entries are keyed by method, URL, and a digest of every request header,
+    credentials and [Accept] included, so different users and different
+    representations never share one. Only 2xx responses with an [ETag] or a
+    [Last-Modified] header are stored, and not those with [Cache-Control:
+    no-store]. A request that already has [If-None-Match] or
+    [If-Modified-Since] does not use the cache. A stored response is only
+    used after a 304. [run], [fold_pages] and [all] use the cache, but not
+    [download], [exchange] or [upload]. *)
 module Cache : sig
   type entry = { status : int; headers : (string * string) list; body : string }
+  (** A stored response: its status, headers and body. *)
 
   type t = { find : string -> entry option; add : string -> entry -> unit }
-  (** A store (keys are opaque strings); it must be safe to share between
-      the client's users (domains, with Eio). *)
+  (** A store of entries, by key. Keys are opaque strings. A store must be
+      safe to share between the users of a client, which can be several
+      domains with Eio. *)
 
   val lru : ?size:int -> ?max_body:int -> unit -> t
-  (** In memory: at most [size] entries (default 256), the least recently
-      used going first, of at most [max_body] bytes each (default 1 MiB);
-      protected by a mutex on OCaml 5. On OCaml 4.14 there is no lock: use
-      it from one thread (the runners use it from their scheduler's
-      thread). *)
+  (** [lru ()] is a store in memory of at most [size] entries, by default
+      256, which drops the least recently used first. It stores no body of
+      more than [max_body] bytes, by default 1 MiB. On OCaml 5, a mutex
+      protects it. On OCaml 4.14, nothing does: use it from one thread
+      only, as the runners do. *)
 
   val key : http_request -> string
-  (** An entry's key: the method, the URL (with its query) and the MD5
-      digest (hex) of every request header (names in lower case, sorted),
-      separated by spaces. MD5 is not meant to resist chosen collisions:
-      do not share one store between users who do not trust each other.
-      Credentials carried in the URL (an API key as a query parameter) are
-      in the key in clear: mind it if the store is persisted or shared. *)
+  (** [key r] is the key of the request [r]. It holds the method and the
+      URL with its query, and an MD5 digest of all the headers. MD5 does
+      not resist deliberate collisions: do not share a store between users who
+      do not trust each other. Credentials carried in the URL, such as an
+      API key in a query parameter, appear in the key in clear: mind it if
+      the store is persisted or shared. *)
 
   val prepare :
     t option ->
     http_request ->
     http_request * (status:int -> headers:(string * string) list -> string -> (int * (string * string) list * string) * bool)
-  (** [prepare cache r]: the request to send (with validators), and what
-      to make of its response: the response to decode (the stored one on a
-      [304]), and whether it came from the cache. Stores what it may. *)
+  (** [prepare cache r] is the request to send, with the conditional
+      headers when the cache has an answer, and a function that takes the
+      response. That function stores what it may, and gives the response
+      to decode, the stored one after a 304, and whether it came from the
+      cache. *)
 end
 
-(** {1 Logging and settings} *)
+(** {1 Logs and settings} *)
 
-(** What the runners report, to a [log] function: requests, responses,
-    retries and failures. Request headers (credentials) are never
-    reported; of response headers, only rate-limit headers and request
-    ids. *)
+(** What the runners report to a logger.
+
+    A {b logger} is a function that receives {!Log.event}s: requests,
+    responses, retries, failures and redirects. The events never contain
+    request headers, which hold the credentials. Of the response headers,
+    they keep the rate-limit headers and request ids only. *)
 module Log : sig
   type event =
-    | Request of { meth : string; url : string; attempt : int }  (** About to be sent. *)
+    | Request of { meth : string; url : string; attempt : int }
+        (** A request about to be sent, where [attempt] counts from 1. *)
     | Response of {
         meth : string;
         url : string;
         attempt : int;
         status : int;
-        duration : float;  (** seconds *)
+        duration : float;  (** In seconds. *)
         headers : (string * string) list;
             (** The response's rate-limit headers and request ids
-                ({!rate_limit_headers}): e.g. to pace requests on
-                [x-ratelimit-remaining]. *)
-        cached : bool;  (** A 304 answered from the client's cache ({!Cache}). *)
-      }
+                ({!rate_limit_headers}), for example to slow down when
+                [x-ratelimit-remaining] runs low. *)
+        cached : bool;  (** Whether the response is a 304 answered from the client's cache ({!Cache}). *)
+      }  (** A response received. *)
     | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
-    | Failure of { meth : string; url : string; attempt : int; error : error }  (** Given up. *)
+        (** A failed attempt, retried after [delay] seconds. *)
+    | Failure of { meth : string; url : string; attempt : int; error : error }
+        (** A failure, after the last attempt. *)
     | Redirect of { meth : string; url : string; attempt : int; status : int; location : string }
-        (** A redirect followed, to [location] (absolute). *)
+        (** A redirect followed, to [location], an absolute URL. *)
 
   val pp : Format.formatter -> event -> unit
+  (** Prints an event on one line, for people. *)
+
   val to_stderr : ?name:string -> event -> unit
-  (** On stderr, after [[name]] (default ["openapi"]). *)
+  (** [to_stderr e] prints [e] on stderr, after [name] in brackets, by
+      default ["openapi"]. *)
 
   val from_env :
     ?var:string -> ?name:string -> ?getenv:(string -> string option) -> unit -> (event -> unit) option
-  (** [var=debug] (default [OPENAPI_LOG]): every event, on stderr (see
-      {!to_stderr}); [info]: retries and failures. *)
+  (** [from_env ()] is the logger that an environment variable asks for,
+      [OPENAPI_LOG] or [var]. With [debug], it prints every event on stderr
+      ({!to_stderr}); with [info], only retries and failures. Otherwise,
+      there is no logger. [getenv] reads the variable, by default with
+      [Sys.getenv_opt]. *)
 
   val resolver : (unit -> (event -> unit) option) -> (event -> unit) option -> (event -> unit) option
-  (** [resolver from_env log] is [log] if given, or the logger [from_env]
-      gives (computed once, by the first call without one). *)
+  (** [resolver from_env] is a function that returns the logger it is
+      given, and without one, the logger [from_env ()] gives. That logger
+      is computed once, by the first call without a logger. *)
 
   val resolve : (event -> unit) option -> (event -> unit) option
-  (** The {!resolver} of {!from_env}'s default. *)
+  (** The {!resolver} of {!from_env}'s default, [OPENAPI_LOG]. *)
 
   (** {2 Secrets in URLs}
 
-      URLs may hold credentials in their query (an API key, a signed URL's
-      signature, Google's resumable upload [upload_id]): the runners
-      replace the values of an API's list of query parameters
-      ({!API.log_redact}) in every event's URLs. *)
+      URLs may carry credentials in their query: an API key, a signed URL's
+      signature, or the [upload_id] of Google's resumable uploads. The
+      runners replace the values of the API's list of query parameters
+      ({!API.log_redact}) in the URLs of every event. *)
 
   val default_redact : string list
-  (** [key], [api_key], [apikey], [access_token], [token], [upload_id],
-      [signature], [sig], [x-amz-signature], [x-amz-credential],
-      [x-amz-security-token], [x-goog-signature], [x-goog-credential],
-      [client_secret], [password]. *)
+  (** The query parameters redacted by default: [key], [api_key], [apikey],
+      [access_token], [token], [upload_id], [signature], [sig],
+      [x-amz-signature], [x-amz-credential], [x-amz-security-token],
+      [x-goog-signature], [x-goog-credential], [client_secret] and
+      [password]. *)
 
   val redact_url : string list -> string -> string
-  (** [redact_url names url]: [url] with the values of the query
-      parameters named in [names] (in any case, after percent-decoding)
-      replaced by [REDACTED]. *)
+  (** [redact_url names url] is [url] with the value of each query
+      parameter named in [names] replaced by [REDACTED]. Names are compared
+      in any case, after percent-decoding. *)
 
   val map_url : (string -> string) -> event -> event
-  (** An event with its URLs (and a redirect's [location]) mapped. *)
+  (** [map_url f e] is the event [e] with [f] applied to its URLs, a
+      redirect's [location] included. *)
 
   val redacting : string list -> (event -> unit) option -> (event -> unit) option
-  (** A logger receiving events whose URLs are redacted ({!redact_url}). *)
+  (** [redacting names log] is the logger [log], receiving events whose
+      URLs are redacted ({!redact_url}). *)
 end
 
-(** Settings for a runner's client ([Openapi_lwt.Client],
-    [Openapi_eio.Client], [Openapi_async.Client]). *)
+(** The settings of a runner's client: [Openapi_lwt.Client],
+    [Openapi_eio.Client] or [Openapi_async.Client]. *)
 module Config : sig
   type t = {
     auth : auth;
     base_url : string option;
-        (** Overrides the operations' own base URLs ([op.base_url]). Default:
-            theirs, else the API's ({!API.base_url}). *)
-    timeout : float;  (** Per attempt, in seconds (default 60). *)
-    retry : Retry.t;
+        (** A base URL for every request, which overrides the operations'
+            own, [op.base_url]. Without it, a request goes to its
+            operation's base URL, or else to the API's ({!API.base_url}). *)
+    timeout : float;  (** The timeout of each attempt, in seconds. The default is 60 s. *)
+    retry : Retry.t;  (** The retry policy, by default {!Retry.default}. *)
     log : (Log.event -> unit) option;
-    user_agent : string option;  (** Prepended to the [User-Agent], e.g. ["my-app/1.2"]. *)
+    user_agent : string option;  (** An application's name and version, put before the library's in the [User-Agent], such as ["my-app/1.2"]. *)
   }
 
   val make :
     ?base_url:string -> ?timeout:float -> ?retry:Retry.t -> ?log:(Log.event -> unit) -> ?user_agent:string -> auth -> t
+  (** [make auth] is the settings with the credentials [auth] and the
+      values given. *)
 end
 
-(** {1 I/O libraries}
+(** {1 Code written once for every runner}
 
-    What code written once for every runner (e.g. the REST implementations
-    of Cloudflare's services) needs from an I/O library: [Openapi_lwt.Io],
-    [Openapi_eio.Io] ([type 'a t = 'a], direct style) and
-    [Openapi_async.Io]. *)
+    Code that works with every runner, such as the REST implementations of
+    Cloudflare's services, is a functor over these signatures. Each runner
+    gives its own [Io] and [Runner] modules, as [Openapi_lwt.Io] and
+    [Openapi_lwt.Runner]. With [Openapi_eio], [type 'a t = 'a]: the code
+    runs in direct style. *)
 
+(** What such code needs from an I/O library. *)
 module type IO = sig
   type 'a t
 
@@ -604,61 +755,68 @@ module type IO = sig
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
 end
 
-(** A runner, as seen by such code: [Openapi_lwt.Runner],
-    [Openapi_eio.Runner], [Openapi_async.Runner]. *)
+(** A runner, as such code sees it. *)
 module type RUNNER = sig
   module Io : IO
 
   type client
-  (** The runner's client ([Openapi_lwt.Client.t], ...): credentials and
-      settings (base URL, timeout, retries, logger, User-Agent). *)
+  (** The runner's client, with its credentials and settings. *)
 
   val run : client -> 'a op -> ('a, error) result Io.t
-  (** Run an operation, with the client's settings. *)
+  (** [run client op] runs the operation [op] with the client's settings.
+      A failure that the runner reports with {!Openapi_runner.exception-Error}
+      gives [Error]. *)
 end
 
 (** {1 APIs}
 
-    What a runner needs to know of an API besides its operations: the
-    runners are functors over it ([Openapi_lwt.Make], ...), and their
-    default instance is {!Default_api}'s. *)
+    What a runner needs to know of an API beyond its operations. The
+    runners are functors over it, as [Openapi_lwt.Make], and each
+    generated library has an [Api] module of this type, made with
+    {!Env_api}. Each runner module is itself the instance for
+    {!Default_api}. *)
 
+(** An API, as the runners see it. *)
 module type API = sig
   val base_url : string option
-  (** The default base URL, if the API has one: that of operations
-      without one of their own ([op.base_url]), unless a [~base_url] or a
-      client's is given (see {!Openapi_runtime.request_base_url}).
-      Without it, the runners need a [base_url]. *)
+  (** The API's base URL, if it has one: the URL that the paths of its
+      operations are relative to. An operation with a base URL of its own,
+      [op.base_url], uses its own. A [~base_url] given to a runner, or a
+      client's, overrides both ({!Openapi_runtime.request_base_url}).
+      Without any of them, the runners raise [Invalid_argument]. *)
 
   val user_agent : string
   (** The library's part of the [User-Agent]. *)
 
   val headers : (string * string) list
-  (** Headers sent with every request (e.g. an API version), unless the
-      credentials, the operation or a call's [?headers] set them (see
-      {!Openapi_runner.with_headers}). A [Content-Type] or a [User-Agent]
-      here is ignored: a body's and the computed one win (the API's part
-      of the latter is {!user_agent}). *)
+  (** Headers sent with every request, such as an API version, unless the
+      credentials, the operation or a call's [?headers] set them
+      ({!Openapi_runner.with_headers}). A [Content-Type] or [User-Agent]
+      here is ignored: the body's and the computed one are sent instead.
+      The API's part of the latter is {!user_agent}. *)
 
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
-  (** The logger, if none is given (see {!Openapi_runner.Log.resolver}). *)
+  (** [log l] is [l] when it is a logger, and otherwise the API's default
+      logger, usually from an environment variable
+      ({!Openapi_runner.Log.resolver}). *)
 
   val pacing : Pacing.t
-  (** How fast requests are sent: {!Openapi_runner.Pacing.none}, or e.g.
-      GitHub's (a few requests at once, mutations one at a time and a
-      second apart). Each client ([Client.t]) paces its own requests, and
-      the functions without client share one pacing per runner instance
-      ([Make (A)]). *)
+  (** How fast requests are sent: {!Openapi_runner.Pacing.none}, or limits
+      such as GitHub's, which allow a few requests at once, and mutations
+      one at a time and a second apart. Each client paces its own
+      requests, and the functions without a client share one pacing for
+      each runner made by [Make]. *)
 
   val log_redact : string list
-  (** The query parameters whose values are replaced in log events' URLs
-      (see {!Openapi_runner.Log.redact_url}):
-      {!Openapi_runner.Log.default_redact}, or more, or [[]]. *)
+  (** The query parameters whose values are replaced in the URLs of log
+      events ({!Openapi_runner.Log.redact_url}): usually
+      {!Openapi_runner.Log.default_redact}, or more, or none. *)
 
   val retry_rules : Retry.rules
-  (** How the API's failures are retried: {!Openapi_runner.Retry.default_rules}, or e.g.
-      Cloudflare's (409 and every method retried), GitHub's (60 s after a
-      secondary rate limit), Stripe's (an [Idempotency-Key]). *)
+  (** How the API's failures are retried: {!Openapi_runner.Retry.default_rules},
+      or rules such as Cloudflare's, which retry 409 and every method;
+      GitHub's, which wait 60 s after a secondary rate limit; or Stripe's,
+      which send an [Idempotency-Key]. *)
 
   val config_from_env :
     ?getenv:(string -> string option) ->
@@ -668,43 +826,50 @@ module type API = sig
     ?user_agent:string ->
     unit ->
     Config.t
-  (** Settings from environment variables ([Client.from_env]). *)
+  (** [config_from_env ()] is a client's settings, from environment
+      variables, for [Client.from_env]. [getenv] reads them, by default
+      with [Sys.getenv_opt]. Raises [Failure] when no credentials are set
+      for an API that takes some. *)
 end
 
-(** An API configured by environment variables: its credentials, the first
-    of [credentials] that is set (e.g. [[("GITHUB_TOKEN", fun t -> Token t)]]),
-    [NAME_BASE_URL] and [NAME_LOG] (see
-    {!Log.from_env}), {!Openapi_runner.Retry.default_rules},
-    {!Openapi_runner.Pacing.none} and {!Openapi_runner.Log.default_redact}. Generated libraries
-    have one, [Api].
+(** An API configured by environment variables, where [NAME] is the
+    [name] parameter, such as [GITHUB]:
+    - its credentials are those of the first variable of [credentials]
+      that is set, such as [[("GITHUB_TOKEN", fun t -> Token t)]];
+    - [NAME_BASE_URL] sets its base URL;
+    - [NAME_LOG] turns on logs ({!Log.from_env}).
 
-    [NAME_BASE_URL], if set (and not blank), applies wherever the API's
-    base URL does, as [NAME_LOG] applies wherever no logger is given:
-    - it is the API's base URL ([base_url], instead of the parameter's),
-      that of operations without their own, with the runners' functions
-      and every client, unless a [~base_url] or a client's base URL is
-      given;
-    - with [config_from_env] ([Client.from_env]), it is also the client's
-      base URL, which overrides the operations' own ones too (Google's
-      APIs have one per operation), as a [~base_url] would.
+    The rest is the default: {!Retry.default_rules}, {!Pacing.none},
+    {!Log.default_redact} and {!default_user_agent}. Each generated library
+    has such a module, [Api].
 
-    An explicit base URL ([~base_url], [Client.make ~base_url]) always
-    wins. [NAME_BASE_URL] is read once, when the functor is applied
-    ([base_url] is a value), [NAME_LOG] on the first request without a
-    logger, and both again by each [config_from_env] (from its
-    [?getenv]).
+    [NAME_BASE_URL], when it is set and not blank, applies wherever the
+    API's base URL does, as [NAME_LOG] applies wherever no logger is
+    given:
+    - It is the API's [base_url], instead of the parameter's. That is the
+      base URL of the operations without their own, with every runner
+      function and client, unless a [~base_url] or a client's base URL is
+      given.
+    - With [config_from_env], which [Client.from_env] uses, it is also the
+      client's base URL. That one overrides the operations' own base URLs
+      too, as a [~base_url] would. Google's APIs have one per operation.
 
-    So [base_url] is [NAME_BASE_URL] when it is set, whatever the
-    parameter: an API that must keep no default base URL (one whose
-    operations all carry their own, as Google's) sets
-    [let base_url = None] after the include; [config_from_env] still reads
-    [NAME_BASE_URL] for a client's base URL.
+    A base URL given explicitly, with [~base_url] or [Client.make
+    ~base_url], always wins. [NAME_BASE_URL] is read once, when the functor
+    is applied. [NAME_LOG] is read once, the
+    first time a logger is needed and none is given. [config_from_env]
+    reads both again, with its [getenv].
 
-    Its other values can be replaced: the runners take them from the
-    module they are given, and nothing in [Env_api] depends on them. For
-    instance, an SDK's library part of the [User-Agent], its retry rules
-    and its pacing (as generated [Api]s do with a profile's [retry_rules]
-    and [pacing]):
+    So [base_url] is [NAME_BASE_URL] whenever it is set, whatever the
+    parameter. An API that must have no default base URL, because all its
+    operations have their own as Google's do, sets [let base_url = None]
+    after the include. [config_from_env] still reads [NAME_BASE_URL] for a
+    client's base URL.
+
+    The other values can be replaced too: the runners take them from the
+    module they are given, and nothing in [Env_api] depends on them. This
+    [Api] module sets its own [User-Agent], retry rules and pacing, as
+    generated [Api] modules do with a profile's:
     {[
       module Api : Openapi_runner.API = struct
         include Openapi_runner.Env_api (struct
@@ -720,20 +885,24 @@ end
       end
     ]} *)
 module Env_api (_ : sig
-  val name : string  (** e.g. ["GITHUB"] *)
+  val name : string  (** The prefix of the variables, such as ["GITHUB"]. *)
 
   val base_url : string option
+  (** The API's default base URL. *)
 
   val credentials : (string * (string -> auth)) list
-  (** Environment variables holding credentials, by preference, and the
-      credentials each gives; [[]] for an API without credentials. *)
+  (** The variables that hold credentials, by preference, each with a
+      function that makes the credentials from its value; [[]] for an API
+      without credentials. *)
 
   val headers : (string * string) list
+  (** The API's default headers ({!API.headers}). *)
 end) : API
 
 module Default_api : API
-(** [OPENAPI_TOKEN] (a bearer token), [OPENAPI_BASE_URL], [OPENAPI_LOG], no
-    default base URL but [OPENAPI_BASE_URL]. *)
+(** The default API, which the runner modules use: credentials from
+    [OPENAPI_TOKEN], a bearer token; a base URL from [OPENAPI_BASE_URL],
+    and none without it; logs from [OPENAPI_LOG]. *)
 
 (**/**)
 

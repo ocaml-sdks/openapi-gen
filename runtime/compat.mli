@@ -1,19 +1,20 @@
-(* What differs between OCaml 5 and OCaml 4.14 (dune picks
-   compat.ocaml5.ml or compat.ocaml4.ml by the compiler's version). *)
+(* What differs between OCaml 5 and OCaml 4.14. dune copies
+   compat.ocaml5.ml or compat.ocaml4.ml to compat.ml, by the compiler's
+   version. *)
 
-(* A value per domain, made on first use in each domain. On OCaml 4.14
-   (one domain), a single value, made on first use. *)
+(* A value per domain, made on first use in each domain. On OCaml 4.14,
+   which has one domain, a single value, made on first use. *)
 type 'a key
 
 val new_key : (unit -> 'a) -> 'a key
 val get : 'a key -> 'a
 
-(* A lock around [f]: a mutex on OCaml 5. None on OCaml 4.14, where Mutex
-   belongs to the threads library, which js_of_ocaml and wasm_of_ocaml
-   programs cannot link (no caml_thread_initialize). What it protects (the
-   response cache) is then assumed to be used from one thread: the Lwt
-   runners use it from the Lwt thread (the curl backend's worker thread
-   hands its events back to that thread). *)
+(* A lock around [f]: a mutex on OCaml 5. On OCaml 4.14 there is none:
+   Mutex belongs to the threads library there, which js_of_ocaml and
+   wasm_of_ocaml programs cannot link. What it protects, the response
+   cache, is then used from one thread: the runners use it from their
+   scheduler's thread, to which the libcurl worker thread hands its events
+   back. *)
 type lock
 
 val lock : unit -> lock
