@@ -403,6 +403,20 @@ let run ~now ~sleep ~base_url =
               (Openapi_lwt.upload ~base_url ~timeout:5. ~length:(-1) ~auth (Lwt_stream.of_list [ "abc" ]) upload_op))
           (function Invalid_argument _ -> Lwt.return "ok, rejected" | e -> Lwt.fail e))
   in
+  let http_status status f =
+    Lwt.catch
+      (fun () -> Lwt.map (Printf.sprintf "error: ok, %d bytes") (Lwt.bind (f ()) read_all))
+      (function Openapi_lwt.Error e -> Lwt.return (Check_headers.http_status status e) | e -> Lwt.fail e)
+  in
+  let* () =
+    scase "download, 400, long body stalled" (fun () ->
+        http_status 400 (fun () -> Openapi_lwt.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stallbig")))
+  in
+  let* () =
+    scase "download, 302, its body stalled" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stall302") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

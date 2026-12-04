@@ -362,6 +362,11 @@ let () =
         Printf.sprintf "error: sent, server saw %d bytes"
           (Openapi_eio.upload ~base_url ~timeout:5. ~length:(-1) ~auth client (Eio.Flow.string_source "abc") upload_op)
       with Invalid_argument _ -> "ok, rejected");
+  let http_status status f = try "error: " ^ f () with R.Error e -> Check_headers.http_status status e in
+  scase "download, 400, long body stalled" (fun () ->
+      http_status 400 (fun () -> Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stallbig") read_all));
+  scase "download, 302, its body stalled" (fun () ->
+      Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stall302") read_all);
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

@@ -953,3 +953,7 @@ val upload_content_type : ?content_type:string -> 'a op -> string
 (* Raises [Invalid_argument] if the length of a runner's upload is
    negative. *)
 val check_upload_length : int option -> unit
+
+(* What errors keep of a body, 64 KiB: what a download reads of an error
+   response. *)
+val max_error_body : int

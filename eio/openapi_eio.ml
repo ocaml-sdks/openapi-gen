@@ -91,7 +91,20 @@ let guarded f =
 
 let resp_status resp = Cohttp.Code.code_of_status (Http.Response.status resp)
 let resp_headers resp = Http.Header.to_list (Http.Response.headers resp)
-let read_all body = Eio.Buf_read.(parse_exn take_all) body ~max_size:max_int
+
+(* The first [max] bytes of [source], the rest left unread. *)
+let read_prefix ~max source =
+  let buf = Buffer.create 1024 and chunk = Cstruct.create 65536 in
+  let rec loop () =
+    if Buffer.length buf < max then
+      match Eio.Flow.single_read source chunk with
+      | n ->
+          Buffer.add_string buf (Cstruct.to_string ~len:(Int.min n (max - Buffer.length buf)) chunk);
+          loop ()
+      | exception End_of_file -> ()
+  in
+  loop ();
+  Buffer.contents buf
 
 (* The headers framing a request body, set here: given only a
    Content-Range (a ranged upload), the http library takes it for the
@@ -667,13 +680,21 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
             | exception (R.Error _ as e) -> raise e
             | exception e -> `Raise (e, Printexc.get_raw_backtrace ()))
           else
-            match guarded (fun () -> with_idle t ~idle:timeout (fun touch -> read_all (touching_source ~touch body))) with
-            | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
-            | Ok body -> (
+            match redirect ~status:s ~headers:hs with
+            | Some next ->
+                (* A redirect's body is not needed: the connection is
+                   closed with the attempt's switch. *)
                 response ~status:s ~headers:hs;
-                match redirect ~status:s ~headers:hs with
-                | Some next -> `Outcome (L.Redirect (s, next))
-                | None ->
+                `Outcome (L.Redirect (s, next))
+            | None -> (
+                (* An error's body, up to what the error keeps. *)
+                match
+                  guarded (fun () ->
+                      with_idle t ~idle:timeout (fun touch -> read_prefix ~max:R.max_error_body (touching_source ~touch body)))
+                with
+                | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
+                | Ok body ->
+                    response ~status:s ~headers:hs;
                     let e, verdict = R.Retry.failure ~rules ~now:(Eio.Time.now t.clock) ~headers:hs ~status:s body in
                     `Outcome (L.Failed (e, verdict))))
 

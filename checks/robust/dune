@@ -6,7 +6,7 @@
  (name robust_check_headers)
  (modules check_headers)
  (wrapped false)
- (libraries openapi-runtime jsont))
+ (libraries openapi-runtime openapi-runtime.runner jsont))
 
 (library
  (name robust_check)

@@ -249,11 +249,30 @@ let watched ~idle ~abort chunks =
 
 let read_all s = Lwt.map (String.concat "") (Lwt_stream.to_list s)
 
-(* The body of an error response, under the timeout as an idle timeout. *)
-let read_error_body ~timeout ~abort chunks =
-  let body, _ = watched ~idle:timeout ~abort (transport_errors chunks) in
+(* The first [max] bytes of [s]; [close ()] once they are read. *)
+let read_prefix ~max ~close s =
+  let buf = Buffer.create 1024 in
+  let rec loop () =
+    if Buffer.length buf >= max then begin
+      close ();
+      Lwt.return (Buffer.sub buf 0 max)
+    end
+    else
+      Lwt.bind (Lwt_stream.get s) (function
+        | None -> Lwt.return (Buffer.contents buf)
+        | Some c ->
+            Buffer.add_string buf c;
+            loop ())
+  in
+  loop ()
+
+(* The body of a response, under the timeout as an idle timeout; with
+   [max], its first [max] bytes, the rest left unread (the transfer is
+   aborted). *)
+let read_error_body ?max ~timeout ~abort chunks =
+  let body, close = watched ~idle:timeout ~abort (transport_errors chunks) in
   Lwt.catch
-    (fun () -> Lwt.map Result.ok (read_all body))
+    (fun () -> Lwt.map Result.ok (match max with None -> read_all body | Some max -> read_prefix ~max ~close body))
     (function
       | Lwt.Canceled -> Lwt.fail Lwt.Canceled
       | R.Error (R.Transport m) -> Lwt.return (Stdlib.Error (`Transport m))
@@ -276,15 +295,20 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
           let body, close = watched ~idle:timeout ~abort (transport_errors chunks) in
           Lwt.return (L.Done { status = s_status; headers = s_headers; body; close })
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
-          let* body_res = read_error_body ~timeout ~abort chunks in
-          match body_res with
-          | Stdlib.Error (`Transport msg) -> Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
-          | Stdlib.Error (`Error e) -> Lwt.return (L.Failed (e, R.Retry.transport))
-          | Ok body -> (
+          match redirect ~status:s_status ~headers:s_headers with
+          | Some next ->
+              (* A redirect's body is not needed. *)
+              abort ();
               response ~status:s_status ~headers:s_headers;
-              match redirect ~status:s_status ~headers:s_headers with
-              | Some next -> Lwt.return (L.Redirect (s_status, next))
-              | None ->
+              Lwt.return (L.Redirect (s_status, next))
+          | None -> (
+              (* An error's body, up to what the error keeps. *)
+              let* body_res = read_error_body ~max:R.max_error_body ~timeout ~abort chunks in
+              match body_res with
+              | Stdlib.Error (`Transport msg) -> Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
+              | Stdlib.Error (`Error e) -> Lwt.return (L.Failed (e, R.Retry.transport))
+              | Ok body ->
+                  response ~status:s_status ~headers:s_headers;
                   let e, verdict = R.Retry.failure ~rules ~now:(Openapi_http.now ()) ~headers:s_headers ~status:s_status body in
                   Lwt.return (L.Failed (e, verdict)))))
 

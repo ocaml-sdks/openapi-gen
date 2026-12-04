@@ -415,6 +415,22 @@ let main () =
         | Error (Invalid_argument _) -> return "ok, rejected"
         | Error e -> raise e)
   in
+  let http_status status f =
+    let* r = Monitor.try_with ~extract_exn:true (fun () -> Deferred.bind (f ()) ~f:read_all) in
+    match r with
+    | Ok s -> return ("error: " ^ s)
+    | Error (R.Error e) -> return (Check_headers.http_status status e)
+    | Error e -> raise e
+  in
+  let* () =
+    scase "download, 400, long body stalled" (fun () ->
+        http_status 400 (fun () -> Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stallbig")))
+  in
+  let* () =
+    scase "download, 302, its body stalled" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stall302") in
+        read_all d)
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

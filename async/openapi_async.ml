@@ -171,6 +171,26 @@ let read_body t ~idle =
   let* f = outcome t in
   return (Result.map (fun () -> String.concat "" chunks) f)
 
+(* The first [max] bytes of the body, under the idle timeout; the rest is
+   left unread (the transfer is aborted). *)
+let read_body_prefix t ~idle ~max =
+  watch t ~idle;
+  let buf = Buffer.create 1024 in
+  let rec loop () =
+    if Buffer.length buf >= max then begin
+      abort_with t (R.Transport "download closed");
+      return (Ok (Buffer.sub buf 0 max))
+    end
+    else
+      let* r = Pipe.read t.chunks in
+      match r with
+      | `Eof -> Deferred.map (outcome t) ~f:(Result.map (fun () -> Buffer.contents buf))
+      | `Ok c ->
+          Buffer.add_string buf c;
+          loop ()
+  in
+  loop ()
+
 (* The whole response. *)
 let send ?upload ~idempotent ~timeout r =
   let t = start ?upload ~idempotent r in
@@ -330,14 +350,19 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
           watch t ~idle:timeout;
           return (L.Done { status; headers; body = t.chunks; transfer = outcome t })
       | Ok (status, headers) -> (
-          let* body_res = read_body t ~idle:timeout in
-          match body_res with
-          | Error e -> return (L.Failed (e, R.Retry.transport))
-          | Ok body -> (
+          match redirect ~status ~headers with
+          | Some next ->
+              (* A redirect's body is not needed. *)
+              abort_with t (R.Transport "download closed");
               response ~status ~headers;
-              match redirect ~status ~headers with
-              | Some next -> return (L.Redirect (status, next))
-              | None ->
+              return (L.Redirect (status, next))
+          | None -> (
+              (* An error's body, up to what the error keeps. *)
+              let* body_res = read_body_prefix t ~idle:timeout ~max:R.max_error_body in
+              match body_res with
+              | Error e -> return (L.Failed (e, R.Retry.transport))
+              | Ok body ->
+                  response ~status ~headers;
                   let e, verdict = R.Retry.failure ~rules ~now:(now ()) ~headers ~status body in
                   return (L.Failed (e, verdict)))))
 

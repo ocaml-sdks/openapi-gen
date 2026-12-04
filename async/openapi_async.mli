@@ -235,7 +235,9 @@ module type S = sig
       as reading an R2 object or a KV value. Retries apply until the
       response's status and headers arrive, within [timeout] for each
       attempt. A response that is still not a 2xx once redirects are
-      followed raises {!Error}.
+      followed raises {!Error}. The error comes from the first 64 KiB of
+      its body, and the rest is not read, nor is the body of a redirect
+      that is followed.
 
       For the body, [timeout] applies to inactivity. A body may take as
       long as it needs while it keeps moving, but it is aborted once

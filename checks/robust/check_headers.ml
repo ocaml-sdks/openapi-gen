@@ -64,5 +64,14 @@ let target_op id =
 let same_target id got =
   if got = target_path id ^ "?q=%2BA" then "ok, sent as built" else "error: the server saw " ^ got
 
+(* An error that is an HTTP status [status], not a transport error (such
+   as a timeout, or a broken pipe while the request body is written). *)
+let http_status status e =
+  let m = Format.asprintf "%a" Openapi_runner.pp_error e in
+  match e with
+  | Openapi_runner.Transport _ -> "error: " ^ m
+  | _ when String.starts_with ~prefix:(Printf.sprintf "HTTP %d" status) m -> "ok, HTTP " ^ string_of_int status
+  | _ -> "error: " ^ m
+
 (* The request target of a URL with a fragment and no path: "/". *)
 let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got

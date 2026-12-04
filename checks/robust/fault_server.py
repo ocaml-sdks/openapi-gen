@@ -14,6 +14,10 @@ Paths end with a per-run id, so that runs do not share counters:
   /big/ID        200 with a 64 MiB body
   /stall/ID      200, then 10 bytes of a 1,000-byte body, then nothing for 30 s
   /stallerr/ID   503, then 10 bytes of a 1,000-byte body, then nothing for 30 s
+  /stallbig/ID   400, then 70,000 bytes of a 1,000,000-byte body, then nothing
+                 for 30 s
+  /stall302/ID   302 to /x/ID, then 10 bytes of a 1,000-byte body, then
+                 nothing for 30 s
   /primary/ID    403 with x-ratelimit-remaining: 0 and x-ratelimit-reset 2 s
                  ahead (GitHub's primary limit) until then, then 200
   /primaryfar/ID 403, x-ratelimit-remaining: 0, reset in an hour
@@ -91,14 +95,16 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def partial(self, status, content_type):
+    def partial(self, status, content_type, sent=10, length=1000, headers=()):
         # The head and the start of a body, then a stall.
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", "1000")
+            self.send_header("Content-Length", str(length))
+            for k, v in headers:
+                self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(b"0123456789")
+            self.wfile.write((b"0123456789" * (sent // 10 + 1))[:sent])
             self.wfile.flush()
             time.sleep(30)
         except (BrokenPipeError, ConnectionResetError):
@@ -360,6 +366,10 @@ class Handler(BaseHTTPRequestHandler):
             self.partial(200, "application/octet-stream")
         elif kind == "stallerr":
             self.partial(503, "application/json")
+        elif kind == "stallbig":
+            self.partial(400, "application/json", sent=70000, length=1000000)
+        elif kind == "stall302":
+            self.partial(302, "text/plain", headers=[("Location", "/x/" + rest)])
         elif kind == "slow":
             time.sleep(3)
             self.reply(200, ok)
