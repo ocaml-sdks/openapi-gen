@@ -451,6 +451,45 @@ let run ~now ~sleep ~base_url =
         let* e = Openapi_lwt.Client.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op in
         Lwt.return (Check_headers.client_headers [ a; b; d; e ]))
   in
+  (* A credentials provider: an expired token renewed after a 401, once
+     for requests sent at once; none for a URL without credentials; an
+     upload not sent again. *)
+  let fresh ?(meth = `GET) ?body suffix = R.make ~meth ~path:("/fresh/" ^ id ^ suffix) ?body ~response:(R.Json hits_jsont) () in
+  let with_provider ?log () =
+    let p = Check_headers.provider () in
+    let credentials ?rejected () = Lwt.return (Check_headers.provide p ?rejected ()) in
+    (p, Openapi_lwt.Client.make ~base_url ~timeout:5. ?log ~credentials (R.Headers []))
+  in
+  let* () =
+    scase "provider: 401, renewed" (fun () ->
+        let logged = ref [] in
+        let p, c = with_provider ~log:(fun e -> logged := Format.asprintf "%a" R.Log.pp e :: !logged) () in
+        let* n = Openapi_lwt.Client.run c (fresh "") in
+        Lwt.return (Check_headers.renewed ~logged:!logged p (Printf.sprintf "ok, server saw %d request(s)" n)))
+  in
+  let* () =
+    scase "provider: POST 401, sent again" (fun () ->
+        let p, c = with_provider () in
+        let body = R.Raw_body { content_type = "application/json"; data = "{}" } in
+        let* n = Openapi_lwt.Client.run c (fresh ~meth:`POST ~body "-post") in
+        Lwt.return (Check_headers.renewed p (Printf.sprintf "ok, server saw %d request(s)" n)))
+  in
+  let* () =
+    scase "provider: 4 at once, 1 renewal" (fun () ->
+        let p, c = with_provider () in
+        let* l = Lwt_list.map_p (fun _ -> Openapi_lwt.Client.run c (fresh "-many")) [ 1; 2; 3; 4 ] in
+        Lwt.return (Check_headers.renewed p (Printf.sprintf "ok, %d answers" (List.length l))))
+  in
+  let* () =
+    scase "provider, credentials:false" (fun () ->
+        let c = Openapi_lwt.Client.make ~base_url ~timeout:5. ~credentials:(fun ?rejected:_ () -> Lwt.return [ ("Authorization", "Bearer x") ]) (R.Token "a") in
+        Lwt.map (fun s -> "ok, " ^ s) (Openapi_lwt.Client.run ~credentials:false c (raw "/creds/no")))
+  in
+  let* () =
+    scase "provider: upload 401, not sent again" (fun () ->
+        let _, c = with_provider () in
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes") (Openapi_lwt.Client.upload c (chunks ~every:0. ~n:3) (fresh ~meth:`PUT "-up")))
+  in
   let* () =
     scase "compressed body, run" (fun () ->
         let headers = ref [] in

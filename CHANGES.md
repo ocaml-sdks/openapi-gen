@@ -87,6 +87,12 @@ runners do.
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
   that expire.
+- A client's **credentials provider**, `Client.make ~credentials`, gives
+  the headers to send before each attempt, so that a retry after a long
+  wait gets a valid token. After a 401, the client asks it again with the
+  rejected headers, and sends the request once more at once, whatever its
+  method; a streamed upload is not sent again. A call with
+  `~credentials:false` sends no credentials, for signed URLs.
 - The libcurl backends and `fetch` ask for compressed responses when
   the runner decodes the result. With libcurl, cohttp and Eio, `download`
   and `exchange` hand over the body as the server sent it, so that its

@@ -96,3 +96,25 @@ let downloaded body headers =
 
 (* The request target of a URL with a fragment and no path: "/". *)
 let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got
+
+(* A credentials provider for /fresh (fault_server.py): it keeps a token,
+   "stale" at first, and renews it, to "fresh", only if the rejected
+   headers hold it, as a provider shared by concurrent requests should. *)
+type provider = { mutable token : string; mutable renewals : int }
+
+let provider () = { token = "stale"; renewals = 0 }
+
+let provide p ?rejected () =
+  (match rejected with
+  | Some h when List.assoc_opt "Authorization" h = Some ("Bearer " ^ p.token) ->
+      p.token <- "fresh";
+      p.renewals <- p.renewals + 1
+  | Some _ | None -> ());
+  [ ("Authorization", "Bearer " ^ p.token) ]
+
+(* The outcome of a /fresh case: [answer] if the provider renewed its token
+   once, and no log line shows a token. *)
+let renewed ?(logged = []) p answer =
+  if List.exists (contains "Bearer") logged then "error: a token in the log"
+  else if p.renewals <> 1 then Printf.sprintf "error: %d renewals" p.renewals
+  else answer ^ ", 1 renewal"
