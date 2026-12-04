@@ -446,9 +446,10 @@ let run ~now ~sleep ~base_url =
         let c = Openapi_lwt.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") in
         let op = raw "/whoami" in
         let* a = Openapi_lwt.Client.run c op in
-        let* b = Openapi_lwt.Client.run ~headers:[ ("X-Client", "call") ] c op in
-        let* c = Openapi_lwt.Client.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op in
-        Lwt.return (Check_headers.client_headers [ a; b; c ]))
+        let* b = Openapi_lwt.Client.run c (R.add_headers [ ("X-Client", "op") ] op) in
+        let* d = Openapi_lwt.Client.run ~headers:[ ("X-Client", "call") ] c op in
+        let* e = Openapi_lwt.Client.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op in
+        Lwt.return (Check_headers.client_headers [ a; b; d; e ]))
   in
   let* () =
     scase "compressed body, run" (fun () ->

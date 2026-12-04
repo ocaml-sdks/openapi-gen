@@ -385,9 +385,10 @@ let () =
       let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") client in
       let op = raw "/whoami" in
       let a = Openapi_eio.Client.run c op in
-      let b = Openapi_eio.Client.run ~headers:[ ("X-Client", "call") ] c op in
-      let c = Openapi_eio.Client.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
-      Check_headers.client_headers [ a; b; c ]);
+      let b = Openapi_eio.Client.run c (R.add_headers [ ("X-Client", "op") ] op) in
+      let d = Openapi_eio.Client.run ~headers:[ ("X-Client", "call") ] c op in
+      let e = Openapi_eio.Client.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
+      Check_headers.client_headers [ a; b; d; e ]);
   scase "compressed body, run" (fun () ->
       let headers = ref [] in
       let on_response ~status:_ ~headers:h = headers := h in

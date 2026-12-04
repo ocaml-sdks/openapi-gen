@@ -317,11 +317,11 @@ module type S = sig
         conditional requests ({!Openapi_runner.Cache}).
 
         [headers] are sent with every request of the client, such as
-        Stripe's [Stripe-Account]. They replace the API's headers of the
-        same names ({!Openapi_runner.API.headers}), and the credentials,
-        the operation and a call's [?headers] replace them. A
-        [Content-Type] or [User-Agent] in [headers] is ignored.
-        [from_env] and [of_config] take them too. *)
+        Stripe's [Stripe-Account]. They replace the headers of the same
+        names that the operation, the credentials or the API
+        ({!Openapi_runner.API.headers}) would send, and a call's
+        [?headers] replace them. A [Content-Type] or [User-Agent] in
+        [headers] is ignored. [from_env] and [of_config] take them too. *)
 
     val from_env :
       ?getenv:(string -> string option) ->

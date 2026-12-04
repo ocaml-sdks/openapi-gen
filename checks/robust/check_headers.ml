@@ -73,10 +73,11 @@ let http_status status e =
   | _ when String.starts_with ~prefix:(Printf.sprintf "HTTP %d" status) m -> "ok, HTTP " ^ string_of_int status
   | _ -> "error: " ^ m
 
-(* A client's headers, a call's replacing them; the same client with other
-   credentials ([Client.with_auth]). *)
+(* A client's headers, replacing an operation's, a call's replacing them;
+   the same client with other credentials ([Client.with_auth]). *)
 let client_headers l =
-  if l = [ "Bearer a; client"; "Bearer a; call"; "Bearer b; client" ] then "ok, its headers, the call's, other credentials"
+  if l = [ "Bearer a; client"; "Bearer a; client"; "Bearer a; call"; "Bearer b; client" ] then
+    "ok, its headers over the op's, the call's over them, other credentials"
   else "error: " ^ String.concat " | " l
 
 (* A body of 100,000 bytes, decoded, and how it was sent (X-Encoded). *)

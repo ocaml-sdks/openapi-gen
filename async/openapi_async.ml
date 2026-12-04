@@ -703,7 +703,11 @@ module Make (A : R.API) = struct
       headers : (string * string) list;
     }
 
-    let of_config ?cache ?(headers = []) config = { config; limiter = make_limiter A.pacing; cache; headers }
+    (* A Content-Type or User-Agent would replace the body's or the
+       computed one. *)
+    let client_headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) [ "content-type"; "user-agent" ]))
+
+    let of_config ?cache ?(headers = []) config = { config; limiter = make_limiter A.pacing; cache; headers = client_headers headers }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers auth =
       of_config ?cache ?headers (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth)
@@ -714,40 +718,42 @@ module Make (A : R.API) = struct
     let config c = c.config
     let with_auth c auth = { c with config = { c.config with auth } }
 
-    (* The credentials, then the client's headers, then the API's. *)
-    let auth c = auth_of (R.with_headers c.headers c.config.auth)
+    (* The operation with the client's headers, which replace its own
+       (and a call's replace them). *)
+    let client_op c op = api_op (R.add_headers c.headers op)
+
     let timeout c t = Option.value t ~default:c.config.timeout
     let retry c r = Option.value r ~default:c.config.retry
 
     let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c) (api_op op)
+        ~auth:(auth_of c.config.auth) (client_op c op)
 
     let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       exchange_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c) (api_op op)
+        ~auth:(auth_of c.config.auth) (client_op c op)
 
     let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c f acc op =
       fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c) f acc (api_op op)
+        ~auth:(auth_of c.config.auth) f acc (client_op c op)
 
     let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c) (api_op op)
+        ~auth:(auth_of c.config.auth) (client_op c op)
 
     let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c) (api_op op)
+        ~auth:(auth_of c.config.auth) (client_op c op)
 
     let upload ?timeout:t ?content_type ?length ?headers ?on_response c chunks op =
       upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?headers ?on_response
         ~limiter:c.limiter
-        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth c) chunks (api_op op)
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) chunks (client_op c op)
   end
 
   (* For code written once for every runner. *)
