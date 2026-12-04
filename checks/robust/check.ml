@@ -460,9 +460,9 @@ let run ~now ~sleep ~base_url =
   in
   let* () =
     scase "compressed body, download" (fun () ->
-        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/gzip/download") in
-        let* n = read_all d in
-        Lwt.return (Check_headers.decoded n d.headers))
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] ~auth (raw "/gzip/download") in
+        let* body = Lwt.map (String.concat "") (Lwt_stream.to_list d.body) in
+        Lwt.return (Check_headers.downloaded body d.headers))
   in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =

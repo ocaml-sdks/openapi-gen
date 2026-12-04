@@ -11,8 +11,10 @@
     response then gets [SIGPIPE], unless it ignores it. libcurl checks the
     certificate chain, against the system's CA certificates, and the host
     name. It goes through the proxies that libcurl's environment variables
-    name, such as [https_proxy] and [no_proxy]. It asks for compressed
-    responses, which it decodes.
+    name, such as [https_proxy] and [no_proxy]. For the operations whose
+    result it decodes ([run], [fold_pages], [all]), it asks for compressed
+    responses, which it decodes; [exchange] and [download] give the body
+    as sent.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
     operations} shows how to use it.
@@ -42,9 +44,10 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** The response headers, with their names as the server sent them:
-          compare them in any case. A body with a [Content-Encoding] such
-          as gzip arrives decoded, while [Content-Length] is its encoded
-          size: do not compare them. *)
+          compare them in any case. The body is the bytes as sent: with a
+          [Content-Encoding] such as gzip, it is still encoded, as
+          [Content-Length] and checksums such as [x-goog-hash] describe
+          it, and a [Range] counts in those bytes. *)
   body : string Pipe.Reader.t;
       (** The body, as it arrives. Closing the pipe aborts the transfer at
           once, and releases its connection or HTTP/2 stream. The pipe

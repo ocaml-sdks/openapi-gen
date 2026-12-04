@@ -60,7 +60,7 @@ let opaque_redirect resp = Js.to_string (Js.Unsafe.get resp "type") = "opaquered
 let opaque_redirect_error =
   Error "fetch: a redirect, hidden by the browser (opaqueredirect); it cannot be followed"
 
-let send ?idempotent:_ (r : Openapi_runner.http_request) =
+let send ?idempotent:_ ?decode:_ (r : Openapi_runner.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   init##.headers := Fetch.headers_of_list r.headers;

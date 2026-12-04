@@ -80,8 +80,8 @@ let loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~a
     ~sleep:Openapi_http.sleep ~pace:(pace limiter) request once
 
 (* One attempt's exchange: [`Response] or [`Failed] (transport). *)
-let send_once ~idempotent ~timeout request =
-  let* result = with_timeout timeout (Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send ~idempotent request)) in
+let send_once ?decode ~idempotent ~timeout request =
+  let* result = with_timeout timeout (Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send ?decode ~idempotent request)) in
   match result with
   | Stdlib.Error `Timeout -> Lwt.return (Stdlib.Error (R.Retry.timed_out timeout))
   | Stdlib.Error (`Transport msg) -> Lwt.return (Stdlib.Error (R.Transport msg))
@@ -93,7 +93,8 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
   loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~attempt:_ ~response:_ ~received ~redirect request ->
-      let* r = send_once ~idempotent ~timeout request in
+      let* r = (* Decoded (JSON): compressed if the backend can. *)
+      send_once ~decode:true ~idempotent ~timeout request in
       match r with
       | Stdlib.Error e -> Lwt.return (L.Failed (e, R.Retry.transport))
       | Ok { Openapi_http.status; headers; body } -> (

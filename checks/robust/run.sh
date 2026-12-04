@@ -38,10 +38,15 @@ for v in "$@"; do
     *) re='HTTP 401' ;;
   esac
   grep -Eq "^download, body answered early \(401\) *error: $re" "$TMP/$v.txt"
-  # Compressed bodies: asked for by libcurl and fetch, decoded.
+  # Compressed bodies: asked for by libcurl (run) and fetch, decoded. A
+  # download asked for gzip gets the bytes as sent, but with fetch.
   case $v in
     native|native_async|node)
-      test "$(grep -Ec '^compressed body, (run|download) +ok, 100000 bytes, sent gzip' "$TMP/$v.txt")" = 2 ;;
+      grep -Eq '^compressed body, run +ok, 100000 bytes, sent gzip' "$TMP/$v.txt" ;;
+  esac
+  case $v in
+    node) grep -Eq '^compressed body, download +ok, decoded, sent gzip' "$TMP/$v.txt" ;;
+    *) grep -Eq '^compressed body, download +ok, as sent, sent gzip' "$TMP/$v.txt" ;;
   esac
   # A redirect loop: an error at the limit, not retried.
   awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }

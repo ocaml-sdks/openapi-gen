@@ -269,7 +269,7 @@ let once s =
       sent := true;
       Lwt.return (Some s))
 
-let send ?idempotent:_ (r : Openapi_runner.http_request) =
+let send ?idempotent:_ ?decode:_ (r : Openapi_runner.http_request) =
   let headers = Cohttp.Header.of_list r.headers in
   let meth = Cohttp.Code.method_of_string r.meth and uri = Uri.of_string r.url in
   let body = Option.map (fun b -> (Some (String.length b), once b)) r.body in

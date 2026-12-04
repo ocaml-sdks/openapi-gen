@@ -30,11 +30,11 @@ module Curl_transfer = Openapi_curl.Make (struct
   let error e = !Lwt.async_exception_hook e
 end)
 
-let send ?idempotent (r : Openapi_runner.http_request) =
+let send ?idempotent ?decode (r : Openapi_runner.http_request) =
   let p, w = Lwt.task () in
   let head = ref None and buf = Buffer.create 1024 in
   let t =
-    Curl_transfer.start ?idempotent
+    Curl_transfer.start ?idempotent ?decode
       ~on_head:(fun h -> if !head = None then head := Some h)
       ~on_data:(fun d ack ->
         Buffer.add_string buf d;
