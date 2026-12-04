@@ -76,5 +76,7 @@ download, 400, long body stalled ok
 download, 302, its body stalled ok
 a paced download frees its slot ok
 client headers, with_auth ok
+compressed body, run ok
+compressed body, download ok
 URL without a host error
 6 unread downloads, then a request ok

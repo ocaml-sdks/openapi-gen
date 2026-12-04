@@ -64,13 +64,16 @@ GitHub:
   /accept/ID     200 if Accept is application/vnd.github.raw, else 415
   /target/...    200, the request target as received (text); / too
   /whoami/ID     200, the Authorization and X-Client headers (text: "A; X")
+  /gzip/ID       200, 100,000 bytes, compressed with gzip if the request
+                 accepts it (Content-Length the compressed size), the
+                 encoding in X-Encoded
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
 Successful responses are {"hits": N}, N being the number of requests seen
 on that path; errors are {"error": {"type": T, "message": M}} (GitHub's
 {"message": M} for rate limits)."""
-import json, os, sys, threading, time
+import gzip, json, os, sys, threading, time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -245,6 +248,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if kind == "gzip":
+            data, encoding = b"z" * 100000, "identity"
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                data, encoding = gzip.compress(data), "gzip"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            if encoding == "gzip":
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("X-Encoded", encoding)
             self.end_headers()
             self.wfile.write(data)
             return

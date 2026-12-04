@@ -9,7 +9,10 @@
     A transfer that is cancelled or times out closes its connection at
     once: a test server in the same process that is still writing the
     response then gets [SIGPIPE], unless it ignores it. libcurl checks the
-    certificate chain and the host name.
+    certificate chain, against the system's CA certificates, and the host
+    name. It goes through the proxies that libcurl's environment variables
+    name, such as [https_proxy] and [no_proxy]. It asks for compressed
+    responses, which it decodes.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
     operations} shows how to use it.
@@ -22,7 +25,8 @@
     has no default base URL.
 
     When a request fails, the runner raises {!Openapi_runner.Error} to the
-    current monitor: catch it with [Monitor.try_with ~extract_exn:true].
+    current monitor: catch it with [Monitor.try_with ~extract_exn:true],
+    or use [Runner.run], which returns a result instead.
     The runner retries a rate limit whatever the method, and a network
     error, a timeout, a 408 or a 5xx when the request is idempotent:
     {!Openapi_runner.Retry} describes the retries. It follows redirects as
@@ -38,7 +42,9 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** The response headers, with their names as the server sent them:
-          compare them in any case. *)
+          compare them in any case. A body with a [Content-Encoding] such
+          as gzip arrives decoded, while [Content-Length] is its encoded
+          size: do not compare them. *)
   body : string Pipe.Reader.t;
       (** The body, as it arrives. Closing the pipe aborts the transfer at
           once, and releases its connection or HTTP/2 stream. The pipe

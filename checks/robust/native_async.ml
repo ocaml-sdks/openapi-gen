@@ -460,6 +460,22 @@ let main () =
         let* c = Openapi_async.Client.run (Openapi_async.Client.with_auth c (R.Token "b")) op in
         return (Check_headers.client_headers [ a; b; c ]))
   in
+  let* () =
+    scase "compressed body, run" (fun () ->
+        let headers = ref [] in
+        let on_response ~status:_ ~headers:h = headers := h in
+        let* s = Openapi_async.run ~base_url ~timeout:5. ~on_response ~auth (raw "/gzip/run") in
+        return (Check_headers.decoded (String.length s) !headers))
+  in
+  let* () =
+    scase "compressed body, download" (fun () ->
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/gzip/download") in
+        let* l = Pipe.to_list d.body in
+        let* t = d.transfer in
+        match t with
+        | Ok () -> return (Check_headers.decoded (String.length (String.concat "" l)) d.headers)
+        | Error e -> raise (R.Error e))
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

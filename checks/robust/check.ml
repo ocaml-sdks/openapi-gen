@@ -450,6 +450,19 @@ let run ~now ~sleep ~base_url =
         let* c = Openapi_lwt.Client.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op in
         Lwt.return (Check_headers.client_headers [ a; b; c ]))
   in
+  let* () =
+    scase "compressed body, run" (fun () ->
+        let headers = ref [] in
+        let on_response ~status:_ ~headers:h = headers := h in
+        let* s = Openapi_lwt.run ~base_url ~timeout:5. ~on_response ~auth (raw "/gzip/run") in
+        Lwt.return (Check_headers.decoded (String.length s) !headers))
+  in
+  let* () =
+    scase "compressed body, download" (fun () ->
+        let* d = Openapi_lwt.download ~base_url ~timeout:5. ~auth (raw "/gzip/download") in
+        let* n = read_all d in
+        Lwt.return (Check_headers.decoded n d.headers))
+  in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

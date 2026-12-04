@@ -38,6 +38,11 @@ for v in "$@"; do
     *) re='HTTP 401' ;;
   esac
   grep -Eq "^download, body answered early \(401\) *error: $re" "$TMP/$v.txt"
+  # Compressed bodies: asked for by libcurl and fetch, decoded.
+  case $v in
+    native|native_async|node)
+      test "$(grep -Ec '^compressed body, (run|download) +ok, 100000 bytes, sent gzip' "$TMP/$v.txt")" = 2 ;;
+  esac
   # A redirect loop: an error at the limit, not retried.
   awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }

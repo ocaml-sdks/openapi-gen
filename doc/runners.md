@@ -275,6 +275,11 @@ still writing the response then gets `SIGPIPE`, which kills the process
 unless the server ignores it, as servers do:
 `Sys.set_signal Sys.sigpipe Sys.Signal_ignore`.
 
+The libcurl backends and `fetch` ask for compressed responses, and hand
+over the decoded body. The libcurl backends go through the proxies that
+libcurl's environment variables name, such as `https_proxy` and
+`no_proxy`, and check certificates against the system's CA certificates.
+
 ## Eio
 
 `Openapi_eio` runs the same operations in direct style. Its functions

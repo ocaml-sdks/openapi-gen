@@ -4,10 +4,14 @@
     their responses. This one returns Lwt promises, and works both
     natively and in JavaScript, with one of three {b backends}, which the
     program links:
-    - [openapi-lwt-curl] uses libcurl;
-    - [openapi-lwt-cohttp] uses cohttp;
+    - [openapi-lwt-curl] uses libcurl. It checks certificates against the
+      system's CA certificates, goes through the proxies that libcurl's
+      environment variables name, such as [https_proxy] and [no_proxy],
+      and asks for compressed responses, which it decodes;
+    - [openapi-lwt-cohttp] uses cohttp, without compression;
     - [openapi-lwt-js] uses fetch, for programs compiled with js_of_ocaml
       or wasm_of_ocaml, in a browser, in Node.js or in a Cloudflare Worker.
+      fetch asks for compressed responses, and decodes them.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
     operations} shows how to use it.
@@ -20,6 +24,8 @@
     has no default base URL.
 
     When a request fails, the promise fails with {!Openapi_runner.Error}.
+    [Runner.run] returns a result instead, for those who prefer results to
+    exceptions.
     The runner retries a rate limit whatever the method, and a network
     error, a timeout, a 408 or a 5xx when the request is idempotent:
     {!Openapi_runner.Retry} describes the retries. It follows redirects as
@@ -33,10 +39,10 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** The response headers. The case of their names depends on the
-          backend: compare them in any case. With fetch, in
-          [openapi-lwt-js], a body with a [Content-Encoding] such as gzip
-          arrives decoded, while [Content-Length] is its encoded size: do
-          not compare them. *)
+          backend: compare them in any case. With libcurl or fetch, a
+          body with a [Content-Encoding] such as gzip arrives decoded,
+          while [Content-Length] is its encoded size: do not compare
+          them. *)
   body : string Lwt_stream.t;
       (** The body, as it arrives. Reading it fails with
           {!Openapi_runner.Error}: a [Transport] error if the transfer

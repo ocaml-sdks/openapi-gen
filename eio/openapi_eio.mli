@@ -5,8 +5,10 @@
     functions return their results, and raise exceptions. It writes
     requests and reads responses with cohttp's HTTP/1.1 codec, over Eio's
     network. TLS is done by tls-eio, in OCaml, which checks certificates
-    against the system's CA certificates. Each request uses a connection
-    of its own, closed when the request is over.
+    against the system's CA certificates, or with [make]'s
+    [authenticator]. Each request uses a connection of its own, closed
+    when the request is over. It does not go through proxies, nor ask for
+    compressed responses.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
     operations} shows how to use it.
@@ -18,15 +20,15 @@
     module itself is the runner for {!Openapi_runner.Default_api}, which
     has no default base URL.
 
-    When a request fails, the runner raises {!Openapi_runner.Error}. The
-    runner retries a rate limit whatever the method, and a network error, a
-    timeout, a 408 or a 5xx when the request is idempotent:
-    {!Openapi_runner.Retry} describes the retries. It follows redirects as
-    {!Openapi_runner.Redirect} describes. It paces requests as the API asks
-    ({!Openapi_runner.Pacing}), which by default it does not. Each
-    {!S.Client.t} paces its own requests, and the functions without a
-    client share one pacing. A [download] counts as in flight until its
-    response's status and headers arrive.
+    When a request fails, the runner raises {!Openapi_runner.Error}, and
+    [Runner.run] returns a result instead. The runner retries a rate limit
+    whatever the method, and a network error, a timeout, a 408 or a 5xx
+    when the request is idempotent: {!Openapi_runner.Retry} describes the
+    retries. It follows redirects as {!Openapi_runner.Redirect} describes.
+    It paces requests as the API asks ({!Openapi_runner.Pacing}), which by
+    default it does not. Each {!S.Client.t} paces its own requests, and
+    the functions without a client share one pacing. A [download] counts
+    as in flight until its response's status and headers arrive.
 
     {b Logs.} At debug level, the [tls] library's [Logs] source
     ["tls.tracing"] logs every decrypted TLS record and the handshake

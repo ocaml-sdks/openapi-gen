@@ -79,5 +79,10 @@ let client_headers l =
   if l = [ "Bearer a; client"; "Bearer a; call"; "Bearer b; client" ] then "ok, its headers, the call's, other credentials"
   else "error: " ^ String.concat " | " l
 
+(* A body of 100,000 bytes, decoded, and how it was sent (X-Encoded). *)
+let decoded n headers =
+  let encoding = Option.value ~default:"-" (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-encoded" then Some v else None) headers) in
+  if n = 100000 then Printf.sprintf "ok, %d bytes, sent %s" n encoding else Printf.sprintf "error: %d bytes, sent %s" n encoding
+
 (* The request target of a URL with a fragment and no path: "/". *)
 let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got

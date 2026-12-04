@@ -385,6 +385,10 @@ struct
       (* Requests started together wait for the first connection to know
          whether it multiplexes (HTTP/2), rather than open one each. *)
       Curl.set_pipewait easy true;
+      (* Compressed responses, in every encoding libcurl knows
+         (Accept-Encoding), decoded: the body handed over is the decoded
+         one, longer than the Content-Length, which nothing compares. *)
+      Curl.set_encoding easy Curl.CURL_ENCODING_ANY;
       (* When a reused connection turns out to be dead (closed by the
          server as the request went), libcurl sends the request again on
          another, unseen by the runners' retry rules. So a request that
