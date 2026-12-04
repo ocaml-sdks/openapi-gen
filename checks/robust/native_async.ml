@@ -397,6 +397,13 @@ let main () =
     scase "Link headers: two lines, REL=NEXT" (fun () ->
         Deferred.map ~f:Check_headers.pages (Openapi_async.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))
   in
+  (* Review fixes (2): fragments, upload lengths, downloads' error and
+     redirect bodies. *)
+  let* () =
+    scase "URL with a fragment, not sent" (fun () ->
+        Deferred.map ~f:Check_headers.fragment_target
+          (Openapi_async.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth (Check_headers.target_op id)))
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

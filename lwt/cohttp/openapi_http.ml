@@ -25,11 +25,12 @@ let framing headers length =
 
 (* The request target of an absolute URL, exactly as built (its path and
    query): not Uri's re-serialisation, which decodes escapes ("%41",
-   "%2B", "%3A", ...) and so names another resource. *)
+   "%2B", "%3A", ...) and so names another resource. Without the
+   fragment, which is not sent, even when it holds a '/'. *)
 let target url =
   let after_scheme = match String.index_opt url ':' with Some i when i + 2 < String.length url && String.sub url i 3 = "://" -> i + 3 | _ -> 0 in
   let n = String.length url in
-  let rec first i = if i >= n || url.[i] = '/' || url.[i] = '?' then i else first (i + 1) in
+  let rec first i = if i >= n || url.[i] = '/' || url.[i] = '?' || url.[i] = '#' then i else first (i + 1) in
   let start = first after_scheme in
   let rest = String.sub url start (n - start) in
   let rest = match String.index_opt rest '#' with Some f -> String.sub rest 0 f | None -> rest in

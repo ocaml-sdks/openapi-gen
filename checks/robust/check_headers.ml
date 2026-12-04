@@ -63,3 +63,6 @@ let target_op id =
 (* What to_http makes of it (the query value encoded: "%2BA"). *)
 let same_target id got =
   if got = target_path id ^ "?q=%2BA" then "ok, sent as built" else "error: the server saw " ^ got
+
+(* The request target of a URL with a fragment and no path: "/". *)
+let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got

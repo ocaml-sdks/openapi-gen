@@ -353,6 +353,10 @@ let () =
   source_case ~length:1000 "upload, its source too long" (Eio.Flow.string_source (String.make 2000 'u')) "/upload/long/";
   scase "Link headers: two lines, REL=NEXT" (fun () ->
       Check_headers.pages (Openapi_eio.all ~base_url ~timeout:5. ~auth client (Check_headers.links_op id)));
+  (* Review fixes (2): fragments, upload lengths, downloads' error and
+     redirect bodies. *)
+  scase "URL with a fragment, not sent" (fun () ->
+      Check_headers.fragment_target (Openapi_eio.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth client (Check_headers.target_op id)));
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

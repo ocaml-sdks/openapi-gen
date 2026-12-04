@@ -58,7 +58,7 @@ GitHub:
   /etagauth/ID   the same, the ETag naming the request's token; a
                  validator from another token is a 400
   /accept/ID     200 if Accept is application/vnd.github.raw, else 415
-  /target/...    200, the request target as received (text)
+  /target/...    200, the request target as received (text); / too
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
         n = self.count()
         now = time.time()
         kind = self.path.strip("/").split("/")[0]
-        if kind == "target":
+        if kind in ("target", ""):
             data = self.path.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
