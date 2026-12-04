@@ -317,22 +317,25 @@ module type S = sig
 
         When the server answers 401, the client calls it again with
         [~rejected], the headers it gave for that attempt, and sends the
-        request again at once, whatever its method: the server did not
-        perform it. That happens once per call, and the retry policy does
-        not count it. With [rejected], a provider that keeps its token
-        renews it only if it is still the rejected one: when several
-        requests fail with the same expired token, the first one renews it,
-        and the others get the new token. Concurrent calls should share one
-        renewal: that is the provider's job.
+        request again, whatever its method: the server did not perform it.
+        It does so without a retry delay, but a client that paces requests
+        waits for its turn, as for any attempt. That happens once per call,
+        and the retry policy does not count it. With [rejected], a provider
+        that keeps its token renews it only if it is still the rejected
+        one: when several requests fail with the same expired token, the
+        first one renews it, and the others get the new token. Concurrent
+        calls should share one renewal: that is the provider's job.
 
         A provider that does not renew the credentials, such as one that
         holds a fixed token, gives the rejected headers as they were: the
         request is then not sent again, and the call fails with the 401
-        ([exchange] returns it). The renewal shows in the log as a [Retry]
-        event with a delay of 0, and [on_retry] is called; attempts are
-        numbered on, and retries spent before the 401 stay spent. With
-        [exchange], whose 401 is an answer, the event's error is
-        [Unexpected] with the reason ["credentials rejected"].
+        ([exchange] returns it). The provider is called in the attempt's
+        turn, so with pacing, a provider that declines still uses one. The
+        renewal shows in the log as a [Retry] event with a delay of 0, and
+        [on_retry] is called; attempts are numbered on, and retries spent
+        before the 401 stay spent. With [exchange], whose 401 is an
+        answer, the event's error is [Unexpected] with the reason
+        ["credentials rejected"].
 
         [upload] calls it once, and does not send its body again after a
         401, since the body is a stream: it fails with the 401.

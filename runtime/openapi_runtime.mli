@@ -169,7 +169,9 @@ type 'a op = {
           sent with [POST], sets it to [Some false]. *)
 }
 (** An operation: a request that returns a value of type ['a] on
-    success. *)
+    success. Make one with {!make}, or from another one with
+    [{ op with ... }], rather than with a record of all its fields: later
+    versions may add fields. *)
 
 val make :
   meth:meth ->

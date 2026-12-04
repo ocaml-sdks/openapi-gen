@@ -1173,9 +1173,9 @@ struct
               | Redirect _ -> fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
           | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && not renewed ->
               (* The credentials were rejected: the provider renews them, and
-                 the request, which was not performed, is sent again at
-                 once, whatever its method (the Retry event and on_retry
-                 come once the provider has given new headers). *)
+                 the request, which was not performed, is sent again without
+                 a retry delay, whatever its method (the Retry event and
+                 on_retry come once the provider has given new headers). *)
               loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:(Some (!provided, outcome)) ~renewed:true
                 request
           | Done v -> M.return v

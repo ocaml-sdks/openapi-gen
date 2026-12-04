@@ -84,12 +84,13 @@ calls before each attempt of a request, and that returns the headers to
 send. A retry after a long wait then gets a token that is still valid.
 
 When the server answers 401 anyway, the client calls the provider again,
-with the headers that were rejected, and sends the request once more at
-once, whatever its method: the server did not perform it. This happens
-once per call, and does not count as a retry. The rejected headers let a
-provider that keeps its token tell whether another request has renewed it
-already, so that a hundred requests failing with the same expired token
-lead to one renewal, not a hundred:
+with the headers that were rejected, and sends the request once more,
+whatever its method: the server did not perform it. There is no retry
+delay, but a client that paces requests waits for its turn, as for any
+attempt. This happens once per call, and does not count as a retry. The
+rejected headers let a provider that keeps its token tell whether another
+request has renewed it already, so that a hundred requests failing with
+the same expired token lead to one renewal, not a hundred:
 
 ```ocaml
 let expiring_client (fetch_token : unit -> string Lwt.t) =
@@ -114,8 +115,10 @@ let expiring_client (fetch_token : unit -> string Lwt.t) =
 A provider that cannot renew the credentials, such as one that holds a
 fixed token, gives the rejected headers as they were: the request is then
 not sent again, and the call fails with the 401, or `exchange` returns
-it. In the log, the renewal is a `Retry` event with a delay of 0; the
-attempts are numbered on, and retries spent before the 401 stay spent.
+it. The provider is called in the attempt's turn, so with pacing, a
+provider that declines still uses one. In the log, the renewal is a
+`Retry` event with a delay of 0; the attempts are numbered on, and
+retries spent before the 401 stay spent.
 
 Requests that start together would still fetch a token each, the first
 time: a provider that must avoid that shares the fetch in flight. The
