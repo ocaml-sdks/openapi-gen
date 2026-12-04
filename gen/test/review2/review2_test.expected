@@ -13,3 +13,4 @@ lazy: {"name":"l"} -> {"name":"l"}
 base URL: https://example.com/v\0\1
 stars: {"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]} -> {"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]}
 extended: {"id":"1","extra":"x"} -> {"extra":"x","id":"1"}
+defaults: https://example.com/users/me/messages/-1; given: https://example.com/users/u1/messages/2

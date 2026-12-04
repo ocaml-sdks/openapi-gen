@@ -1,26 +1,106 @@
 {
   "openapi": "3.0.3",
-  "info": { "title": "Path", "version": "1" },
+  "info": {
+    "title": "Path",
+    "version": "1"
+  },
   "paths": {
     "/items": {
       "get": {
-        "tags": [ "items" ],
+        "tags": [
+          "items"
+        ],
         "operationId": "listItems",
-        "responses": { "204": { "description": "" } }
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
       }
     },
     "/items/{id}/parts/{part}": {
-      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
       "get": {
-        "tags": [ "items" ],
+        "tags": [
+          "items"
+        ],
         "operationId": "getPart",
-        "responses": { "204": { "description": "" } }
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
       },
       "delete": {
-        "tags": [ "items" ],
+        "tags": [
+          "items"
+        ],
         "operationId": "deletePart",
-        "parameters": [ { "name": "part", "in": "path", "required": true, "schema": { "type": "string" } } ],
-        "responses": { "204": { "description": "" } }
+        "parameters": [
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/users/{userId}/messages/{page}": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "operationId": "listMessages",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "description": "The user, or `me` for the caller.",
+            "schema": {
+              "type": "string",
+              "default": "me"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "default": -1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

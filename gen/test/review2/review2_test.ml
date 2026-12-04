@@ -55,3 +55,10 @@ let () =
   let module S = Gen_test_review2.Stars in
   round "stars" S.Stars.jsont {|{"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]}|};
   round "extended" S.Extended.jsont {|{"id":"1","extra":"x"}|}
+
+(* Path parameters with a default: optional, and the default when left
+   out. *)
+let () =
+  let module I = Gen_test_review2.Items in
+  let url op = (R.to_http ~base_url:"https://example.com" ~auth:(R.Headers []) op).url in
+  Printf.printf "defaults: %s; given: %s\n" (url (I.list_messages ())) (url (I.list_messages ~user_id:"u1" ~page:2 ()))

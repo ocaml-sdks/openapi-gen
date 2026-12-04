@@ -451,6 +451,11 @@ name another parameter already has gets the suffix `_query` or
 `_header`. The final `unit` argument lets every optional argument be left
 out.
 
+A path parameter is always required, except one whose schema has a
+string or integer `default`, such as Gmail's `userId`, whose default is
+`me`. It becomes an optional argument, here `?user_id:string`, and the
+path takes the default when the argument is left out.
+
 ### Request bodies
 
 The body is the argument `~body`. Its type depends on the media type:
