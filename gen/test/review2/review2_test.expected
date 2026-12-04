@@ -4,3 +4,6 @@ circle of diameter 2
 box: {"foo_bar":"x","fooBar":1} -> {"foo_bar":"x","fooBar":1}
 box: {"baz":"y","qux":2} -> {"baz":"y","qux":2}
 box: {"foo_bar":"z","fooBar":3}
+a 202: pending x
+b 202: pending y
+c 200: success_2 z

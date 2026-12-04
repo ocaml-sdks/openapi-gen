@@ -1,0 +1,147 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Status",
+    "version": "1"
+  },
+  "paths": {
+    "/a/stats": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "description": "A's statistics.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "a_done"
+                  ],
+                  "properties": {
+                    "a_done": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A's statistics are being computed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "a_pending"
+                  ],
+                  "properties": {
+                    "a_pending": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/b/stats": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "description": "B's statistics.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "b_done"
+                  ],
+                  "properties": {
+                    "b_done": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "B's statistics are being computed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "b_pending"
+                  ],
+                  "properties": {
+                    "b_pending": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/c": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "getC",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "2XX": {
+            "description": "Another success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "other"
+                  ],
+                  "properties": {
+                    "other": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

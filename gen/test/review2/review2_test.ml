@@ -22,3 +22,23 @@ let () =
   round "box" B.Box.jsont {|{"baz":"y","qux":2}|};
   let b = B.Box.make ~first:(Foo_bar "z") ~second:(Foo_bar_2 3) () in
   Printf.printf "box: %s\n" (Result.get_ok (Jsont_bytesrw.encode_string B.Box.jsont b))
+
+let () =
+  let module S = Gen_test_review2.Stats in
+  let show name op status body f =
+    match R.of_http op ~status body with
+    | Ok v -> Printf.printf "%s %d: %s\n" name status (f v)
+    | Error e -> Format.printf "%s %d: %a@." name status R.pp_error e
+  in
+  show "a" (S.stats ()) 202 {|{"a_pending":"x"}|} (function
+    | S.Stats_response_2.Success r -> "done " ^ r.a_done
+    | Accepted r -> "pending " ^ r.a_pending
+    | Other _ -> "other");
+  show "b" (S.stats_2 ()) 202 {|{"b_pending":"y"}|} (function
+    | S.Stats_response_4.Success r -> "done " ^ r.b_done
+    | Accepted r -> "pending " ^ r.b_pending
+    | Other _ -> "other");
+  show "c" (S.list ()) 200 {|{"other":"z"}|} (function
+    | S.List_response_2.Success r -> "success " ^ r.ok
+    | Success_2 r -> "success_2 " ^ r.other
+    | Other _ -> "other")

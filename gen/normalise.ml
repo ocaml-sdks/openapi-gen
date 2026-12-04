@@ -1435,12 +1435,16 @@ let operations st ~group =
                       let rec untyped = function Prim Json -> true | List t | Map t -> untyped t | _ -> false in
                       if List.for_all (fun (_, _, t) -> untyped t) alternatives then Ok (Json_response t0)
                       else
+                        (* 200 and 2XX are both Success: the second is Success_2. *)
+                        let used = ref [ "Other" ] in
                         let ucases =
                           List.map
                             (fun (c, s, t) ->
                               let target = deref st s in
+                              let ucons = uniq !used (name c) in
+                              used := ucons :: !used;
                               {
-                                ucons = name c;
+                                ucons;
                                 uty = t;
                                 ukind = ukind_of st (flatten st s) target;
                                 udoc =
@@ -1452,8 +1456,10 @@ let operations st ~group =
                               })
                             alternatives
                         in
+                        (* The operation's, by its path: names are made
+                           distinct later (stats, stats_2). *)
                         match
-                          define st ~key:("status:" ^ hint) ~mname:(hint ^ "_response") (fun _ ->
+                          define st ~key:("status:" ^ meth ^ " " ^ spec_path) ~mname:(hint ^ "_response") (fun _ ->
                               (Untagged ucases, Some "The response, by status."))
                         with
                         | `Ok m -> Ok (Json_response (Named m))

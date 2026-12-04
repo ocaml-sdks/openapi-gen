@@ -2,8 +2,10 @@
 ; (x-oneof) in a tagged union, among the common members (which stay
 ; fields of their own) and in a case's own members (a group, as in a
 ; record); two groups of a record whose members' constructors would be
-; the same (Foo_bar, Foo_bar_2). The interfaces are compared with expected
-; ones; the code is compiled and run.
+; the same (Foo_bar, Foo_bar_2). status.json: responses by status, of
+; two operations with the same operationId (each its own union), and of
+; a 200 and a 2XX (Success, Success_2). The interfaces are compared with
+; expected ones; the code is compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
  (deps oneof.json)
@@ -13,16 +15,23 @@
    (run %{exe:../../main.exe} --group default oneof.json boxes boxes .))))
 
 (rule
+ (targets stats.ml stats.mli)
+ (deps status.json)
+ (action
+  (run %{exe:../../main.exe} --group default status.json stats stats .)))
+
+(rule
  (alias runtest)
  (package openapi-gen)
  (action
   (progn
    (diff shapes.mli.expected shapes.mli)
-   (diff boxes.mli.expected boxes.mli))))
+   (diff boxes.mli.expected boxes.mli)
+   (diff stats.mli.expected stats.mli))))
 
 (library
  (name gen_test_review2)
- (modules shapes boxes)
+ (modules shapes boxes stats)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 
