@@ -728,8 +728,18 @@ module Make (A : R.API) = struct
        computed one. *)
     let client_headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) [ "content-type"; "user-agent" ]))
 
+    (* A provider that raises rather than failing its promise fails the
+       call's promise too. *)
+    let guard (f : credentials) : credentials = fun ?rejected () -> Lwt.apply (fun () -> f ?rejected ()) ()
+
     let of_config ?cache ?(headers = []) ?credentials config =
-      { config; limiter = make_limiter A.pacing; cache; headers = client_headers headers; provider = credentials }
+      {
+        config;
+        limiter = make_limiter A.pacing;
+        cache;
+        headers = client_headers headers;
+        provider = Option.map guard credentials;
+      }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers ?credentials auth =
       of_config ?cache ?headers ?credentials (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth)
@@ -739,7 +749,7 @@ module Make (A : R.API) = struct
 
     let config c = c.config
     let with_auth c auth = { c with config = { c.config with auth }; provider = None }
-    let with_credentials c f = { c with provider = Some f }
+    let with_credentials c f = { c with provider = Some (guard f) }
 
     (* The operation with the client's headers, which replace its own
        (and a call's replace them). *)

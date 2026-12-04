@@ -353,6 +353,15 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     GET https://other.example.com/y: failed after 1 attempt: HTTP 401: expired
   the provider fails: no attempt: raised: no token
     provider: asked
+  kept headers after a 401: not sent again: error: HTTP 401: revoked
+    provider: asked, rejected Bearer t1
+    POST https://api.example.com/v1/jobs
+    POST https://api.example.com/v1/jobs: 401 in 0.000s
+    POST https://api.example.com/v1/jobs: failed after 1 attempt: HTTP 401: revoked
+  exchange: kept headers, the 401 answer: done: 401 with Bearer t1
+    provider: asked, rejected Bearer t1
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 401 in 0.000s
   cache: stored with t1: done: first, If-None-Match false
     provider: asked
     GET https://api.example.com/v1/jobs

@@ -97,7 +97,8 @@ runners do.
   the headers to send before each attempt, so that a retry after a long
   wait gets a valid token. After a 401, the client asks it again with the
   rejected headers, and sends the request once more at once, whatever its
-  method; a streamed upload is not sent again. A call with
+  method; a streamed upload is not sent again, and neither is a request
+  whose provider gives the rejected headers back. A call with
   `~credentials:false` sends no credentials, for signed URLs.
 - The libcurl backends and `fetch` ask for compressed responses when
   the runner decodes the result. With libcurl, cohttp and Eio, `download`

@@ -468,25 +468,25 @@ let credentials () =
   let auth r = Option.value (List.assoc_opt "Authorization" r.R.headers) ~default:"none" in
   let headers (r : R.http_request) = String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) r.headers) in
   (* A provider that keeps its token, numbered, and renews it only if it is
-     still the rejected one. *)
-  let make_provider ?(fail = false) ?(first = 1) () =
+     still the rejected one; with [fixed], never. *)
+  let make_provider ?(fail = false) ?(fixed = false) ?(first = 1) () =
     let token = ref first and calls = ref [] in
     let current () = [ ("Authorization", Printf.sprintf "Bearer t%d" !token); ("X-Goog-User-Project", "p") ] in
     let provider ?rejected () =
       (match rejected with
       | Some h ->
           calls := Printf.sprintf "rejected %s" (Option.value (List.assoc_opt "Authorization" h) ~default:"-") :: !calls;
-          if h = current () then incr token
+          if h = current () && not fixed then incr token
       | None -> calls := "asked" :: !calls);
       if fail then failwith "no token";
       current ()
     in
     (provider, calls)
   in
-  let run ?(idempotent = false) ?cache ?keep ?(retry = R.Retry.make ~initial_delay:0. ()) ?(provider_fails = false) ?first name
-      script (request : R.http_request) =
+  let run ?(idempotent = false) ?cache ?keep ?(retry = R.Retry.make ~initial_delay:0. ()) ?(provider_fails = false) ?fixed ?first
+      name script (request : R.http_request) =
     events := [];
-    let provider, calls = make_provider ~fail:provider_fails ?first () in
+    let provider, calls = make_provider ~fail:provider_fails ?fixed ?first () in
     let script = ref script in
     let once ~attempt:_ ~response ~received ~redirect (r : R.http_request) =
       match !script with
@@ -555,6 +555,10 @@ let credentials () =
   run "302, other origin: none" [ redirect_to "https://other.example.com/y"; seen ] get;
   run "302 to another origin, then 401: not renewed" [ redirect_to "https://other.example.com/y"; server ] get;
   run ~provider_fails:true "the provider fails: no attempt" [ seen ] get;
+  (* A provider that gives the rejected headers again declines to renew
+     them: the request is not sent again. *)
+  run ~fixed:true "kept headers after a 401: not sent again" [ reject; seen ] post;
+  run ~fixed:true "exchange: kept headers, the 401 answer" [ answer; seen ] get;
   (* The provider's headers count in the cache's keys. *)
   let cache = R.Cache.lru () in
   let fresh ~response:_ ~received ~redirect:_ (r : R.http_request) =

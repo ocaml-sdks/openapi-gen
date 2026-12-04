@@ -101,6 +101,12 @@ let expiring_client (fetch_token : unit -> string Lwt.t) =
   Notes_lwt.Client.make ~credentials (Openapi_runner.Headers [])
 ```
 
+A provider that cannot renew the credentials, such as one that holds a
+fixed token, gives the rejected headers as they were: the request is then
+not sent again, and the call fails with the 401, or `exchange` returns
+it. In the log, the renewal is a `Retry` event with a delay of 0; the
+attempts are numbered on, and retries spent before the 401 stay spent.
+
 Requests that start together would still fetch a token each, the first
 time: a provider that must avoid that shares the fetch in flight. The
 provider's headers replace those of the same names that the client's
@@ -108,6 +114,12 @@ credentials, the operation or the client's `?headers` would send, but not
 a call's `?headers`. They are not sent after a redirect to another
 origin. An exception that the provider raises ends the call as it is,
 without a retry.
+
+The provider runs while the request holds its place in the client's
+pacing, so that a request that waits for its turn does not hold a token
+that expires meanwhile. A provider that gets its token through the same
+client would wait for a place that it holds itself: it must use another
+client, such as one made for the token endpoint.
 
 `upload` asks the provider once, and does not send its body again after a
 401, since the body is a stream that cannot be read twice: it fails with
@@ -117,6 +129,9 @@ A call with `~credentials:false` sends no credentials at all, neither the
 client's nor the provider's. That is for a URL that carries its own
 authorization, such as a signed URL or the session URI of a resumable
 upload.
+The client's `?headers` are still sent, since they are not credentials:
+a header that must not reach such a URL belongs in the client's `auth`
+or in the provider's headers.
 
 ## Lists that span several pages
 
