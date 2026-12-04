@@ -283,7 +283,17 @@ let snake s =
         let prev_low = i > 0 && is_low s.[i - 1] in
         let next_low = i + 1 < n && s.[i + 1] >= 'a' && s.[i + 1] <= 'z' in
         let prev_up = i > 0 && is_up s.[i - 1] in
-        if prev_low || (prev_up && next_low) then Buffer.add_char b '_';
+        (* The last capital of an acronym starts a word (HTTPServer:
+           http_server), unless what follows is a one-letter suffix, as in
+           IPv4 or IPs (ipv4, ips). *)
+        let one_letter_suffix =
+          next_low
+          && not (i + 2 < n && s.[i + 2] >= 'a' && s.[i + 2] <= 'z')
+        in
+        (* And a lone capital after such a suffix stays in the word, as in
+           DDoS (ddos). *)
+        let after_suffix = prev_low && i >= 2 && is_up s.[i - 2] && (i < 3 || not (is_low s.[i - 3])) && not next_low in
+        if (prev_low && not after_suffix) || (prev_up && next_low && not one_letter_suffix) then Buffer.add_char b '_';
         Buffer.add_char b (Char.lowercase_ascii c))
       else if is_low c then Buffer.add_char b c
       else Buffer.add_char b '_')

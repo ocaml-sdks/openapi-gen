@@ -1,0 +1,6 @@
+; OCaml names from the specification's names: camelCase, acronyms, and
+; acronyms with a one-letter suffix (IPv4, IPs, DDoS).
+(test
+ (name snake_test)
+ (package openapi-gen)
+ (libraries openapi_gen))
