@@ -92,7 +92,8 @@ runners do.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
-  that expire.
+  that expire, and `Client.with_base_url` another base URL, or none, for
+  URLs that a server gives. `Client.headers` gives a client's headers.
 - Error messages are plain text: those of failed encodings, raised as
   `Invalid_argument`, now go through `json_error`, on one line with the
   path to the value, and never carry the ANSI escapes that jsont adds in

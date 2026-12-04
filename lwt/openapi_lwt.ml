@@ -555,6 +555,8 @@ module type S = sig
     val config : t -> R.Config.t
     val with_auth : t -> R.auth -> t
     val with_credentials : t -> credentials -> t
+    val with_base_url : t -> string option -> t
+    val headers : t -> (string * string) list
 
     val run :
       ?timeout:float ->
@@ -750,6 +752,8 @@ module Make (A : R.API) = struct
     let config c = c.config
     let with_auth c auth = { c with config = { c.config with auth }; provider = None }
     let with_credentials c f = { c with provider = Some (guard f) }
+    let with_base_url c base_url = { c with config = { c.config with base_url } }
+    let headers c = c.headers
 
     (* The operation with the client's headers, which replace its own
        (and a call's replace them). *)

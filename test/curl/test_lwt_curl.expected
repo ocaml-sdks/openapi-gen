@@ -12,6 +12,9 @@ POST, an idempotency key (Stripe's rules)          a reused connection
 POST, every method retried (Cloudflare's rules)    a reused connection
 PUT, streamed body                                 a new connection
 GET                                                a reused connection
+with_base_url (Some _)                             a reused connection
+with_base_url None, the operation's                a reused connection
+headers of the copy: X-Client: 1
 provider raises: run                               a failed promise: Failure("no token")
 provider raises: exchange                          a failed promise: Failure("no token")
 provider raises: upload                            a failed promise: Failure("no token")
