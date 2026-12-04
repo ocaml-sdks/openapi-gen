@@ -707,6 +707,12 @@ let profile =
   }
 ```
 
+The profile starts from `Profile.default` and sets only what differs.
+Start yours from it too, or from another profile, rather than listing
+every field: new versions of the generator add fields to `Profile.t`,
+with defaults that keep the generated code as it was, and a profile that
+lists every field stops compiling when one is added.
+
 The front end then generates a group and the `Api` module as
 `openapi-gen --group` and `--api` do. It reads the specification as
 `openapi-gen` does: `Openapi31.apply` turns OpenAPI 3.1 into the 3.0
