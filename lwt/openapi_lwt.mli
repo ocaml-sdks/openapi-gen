@@ -309,6 +309,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?cache:Openapi_runner.Cache.t ->
+      ?headers:(string * string) list ->
       Openapi_runner.auth ->
       t
     (** [make auth] is a client with the credentials [auth], such as
@@ -316,7 +317,14 @@ module type S = sig
         {!Openapi_runner.Config.make}. Without [log], the client uses the
         API's logger ({!Openapi_runner.API.log}). With [cache], such as
         [Openapi_runner.Cache.lru ()], [run], [fold_pages] and [all] send
-        conditional requests ({!Openapi_runner.Cache}). *)
+        conditional requests ({!Openapi_runner.Cache}).
+
+        [headers] are sent with every request of the client, such as
+        Stripe's [Stripe-Account]. They replace the API's headers of the
+        same names ({!Openapi_runner.API.headers}), and the credentials,
+        the operation and a call's [?headers] replace them. A
+        [Content-Type] or [User-Agent] in [headers] is ignored.
+        [from_env] and [of_config] take them too. *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -325,6 +333,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?cache:Openapi_runner.Cache.t ->
+      ?headers:(string * string) list ->
       unit ->
       t
     (** [from_env ()] is a client whose settings come from environment
@@ -334,11 +343,19 @@ module type S = sig
         [Failure] when no credentials are set. In a Cloudflare Worker, pass
         [~getenv:(Cloudflare_worker.var env)]. *)
 
-    val of_config : ?cache:Openapi_runner.Cache.t -> Openapi_runner.Config.t -> t
+    val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> Openapi_runner.Config.t -> t
     (** [of_config config] is a client with these settings. *)
 
     val config : t -> Openapi_runner.Config.t
     (** The client's settings. *)
+
+    val with_auth : t -> Openapi_runner.auth -> t
+    (** [with_auth c auth] is the client [c] with the credentials [auth]
+        instead of its own, for credentials that expire, such as a GitHub
+        App's installation tokens or Google's access tokens. It shares the
+        pacing and the cache of [c], and has its settings and headers. The
+        cache keeps responses per credentials, so the new client does not
+        get those of the old one. *)
 
     (** The functions above, with the client's settings. A call can
         override the client's [timeout] and [retry]. *)

@@ -63,6 +63,7 @@ GitHub:
                  validator from another token is a 400
   /accept/ID     200 if Accept is application/vnd.github.raw, else 415
   /target/...    200, the request target as received (text); / too
+  /whoami/ID     200, the Authorization and X-Client headers (text: "A; X")
 Pacing:
   /inflight/ID   200 after 0.3 s, with {"hits": the most requests in flight
                  at once on that path so far}
@@ -241,6 +242,14 @@ class Handler(BaseHTTPRequestHandler):
         kind = self.path.strip("/").split("/")[0]
         if kind in ("target", ""):
             data = self.path.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if kind == "whoami":
+            data = ("%s; %s" % (self.headers.get("Authorization"), self.headers.get("X-Client"))).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             self.send_header("Content-Length", str(len(data)))

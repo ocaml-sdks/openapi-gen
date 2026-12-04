@@ -381,6 +381,13 @@ let () =
           with
           | Ok n -> Printf.sprintf "ok, server saw %d request(s)" n
           | Error `Timeout -> "error: blocked by the download"));
+  scase "client headers, with_auth" (fun () ->
+      let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") client in
+      let op = raw "/whoami" in
+      let a = Openapi_eio.Client.run c op in
+      let b = Openapi_eio.Client.run ~headers:[ ("X-Client", "call") ] c op in
+      let c = Openapi_eio.Client.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
+      Check_headers.client_headers [ a; b; c ]);
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

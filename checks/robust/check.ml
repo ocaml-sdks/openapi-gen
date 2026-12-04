@@ -441,6 +441,15 @@ let run ~now ~sleep ~base_url =
         d.close ();
         Lwt.return (match r with Some n -> Printf.sprintf "ok, server saw %d request(s)" n | None -> "error: blocked by the download"))
   in
+  let* () =
+    scase "client headers, with_auth" (fun () ->
+        let c = Openapi_lwt.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") in
+        let op = raw "/whoami" in
+        let* a = Openapi_lwt.Client.run c op in
+        let* b = Openapi_lwt.Client.run ~headers:[ ("X-Client", "call") ] c op in
+        let* c = Openapi_lwt.Client.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op in
+        Lwt.return (Check_headers.client_headers [ a; b; c ]))
+  in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

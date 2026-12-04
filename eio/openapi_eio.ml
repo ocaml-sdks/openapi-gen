@@ -889,6 +889,7 @@ module type S = sig
       ?log:(R.Log.event -> unit) ->
       ?user_agent:string ->
       ?cache:R.Cache.t ->
+      ?headers:(string * string) list ->
       R.auth ->
       conn ->
       t
@@ -900,11 +901,13 @@ module type S = sig
       ?log:(R.Log.event -> unit) ->
       ?user_agent:string ->
       ?cache:R.Cache.t ->
+      ?headers:(string * string) list ->
       conn ->
       t
 
-    val of_config : ?cache:R.Cache.t -> R.Config.t -> conn -> t
+    val of_config : ?cache:R.Cache.t -> ?headers:(string * string) list -> R.Config.t -> conn -> t
     val config : t -> R.Config.t
+    val with_auth : t -> R.auth -> t
 
     val run :
       ?timeout:float ->
@@ -1052,49 +1055,55 @@ module Make (A : R.API) = struct
   module Client = struct
     (* Its connection context, settings, own pacing, and cache
        (conditional requests). *)
-    type t = { conn : conn; config : R.Config.t; limiter : limiter; cache : R.Cache.t option }
+    type t = { conn : conn; config : R.Config.t; limiter : limiter; cache : R.Cache.t option;
+      headers : (string * string) list;
+    }
 
-    let of_config ?cache config conn = { conn; config; limiter = make_limiter A.pacing; cache }
+    let of_config ?cache ?(headers = []) config conn = { conn; config; limiter = make_limiter A.pacing; cache; headers }
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache auth conn =
-      of_config ?cache (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth) conn
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers auth conn =
+      of_config ?cache ?headers (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth) conn
 
-    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache conn =
-      of_config ?cache (A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent ()) conn
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers conn =
+      of_config ?cache ?headers (A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent ()) conn
 
     let config c = c.config
+    let with_auth c auth = { c with config = { c.config with auth } }
+
+    (* The credentials, then the client's headers, then the API's. *)
+    let auth c = auth_of (R.with_headers c.headers c.config.auth)
     let timeout c t = Option.value t ~default:c.config.timeout
     let retry c r = Option.value r ~default:c.config.retry
 
     let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn (api_op op)
+        ~auth:(auth c) c.conn (api_op op)
 
     let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       exchange_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn (api_op op)
+        ~auth:(auth c) c.conn (api_op op)
 
     let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c f acc op =
       fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn f acc (api_op op)
+        ~auth:(auth c) c.conn f acc (api_op op)
 
     let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
       all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn (api_op op)
+        ~auth:(auth c) c.conn (api_op op)
 
     let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op f =
       download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) c.conn (api_op op) f
+        ~auth:(auth c) c.conn (api_op op) f
 
     let upload ?timeout:t ?content_type ?length ?headers ?on_response c source op =
       upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?headers ?on_response
         ~limiter:c.limiter
-        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) c.conn source (api_op op)
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth c) c.conn source (api_op op)
   end
 
   (* For code written once for every runner. *)

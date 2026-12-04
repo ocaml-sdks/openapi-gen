@@ -451,6 +451,15 @@ let main () =
         Pipe.close_read d.body;
         return (match r with `Result n -> Printf.sprintf "ok, server saw %d request(s)" n | `Timeout -> "error: blocked by the download"))
   in
+  let* () =
+    scase "client headers, with_auth" (fun () ->
+        let c = Openapi_async.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") in
+        let op = raw "/whoami" in
+        let* a = Openapi_async.Client.run c op in
+        let* b = Openapi_async.Client.run ~headers:[ ("X-Client", "call") ] c op in
+        let* c = Openapi_async.Client.run (Openapi_async.Client.with_auth c (R.Token "b")) op in
+        return (Check_headers.client_headers [ a; b; c ]))
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
