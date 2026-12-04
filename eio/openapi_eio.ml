@@ -108,11 +108,6 @@ let framing_headers ~length headers =
   headers
   @ [ (match length with Some n -> ("Content-Length", string_of_int n) | None -> ("Transfer-Encoding", "chunked")) ]
 
-(* The retry loop. [once sw] makes an attempt, on a switch that is
-   finished before the next one (closing its connection). A failure of the
-   switch itself (e.g. of cohttp-eio's request writer, a fiber on [sw]) is
-   a transport error, retried unless [committed ()] (once the caller has
-   the response). [`Raise] re-raises an exception of the caller's code. *)
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
 (* The base URL: given, or the API's (see Make). *)
@@ -1033,7 +1028,6 @@ module Make (A : R.API) = struct
   type conn = t
 
   module Client = struct
-    (* Its connection context, settings, and its own pacing. *)
     (* Its connection context, settings, own pacing, and cache
        (conditional requests). *)
     type t = { conn : conn; config : R.Config.t; limiter : limiter; cache : R.Cache.t option }
