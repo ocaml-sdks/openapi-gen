@@ -967,9 +967,11 @@ let op_doc ?patch (op : op) =
   let params =
     List.filter_map
       (fun p ->
-        match md p.pdoc with
-        | Some d -> Some (Printf.sprintf "@param %s %s" p.label d)
-        | None -> None)
+        let default = Option.map (fun (_, v) -> "Default: " ^ Markdown_odoc.code_span v ^ ".") p.pdefault in
+        match (md p.pdoc, default) with
+        | Some d, Some df -> Some (Printf.sprintf "@param %s %s %s" p.label d df)
+        | Some d, None | None, Some d -> Some (Printf.sprintf "@param %s %s" p.label d)
+        | None, None -> None)
       op.params
     (* An operation may leave its body out (an optional one without a
        schema or fields): no [~body], no [@param body]. *)
@@ -1037,7 +1039,12 @@ let emit_op env entries mli ml (op : op) =
     env.rt after;
   let params_pat =
     String.concat " "
-      (List.map (fun p -> (if p.prequired then "~" else "?") ^ p.label) ordered
+      (List.map
+         (fun p ->
+           match p.pdefault with
+           | Some (d, _) -> Printf.sprintf "?(%s = %s)" p.label d
+           | None -> (if p.prequired then "~" else "?") ^ p.label)
+         ordered
       @ (match op.body with Some _ -> [ "~body" ] | None -> [])
       @ [ "()" ])
   in

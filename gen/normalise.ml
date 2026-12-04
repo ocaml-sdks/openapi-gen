@@ -142,6 +142,9 @@ type param = {
   pexplode : bool;
   pdeep : bool;  (** style: deepObject (name[key]=v) *)
   reserved : bool;  (** a path parameter keeping its slashes ([Profile.reserved_paths]) *)
+  pdefault : (string * string) option;
+      (** A path parameter's default (a string or an integer), which makes
+          it optional: the OCaml expression, and the value for the docs. *)
   pdoc : string option;
 }
 
@@ -1552,13 +1555,26 @@ let operations st ~group =
                             match (loc, str "name" p) with
                             | Some loc, Some wire_name ->
                                 let s = Option.value ~default:(`Assoc []) (member "schema" p) in
+                                let pty = ty_of ~param:true st ~hint:(hint ^ "_" ^ snake wire_name) s in
+                                (* A path parameter with a default, of a
+                                   string or integer type, is optional. *)
+                                let pdefault =
+                                  if loc <> Path then None
+                                  else
+                                    match (pty, member "default" (deref st s)) with
+                                    | Prim String, Some (`String d) -> Some (Printf.sprintf "%S" d, d)
+                                    | Prim Int, Some (`Int n) ->
+                                        Some ((if n < 0 then Printf.sprintf "(%d)" n else string_of_int n), string_of_int n)
+                                    | _ -> None
+                                in
                                 Some
                                   {
                                     wire_name;
                                     label = value_name wire_name;
                                     loc;
-                                    pty = ty_of ~param:true st ~hint:(hint ^ "_" ^ snake wire_name) s;
-                                    prequired = bool "required" p || loc = Path;
+                                    pty;
+                                    prequired = (bool "required" p || loc = Path) && pdefault = None;
+                                    pdefault;
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";
                                     reserved = loc = Path && st.profile.reserved_paths && bool "allowReserved" p;

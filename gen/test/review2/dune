@@ -9,7 +9,8 @@
 ; [@param body]. lazy.json: a schema named Lazy, before recursive ones
 ; (the code refers to Stdlib.Lazy). path.json: an operation whose path
 ; has a parameter that none declares is not generated (listed as such),
-; the others are. server.json, in library mode: a server variable whose
+; the others are; path parameters with a default (a string, a negative
+; integer) are optional. server.json, in library mode: a server variable whose
 ; default has backslashes (as they are in the base URL), groups whose
 ; names are not code-span or comment safe (the main module's docs).
 ; refs.json (OpenAPI 3.1): alternatives between lists of objects whose
