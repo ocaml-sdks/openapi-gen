@@ -523,9 +523,10 @@ module Retry = struct
      code, [extensions.code], or GitHub's top-level [type]. *)
   let graphql_rate_limit_codes = [ "RATE_LIMITED"; "RATELIMITED"; "THROTTLED" ]
 
-  (* The codes of the errors of a GraphQL response, [None] for an error
-     without one; [[]] if it has no errors, or is not JSON. *)
-  let graphql_error_codes body =
+  (* The errors of a GraphQL response: each one's code ([None] if it has
+     none) and message ([""] if none); [[]] if it has no errors, or is not
+     JSON. *)
+  let graphql_errors body =
     let str k mems = match Jsont.Json.find_mem k mems with Some (_, Jsont.String (s, _)) -> Some s | _ -> None in
     match Jsont_bytesrw.decode_string Jsont.json body with
     | Ok (Jsont.Object (mems, _)) -> (
@@ -533,26 +534,35 @@ module Retry = struct
         | Some (_, Jsont.Array (errors, _)) ->
             List.map
               (function
-                | Jsont.Object (e, _) -> (
-                    match Jsont.Json.find_mem "extensions" e with
-                    | Some (_, Jsont.Object (x, _)) when str "code" x <> None -> str "code" x
-                    | _ -> str "type" e)
-                | _ -> None)
+                | Jsont.Object (e, _) ->
+                    let code =
+                      match Jsont.Json.find_mem "extensions" e with
+                      | Some (_, Jsont.Object (x, _)) when str "code" x <> None -> str "code" x
+                      | _ -> str "type" e
+                    in
+                    (code, Option.value (str "message" e) ~default:"")
+                | _ -> (None, ""))
               errors
         | _ -> [])
     | _ -> []
 
   let graphql_rate_limits ?(codes = graphql_rate_limit_codes) base ~now ~status ~headers body =
-    let errors = if status >= 200 && status < 300 then graphql_error_codes body else [] in
+    let errors = if status >= 200 && status < 300 then graphql_errors body else [] in
     let exhausted = match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false in
-    if errors <> [] && (exhausted || List.exists (function Some c -> List.mem c codes | None -> false) errors) then
-      let reset = reset_time ~now headers in
+    let coded = List.exists (function Some c, _ -> List.mem c codes | None, _ -> false) errors in
+    (* GitHub's secondary limits, by their message, as with a 403. *)
+    let secondary = List.exists (fun (_, m) -> secondary_limit m) errors in
+    if errors <> [] && (exhausted || coded || secondary) then
+      (* The reset is the primary limit's: not the time to wait after a
+         secondary limit only, but at least a minute. *)
+      let reset = if exhausted || not secondary then reset_time ~now headers else None in
       let delay =
         match retry_after ~now headers with
         | Some d -> Some d
         | None -> Option.map (fun r -> Float.max 0. (r -. now) +. reset_margin) reset
       in
-      Rate_limit { delay; reset; minimum = None }
+      let minimum = if secondary && delay = None then Some secondary_limit_delay else None in
+      Rate_limit { delay; reset; minimum }
     else base ~now ~status ~headers body
 
   let github_rules =

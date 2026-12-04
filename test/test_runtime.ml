@@ -210,6 +210,24 @@ let rate_limits () =
     (verdict rules 403 [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ] primary)
     (verdict rules 403 [] {|{"message":"Must have admin rights"}|})
     (verdict rules 409 [] "{}");
+  (* GraphQL's rate limits, in a 200: GitHub's primary (RATE_LIMITED,
+     remaining 0), its secondary (the message), and a message about it in
+     the data, which is not one. *)
+  let graphql = R.Retry.graphql_rate_limits wrapped in
+  List.iter
+    (fun (name, headers, body) -> Printf.printf "  GraphQL, %s: %s\n" name (show_verdict (graphql ~now ~status:200 ~headers body)))
+    [
+      ("primary", [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ],
+        {|{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}|});
+      ("secondary", [ ("x-ratelimit-remaining", "4990"); ("x-ratelimit-reset", reset) ],
+        {|{"errors":[{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}]}|});
+      ("secondary, Retry-After", [ ("x-ratelimit-remaining", "4990"); ("retry-after", "5") ],
+        {|{"errors":[{"message":"You have exceeded a secondary rate limit."}]}|});
+      ("secondary, remaining 0", [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ],
+        {|{"errors":[{"message":"You have exceeded a secondary rate limit."}]}|});
+      ("the message in the data", [ ("x-ratelimit-remaining", "4990") ],
+        {|{"data":{"title":"secondary rate limit"},"errors":[{"type":"NOT_FOUND","message":"Could not resolve"}]}|});
+    ];
   (* Delays: the server's (up to max_retry_after, else fail at once), else
      the minimum delay doubling (GitHub's 60 s), else backoff. *)
   let github = { R.Retry.default_rules with rate_limit_delay = 60. } in
