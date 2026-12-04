@@ -1,0 +1,36 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Body", "version": "1" },
+  "paths": {
+    "/notes": {
+      "get": {
+        "tags": [ "notes" ],
+        "operationId": "listNotes",
+        "requestBody": {
+          "description": "Nothing to send: a form without fields.",
+          "content": { "application/x-www-form-urlencoded": { "schema": { "type": "object", "properties": {} } } }
+        },
+        "responses": { "204": { "description": "" } }
+      },
+      "post": {
+        "tags": [ "notes" ],
+        "operationId": "createNote",
+        "requestBody": {
+          "description": "Examples only: no schema.",
+          "content": { "application/json": { "example": { "text": "hi" } } }
+        },
+        "responses": { "204": { "description": "" } }
+      },
+      "put": {
+        "tags": [ "notes" ],
+        "operationId": "replaceNote",
+        "requestBody": {
+          "description": "The note.",
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "properties": { "text": { "type": "string" } } } } }
+        },
+        "responses": { "204": { "description": "" } }
+      }
+    }
+  }
+}

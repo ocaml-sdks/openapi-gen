@@ -971,7 +971,9 @@ let op_doc ?patch (op : op) =
         | Some d -> Some (Printf.sprintf "@param %s %s" p.label d)
         | None -> None)
       op.params
-    @ match md op.body_doc with Some d -> [ "@param body " ^ d ] | None -> []
+    (* An operation may leave its body out (an optional one without a
+       schema or fields): no [~body], no [@param body]. *)
+    @ match (op.body, md op.body_doc) with Some _, Some d -> [ "@param body " ^ d ] | _ -> []
   in
   let meta =
     [ Printf.sprintf "{b Request:} %s"

@@ -4,7 +4,9 @@
 ; record); two groups of a record whose members' constructors would be
 ; the same (Foo_bar, Foo_bar_2). status.json: responses by status, of
 ; two operations with the same operationId (each its own union), and of
-; a 200 and a 2XX (Success, Success_2). The interfaces are compared with
+; a 200 and a 2XX (Success, Success_2). body.json: bodies left out (an
+; optional form without fields, optional JSON without a schema) have no
+; [@param body]. The interfaces are compared with
 ; expected ones; the code is compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
@@ -21,17 +23,24 @@
   (run %{exe:../../main.exe} --group default status.json stats stats .)))
 
 (rule
+ (targets notes.ml notes.mli)
+ (deps body.json)
+ (action
+  (run %{exe:../../main.exe} --group default body.json notes notes .)))
+
+(rule
  (alias runtest)
  (package openapi-gen)
  (action
   (progn
    (diff shapes.mli.expected shapes.mli)
    (diff boxes.mli.expected boxes.mli)
-   (diff stats.mli.expected stats.mli))))
+   (diff stats.mli.expected stats.mli)
+   (diff notes.mli.expected notes.mli))))
 
 (library
  (name gen_test_review2)
- (modules shapes boxes stats)
+ (modules shapes boxes stats notes)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 
