@@ -97,3 +97,9 @@ val count :
   unit ->
   int Openapi_runtime.op
 
+(** {b Request:} [POST /{document}:commit] *)
+val commit :
+  document:string ->
+  unit ->
+  unit Openapi_runtime.op
+

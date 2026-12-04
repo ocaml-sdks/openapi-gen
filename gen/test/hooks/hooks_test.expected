@@ -8,6 +8,8 @@ reserved expansion:
   a b/c?d#e%f/ -> https://api.example/v1/a%20b/c%3Fd%23e%25f/:publish
    -> https://api.example/v1/:publish
   path_segment: projects%2Fp
+  strict: projects/p/databases/d/documents/c/a+b:c -> https://api.example/v1/projects/p/databases/d/documents/c/a%2Bb%3Ac:commit
+  strict: c/a b@d -> https://api.example/v1/c/a%20b%40d:commit
 custom response:
   3
 zero defaults:

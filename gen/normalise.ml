@@ -142,6 +142,9 @@ type param = {
   pexplode : bool;
   pdeep : bool;  (** style: deepObject (name[key]=v) *)
   reserved : bool;  (** a path parameter keeping its slashes ([Profile.reserved_paths]) *)
+  pencoder : string option;
+      (** the runtime's function that encodes a path parameter, if not the
+          default ([Profile.path_encoder]) *)
   pdefault : (string * string) option;
       (** A path parameter's default (a string or an integer), which makes
           it optional: the OCaml expression, and the value for the docs. *)
@@ -1580,6 +1583,7 @@ let operations st ~group =
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";
                                     reserved = loc = Path && st.profile.reserved_paths && bool "allowReserved" p;
+                                    pencoder = None;
                                     pdoc =
                                       (match str "description" p with
                                       | Some d -> Some d
@@ -1592,27 +1596,41 @@ let operations st ~group =
                   let body_doc =
                     Option.bind (member "requestBody" o) (fun rb -> str "description" (deref st rb))
                   in
-                  let merge_patch =
-                    match (body, body_content) with
-                    | Some (Json_body _), Some (`Assoc l) ->
-                        let body_members =
+                  (* The operation, as the profile's hooks see it. *)
+                  let profile_op =
+                    let body_members =
+                      match (body, body_content) with
+                      | Some (Json_body _), Some (`Assoc l) -> (
                           match json_content l with
                           | Some (_, c) -> (
                               match member "schema" c with
                               | Some s -> List.map (fun (k, v) -> (k, deref st v)) (flatten st s).props
                               | None -> [])
-                          | None -> []
-                        in
-                        st.profile.merge_patch
-                          {
-                            Profile.meth;
-                            path = spec_path;
-                            operation = o;
-                            parameters = List.map (deref st) all;
-                            content_types = List.map (fun (c, _) -> media_type c) l;
-                            body_members;
-                          }
+                          | None -> [])
+                      | _ -> []
+                    in
+                    {
+                      Profile.meth;
+                      path = spec_path;
+                      operation = o;
+                      parameters = List.map (deref st) all;
+                      content_types =
+                        (match body_content with Some (`Assoc l) -> List.map (fun (c, _) -> media_type c) l | _ -> []);
+                      body_members;
+                    }
+                  in
+                  let merge_patch =
+                    match (body, body_content) with
+                    | Some (Json_body _), Some (`Assoc _) -> st.profile.merge_patch profile_op
                     | _ -> false
+                  in
+                  let params =
+                    List.map
+                      (fun p ->
+                        if p.loc = Path then
+                          { p with pencoder = st.profile.path_encoder profile_op ~name:p.wire_name ~reserved:p.reserved }
+                        else p)
+                      params
                   in
                   let json_content_type =
                     match (body, body_content) with

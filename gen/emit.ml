@@ -925,7 +925,9 @@ let path_code env entries (op : op) =
             match List.find_opt (fun p -> p.loc = Path && p.wire_name = name) op.params with
             | Some p ->
                 Printf.sprintf "%s.%s (%s %s)" env.rt
-                  (if p.reserved then "path_reserved" else "path_segment")
+                  (match p.pencoder with
+                  | Some f -> f
+                  | None -> if p.reserved then "path_reserved" else "path_segment")
                   (to_string_fn env entries p.pty) p.label
             | None -> failwith ("path parameter not declared: " ^ name))
       parts

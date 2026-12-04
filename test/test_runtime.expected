@@ -42,6 +42,12 @@ fractions:
   path_reserved "./" -> Invalid_argument: Openapi_runtime.path_reserved: "." is not a valid path segment
   path_reserved "a..b/c" -> a..b/c
   path_reserved "%2E%2E/x" -> %252E%252E/x
+  path_strict "projects/p/databases/(default)/documents/c/a+b:c" -> projects/p/databases/%28default%29/documents/c/a%2Bb%3Ac
+  path_strict "a b%41?#[]@!$&'*,;=" -> a%20b%2541%3F%23%5B%5D%40%21%24%26%27%2A%2C%3B%3D
+  path_strict "\195\169/~_-." -> %C3%A9/~_-.
+  path_strict "c/../d" -> Invalid_argument: Openapi_runtime.path_strict: ".." is not a valid path segment
+  path_strict "./x" -> Invalid_argument: Openapi_runtime.path_strict: "." is not a valid path segment
+  path_strict "c/..d" -> c/..d
 base64:
   "aGVsbG8=" -> "hello" -> "aGVsbG8="
   "aGVsbG8" -> "hello" -> "aGVsbG8="

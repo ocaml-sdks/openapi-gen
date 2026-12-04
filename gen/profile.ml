@@ -160,6 +160,17 @@ type t = {
           [Openapi_runtime.path_reserved] as Google's Go client does: not
           RFC 6570's [{+name}], which also keeps [?], [#], [\[], [\]] and
           [%XX]; otherwise they are encoded as one segment. *)
+  path_encoder : operation -> name:string -> reserved:bool -> string option;
+      (** The function that percent-encodes the path parameter [name] of an
+          operation, a value of the runtime module ([runtime]) that takes
+          and returns a string, such as ["path_strict"]
+          ([Openapi_runtime.path_strict]: only letters, digits, [-._~] and,
+          when [reserved], slashes kept), or a function of the runtime's
+          own. [reserved] is the parameter's [allowReserved], when
+          [reserved_paths] is set. [None]: [path_reserved] when [reserved],
+          [path_segment] otherwise. For an API that reads some characters
+          of a path its own way, such as Firestore, which takes [+] for a
+          space and a final [:verb] for a method. Default: [None]. *)
   merge_patch : operation -> bool;
       (** Whether an operation's JSON body is a merge patch (RFC 7396: a
           member left out is unchanged, one [null] removed, objects
@@ -443,6 +454,7 @@ let default =
     integer = `Int;
     base_url = (fun ~spec:_ _ -> None);
     reserved_paths = false;
+    path_encoder = (fun _ ~name:_ ~reserved:_ -> None);
     merge_patch = content_type_merge_patch;
   }
 

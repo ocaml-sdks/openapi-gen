@@ -1093,6 +1093,12 @@ let formats () =
   List.iter (try_path "path_segment" R.path_segment) [ "."; ".."; "..."; ".a"; "a/.."; "%2E%2E" ];
   List.iter (try_path "path_reserved" R.path_reserved)
     [ "../../tenant-b/secrets/s"; "projects/p/./x"; "projects/p/.."; "projects/..p/x"; "./"; "a..b/c"; "%2E%2E/x" ];
+  (* Strict paths: only the unreserved characters and '/' kept (Firestore's
+     document ids). *)
+  List.iter
+    (fun s -> Printf.printf "  path_strict %S -> %s\n" s (R.path_strict s))
+    [ "projects/p/databases/(default)/documents/c/a+b:c"; "a b%41?#[]@!$&'*,;="; "\xC3\xA9/~_-." ];
+  List.iter (try_path "path_strict" R.path_strict) [ "c/../d"; "./x"; "c/..d" ];
   print_endline "base64:";
   let bytes = String.init 256 Char.chr in
   List.iter

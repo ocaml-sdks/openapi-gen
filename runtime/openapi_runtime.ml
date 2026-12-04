@@ -250,6 +250,12 @@ let path_reserved s =
     s;
   Buffer.contents b
 
+(* Only the unreserved characters and '/' kept: Firestore reads '+' as a
+   space and a final ":verb" as a method, and "%2B", "%3A" as '+', ':'. *)
+let path_strict s =
+  List.iter (check_dot_segment ~what:"Openapi_runtime.path_strict") (String.split_on_char '/' s);
+  percent_encode ~slash:true s
+
 module Query = struct
   let opt name f = function None -> [] | Some v -> [ (name, f v) ]
   let list name f l = List.map (fun v -> (name, f v)) l
