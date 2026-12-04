@@ -7,7 +7,8 @@
 ; a 200 and a 2XX (Success, Success_2). body.json: bodies left out (an
 ; optional form without fields, optional JSON without a schema) have no
 ; [@param body]. lazy.json: a schema named Lazy, before recursive ones
-; (the code refers to Stdlib.Lazy). path.json: an operation whose path
+; (the code refers to Stdlib.Lazy), and one named Ptime, before one with
+; dates (it is Ptime_). path.json: an operation whose path
 ; has a parameter that none declares is not generated (listed as such),
 ; the others are; path parameters with a default (a string, a negative
 ; integer) are optional. server.json, in library mode: a server variable whose

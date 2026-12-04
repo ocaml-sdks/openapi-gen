@@ -296,7 +296,9 @@ let value_name s =
   let s = if s.[0] >= '0' && s.[0] <= '9' then "v" ^ s else s in
   if List.mem s keywords then s ^ "_" else s
 
-let reserved_modules = [ "Jsont"; "Stdlib"; "Cloudflare_runtime"; "Openapi_runtime"; "Openapi_runner"; "Cloudflare_js"; "Lwt"; "Js_of_ocaml" ]
+(* Modules the generated code refers to by name (Ptime: dates), which a
+   schema's module must not hide: such a schema's gets a final "_". *)
+let reserved_modules = [ "Jsont"; "Stdlib"; "Ptime"; "Cloudflare_runtime"; "Openapi_runtime"; "Openapi_runner"; "Cloudflare_js"; "Lwt"; "Js_of_ocaml" ]
 
 let module_name s =
   let s = snake s in
