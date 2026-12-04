@@ -10,3 +10,4 @@ c 200: success_2 z
 node: {"name":"a","children":[{"name":"b"}]} -> {"name":"a","children":[{"name":"b"}]}
 forest: {"trees":[{"name":"t","forest":{"trees":[]}}]} -> {"trees":[{"name":"t","forest":{"trees":[]}}]}
 lazy: {"name":"l"} -> {"name":"l"}
+base URL: https://example.com/v\0\1

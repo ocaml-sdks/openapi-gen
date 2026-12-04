@@ -9,7 +9,10 @@
 ; [@param body]. lazy.json: a schema named Lazy, before recursive ones
 ; (the code refers to Stdlib.Lazy). path.json: an operation whose path
 ; has a parameter that none declares is not generated (listed as such),
-; the others are. The interfaces are compared with
+; the others are. server.json, in library mode: a server variable whose
+; default has backslashes (as they are in the base URL), groups whose
+; names are not code-span or comment safe (the main module's docs). The
+; interfaces are compared with
 ; expected ones; the code is compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
@@ -44,6 +47,21 @@
   (run %{exe:../../main.exe} --group default path.json items items .)))
 
 (rule
+ (targets review2_lib.ml api.ml api.mli odd_tag.ml odd_tag.mli odd_tag_2.ml odd_tag_2.mli plain.ml plain.mli)
+ (deps server.json)
+ (action
+  (progn
+   (with-stdout-to lib.log
+    (run %{exe:../../main.exe} default server.json lib review2_lib))
+   (system "for f in lib/*.ml*; do mv $f .; done; rm lib/dune"))))
+
+(library
+ (name review2_lib)
+ (modules review2_lib api odd_tag odd_tag_2 plain)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont))
+
+(rule
  (alias runtest)
  (package openapi-gen)
  (action
@@ -52,7 +70,8 @@
    (diff boxes.mli.expected boxes.mli)
    (diff stats.mli.expected stats.mli)
    (diff notes.mli.expected notes.mli)
-   (diff items.mli.expected items.mli))))
+   (diff items.mli.expected items.mli)
+   (diff review2_lib.ml.expected review2_lib.ml))))
 
 (library
  (name gen_test_review2)
@@ -64,4 +83,4 @@
  (name review2_test)
  (modules review2_test)
  (package openapi-gen)
- (libraries gen_test_review2 openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))
+ (libraries gen_test_review2 review2_lib openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))

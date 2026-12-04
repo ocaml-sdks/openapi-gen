@@ -1,0 +1,18 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Server", "version": "1" },
+  "servers": [
+    { "url": "https://example.com/{base}", "variables": { "base": { "default": "v\\0\\1" } } }
+  ],
+  "paths": {
+    "/a": {
+      "get": { "tags": [ "odd [tag" ], "operationId": "getA", "responses": { "204": { "description": "" } } }
+    },
+    "/b": {
+      "get": { "tags": [ "odd *) tag" ], "operationId": "getB", "responses": { "204": { "description": "" } } }
+    },
+    "/c": {
+      "get": { "tags": [ "plain" ], "operationId": "getC", "responses": { "204": { "description": "" } } }
+    }
+  }
+}

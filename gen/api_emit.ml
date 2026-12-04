@@ -20,8 +20,8 @@ let env_name ~(profile : Profile.t) library =
       in
       String.uppercase_ascii (String.map (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> '_') l)
 
-(* The first server's URL, with its variables' defaults; only an absolute
-   one. *)
+(* The first server's URL, with its variables' defaults (as they are: a
+   backslash in one is not Str's escape); only an absolute one. *)
 let base_url spec =
   match member "servers" spec with
   | Some (`List (s :: _)) -> (
@@ -33,7 +33,7 @@ let base_url spec =
             List.fold_left
               (fun u (k, v) ->
                 match str "default" v with
-                | Some d -> Str.global_replace (Str.regexp_string ("{" ^ k ^ "}")) d u
+                | Some d -> Str.global_substitute (Str.regexp_string ("{" ^ k ^ "}")) (fun _ -> d) u
                 | None -> u)
               u vars
           in

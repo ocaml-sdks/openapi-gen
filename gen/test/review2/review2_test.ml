@@ -48,3 +48,5 @@ let () =
   round "node" T.Node.jsont {|{"name":"a","children":[{"name":"b"}]}|};
   round "forest" T.Forest.jsont {|{"trees":[{"name":"t","forest":{"trees":[]}}]}|};
   round "lazy" T.Lazy.jsont {|{"name":"l"}|}
+
+let () = Printf.printf "base URL: %s\n" (Option.get Review2_lib.Api.base_url)

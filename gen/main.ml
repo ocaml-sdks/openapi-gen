@@ -193,7 +193,14 @@ let library ~(profile : Profile.t) spec outdir lib =
         %s"
        profile.api profile.generator profile.spec
        (String.concat ""
-          (List.map (fun (group, m) -> Printf.sprintf "module %s = %s\n(** Group [%s]. *)\n\n" m m group) named))
+          (List.map
+             (fun (group, m) ->
+               (* The group's name is text: a code span, in a comment if
+                  the lexer allows, else an attribute. *)
+               let doc = "Group " ^ Markdown_odoc.code_span group ^ "." in
+               if Markdown_odoc.comment_safe doc then Printf.sprintf "module %s = %s\n(** %s *)\n\n" m m doc
+               else Printf.sprintf "module %s = %s\n[@@ocaml.doc %S]\n\n" m m doc)
+             named))
        (String.concat ""
           (List.map (fun (e : entry) -> Printf.sprintf "module %s = %s\n" (shared.top e.mname) (shared.path e.mname)) shared.entries)));
   let modules =
