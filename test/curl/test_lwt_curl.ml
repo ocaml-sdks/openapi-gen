@@ -63,4 +63,19 @@ let () =
              (fun body -> { R.status = 200; headers = []; body })
              (Openapi_lwt.upload ~base_url ~length:3 ~auth (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
      in
-     case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)))
+     let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
+     (* A credentials provider that raises rather than failing its promise:
+        the call returns a failed promise, for run, exchange and upload. *)
+     let client = Cloudflare.Client.make ~base_url ~credentials:(fun ?rejected:_ () -> failwith "no token") auth in
+     let check name f =
+       match f () with
+       | exception e -> Lwt.return (Printf.printf "%-50s raised at the call: %s\n%!" name (Printexc.to_string e))
+       | p ->
+           Lwt.catch
+             (fun () -> Lwt.map (fun _ -> Printf.printf "%-50s succeeded\n%!" name) p)
+             (fun e -> Lwt.return (Printf.printf "%-50s a failed promise: %s\n%!" name (Printexc.to_string e)))
+     in
+     let* () = check "provider raises: run" (fun () -> Lwt.map ignore (Cloudflare.Client.run client (op `GET))) in
+     let* () = check "provider raises: exchange" (fun () -> Lwt.map ignore (Cloudflare.Client.exchange client (op `GET))) in
+     check "provider raises: upload" (fun () ->
+         Lwt.map ignore (Cloudflare.Client.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT))))

@@ -12,3 +12,6 @@ POST, an idempotency key (Stripe's rules)          a reused connection
 POST, every method retried (Cloudflare's rules)    a reused connection
 PUT, streamed body                                 a new connection
 GET                                                a reused connection
+provider raises: run                               a failed promise: Failure("no token")
+provider raises: exchange                          a failed promise: Failure("no token")
+provider raises: upload                            a failed promise: Failure("no token")

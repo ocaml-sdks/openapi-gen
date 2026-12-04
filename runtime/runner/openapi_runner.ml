@@ -1089,6 +1089,15 @@ struct
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
+  (* For exchange, whose 401 is a response, the error of the renewal's
+     Retry event. *)
+  let rejected_error = Unexpected { status = 401; reason = "credentials rejected"; body = "" }
+
+  (* The same headers, whatever their order and the case of their names. *)
+  let same_headers a b =
+    let norm l = List.sort compare (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) l) in
+    norm a = norm b
+
   let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ?mutation ~log ~retry ~rules ~idempotent
       ~on_retry ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
     (* The operation's own classification holds for its method; a 303's
@@ -1102,19 +1111,32 @@ struct
     in
     (* [provide]: whether the provider's headers go with [request], until a
        redirect to another origin. [rejected]: the provider's headers that
-       the previous attempt sent, answered by a 401. [renewed]: whether
-       that happened already (once per call). *)
+       the previous attempt sent, answered by a 401, with that attempt's
+       outcome. [renewed]: whether that happened already (once per
+       call). *)
     let rec loop ~attempt ~hops ~idempotent ~provide ~rejected ~renewed (request : http_request) =
       let meth = request.meth and url = request.url in
       let redirect ~status ~headers = if follow then Redirect.next ~credentials request ~status ~headers else None in
-      let provided = ref [] and status_seen = ref None in
+      let provided = ref [] and status_seen = ref None and declined = ref None in
       let attempt_once () =
         (* Asked for once the pacing allows the attempt, just before it; a
-           failure of the provider is not an attempt. *)
+           failure of the provider is not an attempt. After a 401, the
+           provider declines to renew the credentials by giving the same
+           headers again: the request is not sent again. *)
         let with_provider k =
-          match provider with
-          | Some f when provide -> M.bind (f ?rejected ()) k
-          | Some _ | None -> k []
+          match (provider, rejected) with
+          | Some f, Some (headers, previous) when provide ->
+              M.bind (f ?rejected:(Some headers) ()) (fun renewed ->
+                  if same_headers renewed headers then (
+                    declined := Some previous;
+                    M.return previous)
+                  else (
+                    let error = match previous with Failed (error, _) -> error | Done _ | Redirect _ -> rejected_error in
+                    report log (fun () -> Log.Retry { meth; url; attempt = attempt - 1; delay = 0.; error });
+                    on_retry ~attempt:(attempt - 1) ~delay:0. error;
+                    k renewed))
+          | Some f, None when provide -> M.bind (f ?rejected:None ()) k
+          | Some _, _ | None, _ -> k []
         in
         with_provider @@ fun headers ->
         let request = add_credentials ~keep headers request in
@@ -1143,18 +1165,19 @@ struct
       let counted = if renewed then attempt - 1 else attempt in
       M.bind (pace ~mutation:(mutating meth) attempt_once) (fun outcome ->
           match outcome with
+          | _ when Option.is_some !declined -> (
+              (* The previous attempt's answer, the 401, as it was. *)
+              match outcome with
+              | Done v -> M.return v
+              | Failed (error, _) -> fail ~meth ~url ~attempt:(attempt - 1) error
+              | Redirect _ -> fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
           | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && not renewed ->
               (* The credentials were rejected: the provider renews them, and
                  the request, which was not performed, is sent again at
-                 once, whatever its method. *)
-              let error =
-                match outcome with
-                | Failed (error, _) -> error
-                | Done _ | Redirect _ -> Unexpected { status = 401; reason = "credentials rejected"; body = "" }
-              in
-              report log (fun () -> Log.Retry { meth; url; attempt; delay = 0.; error });
-              on_retry ~attempt ~delay:0. error;
-              loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:(Some !provided) ~renewed:true request
+                 once, whatever its method (the Retry event and on_retry
+                 come once the provider has given new headers). *)
+              loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:(Some (!provided, outcome)) ~renewed:true
+                request
           | Done v -> M.return v
           | Redirect (status, next) ->
               if hops >= Redirect.max then fail ~meth ~url ~attempt (Redirect.too_many ~status)

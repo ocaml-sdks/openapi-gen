@@ -363,6 +363,15 @@ module type S = sig
         and the others get the new token. Concurrent calls should share one
         renewal: that is the provider's job.
 
+        A provider that does not renew the credentials, such as one that
+        holds a fixed token, gives the rejected headers as they were: the
+        request is then not sent again, and the call fails with the 401
+        ([exchange] returns it). The renewal shows in the log as a [Retry]
+        event with a delay of 0, and [on_retry] is called; attempts are
+        numbered on, and retries spent before the 401 stay spent. With
+        [exchange], whose 401 is an answer, the event's error is
+        [Unexpected] with the reason ["credentials rejected"].
+
         [upload] calls it once, and does not send its body again after a
         401, since the body is a stream: it fails with the 401.
 
@@ -370,6 +379,10 @@ module type S = sig
         its headers are not sent, as static credentials are not
         ({!Openapi_runner.Redirect}). An exception raised by the provider ends the
         call as it is: it is not an attempt, and it is not retried.
+
+        The provider runs while the request holds its place in the client's
+        pacing. A provider that gets its token through the same client
+        would wait for a place that it holds: it must use another client.
 
         The provider's headers count in the response cache's keys. Like all
         request headers, they are never logged. *)
@@ -449,7 +462,9 @@ module type S = sig
         the client's [auth] nor its provider's headers. That is for a URL
         that carries its own authorization, such as a signed URL or the
         session URI of a resumable upload. The API's default headers
-        ({!Openapi_runner.API.headers}) are still sent. *)
+        ({!Openapi_runner.API.headers}) are still sent. So are the client's
+        [headers], which are not credentials: a header that must not reach
+        such a URL belongs in [auth] or in the provider's headers. *)
 
     val run :
       ?timeout:float ->
