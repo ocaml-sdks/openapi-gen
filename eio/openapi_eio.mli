@@ -1,78 +1,71 @@
-(** Run operations generated from OpenAPI specifications with Eio
-    (natively).
+(** Run operations with Eio.
 
-    Requests are written and responses read with cohttp's HTTP/1.1 codec,
-    over Eio's network, with TLS from tls-eio (pure OCaml), checking
-    certificates against the system's CA certificates. Failures raise
-    {!Openapi_runner.Error}.
+    A {b runner} sends the operations of a generated library and decodes
+    their responses. This one runs natively, in direct style: its
+    functions return their results, and raise exceptions. It writes
+    requests and reads responses with cohttp's HTTP/1.1 codec, over Eio's
+    network. TLS is done by tls-eio, in OCaml, which checks certificates
+    against the system's CA certificates. Each request uses a connection
+    of its own, closed when the request is over.
+
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
+    operations} shows how to use it.
+
+    [Make (Api)] is the runner for an API, made from the [Api] module of
+    its generated library ({!Openapi_runner.API}), which gives its default
+    base URL, its environment variables, its retry rules and its pacing.
+    [Cloudflare_eio], for one, is [Make (Cloudflare_runtime.Api)]. This
+    module itself is the runner for {!Openapi_runner.Default_api}, which
+    has no default base URL.
+
+    When a request fails, the runner raises {!Openapi_runner.Error}. The
+    runner retries a rate limit whatever the method, and a network error, a
+    timeout, a 408 or a 5xx when the request is idempotent:
+    {!Openapi_runner.Retry} describes the retries. It follows redirects as
+    {!Openapi_runner.Redirect} describes. It paces requests as the API asks
+    ({!Openapi_runner.Pacing}), which by default it does not. Each
+    {!S.Client.t} paces its own requests, and the functions without a
+    client share one pacing. A [download] counts as in flight while its
+    function reads the body.
 
     {b Logs.} At debug level, the [tls] library's [Logs] source
     ["tls.tracing"] logs every decrypted TLS record and the handshake
-    secrets: credentials and response bodies included. In production, do
-    not set every [Logs] source to debug, or keep that one above debug,
-    after any [Logs.set_level], which sets every source's level:
+    secrets, credentials and response bodies included. In production, do
+    not set every [Logs] source to debug, or keep that one above debug. Do
+    so after any [Logs.set_level], which sets the level of every source:
     {[
       List.iter
         (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
         (Logs.Src.list ())
     ]}
-    This module's own log events never contain request headers.
-
-    Requests are retried on rate limits (whatever their method), and on
-    transport errors (including timeouts), 408 and 5xx when they are
-    idempotent, with exponential backoff and jitter, honouring
-    [Retry-After] and [x-ratelimit-reset]: see {!Openapi_runner.Retry}
-    and the API's rules ({!Openapi_runner.API.retry_rules}). [?idempotent]
-    says whether a request may be sent again after a failure that may have
-    been performed (default: the operation's, else by method, idempotency
-    key and API).
-
-    Redirects are followed, as {!Openapi_runner.Redirect} says:
-    [?follow_redirects] (default: [run], [fold_pages] and [all] unless the
-    operation's response is [Raw]; [download] yes; [exchange] no; [upload]
-    never). Requests are paced as the API says
-    ({!Openapi_runner.API.pacing}; nothing by default): each {!S.Client.t}
-    has its own pacing, the functions without client share one. A
-    [download] holds its slot while its function reads the body.
-
-    Each call takes [?headers] (added to the operation's, replacing those
-    of the same names: e.g. GitHub's [Accept:
-    application/vnd.github.raw]; see {!Openapi_runtime.add_headers}) and
-    [?on_response] (called with the status and headers of every response,
-    e.g. for GitHub's [X-Poll-Interval], {!Openapi_runner.poll_interval}).
-    A client made with [?cache] sends conditional requests
-    ({!Openapi_runner.Cache}). Each
-    request uses its own connection, closed when the request is over.
-
-    The functions are those of an API ({!Openapi_runner.API}): its default
-    base URL, environment variables and [User-Agent]. [Make (A)] gives
-    them for API [A] (e.g. [Cloudflare_eio] is
-    [Make (Cloudflare_runtime.Api)]); this module includes the instance for
-    {!Openapi_runner.Default_api}, without a default base URL. *)
+    The runner's own log events never contain request headers. *)
 
 type t
-(** A connection context: the network and clock to use, and the TLS
-    configuration ([conn] below). The functions below take it with the
-    credentials; a {!Client.t} holds it with the other settings. *)
+(** A connection context: the network and the clock to use, and the TLS
+    configuration. The functions below take it after the credentials, and
+    a {!Client.t} holds it with the other settings. *)
 
 type download = {
   status : int;
   headers : (string * string) list;
-      (** Response headers, with their names as the server sent them
-          (compare them case-insensitively). *)
+      (** The response headers, with their names as the server sent them:
+          compare them in any case. *)
   body : Eio.Flow.source_ty Eio.Resource.t;
       (** The body, as it arrives. Reading it raises
-          {!Openapi_runner.Error} ([Transport]) if the transfer breaks
-          off. *)
+          {!Openapi_runner.Error}, a [Transport] error, if the transfer
+          breaks off. *)
 }
+(** A response whose body is streamed, as {!S.val-download} gives it to its
+    function. *)
 
 (** {1 Running operations} *)
 
 module type S = sig
   exception Error of Openapi_runner.error
-  (** How failures are raised: an API error, an undecodable response, a
-      transport failure (including a timeout), a rate limit. The same
-      exception as {!Openapi_runner.Error}, whatever the instance. *)
+  (** How the runner reports failures: {!Openapi_runner.exception-Error},
+      whatever the instance. The error says what went wrong: an API error,
+      a response that could not be decoded, a network error or a timeout,
+      or a rate limit. *)
 
   type nonrec t = t
 
@@ -82,37 +75,47 @@ module type S = sig
     clock:_ Eio.Time.clock ->
     unit ->
     t
-  (** [make ~net ~clock ()], e.g. [make ~net:(Eio.Stdenv.net env)
-      ~clock:(Eio.Stdenv.clock env) ()]. [authenticator] checks server
-      certificates (default: [Ca_certs.authenticator ()], the system's CA
-      certificates). Seeds mirage-crypto's random number generator (needed by
-      TLS) with [Mirage_crypto_rng_unix.use_default] if it is not seeded. *)
+  (** [make ~net ~clock ()] is a connection context, such as [make
+      ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ()].
+      [authenticator] checks server certificates, by default against the
+      system's CA certificates, with [Ca_certs.authenticator ()]. [make]
+      seeds the random number generator of mirage-crypto, which TLS needs,
+      with [Mirage_crypto_rng_unix.use_default], unless it is seeded
+      already. Raises [Invalid_argument] when the system's CA certificates
+      cannot be read. *)
 
   type retry = Openapi_runner.Retry.t = {
-    max_retries : int;  (** Retries after the first attempt. *)
-    initial_delay : float;  (** Seconds before the first retry. *)
-    max_delay : float;  (** Cap on the delay between attempts (backoff). *)
+    max_retries : int;  (** How many times a request is retried after the first attempt. *)
+    initial_delay : float;  (** The delay before the first retry with backoff, in seconds. *)
+    max_delay : float;  (** The longest delay between two attempts with backoff, in seconds. *)
     max_retry_after : float;
-        (** The longest wait for a server's delay ([Retry-After], a rate
-            limit's reset) or a rate limit's minimum delay; beyond it, the
-            request fails at once. *)
+        (** The longest wait the runner accepts, in seconds, for a delay
+            the server asks for or for the minimum delay after a rate
+            limit. When the wait would be longer, the request fails at
+            once. *)
     rate_limit_delay : float option;
-        (** The minimum delay after a rate limit without a server's delay
-            (default: the response's, 60 s for GitHub's secondary limits,
-            else the API's, {!Openapi_runner.API.retry_rules}). *)
+        (** The minimum delay after a rate limit for which the server gives
+            no delay, in seconds, which doubles at each attempt. [None]
+            keeps the one the response calls for, such as 60 s after
+            GitHub's secondary limits, or else the API's
+            ({!Openapi_runner.API.retry_rules}). *)
   }
+  (** A retry policy: {!Openapi_runner.Retry.t}. *)
 
   val default_retry : retry
-  (** 2 retries, 0.5 s doubling up to 8 s; a server's delay honoured up to
+  (** The default retry policy, {!Openapi_runner.Retry.default}: 2
+      retries, after about 0.5 s then 1 s; a server's delay honoured up to
       60 s. *)
 
   val no_retry : retry
+  (** No retries. *)
 
   val now : t -> float
-  (** The current time of the context's clock, in seconds since the epoch. *)
+  (** [now t] is the current time of the context's clock, in seconds since
+      the epoch. *)
 
   val sleep : t -> float -> unit
-  (** [sleep t d] waits for [d] seconds on the context's clock. *)
+  (** [sleep t s] waits for [s] seconds on the context's clock. *)
 
   val run :
     ?base_url:string ->
@@ -129,10 +132,39 @@ module type S = sig
     t ->
     'a Openapi_runtime.op ->
     'a
-  (** Send the request and decode the response.
-      [timeout]: per attempt, in seconds (default 60).
-      [on_retry]: called before each retry with the attempt number (from 1),
-      the delay, and the error that caused it (e.g. for logging). *)
+  (** [run ~auth t op] sends the request of the operation [op] with the
+      credentials [auth], over the context [t], and decodes the response.
+      It retries and follows redirects as needed. It raises {!Error} when
+      the request fails.
+
+      The optional arguments, which the other functions share:
+      - [base_url] overrides the base URLs of the operation and of the
+        API.
+      - [timeout] is the timeout of each attempt, in seconds, by default
+        60.
+      - [retry] is the retry policy, by default {!default_retry}.
+      - [idempotent] says whether the request may be sent again after a
+        failure that may have been performed. By default, the operation
+        says, or else the method, the idempotency key and the API do
+        ({!Openapi_runner.Retry.prepare}).
+      - [follow_redirects] says whether to follow redirects. By default,
+        [run] does, unless the operation's response is [Raw].
+      - [headers] are added to the operation's, and replace those of the
+        same names, such as GitHub's [Accept:
+        application/vnd.github.raw] ({!Openapi_runtime.add_headers}).
+      - [on_response] is called with the status and headers of every
+        response, for instance to read GitHub's [X-Poll-Interval] with
+        {!Openapi_runner.poll_interval}.
+      - [on_retry] is called before each retry, with the number of the
+        attempt that failed, counted from 1, the delay before the next
+        one, and the error.
+      - [log] receives {!Openapi_runner.Log.event}s. By default, the API's
+        logger is used, which an environment variable turns on.
+      - [user_agent], an application's name and version, goes before the
+        library's part of the [User-Agent].
+
+      Raises [Invalid_argument] when there is no base URL, or when the
+      request is invalid ({!Openapi_runner.to_http}). *)
 
   val exchange :
     ?base_url:string ->
@@ -149,11 +181,13 @@ module type S = sig
     t ->
     'a Openapi_runtime.op ->
     Openapi_runtime.raw
-  (** Send the request of an operation and return the whole response,
-      whatever its status (header names in lowercase): for protocols where
-      a status other than 2xx is an answer, not an error (e.g. 308 in
-      Google's resumable uploads). The operation's [response] is ignored.
-      Only transport errors and timeouts are retried. *)
+  (** [exchange ~auth t op] sends the request of [op] and returns the whole
+      response, whatever its status, with header names in lowercase. It is
+      for protocols where a status other than 2xx is an answer rather than
+      an error, such as 308 in Google's resumable uploads. The operation's
+      [response] is ignored. Only network errors and timeouts are retried,
+      and redirects are not followed by default. The optional arguments are
+      those of {!run}. *)
 
   val fold_pages :
     ?base_url:string ->
@@ -172,7 +206,11 @@ module type S = sig
     'acc ->
     'a Openapi_runtime.page Openapi_runtime.op ->
     'acc
-  (** Fetch the pages of a paginated list one after the other. *)
+  (** [fold_pages ~auth t f acc op] requests the pages of a paginated list
+      one after the other, starting with the page that [op] asks for, and
+      folds [f] over them. {!Openapi_runtime.next_page} gives the request
+      for the next page. The optional arguments are those of {!run}, for
+      each page. *)
 
   val all :
     ?base_url:string ->
@@ -189,17 +227,20 @@ module type S = sig
     t ->
     'a Openapi_runtime.page Openapi_runtime.op ->
     'a list
-  (** All the items of a paginated list. *)
+  (** [all ~auth t op] is the items of all the pages of a paginated list,
+      as {!fold_pages} gets them. *)
 
   (** {1 Streaming}
 
-      For large bodies: neither function holds the whole body in memory. *)
+      For large bodies: [download] and [upload] do not hold the whole body
+      in memory. *)
 
   type nonrec download = download = {
     status : int;
     headers : (string * string) list;
     body : Eio.Flow.source_ty Eio.Resource.t;
   }
+  (** See {!Openapi_eio.type-download}. *)
 
   val download :
     ?base_url:string ->
@@ -217,16 +258,22 @@ module type S = sig
     'a Openapi_runtime.op ->
     (download -> 'b) ->
     'b
-  (** [download ~auth client op f] sends the request of an operation and calls
-      [f] with the response, whose body is streamed (meant for operations with
-      raw bodies, e.g. R2 object or KV value reads). The connection is closed
-      when [f] returns: read the body within [f]. Retries apply until the
-      response headers arrive, within [timeout] (default 60 s) for each
-      attempt. For the body, [timeout] is an idle timeout: [f] may take any
-      time as long as the body keeps moving, but if nothing is read for
-      [timeout] seconds (the body stalls, or [f] stops reading), [f] is
-      cancelled and {!Openapi_runner.Error} (a timeout) is raised.
-      Non-2xx responses raise {!Openapi_runner.Error}. *)
+  (** [download ~auth t op f] sends the request of [op] and calls [f] with
+      the response, whose body is streamed. It is meant for operations with
+      large raw bodies, such as reading an R2 object or a KV value. The
+      connection is closed when [f] returns, so read the body within [f].
+      Retries apply until the response's status and headers arrive, within
+      [timeout] for each attempt. A response that is still not a 2xx once
+      redirects are followed raises {!Error}.
+
+      For the body, [timeout] applies to inactivity. [f] may take as long
+      as it needs while the body keeps moving, but if nothing is read for
+      [timeout] seconds, because the body stalls or [f] stops reading, [f]
+      is cancelled and {!Error} is raised, with a timeout. What [f] raises
+      is not retried.
+
+      The optional arguments are those of {!run}, and redirects are
+      followed by default. *)
 
   val upload :
     ?base_url:string ->
@@ -242,36 +289,52 @@ module type S = sig
     _ Eio.Flow.source ->
     'a Openapi_runtime.op ->
     'a
-  (** [upload ~auth client source op] sends [op] with its body read from
-      [source] and decodes the response. [content_type] defaults to the one of
-      [op]'s raw body, else [application/octet-stream]. With [length] (which
-      must be the number of bytes [source] gives), it is sent as
-      [Content-Length] (some endpoints need it); otherwise the body is sent
-      chunked. [timeout] (default 60 s) is an idle timeout: the upload may
-      take any time as long as it progresses (the body is read from
-      [source]), and fails if [source] stalls, or the response does not
-      come, for [timeout] seconds. Not retried: the source is consumed. *)
+  (** [upload ~auth t source op] sends [op] with its body read from
+      [source], and decodes the response. [content_type] defaults to the
+      content type of [op]'s raw body, else [application/octet-stream], and
+      replaces a [Content-Type] in [headers]. With [length], the body is
+      sent with that [Content-Length], which some endpoints need, and
+      [source] must give that many bytes, or the upload fails. Without
+      [length], the body is sent with chunked transfer encoding.
+
+      [timeout] applies to inactivity: the upload may take as long as it
+      needs while it reads from [source], and it fails if [source] stalls,
+      or if the response does not come, for [timeout] seconds.
+
+      An upload is not retried, since its source is consumed. It does not
+      follow redirects, and gets no idempotency key. Raises
+      [Invalid_argument] when there is no base URL, or if [content_type]
+      contains CR, LF or NUL. *)
 
   (** {1 Code written once for every runner}
 
-      E.g. the REST implementations of Cloudflare's services, see
-      {!Openapi_runner.RUNNER}. *)
+      Such code, as the REST implementations of Cloudflare's services, is a
+      functor over {!Openapi_runner.IO} and {!Openapi_runner.RUNNER}. *)
 
   module Io : Openapi_runner.IO with type 'a t = 'a
-  (** Direct style. [catch] does not catch [Eio.Cancel.Cancelled]. *)
+  (** Direct style: [type 'a t = 'a]. [catch] does not catch
+      [Eio.Cancel.Cancelled]. *)
 
   (** {1 Clients}
 
-      The credentials and settings of several calls, with a connection
-      context ({!t}): e.g. [Cloudflare_eio.Client.from_env (Cloudflare_eio.make
-      ~net ~clock ())]. [?log] receives {!Openapi_runner.Log.event}s
-      (default: the API's); [?user_agent] is prepended to the
-      [User-Agent]. *)
+      A {b client} holds what every request needs: the credentials and a
+      connection context ({!t}), and optionally a base URL, a timeout, a
+      retry policy, a logger, an application name for the [User-Agent] and
+      a response cache. Its functions are those above, without these
+      settings:
+      {[
+        let fetch_all env op =
+          let conn = Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
+          let client = Openapi_eio.Client.from_env ~user_agent:"my-app/1.0" conn in
+          Openapi_eio.Client.all client op
+      ]} *)
 
   type conn = t
 
   module Client : sig
     type t
+    (** A client: credentials, a connection context and settings, its own
+        pacing, and maybe a response cache. *)
 
     val make :
       ?base_url:string ->
@@ -283,6 +346,13 @@ module type S = sig
       Openapi_runner.auth ->
       conn ->
       t
+    (** [make auth conn] is a client with the credentials [auth] and the
+        connection context [conn], such as [make (Openapi_runner.Token
+        token) conn]. The settings are those of
+        {!Openapi_runner.Config.make}. Without [log], the client uses the
+        API's logger ({!Openapi_runner.API.log}). With [cache], such as
+        [Openapi_runner.Cache.lru ()], [run], [fold_pages] and [all] send
+        conditional requests ({!Openapi_runner.Cache}). *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -293,14 +363,20 @@ module type S = sig
       ?cache:Openapi_runner.Cache.t ->
       conn ->
       t
-    (** Settings from environment variables, the API's
-        ({!Openapi_runner.API.config_from_env}): e.g. [CLOUDFLARE_API_TOKEN]
-        for [Cloudflare_runtime.Api], [OPENAPI_TOKEN] for
-        {!Openapi_runner.Default_api}. Raises [Failure] without
-        credentials. *)
+    (** [from_env conn] is a client whose settings come from environment
+        variables, as the API says ({!Openapi_runner.API.config_from_env}):
+        [CLOUDFLARE_API_TOKEN] for [Cloudflare_runtime.Api], for example,
+        or [OPENAPI_TOKEN] for {!Openapi_runner.Default_api}. Raises
+        [Failure] when no credentials are set. *)
 
     val of_config : ?cache:Openapi_runner.Cache.t -> Openapi_runner.Config.t -> conn -> t
+    (** [of_config config conn] is a client with these settings. *)
+
     val config : t -> Openapi_runner.Config.t
+    (** The client's settings. *)
+
+    (** The functions above, with the client's settings. A call can
+        override the client's [timeout] and [retry]. *)
 
     val run :
       ?timeout:float ->
@@ -377,8 +453,11 @@ module type S = sig
   end
 
   module Runner : Openapi_runner.RUNNER with module Io = Io and type client = Client.t
+  (** The runner as {!Openapi_runner.RUNNER}: its [run] gives an [Error]
+      result instead of raising {!Error}. *)
 end
 
 module Make (_ : Openapi_runner.API) : S
+(** [Make (Api)] is the runner for an API, from its [Api] module. *)
 
 include S with type t := t and type download := download

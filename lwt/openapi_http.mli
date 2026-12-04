@@ -1,15 +1,19 @@
-(** HTTP backend of {!Openapi_lwt} (virtual module): one implementation
-    per environment. *)
+(** The HTTP backend of {!Openapi_lwt}. This virtual module has one
+    implementation for each environment: [openapi-lwt-curl],
+    [openapi-lwt-cohttp] and [openapi-lwt-js]. A program links one of
+    them. *)
 
 type response = { status : int; headers : (string * string) list; body : string }
+(** A response: its status, headers and body. *)
 
 val send : ?idempotent:bool -> Openapi_runner.http_request -> (response, string) result Lwt.t
-(** [send r] performs [r], or returns [Error] when no response was
-    received. [idempotent]: whether [r] may be sent twice (the runners'
-    notion, {!Openapi_runner.Retry.prepare}; by default, whether its
-    method is idempotent). With the curl backend, a request that may not
-    goes on a new connection: libcurl sends a request again, on another
-    connection, when a reused one turns out to be closed. *)
+(** [send r] sends the request [r], or returns [Error] with a message when
+    no response came. [idempotent] says whether [r] may be sent twice, as
+    the runner decides ({!Openapi_runner.Retry.prepare}). By default, that
+    is whether its method is idempotent. The libcurl backend sends a
+    request that must not be sent twice on a new connection, since libcurl
+    sends a request again, on another connection, when a reused one turns
+    out to be closed. *)
 
 val sleep : float -> unit Lwt.t
 (** [sleep s] waits for [s] seconds. *)
@@ -19,14 +23,16 @@ val now : unit -> float
 
 (** {1 Streaming} *)
 
+(** A response whose body is streamed. *)
 type stream_response = {
   s_status : int;
   s_headers : (string * string) list;
   chunks : string Lwt_stream.t;  (** The body, as it arrives. *)
   abort : unit -> unit;
-      (** Stop the transfer now and release what it holds (connection or
-          stream). Idempotent. [chunks] may then end or fail: callers that
-          abort must not trust what they read afterwards. *)
+      (** Stops the transfer at once, and releases what it holds: a
+          connection or an HTTP/2 stream. Calling it again does nothing.
+          [chunks] may then end or fail, so a caller that aborts must not
+          trust what it reads afterwards. *)
 }
 
 val send_stream :
@@ -34,6 +40,7 @@ val send_stream :
   ?body:int option * string Lwt_stream.t ->
   Openapi_runner.http_request ->
   (stream_response, string) result Lwt.t
-(** Like {!send}, but returns as soon as the status and headers are known,
-    with the body as a stream. With [body] (an optional length and chunks),
-    the request body is streamed instead of [r.body]. *)
+(** [send_stream r] sends the request [r], as {!send} does, but returns as
+    soon as the status and headers are known, with the body as a stream.
+    With [body], a length if known and the chunks, the request body is
+    streamed instead of [r.body]. *)
