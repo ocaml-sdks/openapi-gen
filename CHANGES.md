@@ -94,10 +94,11 @@ runners do.
   `Client.with_auth` gives the same client other credentials, for tokens
   that expire, and `Client.with_base_url` another base URL, or none, for
   URLs that a server gives. `Client.headers` gives a client's headers.
-- Names keep an acronym with a one-letter suffix in one word:
-  `IPv4Range`, `externalIPs`, `TLSv1.2` and `DDoS` give `ipv4_range`,
-  `external_ips`, `tlsv1_2` and `ddos`, not `i_pv4_range`, `external_i_ps`,
-  `tl_sv1_2` and `d_do_s`.
+- Names keep an acronym followed by a plural `s` or a version `v` in one
+  word: `IPv4Range`, `externalIPs`, `TLSv1.2` and `TLSvQUIC` give
+  `ipv4_range`, `external_ips`, `tlsv1_2` and `tlsv_quic`, not
+  `i_pv4_range`, `external_i_ps`, `tl_sv1_2` and `tl_sv_quic`. `DDoS`
+  gives `ddos`, not `d_do_s`.
 - Error messages are plain text: those of failed encodings, raised as
   `Invalid_argument`, now go through `json_error`, on one line with the
   path to the value, and never carry the ANSI escapes that jsont adds in
@@ -105,10 +106,10 @@ runners do.
 - A client's **credentials provider**, `Client.make ~credentials`, gives
   the headers to send before each attempt, so that a retry after a long
   wait gets a valid token. After a 401, the client asks it again with the
-  rejected headers, and sends the request once more at once, whatever its
-  method; a streamed upload is not sent again, and neither is a request
-  whose provider gives the rejected headers back. A call with
-  `~credentials:false` sends no credentials, for signed URLs.
+  rejected headers, and sends the request once more, without a retry
+  delay, whatever its method; a streamed upload is not sent again, and
+  neither is a request whose provider gives the rejected headers back. A
+  call with `~credentials:false` sends no credentials, for signed URLs.
 - The libcurl backends and `fetch` ask for compressed responses when
   the runner decodes the result. With libcurl, cohttp and Eio, `download`
   and `exchange` hand over the body as the server sent it, so that its

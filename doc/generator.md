@@ -444,9 +444,11 @@ group:
   function's name.
 - Words are split at `_`, `-`, `/`, `.`, spaces and case changes, so
   GitHub's `repos/list-for-org` gives `list_for_org`. An acronym is one
-  word: `HTTPServer` gives `http_server`, and `IPv4Range`, `externalIPs`
-  and `DDoS` give `ipv4_range`, `external_ips` and `ddos`. Members and
-  schemas are named by the same rules.
+  word, and so is an acronym followed by a plural `s` or by a version
+  `v`: `HTTPServer`, `KVId`, `IPv4Range`, `externalIPs` and `TLSv1.2`
+  give `http_server`, `kv_id`, `ipv4_range`, `external_ips` and
+  `tlsv1_2`. `DDoS` gives `ddos`. Members and schemas are named by the
+  same rules.
 
 Two operations that would get the same name are told apart by the
 segments of their paths. An OCaml keyword gets a trailing `_`.

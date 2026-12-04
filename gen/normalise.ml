@@ -274,26 +274,42 @@ let keywords =
 (* "dns-record-response" -> "dns_record_response", "AAAARecord" -> "aaaa_record",
    "name.exact" -> "name_exact" *)
 let snake s =
-  let b = Buffer.create (String.length s + 4) in
   let n = String.length s in
-  let is_up c = c >= 'A' && c <= 'Z' and is_low c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
+  let is_up c = c >= 'A' && c <= 'Z'
+  and is_letter c = c >= 'a' && c <= 'z'
+  and is_low c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
+  (* DoS and DDoS are one word, which the rules below cannot tell. *)
+  let s =
+    let b = Buffer.create n in
+    let rec go i =
+      if i < n then
+        let word w =
+          let l = String.length w in
+          i + l <= n && String.sub s i l = w && not (i + l < n && is_letter s.[i + l])
+        in
+        if word "DDoS" then (Buffer.add_string b "Ddos"; go (i + 4))
+        else if word "DoS" && not (i > 0 && is_up s.[i - 1]) then (Buffer.add_string b "Dos"; go (i + 3))
+        else (Buffer.add_char b s.[i]; go (i + 1))
+    in
+    go 0;
+    Buffer.contents b
+  in
+  let b = Buffer.create (n + 4) in
   String.iteri
     (fun i c ->
       if is_up c then (
         let prev_low = i > 0 && is_low s.[i - 1] in
-        let next_low = i + 1 < n && s.[i + 1] >= 'a' && s.[i + 1] <= 'z' in
+        let next_low = i + 1 < n && is_letter s.[i + 1] in
         let prev_up = i > 0 && is_up s.[i - 1] in
         (* The last capital of an acronym starts a word (HTTPServer:
-           http_server), unless what follows is a one-letter suffix, as in
-           IPv4 or IPs (ipv4, ips). *)
-        let one_letter_suffix =
-          next_low
-          && not (i + 2 < n && s.[i + 2] >= 'a' && s.[i + 2] <= 'z')
+           http_server), unless what follows is a suffix: a plural s (IPs,
+           ips) or a version v (IPv4, ipv4; TLSvQUIC, tlsv_quic). *)
+        let suffix =
+          i + 1 < n
+          && ((s.[i + 1] = 's' && not (i + 2 < n && is_letter s.[i + 2]))
+             || (s.[i + 1] = 'v' && i + 2 < n && ((s.[i + 2] >= '0' && s.[i + 2] <= '9') || is_up s.[i + 2])))
         in
-        (* And a lone capital after such a suffix stays in the word, as in
-           DDoS (ddos). *)
-        let after_suffix = prev_low && i >= 2 && is_up s.[i - 2] && (i < 3 || not (is_low s.[i - 3])) && not next_low in
-        if (prev_low && not after_suffix) || (prev_up && next_low && not one_letter_suffix) then Buffer.add_char b '_';
+        if prev_low || (prev_up && next_low && not suffix) then Buffer.add_char b '_';
         Buffer.add_char b (Char.lowercase_ascii c))
       else if is_low c then Buffer.add_char b c
       else Buffer.add_char b '_')
