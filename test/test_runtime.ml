@@ -707,8 +707,12 @@ let redact () =
       "https://s3.example.com/o?X-Amz-Credential=AKIA%2Fx&X-Amz-Signature=abc&x-id=GetObject";
       "https://api.example.com/v1/things?api%5Fkey=s&page=2";
       "https://api.example.com/v1/things";
+      "https://user:pass@api.example.com/v1/things?key=k";
+      "https://ghp_token@api.example.com";
+      "https://h/users/a@b?email=a@b";
+      "https://h?q=a@b";
     ];
-  Printf.printf "  no names: %s\n" (R.Log.redact_url [] "https://h/?key=k");
+  Printf.printf "  no names: %s, %s\n" (R.Log.redact_url [] "https://h/?key=k") (R.Log.redact_url [] "https://u:p@h/x");
   let seen = ref [] in
   let log = R.Log.redacting [ "upload_id" ] (Some (fun e -> seen := Format.asprintf "%a" R.Log.pp e :: !seen)) in
   Option.iter
@@ -716,6 +720,9 @@ let redact () =
       f (R.Log.Redirect { meth = "PUT"; url = "https://h/u?upload_id=1"; attempt = 1; status = 308; location = "https://h/u?upload_id=2" });
       f (R.Log.Failure { meth = "PUT"; url = "https://h/u?upload_id=1&x=y"; attempt = 1; error = R.Transport "reset" }))
     log;
+  Option.iter
+    (fun f -> f (R.Log.Request { meth = "GET"; url = "https://u:p@h/x?key=k"; attempt = 1 }))
+    (R.Log.redacting [] (Some (fun e -> seen := Format.asprintf "%a" R.Log.pp e :: !seen)));
   List.iter (Printf.printf "  %s\n") (List.rev !seen)
 
 (* decode_json: error messages on one line, with the path of the value. *)

@@ -359,6 +359,15 @@ GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
     https://api.example.com/v1/things?api%5Fkey=REDACTED&page=2
   https://api.example.com/v1/things
     https://api.example.com/v1/things
-  no names: https://h/?key=k
+  https://user:pass@api.example.com/v1/things?key=k
+    https://REDACTED@api.example.com/v1/things?key=REDACTED
+  https://ghp_token@api.example.com
+    https://REDACTED@api.example.com
+  https://h/users/a@b?email=a@b
+    https://h/users/a@b?email=a@b
+  https://h?q=a@b
+    https://h?q=a@b
+  no names: https://h/?key=k, https://REDACTED@h/x
   PUT https://h/u?upload_id=REDACTED: 308, to https://h/u?upload_id=REDACTED
   PUT https://h/u?upload_id=REDACTED&x=y: failed after 1 attempt: transport error: reset
+  GET https://REDACTED@h/x?key=k

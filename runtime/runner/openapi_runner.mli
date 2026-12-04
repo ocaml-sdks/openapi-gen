@@ -688,7 +688,8 @@ module Log : sig
       URLs may carry credentials in their query: an API key, a signed URL's
       signature, or the [upload_id] of Google's resumable uploads. The
       runners replace the values of the API's list of query parameters
-      ({!API.log_redact}) in the URLs of every event. *)
+      ({!API.log_redact}) in the URLs of every event, and the userinfo of
+      URLs such as [https://user:password@host/]. *)
 
   val default_redact : string list
   (** The query parameters redacted by default: [key], [api_key], [apikey],
@@ -700,7 +701,9 @@ module Log : sig
   val redact_url : string list -> string -> string
   (** [redact_url names url] is [url] with the value of each query
       parameter named in [names] replaced by [REDACTED]. Names are compared
-      in any case, after percent-decoding. *)
+      in any case, after percent-decoding. A userinfo, such as the
+      [user:password] of [https://user:password@host/], is replaced by
+      [REDACTED] too, whatever [names]. *)
 
   val map_url : (string -> string) -> event -> event
   (** [map_url f e] is the event [e] with [f] applied to its URLs, a
@@ -708,7 +711,7 @@ module Log : sig
 
   val redacting : string list -> (event -> unit) option -> (event -> unit) option
   (** [redacting names log] is the logger [log], receiving events whose
-      URLs are redacted ({!redact_url}). *)
+      URLs are redacted ({!redact_url}), also when [names] is empty. *)
 end
 
 (** The settings of a runner's client: [Openapi_lwt.Client],
@@ -810,7 +813,8 @@ module type API = sig
   val log_redact : string list
   (** The query parameters whose values are replaced in the URLs of log
       events ({!Openapi_runner.Log.redact_url}): usually
-      {!Openapi_runner.Log.default_redact}, or more, or none. *)
+      {!Openapi_runner.Log.default_redact}, or more, or none. The userinfo
+      of a URL is replaced in any case. *)
 
   val retry_rules : Retry.rules
   (** How the API's failures are retried: {!Openapi_runner.Retry.default_rules},

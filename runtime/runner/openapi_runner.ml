@@ -882,9 +882,22 @@ module Log = struct
     [ "key"; "api_key"; "apikey"; "access_token"; "token"; "upload_id"; "signature"; "sig"; "x-amz-signature";
       "x-amz-credential"; "x-amz-security-token"; "x-goog-signature"; "x-goog-credential"; "client_secret"; "password" ]
 
+  (* The userinfo of [url]'s authority (user:password@), a credential,
+     replaced. *)
+  let redact_userinfo url =
+    match String.index_opt url ':' with
+    | Some i when i + 2 < String.length url && String.sub url i 3 = "://" -> (
+        let start = i + 3 and n = String.length url in
+        let rec stop k = if k >= n || url.[k] = '/' || url.[k] = '?' || url.[k] = '#' then k else stop (k + 1) in
+        match String.rindex_from_opt url (stop start - 1) '@' with
+        | Some a when a >= start -> String.sub url 0 start ^ "REDACTED" ^ String.sub url a (n - a)
+        | _ -> url)
+    | _ -> url
+
   (* The query parameters of [url] named in [names] (in any case, after
-     percent-decoding), with their values replaced. *)
+     percent-decoding), with their values replaced, and its userinfo. *)
   let redact_url names url =
+    let url = redact_userinfo url in
     match String.index_opt url '?' with
     | None -> url
     | Some _ when names = [] -> url
@@ -905,7 +918,7 @@ module Log = struct
     | Redirect r -> Redirect { r with url = f r.url; location = f r.location }
 
   let redacting names log =
-    match (names, log) with [], _ | _, None -> log | _, Some f -> Some (fun e -> f (map_url (redact_url names) e))
+    match log with None -> None | Some f -> Some (fun e -> f (map_url (redact_url names) e))
 end
 
 module Config = struct

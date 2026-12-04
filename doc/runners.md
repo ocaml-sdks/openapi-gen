@@ -240,7 +240,8 @@ the events yourself, pass `~log`, a function that receives
 The runners' log events never contain request headers, so they never
 contain credentials sent in headers. In URLs, the values of query parameters that usually
 hold secrets, such as `key`, `access_token` or `signature`, are replaced
-by `REDACTED`.
+by `REDACTED`, and so is a user name and password, as in
+`https://user:password@host/`.
 
 With `openapi-eio`, TLS is done by the `tls` library, which logs through
 the Logs library. At debug level, its source `tls.tracing` logs every
