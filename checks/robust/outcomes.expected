@@ -45,6 +45,7 @@ redirect loop (at most 5) error
 302 for a Raw op, not followed ok
 download through a 302 ok
 3 mutations, 0.5s apart ok
+3 POSTs marked as reads, not spaced ok
 4 reads, at most 2 at once ok
 unread downloads, 1 at a time ok
 paced upload answered early (401) error

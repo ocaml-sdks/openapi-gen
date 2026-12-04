@@ -206,10 +206,12 @@ type 'a op = {
   response : 'a response;
   paging : paging;
   idempotent : bool option;
+  mutation : bool option;
 }
 
-let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ~response () =
-  { meth; base_url; path; query; headers; body; response; paging; idempotent }
+let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ?mutation ~response
+    () =
+  { meth; base_url; path; query; headers; body; response; paging; idempotent; mutation }
 
 let request_base_url ?override ~default (op : _ op) =
   match (override, op.base_url) with Some b, _ | None, Some b -> Some b | None, None -> default

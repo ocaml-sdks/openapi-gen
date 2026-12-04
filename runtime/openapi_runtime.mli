@@ -161,6 +161,12 @@ type 'a op = {
           ({!Openapi_runner.Retry.prepare}). Generated operations leave it
           [None], and code can say that a [POST] is safe to repeat, such as
           a search. *)
+  mutation : bool option;
+      (** Whether the request changes something on the server, for pacing
+          ({!Openapi_runner.Pacing}), which spaces mutations. [None] leaves
+          it to the method: any method but [GET], [HEAD] and [OPTIONS] is a
+          mutation. Generated operations leave it [None]. A GraphQL query,
+          sent with [POST], sets it to [Some false]. *)
 }
 (** An operation: a request that returns a value of type ['a] on
     success. *)
@@ -174,6 +180,7 @@ val make :
   ?body:body ->
   ?paging:paging ->
   ?idempotent:bool ->
+  ?mutation:bool ->
   response:'a response ->
   unit ->
   'a op

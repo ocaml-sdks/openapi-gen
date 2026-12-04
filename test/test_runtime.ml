@@ -412,7 +412,7 @@ let loop () =
       match
         L.run ?cache ?on_response ~log:(Some log) ~retry:(R.Retry.make ~initial_delay:0. ()) ~rules:R.Retry.default_rules ~idempotent
           ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
-          ~follow:true ~credentials:[] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~meth:_ f -> f ()) request once
+          ~follow:true ~credentials:[] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~mutation:_ f -> f ()) request once
       with
       | v -> "done: " ^ v
       | exception R.Error e -> Format.asprintf "error: %a" R.pp_error e
@@ -499,7 +499,7 @@ let credentials () =
       match
         L.run ?cache ~provider ?keep ~log:(Some log) ~retry ~rules:R.Retry.default_rules ~idempotent
           ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
-          ~follow:true ~credentials:[ "authorization" ] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~meth:_ f -> f ()) request once
+          ~follow:true ~credentials:[ "authorization" ] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~mutation:_ f -> f ()) request once
       with
       | v -> "done: " ^ v
       | exception R.Error e -> Format.asprintf "error: %a" R.pp_error e
@@ -662,6 +662,46 @@ let pacing () =
   match R.Pacing.make ~max_concurrent:0 () with
   | _ -> print_endline "  max_concurrent 0 accepted?!"
   | exception Invalid_argument m -> Printf.printf "  %s\n" m
+
+(* Pacing by operation: what [pace] is told of each attempt, for an
+   operation's [mutation] (None: by method), redirects included. *)
+let pacing_by_operation () =
+  print_endline "== Pacing by operation";
+  let case name ?mutation meth script =
+    let seen = ref [] in
+    let script = ref script in
+    let once ~attempt:_ ~response ~received:_ ~redirect (_ : R.http_request) =
+      match !script with
+      | [] -> L.Done "done"
+      | `Redirect (status, location) :: rest -> (
+          script := rest;
+          let headers = [ ("Location", location) ] in
+          response ~status ~headers;
+          match redirect ~status ~headers with Some next -> L.Redirect (status, next) | None -> L.Done "not followed")
+    in
+    let request = { R.meth; url = "https://api.example.com/graphql"; headers = []; body = Some "{}" } in
+    ignore
+      (L.run ?mutation ~log:None ~retry:R.Retry.default ~rules:R.Retry.default_rules ~idempotent:false
+         ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+         ~follow:true ~credentials:[] ~now:(fun () -> 0.) ~sleep:ignore
+         ~pace:(fun ~mutation f ->
+           seen := mutation :: !seen;
+           f ())
+         request once);
+    Printf.printf "  %s: %s\n" name (String.concat ", " (List.rev_map string_of_bool !seen))
+  in
+  case "POST" "POST" [];
+  case "POST, mutation false" ~mutation:false "POST" [];
+  case "GET, mutation true" ~mutation:true "GET" [];
+  case "POST, mutation false, 307" ~mutation:false "POST" [ `Redirect (307, "https://api.example.com/v2/graphql") ];
+  case "POST, mutation true, 303" ~mutation:true "POST" [ `Redirect (303, "https://api.example.com/result") ];
+  case "POST, 307" "POST" [ `Redirect (307, "https://api.example.com/v2/graphql") ];
+  let op = R.make ~meth:`POST ~path:"/graphql" ~response:R.Empty () in
+  Printf.printf "  make: %s; make ~mutation:false: %s\n"
+    (match op.mutation with None -> "None" | Some b -> string_of_bool b)
+    (match (R.make ~meth:`POST ~mutation:false ~path:"/graphql" ~response:R.Empty ()).mutation with
+    | None -> "None"
+    | Some b -> string_of_bool b)
 
 (* Decoding errors: plain text (no ANSI escapes), and the start of a large
    body only. *)
@@ -1128,6 +1168,7 @@ let () =
   credentials ();
   cache ();
   pacing ();
+  pacing_by_operation ();
   errors ();
   config ();
   log ();

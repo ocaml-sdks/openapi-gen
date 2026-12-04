@@ -67,23 +67,27 @@ let make_limiter (pacing : R.Pacing.t) =
     schedule = R.Pacing.schedule ();
   }
 
-(* [pace lim ~meth f]: [f ()] once [lim] allows a request: a mutation
+(* [pace lim ~mutation f]: [f ()] once [lim] allows a request: a mutation
    waits for its own slot and its start, then any request for a slot. *)
-let pace lim ~meth f =
+let pace lim ~mutation f =
   let use pool f = match pool with None -> f () | Some p -> Lwt_pool.use p f in
-  if R.Pacing.mutating meth then
+  if mutation then
     use lim.mutations (fun () ->
         let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(Openapi_http.now ()) in
         if d > 0. then Lwt.bind (Openapi_http.sleep d) (fun () -> use lim.all f) else use lim.all f)
   else use lim.all f
+
+(* Whether an upload is a mutation, for pacing: as its operation says,
+   else by its method. *)
+let upload_mutation (op : _ R.op) meth = match op.mutation with Some m -> m | None -> R.Pacing.mutating meth
 
 (* The names of a call's headers, which a credentials provider's do not
    replace. *)
 let keep headers = List.map fst (Option.value headers ~default:[])
 
 (* The retry and redirect loop (Openapi_runner.Loop). *)
-let loop ?cache ?on_response ?provider ?headers ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
-  L.run ?cache ?on_response ?provider ~keep:(keep headers) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now:Openapi_http.now
+let loop ?mutation ?cache ?on_response ?provider ?headers ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
+  L.run ?cache ?on_response ?provider ~keep:(keep headers) ?mutation ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now:Openapi_http.now
     ~sleep:Openapi_http.sleep ~pace:(pace limiter) request once
 
 (* One attempt's exchange: [`Response] or [`Failed] (transport). *)
@@ -98,7 +102,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
     ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
-  loop ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~attempt:_ ~response:_ ~received ~redirect request ->
       let* r = (* Decoded (JSON): compressed if the backend can. *)
       send_once ~decode:true ~idempotent ~timeout request in
@@ -120,7 +124,7 @@ let lowercase_headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v))
 let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       let* r = send_once ~idempotent ~timeout request in
       match r with
@@ -290,7 +294,7 @@ let read_error_body ?max ~timeout ~abort chunks =
 let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       let* result =
         with_timeout timeout (Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send_stream ~idempotent request))
@@ -337,7 +341,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
-  pace limiter ~meth @@ fun () ->
+  pace limiter ~mutation:(upload_mutation op meth) @@ fun () ->
   (* The provider's headers, asked for once the pacing allows the request.
      A 401 is not retried: the body, a stream, cannot be sent again. *)
   let* request =

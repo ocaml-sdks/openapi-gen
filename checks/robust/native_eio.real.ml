@@ -243,6 +243,18 @@ let () =
       in
       let d = now () -. t0 in
       if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d);
+  scase "3 POSTs marked as reads, not spaced" (fun () ->
+      let t0 = now () in
+      let paced = Paced.Client.make ~base_url ~timeout:5. auth client in
+      let _ =
+        Eio.Fiber.List.map
+          (fun i ->
+            Paced.Client.run paced
+              (R.make ~meth:`POST ~mutation:false ~path:(Printf.sprintf "/q%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+          [ 1; 2; 3 ]
+      in
+      let d = now () -. t0 in
+      if d < 0.45 then "ok, under 0.5s" else Printf.sprintf "error: %.2fs" d);
   scase "4 reads, at most 2 at once" (fun () ->
       let peaks =
         Eio.Fiber.List.map

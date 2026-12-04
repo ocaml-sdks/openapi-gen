@@ -162,11 +162,11 @@ let make_limiter (pacing : R.Pacing.t) =
     schedule = R.Pacing.schedule ();
   }
 
-(* [pace t lim ~meth f]: [f release] once [lim] allows a request: a
+(* [pace t lim ~mutation f]: [f release] once [lim] allows a request: a
    mutation waits for its own slot and its start, then any request for a
    slot. The slots are given back when [f] ends, or before with
    [release ()]. *)
-let pace t lim ~meth f =
+let pace t lim ~mutation f =
   let held = ref [] in
   let release () =
     List.iter Eio.Semaphore.release !held;
@@ -179,7 +179,7 @@ let pace t lim ~meth f =
         held := s :: !held
   in
   Fun.protect ~finally:release (fun () ->
-      if R.Pacing.mutating meth then begin
+      if mutation then begin
         acquire lim.mutations;
         let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(Eio.Time.now t.clock) in
         if d > 0. then Eio.Time.sleep t.clock d
@@ -210,19 +210,23 @@ let on_switch ?(committed = fun () -> false) once ~attempt:_ ~response ~received
 (* A client's credentials provider. *)
 type credentials = ?rejected:(string * string) list -> unit -> (string * string) list
 
+(* Whether an upload is a mutation, for pacing: as its operation says,
+   else by its method. *)
+let upload_mutation (op : _ R.op) meth = match op.mutation with Some m -> m | None -> R.Pacing.mutating meth
+
 (* The names of a call's headers, which a credentials provider's do not
    replace. *)
 let keep headers = List.map fst (Option.value headers ~default:[])
 
 (* The retry and redirect loop (Openapi_runner.Loop). [paced] gets the
    function that gives back an attempt's pacing slots (see [pace]). *)
-let loop ?committed ?(paced = ignore) ?cache ?on_response ?provider ?headers t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth
+let loop ?mutation ?committed ?(paced = ignore) ?cache ?on_response ?provider ?headers t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth
     ~limiter request once =
-  L.run ?cache ?on_response ?provider ~keep:(keep headers) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth)
+  L.run ?cache ?on_response ?provider ~keep:(keep headers) ?mutation ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth)
     ~now:(fun () -> Eio.Time.now t.clock)
     ~sleep:(Eio.Time.sleep t.clock)
-    ~pace:(fun ~meth f ->
-      pace t limiter ~meth (fun release ->
+    ~pace:(fun ~mutation f ->
+      pace t limiter ~mutation (fun release ->
           paced release;
           f ()))
     request (on_switch ?committed once)
@@ -588,7 +592,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
     ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op =
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
-  loop ?provider ?headers ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~sw ~response:_ ~received ~redirect request ->
       match send_once t ~sw ~timeout request with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
@@ -606,7 +610,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
 let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op =
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?provider ?headers ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~sw ~response ~received:_ ~redirect request ->
       match send_once t ~sw ~timeout request with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
@@ -663,7 +667,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op f =
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let committed = ref false and release = ref ignore in
-  loop ?provider ?headers ~committed:(fun () -> !committed) ~paced:(fun r -> release := r) ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ~committed:(fun () -> !committed) ~paced:(fun r -> release := r) ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth
     ~limiter request (fun ~sw ~response ~received:_ ~redirect request ->
       match attempt t ~timeout (fun () -> call t ~sw request) with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
@@ -714,7 +718,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
-  pace t limiter ~meth @@ fun _ ->
+  pace t limiter ~mutation:(upload_mutation op meth) @@ fun _ ->
   (* The provider's headers, asked for once the pacing allows the request.
      A 401 is not retried: the body, a stream, cannot be sent again. *)
   let request =

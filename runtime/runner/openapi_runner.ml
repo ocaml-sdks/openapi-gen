@@ -1089,8 +1089,13 @@ struct
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
-  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ~log ~retry ~rules ~idempotent ~on_retry
-      ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ?mutation ~log ~retry ~rules ~idempotent
+      ~on_retry ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+    (* The operation's own classification holds for its method; a 303's
+       GET is classified by its method. *)
+    let mutating meth =
+      match mutation with Some m when String.equal meth request.meth -> m | Some _ | None -> Pacing.mutating meth
+    in
     let fail ~meth ~url ~attempt error =
       report log (fun () -> Log.Failure { meth; url; attempt; error });
       M.fail (Error error)
@@ -1136,7 +1141,7 @@ struct
       in
       (* The retries' count leaves out the attempt after a 401. *)
       let counted = if renewed then attempt - 1 else attempt in
-      M.bind (pace ~meth attempt_once) (fun outcome ->
+      M.bind (pace ~mutation:(mutating meth) attempt_once) (fun outcome ->
           match outcome with
           | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && not renewed ->
               (* The credentials were rejected: the provider renews them, and

@@ -71,7 +71,9 @@ runners do.
   - **Redirects**, followed by every backend in the same way. Credentials
     are only sent to the same origin.
   - **Pacing**: how many requests and mutations are in flight, and the
-    interval between mutations.
+    interval between mutations. A mutation is a request with any method
+    but `GET`, `HEAD` and `OPTIONS`, unless its operation says otherwise
+    (`~mutation:false`), as a GraphQL query does.
   - **Conditional requests**, with an LRU cache of responses with an
     `ETag` or `Last-Modified`.
   - **Logs**, with secrets removed from URLs.
