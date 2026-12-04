@@ -1,0 +1,8 @@
+jsont styles its messages: true
+decode_json                  plain: Expected string but found number (at .name)
+decode_json, a date          plain: "yesterday" is not an RFC 3339 date-time: expected a character in: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9'
+decode_json, optional        plain: Expected thing object but found string
+Query.json                   plain: cannot encode (at .inside)
+Query.deep                   plain: cannot encode (at .inside)
+Multipart.json               plain: Openapi_runtime.Multipart.json: cannot encode (at .inside)
+to_http, a JSON body         plain: Openapi_runner.to_http: cannot encode (at .inside)

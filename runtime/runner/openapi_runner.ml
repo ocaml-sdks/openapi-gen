@@ -179,9 +179,9 @@ let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth (op : _ op
     match op.body with
     | None -> (None, [])
     | Some (Json_body (t, v)) -> (
-        match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
+        match Tagged.protect (fun () -> Jsont_bytesrw.encode_string' t v) with
         | Ok s -> (Some s, [ ("Content-Type", "application/json") ])
-        | Error e -> invalid_arg ("Openapi_runner.to_http: " ^ e))
+        | Error e -> invalid_arg ("Openapi_runner.to_http: " ^ Openapi_runtime.json_error e))
     | Some (Raw_body { content_type; data }) -> (Some data, [ ("Content-Type", content_type) ])
     | Some (Multipart_body parts) ->
         let content_type, data = Multipart.encode parts in

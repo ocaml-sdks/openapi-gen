@@ -65,7 +65,7 @@ let optional t =
            else
              match Jsont.Json.decode' t (Jsont.Json.string s) with
              | Ok v -> Some v
-             | Error e -> Jsont.Error.msg Jsont.Meta.none (one_line (Jsont.Error.to_string e)))
+             | Error e -> Jsont.Error.msg Jsont.Meta.none (Ansi.json_error e))
          Jsont.string)
     ~enc:(function None -> Jsont.null None | Some _ -> Jsont.map ~enc:Option.get t)
     ()

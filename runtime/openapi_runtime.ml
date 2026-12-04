@@ -94,9 +94,9 @@ module Multipart = struct
   let text name data = (name, { filename = None; content_type = None; data })
 
   let json name t v =
-    match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
+    match Tagged.protect (fun () -> Jsont_bytesrw.encode_string' t v) with
     | Ok data -> (name, { filename = None; content_type = Some "application/json"; data })
-    | Error e -> invalid_arg ("Openapi_runtime.Multipart.json: " ^ e)
+    | Error e -> invalid_arg ("Openapi_runtime.Multipart.json: " ^ Ansi.json_error e)
 
   let by_filename name f = ((match f.filename with Some n -> n | None -> name), f)
 
@@ -271,14 +271,14 @@ module Query = struct
 
   (* Rare: object-valued query parameters, sent as compact JSON text. *)
   let json t v =
-    match Tagged.protect (fun () -> Jsont_bytesrw.encode_string t v) with
+    match Tagged.protect (fun () -> Jsont_bytesrw.encode_string' t v) with
     | Ok s -> s
-    | Error e -> invalid_arg e
+    | Error e -> invalid_arg (Ansi.json_error e)
 
   (* deepObject: name[key]=v for object members, name[i]=v for array
      elements, recursively; null as an empty value. *)
   let deep name t v =
-    let j = match Tagged.protect (fun () -> Jsont.Json.encode' t v) with Ok j -> j | Error e -> invalid_arg (Jsont.Error.to_string e) in
+    let j = match Tagged.protect (fun () -> Jsont.Json.encode' t v) with Ok j -> j | Error e -> invalid_arg (Ansi.json_error e) in
     let rec go name (j : Jsont.json) acc =
       match j with
       | Jsont.Null _ -> (name, "") :: acc
@@ -299,33 +299,9 @@ let lenient zero t =
     ~dec:(function Some v -> v | None -> zero)
     ~enc:Option.some (Jsont.option t)
 
-(* Without ANSI escapes: jsont styles its messages when it believes it
-   writes to a terminal (as under js_of_ocaml in workerd). *)
-let plain s =
-  let b = Buffer.create (String.length s) in
-  let n = String.length s in
-  let rec go i =
-    if i < n then
-      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then
-        let j = ref (i + 2) in
-        while !j < n && not (s.[!j] >= '@' && s.[!j] <= '~') do incr j done;
-        go (!j + 1)
-      else (
-        Buffer.add_char b s.[i];
-        go (i + 1))
-  in
-  go 0;
-  Buffer.contents b
+let plain = Ansi.plain
 
-let json_error ((context, _, kind) : Jsont.Error.t) =
-  let path =
-    String.concat ""
-      (List.map
-         (fun (_, (i : Jsont.Path.index)) -> match i with Mem (n, _) -> "." ^ n | Nth (k, _) -> Printf.sprintf "[%d]" k)
-         context)
-  in
-  let msg = String.map (function '\n' -> ' ' | c -> c) (plain (Jsont.Error.kind_to_string kind)) in
-  if path = "" then msg else Printf.sprintf "%s (at %s)" msg path
+let json_error = Ansi.json_error
 
 let decode_json codec s =
   match Tagged.protect (fun () -> Jsont_bytesrw.decode_string' ~locs:false codec s) with
@@ -341,9 +317,9 @@ module Patch = struct
   type member = (string * Jsont.json) option
 
   let encode name c v =
-    match Tagged.protect (fun () -> Jsont.Json.encode c v) with
+    match Tagged.protect (fun () -> Jsont.Json.encode' c v) with
     | Ok j -> j
-    | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.Patch: %s: %s" name e)
+    | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.Patch: %s: %s" name (Ansi.json_error e))
 
   let value name c = function
     | None -> None
@@ -524,9 +500,9 @@ let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
     match p.info with
     | Some { raw; _ } -> raw
     | None -> (
-        match Jsont.Json.encode (Jsont.list item) p.items with
+        match Jsont.Json.encode' (Jsont.list item) p.items with
         | Ok l -> Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
-        | Error e -> Jsont.Error.msg Jsont.Meta.none e)
+        | Error e -> raise (Jsont.Error e))
   in
   Jsont.map ~kind:"list page" ~dec ~enc Jsont.json
 
@@ -684,7 +660,7 @@ module Untagged = struct
     try_ candidates
 
   let encode codec v =
-    match Tagged.protect (fun () -> Jsont.Json.encode codec v) with Ok j -> j | Error e -> invalid_arg e
+    match Tagged.protect (fun () -> Jsont.Json.encode' codec v) with Ok j -> j | Error e -> invalid_arg (Ansi.json_error e)
 end
 
 (* Dates and times: see Dates. *)
