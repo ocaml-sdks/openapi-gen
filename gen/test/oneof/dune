@@ -23,6 +23,7 @@
 
 (test
  (name oneof_test)
+ (package openapi-gen)
  (modules oneof_test)
  (deps things.mli)
  (libraries oneof_things openapi-runtime openapi-runtime.runner jsont jsont.bytesrw ptime))
