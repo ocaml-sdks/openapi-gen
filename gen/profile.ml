@@ -77,6 +77,10 @@ type credential =
   | Bearer  (** a bearer token *)
   | Header of string  (** the value of this header (an API key) *)
 
+(** What the generator knows about an API. A profile should start from
+   {!default} or another profile, as [{ Profile.default with api = ... }]:
+   fields are added with defaults that keep the generated code as it was,
+   and a profile that lists every field would stop compiling. *)
 type t = {
   runtime : string;  (** The module the generated code calls. *)
   runtime_library : string;  (** Its library (public name), for generated dune files. *)
