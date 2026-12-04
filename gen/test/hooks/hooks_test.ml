@@ -29,7 +29,14 @@ let () =
   List.iter
     (fun name -> Printf.printf "  %s -> %s\n" name (url ~default:(Some "https://api.example/v1") (T.publish ~name ())))
     [ "projects/p/topics/t"; "a b/c?d#e%f/"; "" ];
-  Printf.printf "  path_segment: %s\n" (R.path_segment "projects/p")
+  Printf.printf "  path_segment: %s\n" (R.path_segment "projects/p");
+  (* An operation whose path parameter the profile encodes with
+     path_strict ([Profile.path_encoder]): '+' and ':' encoded. *)
+  List.iter
+    (fun document ->
+      Printf.printf "  strict: %s -> %s\n" document
+        (url ~default:(Some "https://api.example/v1") (T.commit ~document ())))
+    [ "projects/p/databases/d/documents/c/a+b:c"; "c/a b@d" ]
 
 let () =
   print_endline "custom response:";

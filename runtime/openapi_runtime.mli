@@ -208,6 +208,17 @@ val path_reserved : string -> string
     {!path_segment} does, so that [../../tenant-b/secrets/s] cannot climb
     out of its place in the path. *)
 
+val path_strict : string -> string
+(** [path_strict s] percent-encodes a path parameter that may span several
+    segments, as {!path_reserved} does, but keeps only slashes, letters,
+    digits and [-._~]: [a+b:c] becomes [a%2Bb%3Ac]. It is for an API that
+    reads some of the characters that {!path_reserved} keeps its own way,
+    such as Firestore, which takes [+] for a space and a final [:verb] for
+    a method. A profile chooses it with [Profile.path_encoder].
+
+    Raises [Invalid_argument] if a segment of [s] is ["."] or [".."], as
+    {!path_reserved} does. *)
+
 (** Query parameters, as generated code encodes them. *)
 module Query : sig
   val opt : string -> ('a -> string) -> 'a option -> (string * string) list

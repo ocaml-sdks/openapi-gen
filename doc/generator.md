@@ -827,6 +827,17 @@ that suits a plain specification.
   `projects/p/topics/t`. Other characters are encoded as Google's Go
   client does. Off by default, because Cloudflare's R2 object keys
   declare `allowReserved` and their encoding would change.
+- `path_encoder`: the function that encodes a path parameter, for an API
+  that reads some characters of a path its own way. Firestore takes a `+`
+  for a space, and a `:` before the end of a document's name for the
+  start of a method, as in `:commit`. Its profile can return
+  `Some "path_strict"` for the document names, so that only letters,
+  digits, `-._~` and slashes are kept, and `a+b:c` is sent as
+  `a%2Bb%3Ac`. The function is looked up in the `runtime` module, so a
+  runtime can also have one of its own. It receives the operation, as a
+  `Profile.operation`, the parameter's name, and whether the parameter
+  keeps its slashes. By default, it returns `None`, and the parameter is
+  encoded as one segment, or as `reserved_paths` says.
 
 **The generated code**
 

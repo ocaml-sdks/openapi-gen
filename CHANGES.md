@@ -34,6 +34,10 @@ runners do.
   when an operation answers 2xx statuses with different schemas.
 - A path parameter with a default, such as Gmail's `userId`, whose
   default is `me`, is an optional argument.
+- A profile can choose how path parameters are encoded
+  (`Profile.path_encoder`), such as with `Openapi_runtime.path_strict`,
+  which keeps only the unreserved characters and slashes, as Firestore's
+  document names need.
 - A generated `Api` module: the base URL, credentials from environment
   variables, and the client headers, retry rules and pacing that the
   profile gives.

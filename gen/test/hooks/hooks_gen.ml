@@ -2,7 +2,8 @@
    front ends (gcloud's, from Google's Discovery documents): operations
    with a base URL of their own ([Profile.base_url], here from
    [x-base-url]); path parameters keeping their slashes
-   ([Profile.reserved_paths]); enum values with docs
+   ([Profile.reserved_paths]), with an encoder of their own for
+   [x-strict-path] operations ([Profile.path_encoder]); enum values with docs
    ([x-enum-descriptions], [x-enum-deprecated]); a response the driver
    writes ([Custom_response], here for [x-custom] operations). Members
    whose absence stands for their zero value ([x-zero-default]) need no
@@ -16,6 +17,11 @@ let profile =
     Profile.default with
     base_url = (fun ~spec:_ o -> Profile.str "x-base-url" o);
     reserved_paths = true;
+    (* [x-strict-path] operations: only the unreserved characters and
+       slashes kept, as Firestore's document names need. *)
+    path_encoder =
+      (fun o ~name:_ ~reserved ->
+        if reserved && Profile.member "x-strict-path" o.operation = Some (`Bool true) then Some "path_strict" else None);
     param_formats =
       (fun ~typ ~format ->
         match (typ, format) with
