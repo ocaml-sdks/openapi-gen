@@ -32,6 +32,8 @@ runners do.
   records, `M.patch_of`, which never send read-only members.
 - Responses: paginated lists, server-sent events, and a union by status
   when an operation answers 2xx statuses with different schemas.
+- A path parameter with a default, such as Gmail's `userId`, whose
+  default is `me`, is an optional argument.
 - A generated `Api` module: the base URL, credentials from environment
   variables, and the client headers, retry rules and pacing that the
   profile gives.
@@ -81,6 +83,14 @@ runners do.
 - `run`, `fold_pages`, `all`, `download`, `upload` and `exchange`, with
   streamed request and response bodies, and per-call headers, response
   callbacks and redirect settings.
+- Clients, `Client.make`, hold the settings, credentials, pacing and
+  response cache of their requests, and headers to send with each.
+  `Client.with_auth` gives the same client other credentials, for tokens
+  that expire.
+- The libcurl backends and `fetch` ask for compressed responses when
+  the runner decodes the result. With libcurl, cohttp and Eio, `download`
+  and `exchange` hand over the body as the server sent it, so that its
+  checksums and ranges hold.
 - Every runner gives the same outcomes and error messages against a
   server that injects faults, `checks/robust`, in CI.
 - The libcurl backends reuse connections, share HTTP/2 connections, and
