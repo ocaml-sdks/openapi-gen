@@ -76,6 +76,11 @@ download, 400, long body stalled ok
 download, 302, its body stalled ok
 a paced download frees its slot ok
 client headers, with_auth ok
+provider: 401, renewed ok
+provider: POST 401, sent again ok
+provider: 4 at once, 1 renewal ok
+provider, credentials:false ok
+provider: upload 401, not sent again error
 compressed body, run ok
 compressed body, download ok
 URL without a host error

@@ -1051,6 +1051,32 @@ module Cache = struct
 end
 
 (* The retry and redirect loop of every runner, over its I/O monad. *)
+(* The request with the headers of a credentials provider, which replace
+   its headers of the same names, but not those named in [keep], a call's
+   own. A Content-Type or User-Agent is dropped, as a client's. *)
+let add_credentials ~keep headers (request : http_request) =
+  match headers with
+  | [] -> request
+  | _ ->
+      let keep = List.map String.lowercase_ascii keep in
+      let headers =
+        List.filter
+          (fun (k, _) ->
+            let k = String.lowercase_ascii k in
+            not (List.mem k keep || k = "content-type" || k = "user-agent"))
+          headers
+      in
+      List.iter
+        (fun (k, v) ->
+          check_header_name ~what:"credentials provider" k;
+          check_header_value ~what:"credentials provider" v)
+        headers;
+      let names = List.map (fun (k, _) -> String.lowercase_ascii k) headers in
+      {
+        request with
+        headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) request.headers @ headers;
+      }
+
 module Loop (M : sig
   type 'a t
 
@@ -1063,19 +1089,35 @@ struct
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
-  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials
-      ~now ~sleep ~pace (request : http_request) once =
+  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ~log ~retry ~rules ~idempotent ~on_retry
+      ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
     let fail ~meth ~url ~attempt error =
       report log (fun () -> Log.Failure { meth; url; attempt; error });
       M.fail (Error error)
     in
-    let rec loop ~attempt ~hops ~idempotent (request : http_request) =
+    (* [provide]: whether the provider's headers go with [request], until a
+       redirect to another origin. [rejected]: the provider's headers that
+       the previous attempt sent, answered by a 401. [renewed]: whether
+       that happened already (once per call). *)
+    let rec loop ~attempt ~hops ~idempotent ~provide ~rejected ~renewed (request : http_request) =
       let meth = request.meth and url = request.url in
       let redirect ~status ~headers = if follow then Redirect.next ~credentials request ~status ~headers else None in
+      let provided = ref [] and status_seen = ref None in
       let attempt_once () =
+        (* Asked for once the pacing allows the attempt, just before it; a
+           failure of the provider is not an attempt. *)
+        let with_provider k =
+          match provider with
+          | Some f when provide -> M.bind (f ?rejected ()) k
+          | Some _ | None -> k []
+        in
+        with_provider @@ fun headers ->
+        let request = add_credentials ~keep headers request in
+        provided := headers;
         report log (fun () -> Log.Request { meth; url; attempt });
         let started = now () in
         let report_response ~cached ~status ~headers =
+          status_seen := Some status;
           report log (fun () ->
               Log.Response
                 { meth; url; attempt; status; duration = now () -. started; headers = rate_limit_headers headers; cached });
@@ -1092,24 +1134,41 @@ struct
         in
         once ~attempt ~response ~received ~redirect sent
       in
-      M.bind (pace ~meth attempt_once) (function
-        | Done v -> M.return v
-        | Redirect (status, next) ->
-            if hops >= Redirect.max then fail ~meth ~url ~attempt (Redirect.too_many ~status)
-            else (
-              report log (fun () -> Log.Redirect { meth; url; attempt; status; location = next.url });
-              (* A 303 turns a POST into a GET, which may be sent again. *)
-              let idempotent = idempotent || (next.meth <> meth && not (Pacing.mutating next.meth)) in
-              loop ~attempt ~hops:(hops + 1) ~idempotent next)
-        | Failed (error, verdict) -> (
-            match Retry.decide retry rules ~idempotent ~attempt verdict with
-            | Some delay ->
-                report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
-                on_retry ~attempt ~delay error;
-                M.bind (sleep delay) (fun () -> loop ~attempt:(attempt + 1) ~hops ~idempotent request)
-            | None -> fail ~meth ~url ~attempt error))
+      (* The retries' count leaves out the attempt after a 401. *)
+      let counted = if renewed then attempt - 1 else attempt in
+      M.bind (pace ~meth attempt_once) (fun outcome ->
+          match outcome with
+          | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && not renewed ->
+              (* The credentials were rejected: the provider renews them, and
+                 the request, which was not performed, is sent again at
+                 once, whatever its method. *)
+              let error =
+                match outcome with
+                | Failed (error, _) -> error
+                | Done _ | Redirect _ -> Unexpected { status = 401; reason = "credentials rejected"; body = "" }
+              in
+              report log (fun () -> Log.Retry { meth; url; attempt; delay = 0.; error });
+              on_retry ~attempt ~delay:0. error;
+              loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:(Some !provided) ~renewed:true request
+          | Done v -> M.return v
+          | Redirect (status, next) ->
+              if hops >= Redirect.max then fail ~meth ~url ~attempt (Redirect.too_many ~status)
+              else (
+                report log (fun () -> Log.Redirect { meth; url; attempt; status; location = next.url });
+                (* A 303 turns a POST into a GET, which may be sent again. *)
+                let idempotent = idempotent || (next.meth <> meth && not (Pacing.mutating next.meth)) in
+                let provide = provide && Redirect.same_origin url next.url in
+                loop ~attempt ~hops:(hops + 1) ~idempotent ~provide ~rejected:None ~renewed next)
+          | Failed (error, verdict) -> (
+              match Retry.decide retry rules ~idempotent ~attempt:counted verdict with
+              | Some delay ->
+                  report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
+                  on_retry ~attempt ~delay error;
+                  M.bind (sleep delay) (fun () ->
+                      loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:None ~renewed request)
+              | None -> fail ~meth ~url ~attempt error))
     in
-    loop ~attempt:1 ~hops:0 ~idempotent request
+    loop ~attempt:1 ~hops:0 ~idempotent ~provide:true ~rejected:None ~renewed:false request
 end
 
 module type IO = sig

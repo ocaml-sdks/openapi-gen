@@ -64,6 +64,60 @@ The generated `Api` module says which variables hold credentials, from
 the specification's security schemes or the profile: see [the
 generator's guide](generator.md#the-api-module).
 
+### Credentials that expire
+
+Some credentials only last an hour, such as Google's access tokens or the
+installation tokens of a GitHub App. `Client.with_auth` gives a client new
+credentials, which is enough when the program knows when they expire. A
+**credentials provider** goes further: it is a function that the client
+calls before each attempt of a request, and that returns the headers to
+send. A retry after a long wait then gets a token that is still valid.
+
+When the server answers 401 anyway, the client calls the provider again,
+with the headers that were rejected, and sends the request once more at
+once, whatever its method: the server did not perform it. This happens
+once per call, and does not count as a retry. The rejected headers let a
+provider that keeps its token tell whether another request has renewed it
+already, so that a hundred requests failing with the same expired token
+lead to one renewal, not a hundred:
+
+```ocaml
+let expiring_client (fetch_token : unit -> string Lwt.t) =
+  let token = ref None in
+  let credentials ?rejected () =
+    let open Lwt.Syntax in
+    let+ t =
+      match (!token, rejected) with
+      | Some t, None -> Lwt.return t
+      (* Another request has renewed the token since. *)
+      | Some t, Some sent when List.assoc_opt "Authorization" sent <> Some ("Bearer " ^ t) -> Lwt.return t
+      | _ ->
+          let+ t = fetch_token () in
+          token := Some t;
+          t
+    in
+    [ ("Authorization", "Bearer " ^ t) ]
+  in
+  Notes_lwt.Client.make ~credentials (Openapi_runner.Headers [])
+```
+
+Requests that start together would still fetch a token each, the first
+time: a provider that must avoid that shares the fetch in flight. The
+provider's headers replace those of the same names that the client's
+credentials, the operation or the client's `?headers` would send, but not
+a call's `?headers`. They are not sent after a redirect to another
+origin. An exception that the provider raises ends the call as it is,
+without a retry.
+
+`upload` asks the provider once, and does not send its body again after a
+401, since the body is a stream that cannot be read twice: it fails with
+the 401.
+
+A call with `~credentials:false` sends no credentials at all, neither the
+client's nor the provider's. That is for a URL that carries its own
+authorization, such as a signed URL or the session URI of a resumable
+upload.
+
 ## Lists that span several pages
 
 An operation that returns a paginated list returns an `'a

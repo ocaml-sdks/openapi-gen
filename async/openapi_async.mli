@@ -302,6 +302,40 @@ module type S = sig
     (** A client: credentials and settings, its own pacing, and maybe a
         response cache. *)
 
+    type credentials = ?rejected:(string * string) list -> unit -> (string * string) list Deferred.t
+    (** A {b credentials provider}: a function that gives the headers that
+        carry a client's credentials, such as
+        [[("Authorization", "Bearer " ^ token)]], for credentials that
+        expire, such as Google's access tokens.
+
+        The client calls it before each attempt of a request, retries
+        included, once the pacing allows the attempt. A retry after a long
+        wait thus gets a token that is still valid. Its headers replace
+        those of the same names that the client's [auth], the operation and
+        the client's [headers] would send, but not a call's [?headers]. A
+        [Content-Type] or [User-Agent] is ignored.
+
+        When the server answers 401, the client calls it again with
+        [~rejected], the headers it gave for that attempt, and sends the
+        request again at once, whatever its method: the server did not
+        perform it. That happens once per call, and the retry policy does
+        not count it. With [rejected], a provider that keeps its token
+        renews it only if it is still the rejected one: when several
+        requests fail with the same expired token, the first one renews it,
+        and the others get the new token. Concurrent calls should share one
+        renewal: that is the provider's job.
+
+        [upload] calls it once, and does not send its body again after a
+        401, since the body is a stream: it fails with the 401.
+
+        After a redirect to another origin, the provider is not called, and
+        its headers are not sent, as static credentials are not
+        ({!Openapi_runner.Redirect}). An exception raised by the provider ends the
+        call as it is: it is not an attempt, and it is not retried.
+
+        The provider's headers count in the response cache's keys. Like all
+        request headers, they are never logged. *)
+
     val make :
       ?base_url:string ->
       ?timeout:float ->
@@ -310,6 +344,7 @@ module type S = sig
       ?user_agent:string ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
+      ?credentials:credentials ->
       Openapi_runner.auth ->
       t
     (** [make auth] is a client with the credentials [auth], such as
@@ -324,7 +359,12 @@ module type S = sig
         names that the operation, the credentials or the API
         ({!Openapi_runner.API.headers}) would send, and a call's
         [?headers] replace them. A [Content-Type] or [User-Agent] in
-        [headers] is ignored. [from_env] and [of_config] take them too. *)
+        [headers] is ignored. [from_env] and [of_config] take them too.
+
+        With [credentials], a credentials provider ({!credentials}), the
+        client asks it for headers before each attempt. They come on top of
+        [auth], which can be [Openapi_runner.Headers []]. [of_config] takes
+        it too. *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -342,7 +382,7 @@ module type S = sig
         or [OPENAPI_TOKEN] for {!Openapi_runner.Default_api}. Raises
         [Failure] when no credentials are set. *)
 
-    val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> Openapi_runner.Config.t -> t
+    val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> Openapi_runner.Config.t -> t
     (** [of_config config] is a client with these settings. *)
 
     val config : t -> Openapi_runner.Config.t
@@ -354,10 +394,22 @@ module type S = sig
         App's installation tokens or Google's access tokens. It shares the
         pacing and the cache of [c], and has its settings and headers. The
         cache keeps responses per credentials, so the new client does not
-        get those of the old one. *)
+        get those of the old one. The new client has no credentials
+        provider. *)
+
+    val with_credentials : t -> credentials -> t
+    (** [with_credentials c f] is the client [c] with the credentials
+        provider [f] ({!credentials}) instead of its own. It shares the
+        pacing and the cache of [c], and has its settings, credentials and
+        headers. *)
 
     (** The functions above, with the client's settings. A call can
-        override the client's [timeout] and [retry]. *)
+        override the client's [timeout] and [retry]. With
+        [~credentials:false], a call sends no credentials at all: neither
+        the client's [auth] nor its provider's headers. That is for a URL
+        that carries its own authorization, such as a signed URL or the
+        session URI of a resumable upload. The API's default headers
+        ({!Openapi_runner.API.headers}) are still sent. *)
 
     val run :
       ?timeout:float ->
@@ -367,6 +419,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a Openapi_runtime.op ->
       'a Deferred.t
@@ -379,6 +432,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a Openapi_runtime.op ->
       Openapi_runtime.raw Deferred.t
@@ -391,6 +445,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Deferred.t) ->
       'acc ->
@@ -405,6 +460,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
       'a list Deferred.t
@@ -417,6 +473,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a Openapi_runtime.op ->
       download Deferred.t
@@ -427,6 +484,7 @@ module type S = sig
       ?length:int ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?credentials:bool ->
       t ->
       string Pipe.Reader.t ->
       'a Openapi_runtime.op ->

@@ -32,6 +32,9 @@ let need_base_url base_url op =
 
 let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
+(* A client's credentials provider. *)
+type credentials = ?rejected:(string * string) list -> unit -> (string * string) list Lwt.t
+
 (* An operation's request, as sent at every attempt (with its idempotency
    key), and whether it is idempotent. *)
 let prepare ?(headers = []) ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op =
@@ -74,9 +77,13 @@ let pace lim ~meth f =
         if d > 0. then Lwt.bind (Openapi_http.sleep d) (fun () -> use lim.all f) else use lim.all f)
   else use lim.all f
 
+(* The names of a call's headers, which a credentials provider's do not
+   replace. *)
+let keep headers = List.map fst (Option.value headers ~default:[])
+
 (* The retry and redirect loop (Openapi_runner.Loop). *)
-let loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
-  L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now:Openapi_http.now
+let loop ?cache ?on_response ?provider ?headers ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
+  L.run ?cache ?on_response ?provider ~keep:(keep headers) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now:Openapi_http.now
     ~sleep:Openapi_http.sleep ~pace:(pace limiter) request once
 
 (* One attempt's exchange: [`Response] or [`Failed] (transport). *)
@@ -87,11 +94,11 @@ let send_once ?decode ~idempotent ~timeout request =
   | Stdlib.Error (`Transport msg) -> Lwt.return (Stdlib.Error (R.Transport msg))
   | Ok r -> Lwt.return (Ok r)
 
-let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?follow_redirects ?headers ?on_response ?cache
+let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?follow_redirects ?headers ?on_response ?cache
     ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
-  loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
+  loop ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~attempt:_ ~response:_ ~received ~redirect request ->
       let* r = (* Decoded (JSON): compressed if the backend can. *)
       send_once ~decode:true ~idempotent ~timeout request in
@@ -110,10 +117,10 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent
 
 let lowercase_headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v))
 
-let exchange_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
+let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       let* r = send_once ~idempotent ~timeout request in
       match r with
@@ -124,22 +131,22 @@ let exchange_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
           | Some next -> Lwt.return (L.Redirect (status, next))
           | None -> Lwt.return (L.Done { R.status; headers = lowercase_headers headers; body })))
 
-let fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
+let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
     ~rules ~log ~agent ?user_agent ~auth f acc op =
   let rec loop acc op =
     Lwt.bind
-      (run_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
+      (run_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
          ~rules ~log ~agent ?user_agent ~auth op) (fun page ->
         Lwt.bind (f acc page) (fun acc ->
             match R.next_page op page with Some op -> loop acc op | None -> Lwt.return acc))
   in
   loop acc op
 
-let all_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules
+let all_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules
     ~log ~agent ?user_agent ~auth op =
   Lwt.map
     (fun l -> List.concat (List.rev l))
-    (fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
+    (fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
        ~rules ~log ~agent
        ?user_agent ~auth
        (fun acc (p : _ R.page) -> Lwt.return (p.items :: acc))
@@ -280,10 +287,10 @@ let read_error_body ?max ~timeout ~abort chunks =
       | R.Error e -> Lwt.return (Stdlib.Error (`Error e))
       | e -> Lwt.return (Stdlib.Error (`Transport (error_msg e))))
 
-let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
+let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       let* result =
         with_timeout timeout (Lwt.map (Result.map_error (fun m -> `Transport m)) (Openapi_http.send_stream ~idempotent request))
@@ -316,7 +323,7 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
 let with_content_type headers content_type =
   List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers @ [ ("Content-Type", content_type) ]
 
-let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers = []) ?(on_response = fun ~status:_ ~headers:_ -> ())
+let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?(headers = []) ?(on_response = fun ~status:_ ~headers:_ -> ())
     ~limiter ~rules ~log ~agent ?user_agent ~auth chunks op =
   let* request =
     Lwt.wrap (fun () ->
@@ -331,6 +338,15 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers =
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
   pace limiter ~meth @@ fun () ->
+  (* The provider's headers, asked for once the pacing allows the request.
+     A 401 is not retried: the body, a stream, cannot be sent again. *)
+  let* request =
+    match (provider : credentials option) with
+    | None -> Lwt.return request
+    | Some f ->
+        let* provided = f () in
+        Lwt.wrap (fun () -> R.add_credentials ~keep:(List.map fst headers) provided request)
+  in
   report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
   let started = Openapi_http.now () in
   let fail error =
@@ -506,6 +522,8 @@ module type S = sig
   module Client : sig
     type t
 
+    type nonrec credentials = credentials
+
     val make :
       ?base_url:string ->
       ?timeout:float ->
@@ -514,6 +532,7 @@ module type S = sig
       ?user_agent:string ->
       ?cache:R.Cache.t ->
       ?headers:(string * string) list ->
+      ?credentials:credentials ->
       R.auth ->
       t
 
@@ -528,9 +547,10 @@ module type S = sig
       unit ->
       t
 
-    val of_config : ?cache:R.Cache.t -> ?headers:(string * string) list -> R.Config.t -> t
+    val of_config : ?cache:R.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> R.Config.t -> t
     val config : t -> R.Config.t
     val with_auth : t -> R.auth -> t
+    val with_credentials : t -> credentials -> t
 
     val run :
       ?timeout:float ->
@@ -540,6 +560,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a R.op ->
       'a Lwt.t
@@ -552,6 +573,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a R.op ->
       R.raw Lwt.t
@@ -564,6 +586,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
       t ->
       ('acc -> 'a R.page -> 'acc Lwt.t) ->
       'acc ->
@@ -578,6 +601,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a R.page R.op ->
       'a list Lwt.t
@@ -590,6 +614,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
       t ->
       'a R.op ->
       download Lwt.t
@@ -600,6 +625,7 @@ module type S = sig
       ?length:int ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?credentials:bool ->
       t ->
       string Lwt_stream.t ->
       'a R.op ->
@@ -682,25 +708,34 @@ module Make (A : R.API) = struct
   end
 
   module Client = struct
-    (* Its settings, its own pacing, and its cache (conditional requests). *)
-    type t = { config : R.Config.t; limiter : limiter; cache : R.Cache.t option;
+    (* Its settings, its own pacing, its cache (conditional requests), its
+       headers, and its credentials provider. *)
+    type t = {
+      config : R.Config.t;
+      limiter : limiter;
+      cache : R.Cache.t option;
       headers : (string * string) list;
+      provider : credentials option;
     }
+
+    type nonrec credentials = credentials
 
     (* A Content-Type or User-Agent would replace the body's or the
        computed one. *)
     let client_headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) [ "content-type"; "user-agent" ]))
 
-    let of_config ?cache ?(headers = []) config = { config; limiter = make_limiter A.pacing; cache; headers = client_headers headers }
+    let of_config ?cache ?(headers = []) ?credentials config =
+      { config; limiter = make_limiter A.pacing; cache; headers = client_headers headers; provider = credentials }
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers auth =
-      of_config ?cache ?headers (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth)
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers ?credentials auth =
+      of_config ?cache ?headers ?credentials (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth)
 
     let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers () =
       of_config ?cache ?headers (A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent ())
 
     let config c = c.config
-    let with_auth c auth = { c with config = { c.config with auth } }
+    let with_auth c auth = { c with config = { c.config with auth }; provider = None }
+    let with_credentials c f = { c with provider = Some f }
 
     (* The operation with the client's headers, which replace its own
        (and a call's replace them). *)
@@ -709,35 +744,39 @@ module Make (A : R.API) = struct
     let timeout c t = Option.value t ~default:c.config.timeout
     let retry c r = Option.value r ~default:c.config.retry
 
-    let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
-      run_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) (client_op c op)
+    (* The credentials of a call: none at all with [~credentials:false]. *)
+    let auth c credentials = auth_of (if credentials then c.config.auth else R.Headers [])
+    let provider c credentials = if credentials then c.provider else None
 
-    let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
-      exchange_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+    let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
+      run_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+        ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
+        ~auth:(auth c credentials) (client_op c op)
+
+    let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
+      exchange_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) (client_op c op)
+        ~auth:(auth c credentials) (client_op c op)
 
-    let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c f acc op =
-      fold_pages_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+    let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c f acc op =
+      fold_pages_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) f acc (client_op c op)
+        ~auth:(auth c credentials) f acc (client_op c op)
 
-    let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
-      all_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+    let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
+      all_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) (client_op c op)
+        ~auth:(auth c credentials) (client_op c op)
 
-    let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry c op =
-      download_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
+    let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
+      download_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
         ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth_of c.config.auth) (client_op c op)
+        ~auth:(auth c credentials) (client_op c op)
 
-    let upload ?timeout:t ?content_type ?length ?headers ?on_response c chunks op =
-      upload_with_log ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?headers ?on_response
+    let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) c chunks op =
+      upload_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?headers ?on_response
         ~limiter:c.limiter
-        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth_of c.config.auth) chunks (client_op c op)
+        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth c credentials) chunks (client_op c op)
   end
 
   module Runner = struct

@@ -286,6 +286,81 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     GET https://api.github.com/notifications: 302 in 0.000s
     GET https://api.github.com/notifications: 302, to https://api.github.com/elsewhere
     GET https://api.github.com/elsewhere
+== Credentials provider
+  POST, 401, renewed and sent again: done: POST with User-Agent: a; Authorization: Bearer t2; X-Goog-User-Project: p
+    provider: asked, rejected Bearer t1
+    POST https://api.example.com/v1/jobs
+    POST https://api.example.com/v1/jobs: 401 in 0.000s
+    POST https://api.example.com/v1/jobs: attempt 1 failed (HTTP 401: expired), retrying in 0.00s
+    POST https://api.example.com/v1/jobs (attempt 2)
+    POST https://api.example.com/v1/jobs: 200 in 0.000s
+  401 twice: a failure: error: HTTP 401: revoked
+    provider: asked, rejected Bearer t1
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 401 in 0.000s
+    GET https://api.example.com/v1/jobs: attempt 1 failed (HTTP 401: revoked), retrying in 0.00s
+    GET https://api.example.com/v1/jobs (attempt 2)
+    GET https://api.example.com/v1/jobs: 401 in 0.000s
+    GET https://api.example.com/v1/jobs: failed after 2 attempts: HTTP 401: revoked
+  exchange: a 401 answer, renewed: done: 200 with Bearer t2
+    provider: asked, rejected Bearer t1
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 401 in 0.000s
+    GET https://api.example.com/v1/jobs: attempt 1 failed (HTTP 401, unexpected response: credentials rejected), retrying in 0.00s
+    GET https://api.example.com/v1/jobs (attempt 2)
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  401, then 503, one retry allowed: done: GET with User-Agent: a; Authorization: Bearer t2; X-Goog-User-Project: p
+    provider: asked, rejected Bearer t1, asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 401 in 0.000s
+    GET https://api.example.com/v1/jobs: attempt 1 failed (HTTP 401: expired), retrying in 0.00s
+    GET https://api.example.com/v1/jobs (attempt 2)
+    GET https://api.example.com/v1/jobs: 503 in 0.000s
+    GET https://api.example.com/v1/jobs: attempt 2 failed (transport error: 503), retrying in 0.00s
+    GET https://api.example.com/v1/jobs (attempt 3)
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  a call's Authorization wins: done: https://api.example.com/v1/jobs with [User-Agent: a; Authorization: Bearer call; X-Goog-User-Project: p]
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  302, same origin: provided again: done: https://api.example.com/v1/y with [User-Agent: a; Authorization: Bearer t1; X-Goog-User-Project: p]
+    provider: asked, asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 302 in 0.000s
+    GET https://api.example.com/v1/jobs: 302, to https://api.example.com/v1/y
+    GET https://api.example.com/v1/y
+    GET https://api.example.com/v1/y: 200 in 0.000s
+  302, other origin: none: done: https://other.example.com/y with [User-Agent: a]
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 302 in 0.000s
+    GET https://api.example.com/v1/jobs: 302, to https://other.example.com/y
+    GET https://other.example.com/y
+    GET https://other.example.com/y: 200 in 0.000s
+  302 to another origin, then 401: not renewed: error: HTTP 401: expired
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 302 in 0.000s
+    GET https://api.example.com/v1/jobs: 302, to https://other.example.com/y
+    GET https://other.example.com/y
+    GET https://other.example.com/y: 401 in 0.000s
+    GET https://other.example.com/y: failed after 1 attempt: HTTP 401: expired
+  the provider fails: no attempt: raised: no token
+    provider: asked
+  cache: stored with t1: done: first, If-None-Match false
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  cache: t1 again, a conditional request: done: first, If-None-Match true
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  cache: t5, not: done: first, If-None-Match false
+    provider: asked
+    GET https://api.example.com/v1/jobs
+    GET https://api.example.com/v1/jobs: 200 in 0.000s
+  invalid header: Invalid_argument
+  Content-Type, User-Agent and kept names dropped: User-Agent: a; X-Call: call; Authorization: Bearer p
 == Cache
   first: sent [], got 200 "one"
   then 304: sent [If-None-Match: W/"1"], got 200 "one" (cached)

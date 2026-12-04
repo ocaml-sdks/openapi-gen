@@ -459,6 +459,122 @@ let loop () =
   run ~cache ~on_response "GET again, 304" [ not_modified ] get;
   run ~cache "GET again, redirected" [ redirect_to 302 "/elsewhere"; seen ] get
 
+(* A credentials provider in the loop: its headers at each attempt, a
+   renewal after a 401, with the rejected headers, once per call. *)
+let credentials () =
+  print_endline "== Credentials provider";
+  let events = ref [] in
+  let log e = events := Format.asprintf "%a" R.Log.pp e :: !events in
+  let auth r = Option.value (List.assoc_opt "Authorization" r.R.headers) ~default:"none" in
+  let headers (r : R.http_request) = String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) r.headers) in
+  (* A provider that keeps its token, numbered, and renews it only if it is
+     still the rejected one. *)
+  let make_provider ?(fail = false) ?(first = 1) () =
+    let token = ref first and calls = ref [] in
+    let current () = [ ("Authorization", Printf.sprintf "Bearer t%d" !token); ("X-Goog-User-Project", "p") ] in
+    let provider ?rejected () =
+      (match rejected with
+      | Some h ->
+          calls := Printf.sprintf "rejected %s" (Option.value (List.assoc_opt "Authorization" h) ~default:"-") :: !calls;
+          if h = current () then incr token
+      | None -> calls := "asked" :: !calls);
+      if fail then failwith "no token";
+      current ()
+    in
+    (provider, calls)
+  in
+  let run ?(idempotent = false) ?cache ?keep ?(retry = R.Retry.make ~initial_delay:0. ()) ?(provider_fails = false) ?first name
+      script (request : R.http_request) =
+    events := [];
+    let provider, calls = make_provider ~fail:provider_fails ?first () in
+    let script = ref script in
+    let once ~attempt:_ ~response ~received ~redirect (r : R.http_request) =
+      match !script with
+      | [] -> L.Done "out of script"
+      | step :: rest ->
+          script := rest;
+          step ~response ~received ~redirect r
+    in
+    let result =
+      match
+        L.run ?cache ~provider ?keep ~log:(Some log) ~retry ~rules:R.Retry.default_rules ~idempotent
+          ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+          ~follow:true ~credentials:[ "authorization" ] ~now:(fun () -> 0.) ~sleep:ignore ~pace:(fun ~meth:_ f -> f ()) request once
+      with
+      | v -> "done: " ^ v
+      | exception R.Error e -> Format.asprintf "error: %a" R.pp_error e
+      | exception Failure m -> "raised: " ^ m
+    in
+    Printf.printf "  %s: %s\n" name result;
+    Printf.printf "    provider: %s\n" (match !calls with [] -> "not called" | l -> String.concat ", " (List.rev l));
+    List.iter (fun e -> Printf.printf "    %s\n" e) (List.rev !events)
+  in
+  (* A server that accepts the token t2 only. *)
+  let server ~response ~received:_ ~redirect:_ (r : R.http_request) =
+    if auth r = "Bearer t2" then (
+      response ~status:200 ~headers:[];
+      L.Done (Printf.sprintf "%s with %s" r.meth (headers r)))
+    else (
+      response ~status:401 ~headers:[];
+      L.Failed (fst (R.Retry.failure ~now:0. ~headers:[] ~status:401 {|{"message":"expired"}|}), R.Retry.Fail))
+  in
+  let reject ~response ~received:_ ~redirect:_ (_ : R.http_request) =
+    response ~status:401 ~headers:[];
+    L.Failed (fst (R.Retry.failure ~now:0. ~headers:[] ~status:401 {|{"message":"revoked"}|}), R.Retry.Fail)
+  in
+  (* As [exchange]: any status is an answer. *)
+  let answer ~response ~received:_ ~redirect:_ (r : R.http_request) =
+    let status = if auth r = "Bearer t2" then 200 else 401 in
+    response ~status ~headers:[];
+    L.Done (Printf.sprintf "%d with %s" status (auth r))
+  in
+  let unavailable ~response ~received:_ ~redirect:_ (_ : R.http_request) =
+    response ~status:503 ~headers:[];
+    L.Failed (R.Transport "503", R.Retry.transport)
+  in
+  let redirect_to location ~response ~received:_ ~redirect (_ : R.http_request) =
+    let headers = [ ("Location", location) ] in
+    response ~status:302 ~headers;
+    match redirect ~status:302 ~headers with Some next -> L.Redirect (302, next) | None -> L.Done "not followed"
+  in
+  let seen ~response ~received:_ ~redirect:_ (r : R.http_request) =
+    response ~status:200 ~headers:[];
+    L.Done (Printf.sprintf "%s with [%s]" r.url (headers r))
+  in
+  let post = { R.meth = "POST"; url = "https://api.example.com/v1/jobs"; headers = [ ("User-Agent", "a") ]; body = Some "{}" } in
+  let get = { post with meth = "GET"; body = None } in
+  run "POST, 401, renewed and sent again" [ server; server ] post;
+  run "401 twice: a failure" [ reject; reject; seen ] get;
+  run "exchange: a 401 answer, renewed" [ answer; answer ] get;
+  (* The renewal does not count as a retry: one retry is allowed. *)
+  run ~idempotent:true ~retry:(R.Retry.make ~max_retries:1 ~initial_delay:0. ())
+    "401, then 503, one retry allowed" [ server; unavailable; server ] get;
+  run "a call's Authorization wins" ~keep:[ "authorization" ] [ seen ]
+    { get with headers = get.headers @ [ ("Authorization", "Bearer call") ] };
+  run "302, same origin: provided again" [ redirect_to "/v1/y"; seen ] get;
+  run "302, other origin: none" [ redirect_to "https://other.example.com/y"; seen ] get;
+  run "302 to another origin, then 401: not renewed" [ redirect_to "https://other.example.com/y"; server ] get;
+  run ~provider_fails:true "the provider fails: no attempt" [ seen ] get;
+  (* The provider's headers count in the cache's keys. *)
+  let cache = R.Cache.lru () in
+  let fresh ~response:_ ~received ~redirect:_ (r : R.http_request) =
+    let _, _, b = received ~status:200 ~headers:[ ("ETag", {|"v1"|}) ] "first" in
+    L.Done (Printf.sprintf "%s, If-None-Match %b" b (List.mem_assoc "If-None-Match" r.headers))
+  in
+  run ~cache "cache: stored with t1" [ fresh ] get;
+  run ~cache "cache: t1 again, a conditional request" [ fresh ] get;
+  run ~cache ~first:5 "cache: t5, not" [ fresh ] get;
+  (* Invalid headers are refused. *)
+  Printf.printf "  invalid header: %s\n"
+    (match R.add_credentials ~keep:[] [ ("Authorization", "Bearer a\r\nX: y") ] get with
+    | _ -> "accepted"
+    | exception Invalid_argument _ -> "Invalid_argument");
+  Printf.printf "  Content-Type, User-Agent and kept names dropped: %s\n"
+    (headers
+       (R.add_credentials ~keep:[ "X-Call" ]
+          [ ("content-type", "text/plain"); ("user-agent", "b"); ("x-call", "provider"); ("Authorization", "Bearer p") ]
+          { get with headers = [ ("User-Agent", "a"); ("X-Call", "call"); ("authorization", "Bearer static") ] }))
+
 (* The cache's rules, request by request. *)
 let cache () =
   print_endline "== Cache";
@@ -1003,6 +1119,7 @@ let () =
   idempotency ();
   redirects ();
   loop ();
+  credentials ();
   cache ();
   pacing ();
   errors ();

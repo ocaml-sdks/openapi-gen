@@ -389,6 +389,33 @@ let () =
       let d = Openapi_eio.Client.run ~headers:[ ("X-Client", "call") ] c op in
       let e = Openapi_eio.Client.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
       Check_headers.client_headers [ a; b; d; e ]);
+  (* A credentials provider (as in check.ml). *)
+  let fresh ?(meth = `GET) ?body suffix = R.make ~meth ~path:("/fresh/" ^ id ^ suffix) ?body ~response:(R.Json hits_jsont) () in
+  let with_provider ?log () =
+    let p = Check_headers.provider () in
+    let credentials ?rejected () = Check_headers.provide p ?rejected () in
+    (p, Openapi_eio.Client.make ~base_url ~timeout:5. ?log ~credentials (R.Headers []) client)
+  in
+  scase "provider: 401, renewed" (fun () ->
+      let logged = ref [] in
+      let p, c = with_provider ~log:(fun e -> logged := Format.asprintf "%a" R.Log.pp e :: !logged) () in
+      let n = Openapi_eio.Client.run c (fresh "") in
+      Check_headers.renewed ~logged:!logged p (Printf.sprintf "ok, server saw %d request(s)" n));
+  scase "provider: POST 401, sent again" (fun () ->
+      let p, c = with_provider () in
+      let body = R.Raw_body { content_type = "application/json"; data = "{}" } in
+      let n = Openapi_eio.Client.run c (fresh ~meth:`POST ~body "-post") in
+      Check_headers.renewed p (Printf.sprintf "ok, server saw %d request(s)" n));
+  scase "provider: 4 at once, 1 renewal" (fun () ->
+      let p, c = with_provider () in
+      let l = Eio.Fiber.List.map (fun _ -> Openapi_eio.Client.run c (fresh "-many")) [ 1; 2; 3; 4 ] in
+      Check_headers.renewed p (Printf.sprintf "ok, %d answers" (List.length l)));
+  scase "provider, credentials:false" (fun () ->
+      let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~credentials:(fun ?rejected:_ () -> [ ("Authorization", "Bearer x") ]) (R.Token "a") client in
+      "ok, " ^ Openapi_eio.Client.run ~credentials:false c (raw "/creds/no"));
+  scase "provider: upload 401, not sent again" (fun () ->
+      let _, c = with_provider () in
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.Client.upload c (slow_source ~clock ~every:0. ~n:3) (fresh ~meth:`PUT "-up")));
   scase "compressed body, run" (fun () ->
       let headers = ref [] in
       let on_response ~status:_ ~headers:h = headers := h in

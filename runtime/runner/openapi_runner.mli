@@ -913,9 +913,17 @@ module Default_api : API
 
 (**/**)
 
+(* The request with the headers of a credentials provider, which replace
+   its headers of the same names but those named in [keep] (a call's).
+   Raises [Invalid_argument] if a header is invalid. *)
+val add_credentials : keep:string list -> (string * string) list -> http_request -> http_request
+
 (* The retry and redirect loop of the runners: attempts made by [once]
    (after [pace]), retried as {!Retry.decide} says, redirects followed
-   (with [follow]) as {!Redirect.next} says, events logged. *)
+   (with [follow]) as {!Redirect.next} says, events logged. With
+   [provider], each attempt gets its headers ({!add_credentials}), until a
+   redirect to another origin; after a 401, it is asked again with the
+   rejected headers, and the request sent again at once, one time. *)
 module Loop (M : sig
   type 'a t
 
@@ -928,6 +936,8 @@ end) : sig
   val run :
     ?cache:Cache.t ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?provider:(?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
+    ?keep:string list ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->
     rules:Retry.rules ->

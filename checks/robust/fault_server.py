@@ -64,6 +64,8 @@ GitHub:
   /accept/ID     200 if Accept is application/vnd.github.raw, else 415
   /target/...    200, the request target as received (text); / too
   /whoami/ID     200, the Authorization and X-Client headers (text: "A; X")
+  /fresh/ID      (GET, POST, PUT) 200 {"hits": N} if Authorization is
+                 "Bearer fresh", else 401 (an expired token)
   /gzip/ID       200, 100,000 bytes, compressed with gzip if the request
                  accepts it (Content-Length the compressed size), the
                  encoding in X-Encoded
@@ -165,6 +167,12 @@ class Handler(BaseHTTPRequestHandler):
             n = hits[self.path] = hits.get(self.path, 0) + 1
         return n
 
+    def fresh(self, n):
+        if self.headers.get("Authorization") == "Bearer fresh":
+            self.reply(200, {"hits": n})
+        else:
+            self.reply(401, {"error": {"type": "authentication_error", "message": "token expired"}})
+
     def redirect(self, status, location):
         self.reply(status, {"redirect": location}, [("Location", location)])
 
@@ -193,6 +201,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if kind == "seeget":
             self.reply(405, {"error": {"type": "invalid_request", "message": "POST after a 303"}})
+            return
+        if kind == "fresh":
+            self.fresh(n)
             return
         fail = lambda kind, msg: {"error": {"type": kind, "message": msg}}
         key = self.headers.get("Idempotency-Key")
@@ -228,6 +239,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {"error": {"type": "invalid_request",
                                            "message": "%d bytes received, %d expected" % (n, expected)}})
             return
+        if self.path.strip("/").split("/")[0] == "fresh":
+            try:
+                self.read_body()
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                return
+            self.fresh(self.count())
+            return
         if self.path.strip("/").split("/")[0] == "early":
             self.close_connection = True
             self.reply(401, {"error": {"type": "authentication_error", "message": "Authentication error"}},
@@ -250,6 +268,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+        if kind == "fresh":
+            self.fresh(n)
             return
         if kind == "gzip":
             data, encoding = b"z" * 100000, "identity"
