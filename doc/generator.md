@@ -407,6 +407,16 @@ response with it. So integers become:
 - A `Ptime.t` for Stripe's `unix-time`, seconds since the epoch. Like
   dates, such fields are options.
 
+### Floating-point numbers
+
+A `number` is a `float`. JSON has no way to write NaN or an infinity, so
+encoding writes them as `null`, as jsont's `Jsont.number` does, and
+decoding reads `null` as NaN: an infinity comes back as NaN. An API that
+spells them another way, as Google's JSON does with the strings `"NaN"`,
+`"Infinity"` and `"-Infinity"`, needs its own codec. A profile's
+`formats` can give one for the formats the API uses, such as `double`
+(see [What a profile says](#what-a-profile-says)).
+
 ### Documentation
 
 Descriptions are Markdown, converted to odoc, so the bindings' API
