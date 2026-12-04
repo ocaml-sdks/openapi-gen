@@ -246,8 +246,14 @@ let loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~a
   L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now ~sleep
     ~pace:(pace limiter) request once
 
+(* [later f]: [f ()] in a job of its own, so that what it raises, such as
+   [Invalid_argument] for a request without a base URL, reaches the
+   caller's monitor as the deferred's failure rather than at the call. *)
+let later f = Deferred.bind (return ()) ~f
+
 let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?follow_redirects ?headers ?on_response ?cache
     ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
+  later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
   loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
@@ -267,6 +273,7 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent
 
 let exchange_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
+  later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
@@ -310,6 +317,7 @@ type download = {
 
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
+  later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
@@ -338,6 +346,7 @@ let with_content_type headers content_type =
 
 let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers = []) ?(on_response = fun ~status:_ ~headers:_ -> ())
     ~limiter ~rules ~log ~agent ?user_agent ~auth chunks op =
+  later @@ fun () ->
   (* The call's headers, but its [content_type] wins. *)
   let op = R.add_headers headers op in
   let content_type = R.upload_content_type ?content_type op in

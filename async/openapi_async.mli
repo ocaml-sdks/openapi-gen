@@ -139,8 +139,8 @@ module type S = sig
       - [user_agent], an application's name and version, goes before the
         library's part of the [User-Agent].
 
-      Raises [Invalid_argument] when there is no base URL, or when the
-      request is invalid ({!Openapi_runner.to_http}). *)
+      The deferred fails with [Invalid_argument] when there is no base
+      URL, or when the request is invalid ({!Openapi_runner.to_http}). *)
 
   val exchange :
     ?base_url:string ->
@@ -270,9 +270,9 @@ module type S = sig
       stalls, or if the response does not come, for [timeout] seconds.
 
       An upload is not retried, since its pipe is consumed. It does not
-      follow redirects, and gets no idempotency key. Raises
-      [Invalid_argument] when there is no base URL, or if [content_type]
-      contains CR, LF or NUL. *)
+      follow redirects, and gets no idempotency key. The deferred fails
+      with [Invalid_argument] when there is no base URL, or if
+      [content_type] contains CR, LF or NUL. *)
 
   (** {1 Clients}
 

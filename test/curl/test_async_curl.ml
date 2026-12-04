@@ -34,6 +34,21 @@ let case name f =
   Printf.printf "%-50s %s\n%!" name (Reuse_server.verdict r.body);
   return ()
 
+(* Without a base URL, the deferred fails with [Invalid_argument], as any
+   failure does: the call itself does not raise. *)
+let no_base_url name f =
+  let at_call = ref false in
+  let* r =
+    Monitor.try_with ~extract_exn:true (fun () ->
+        match f () with d -> d | exception e -> at_call := true; raise e)
+  in
+  Printf.printf "%-50s %s\n%!" (name ^ ", no base URL")
+    (match r with
+    | Error (Invalid_argument _) -> if !at_call then "Invalid_argument, raised by the call" else "Invalid_argument, in the deferred"
+    | Error e -> Printexc.to_string e
+    | Ok _ -> "succeeded");
+  return ()
+
 let main () =
   let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
      let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
@@ -63,6 +78,10 @@ let main () =
            Deferred.map
              ~f:(fun body -> { R.status = 200; headers = []; body })
              (Openapi_async.upload ~base_url ~length:3 ~auth (Pipe.of_list [ "abc" ]) (op `PUT)))
+     in
+     let* () = no_base_url "run" (fun () -> Openapi_async.run ~auth (op `GET)) in
+     let* () =
+       no_base_url "upload" (fun () -> Openapi_async.upload ~auth (Pipe.of_list [ "abc" ]) (op `PUT))
      in
      case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET))
 

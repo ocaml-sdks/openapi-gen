@@ -11,4 +11,6 @@ POST, ~idempotent:false (on an idempotent op)      a new connection
 POST, an idempotency key (Stripe's rules)          a reused connection
 POST, every method retried (Cloudflare's rules)    a reused connection
 PUT, streamed body                                 a new connection
+run, no base URL                                   Invalid_argument, in the deferred
+upload, no base URL                                Invalid_argument, in the deferred
 GET                                                a reused connection
