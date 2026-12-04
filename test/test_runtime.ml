@@ -188,6 +188,8 @@ let rate_limits () =
       ("secondary, no delay", 403, gh @ [ ("x-ratelimit-remaining", "4990"); ("x-ratelimit-reset", reset) ], secondary);
       ("abuse detection (older)", 403, [], {|{"message":"You have triggered an abuse detection mechanism."}|});
       ("429, nothing else", 429, [], {|{"error":{"type":"rate_limit_error","message":"slow down"}}|});
+      ("429, reset without remaining", 429, [ ("x-ratelimit-reset", reset) ], {|{"message":"rate limited"}|});
+      ("429, reset, remaining 5", 429, [ ("x-ratelimit-remaining", "5"); ("x-ratelimit-reset", reset) ], {|{"message":"rate limited"}|});
       ("429, Cloudflare's", 429, [ ("cf-ray", "8f00-AMS") ], {|{"success":false,"errors":[{"code":10000,"message":"Rate limited"}],"messages":[]}|});
       ("403, forbidden", 403, gh @ [ ("x-ratelimit-remaining", "4990") ], {|{"message":"Resource not accessible by integration"}|});
       ("403, remaining 0 elsewhere", 404, [ ("x-ratelimit-remaining", "0") ], {|{"message":"Not Found"}|});

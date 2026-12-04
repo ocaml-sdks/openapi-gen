@@ -320,11 +320,11 @@ module Retry : sig
       - A 429 is a {!Rate_limit}. A 403 is not, since most APIs answer
         permission errors with it: see {!forbidden_rate_limits}. The delay
         is the server's: [Retry-After] or [retry-after-ms], or else a
-        second after [x-ratelimit-reset] when [x-ratelimit-remaining] is 0.
-        [x-ratelimit-reset] is in seconds since the epoch, or in seconds
-        from now for values before 2001. Without a delay, a message about a
-        secondary rate limit sets [minimum] to 60 s, as GitHub asks,
-        whatever the API's [rate_limit_delay].
+        second after [x-ratelimit-reset] when [x-ratelimit-remaining] is 0,
+        or is missing from a 429. [x-ratelimit-reset] is in seconds since
+        the epoch, or in seconds from now for values before 2001. Without a
+        delay, a message about a secondary rate limit sets [minimum] to
+        60 s, as GitHub asks, whatever the API's [rate_limit_delay].
       - A 408 or a 5xx is [Retry { safe = false }], with the delay of
         [Retry-After].
       - A 409 is [Retry { safe = true }] with [~conflict:true]. The default

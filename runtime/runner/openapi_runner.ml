@@ -478,7 +478,10 @@ module Retry = struct
     let server_delay = retry_after ~now headers in
     let secondary = secondary_limit body in
     if status = 429 || (forbidden && status = 403 && (exhausted || server_delay <> None || secondary)) then
-      let reset = if exhausted then reset_time ~now headers else None in
+      (* The reset, when the limit is reached: a 429 says so without
+         x-ratelimit-remaining. *)
+      let reached = exhausted || (status = 429 && header headers "x-ratelimit-remaining" = None) in
+      let reset = if reached then reset_time ~now headers else None in
       let delay =
         match (server_delay, reset) with
         | Some _, _ -> server_delay

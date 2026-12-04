@@ -153,6 +153,12 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   429, nothing else: rate limit, delay none, reset -
     HTTP 429, rate_limit_error: slow down (rate limited)
     headers: 
+  429, reset without remaining: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+    HTTP 429: rate limited (rate limited; resets at 2025-12-02T10:07:10Z; retry after 31s)
+    headers: x-ratelimit-reset=1764670030
+  429, reset, remaining 5: rate limit, delay none, reset -
+    HTTP 429: rate limited (rate limited)
+    headers: x-ratelimit-remaining=5, x-ratelimit-reset=1764670030
   429, Cloudflare's: rate limit, delay none, reset -
     HTTP 429; error 10000: Rate limited (rate limited)
     headers: cf-ray=8f00-AMS
