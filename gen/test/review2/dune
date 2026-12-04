@@ -6,7 +6,8 @@
 ; two operations with the same operationId (each its own union), and of
 ; a 200 and a 2XX (Success, Success_2). body.json: bodies left out (an
 ; optional form without fields, optional JSON without a schema) have no
-; [@param body]. The interfaces are compared with
+; [@param body]. lazy.json: a schema named Lazy, before recursive ones
+; (the code refers to Stdlib.Lazy). The interfaces are compared with
 ; expected ones; the code is compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
@@ -29,6 +30,12 @@
   (run %{exe:../../main.exe} --group default body.json notes notes .)))
 
 (rule
+ (targets trees.ml trees.mli)
+ (deps lazy.json)
+ (action
+  (run %{exe:../../main.exe} --group default lazy.json trees trees .)))
+
+(rule
  (alias runtest)
  (package openapi-gen)
  (action
@@ -40,7 +47,7 @@
 
 (library
  (name gen_test_review2)
- (modules shapes boxes stats notes)
+ (modules shapes boxes stats notes trees)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 

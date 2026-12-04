@@ -1,0 +1,53 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Lazy", "version": "1" },
+  "paths": {
+    "/lazy": {
+      "get": {
+        "tags": [ "trees" ],
+        "operationId": "getLazy",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lazy" } } } }
+        }
+      }
+    },
+    "/nodes": {
+      "get": {
+        "tags": [ "trees" ],
+        "operationId": "getNode",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Node" } } } }
+        }
+      }
+    },
+    "/forests": {
+      "get": {
+        "tags": [ "trees" ],
+        "operationId": "getForest",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Forest" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Lazy": { "type": "object", "properties": { "name": { "type": "string" } } },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "children": { "type": "array", "items": { "$ref": "#/components/schemas/Node" } }
+        }
+      },
+      "Forest": {
+        "type": "object",
+        "properties": { "trees": { "type": "array", "items": { "$ref": "#/components/schemas/Tree" } } }
+      },
+      "Tree": {
+        "type": "object",
+        "properties": { "name": { "type": "string" }, "forest": { "$ref": "#/components/schemas/Forest" } }
+      }
+    }
+  }
+}

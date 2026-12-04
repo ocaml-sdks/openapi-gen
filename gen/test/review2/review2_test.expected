@@ -7,3 +7,6 @@ box: {"foo_bar":"z","fooBar":3}
 a 202: pending x
 b 202: pending y
 c 200: success_2 z
+node: {"name":"a","children":[{"name":"b"}]} -> {"name":"a","children":[{"name":"b"}]}
+forest: {"trees":[{"name":"t","forest":{"trees":[]}}]} -> {"trees":[{"name":"t","forest":{"trees":[]}}]}
+lazy: {"name":"l"} -> {"name":"l"}

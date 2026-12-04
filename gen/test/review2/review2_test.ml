@@ -42,3 +42,9 @@ let () =
     | S.List_response_2.Success r -> "success " ^ r.ok
     | Success_2 r -> "success_2 " ^ r.other
     | Other _ -> "other")
+
+let () =
+  let module T = Gen_test_review2.Trees in
+  round "node" T.Node.jsont {|{"name":"a","children":[{"name":"b"}]}|};
+  round "forest" T.Forest.jsont {|{"trees":[{"name":"t","forest":{"trees":[]}}]}|};
+  round "lazy" T.Lazy.jsont {|{"name":"l"}|}

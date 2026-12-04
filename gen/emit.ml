@@ -793,7 +793,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
                 "    let case_%s =\n      Jsont.Object.Case.map (Stdlib.Option.Some %S) %s ~dec:(fun x -> %s x)\n    in\n"
                 c.constr c.tag_value
                 (* [Case.map] needs the object codec itself, not [Jsont.rec']. *)
-                (if List.mem_assoc m env.in_group then "(Lazy.force " ^ rec_name env m ^ ".self)" else codec env (Named m))
+                (if List.mem_assoc m env.in_group then "(Stdlib.Lazy.force " ^ rec_name env m ^ ".self)" else codec env (Named m))
                 c.constr
           | None ->
               Printf.bprintf ml
@@ -841,7 +841,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
     let i = Str.search_forward (Str.regexp_string marker) body 0 in
     let types = String.sub body 0 i in
     let self_code = String.sub body (i + String.length marker) (String.length body - i - String.length marker) in
-    Printf.bprintf module_ml "%s %s : sig\n%s  val self : t Jsont.t Lazy.t\nend = struct\n%s  let %sself =\n    lazy (\n%s  )\nend\n\n"
+    Printf.bprintf module_ml "%s %s : sig\n%s  val self : t Jsont.t Stdlib.Lazy.t\nend = struct\n%s  let %sself =\n    lazy (\n%s  )\nend\n\n"
       (if first_in_group then "module rec" else "and")
       (rec_name env e.mname) types types
       (if recursive e then "rec " else "")
@@ -853,7 +853,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
      Buffer.add_string module_ml (String.sub body 0 i);
      Buffer.add_string module_ml "  let rec self =\n    lazy (\n";
      Buffer.add_string module_ml (String.sub body (i + String.length marker) (String.length body - i - String.length marker));
-     Buffer.add_string module_ml "  )\n\n  let jsont = Lazy.force self\n")
+     Buffer.add_string module_ml "  )\n\n  let jsont = Stdlib.Lazy.force self\n")
    else Buffer.add_string module_ml body);
   Buffer.add_string module_ml (make_ml env e);
   Buffer.add_string module_ml (patch_ml env e);
@@ -877,7 +877,7 @@ let emit_entries env ~fallback mli ml entries =
           List.iteri (fun i e -> emit_entry env ~first_in_group:(i = 0) ~fallback (Buffer.create 0) ml e) members;
           List.iter
             (fun (e : entry) ->
-              Printf.bprintf ml "module %s = struct\n  include %s\n\n  let jsont = Lazy.force self\n%s%send\n\n" e.mname
+              Printf.bprintf ml "module %s = struct\n  include %s\n\n  let jsont = Stdlib.Lazy.force self\n%s%send\n\n" e.mname
                 (rec_name env e.mname) (make_ml env e) (patch_ml env e))
             members
       | _ -> ())
