@@ -50,3 +50,8 @@ let () =
   round "lazy" T.Lazy.jsont {|{"name":"l"}|}
 
 let () = Printf.printf "base URL: %s\n" (Option.get Review2_lib.Api.base_url)
+
+let () =
+  let module S = Gen_test_review2.Stars in
+  round "stars" S.Stars.jsont {|{"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]}|};
+  round "extended" S.Extended.jsont {|{"id":"1","extra":"x"}|}

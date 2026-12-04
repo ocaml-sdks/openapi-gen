@@ -1,0 +1,56 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Refs", "version": "1" },
+  "paths": {
+    "/stars": {
+      "get": {
+        "tags": [ "stars" ],
+        "operationId": "getStars",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Stars" } } } }
+        }
+      }
+    },
+    "/extended": {
+      "get": {
+        "tags": [ "stars" ],
+        "operationId": "getExtended",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Extended" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Stars": {
+        "type": "object",
+        "properties": {
+          "escaped": {
+            "anyOf": [
+              { "type": "array", "items": { "$ref": "#/components/schemas/User~1plain" } },
+              { "type": "array", "items": { "$ref": "#/components/schemas/Starred%20user" } }
+            ]
+          },
+          "siblings": {
+            "anyOf": [
+              { "type": "array", "items": { "$ref": "#/components/schemas/Base", "description": "A base." } },
+              { "type": "array", "items": { "$ref": "#/components/schemas/Starred%20user", "description": "A starred user." } }
+            ]
+          }
+        }
+      },
+      "User/plain": { "type": "object", "properties": { "login": { "type": "string" } } },
+      "Starred user": {
+        "type": "object",
+        "properties": { "starred_at": { "type": "string" }, "user": { "$ref": "#/components/schemas/User~1plain" } }
+      },
+      "Base": { "type": "object", "properties": { "id": { "type": "string" } } },
+      "Extended": {
+        "$ref": "#/components/schemas/Base",
+        "description": "A base with more.",
+        "properties": { "extra": { "type": "string" } }
+      }
+    }
+  }
+}

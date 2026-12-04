@@ -13,14 +13,21 @@ type json = Yojson.Safe.t
 let data = [ "default"; "example"; "examples"; "enum"; "const"; "discriminator"; "externalDocs"; "xml" ]
 
 let lists (spec : json) : json =
+  (* A $ref, with annotations next to it or not; its segments unescaped
+     (RFC 6901, percent-encoding: Normalise.pointer_segment). *)
   let rec deref (j : json) depth =
     match j with
-    | `Assoc [ ("$ref", `String r) ] when depth < 20 && String.starts_with ~prefix:"#/" r ->
-        let rec find (j : json) = function
-          | [] -> Some j
-          | k :: rest -> ( match j with `Assoc l -> Option.bind (List.assoc_opt k l) (fun j -> find j rest) | _ -> None)
-        in
-        Option.fold ~none:j ~some:(fun j -> deref j (depth + 1)) (find spec (List.tl (String.split_on_char '/' r)))
+    | `Assoc kv when depth < 20 -> (
+        match List.assoc_opt "$ref" kv with
+        | Some (`String r) when String.starts_with ~prefix:"#/" r ->
+            let rec find (j : json) = function
+              | [] -> Some j
+              | k :: rest -> ( match j with `Assoc l -> Option.bind (List.assoc_opt k l) (fun j -> find j rest) | _ -> None)
+            in
+            Option.fold ~none:j
+              ~some:(fun j -> deref j (depth + 1))
+              (find spec (List.map Normalise.pointer_segment (List.tl (String.split_on_char '/' r))))
+        | _ -> j)
     | j -> j
   in
   let member k = function `Assoc l -> List.assoc_opt k l | _ -> None in

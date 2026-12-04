@@ -5,8 +5,10 @@
      schema is that alternative (a reference is wrapped in [allOf]);
    - [type: [t, "null"]] becomes [type: t] and [nullable: true];
    - [const: v] becomes [enum: [v]];
-   - [examples: [e, ...]] becomes [example: e].
-   A 3.0 specification is unchanged. *)
+   - [examples: [e, ...]] becomes [example: e];
+   - a [$ref] next to keywords such as [properties] becomes those
+     keywords, the reference in an [allOf].
+   A 3.0 specification is unchanged (a $ref's siblings are ignored). *)
 
 type json = Yojson.Safe.t
 
@@ -38,6 +40,9 @@ let maps =
 (* Members whose value is data (instances, mappings), not schemas: left as
    they are. *)
 let data = [ "default"; "example"; "enum"; "const"; "discriminator"; "externalDocs"; "xml" ]
+
+(* The keywords next to a $ref that it does not stand for (see [schema]). *)
+let applicators = [ "properties"; "additionalProperties"; "required"; "items"; "allOf"; "anyOf"; "oneOf" ]
 
 let rec rewrite (j : json) : json =
   match j with
@@ -93,7 +98,19 @@ and schema kv =
         | rest -> nullable (outer @ [ (key, `List rest) ]))
     | _ -> kv
   in
-  `Assoc (without_null "oneOf" (without_null "anyOf" kv))
+  (* A $ref next to keywords that describe the value (JSON Schema
+     2020-12 applies them all): the keywords, and the reference in [allOf]
+     (Normalise would follow the reference and leave them out). Next to
+     annotations only (a description), it is left as it is: Normalise
+     reads them there. *)
+  let with_ref kv =
+    match List.assoc_opt "$ref" kv with
+    | Some r when List.exists (fun (k, _) -> List.mem k applicators) kv ->
+        let all = match List.assoc_opt "allOf" kv with Some (`List l) -> l | _ -> [] in
+        List.filter (fun (k, _) -> k <> "$ref" && k <> "allOf") kv @ [ ("allOf", `List (`Assoc [ ("$ref", r) ] :: all)) ]
+    | _ -> kv
+  in
+  `Assoc (with_ref (without_null "oneOf" (without_null "anyOf" kv)))
 
 let apply (spec : json) : json =
   match spec with

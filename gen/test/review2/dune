@@ -11,9 +11,12 @@
 ; has a parameter that none declares is not generated (listed as such),
 ; the others are. server.json, in library mode: a server variable whose
 ; default has backslashes (as they are in the base URL), groups whose
-; names are not code-span or comment safe (the main module's docs). The
-; interfaces are compared with
-; expected ones; the code is compiled and run.
+; names are not code-span or comment safe (the main module's docs).
+; refs.json (OpenAPI 3.1): alternatives between lists of objects whose
+; items are $refs with RFC 6901 and percent escapes, or with a description
+; next to them (a list of alternatives); a $ref next to properties (both
+; apply). The interfaces are compared with expected ones; the code is
+; compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
  (deps oneof.json)
@@ -47,6 +50,12 @@
   (run %{exe:../../main.exe} --group default path.json items items .)))
 
 (rule
+ (targets stars.ml stars.mli)
+ (deps refs.json)
+ (action
+  (run %{exe:../../main.exe} --group default refs.json stars stars .)))
+
+(rule
  (targets review2_lib.ml api.ml api.mli odd_tag.ml odd_tag.mli odd_tag_2.ml odd_tag_2.mli plain.ml plain.mli)
  (deps server.json)
  (action
@@ -71,11 +80,12 @@
    (diff stats.mli.expected stats.mli)
    (diff notes.mli.expected notes.mli)
    (diff items.mli.expected items.mli)
-   (diff review2_lib.ml.expected review2_lib.ml))))
+   (diff review2_lib.ml.expected review2_lib.ml)
+   (diff stars.mli.expected stars.mli))))
 
 (library
  (name gen_test_review2)
- (modules shapes boxes stats notes trees items)
+ (modules shapes boxes stats notes trees items stars)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 

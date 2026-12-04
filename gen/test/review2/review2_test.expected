@@ -11,3 +11,5 @@ node: {"name":"a","children":[{"name":"b"}]} -> {"name":"a","children":[{"name":
 forest: {"trees":[{"name":"t","forest":{"trees":[]}}]} -> {"trees":[{"name":"t","forest":{"trees":[]}}]}
 lazy: {"name":"l"} -> {"name":"l"}
 base URL: https://example.com/v\0\1
+stars: {"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]} -> {"escaped":[{"login":"a"},{"starred_at":"t","user":{"login":"b"}}]}
+extended: {"id":"1","extra":"x"} -> {"extra":"x","id":"1"}
