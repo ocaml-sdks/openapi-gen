@@ -1201,3 +1201,7 @@ let upload_content_type ?content_type (op : _ op) =
   in
   check_header_value ~what:"upload: content type" ct;
   ct
+
+let check_upload_length = function
+  | Some n when n < 0 -> invalid_arg (Printf.sprintf "upload: negative length (%d)" n)
+  | _ -> ()

@@ -350,6 +350,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers =
   (* The call's headers, but its [content_type] wins. *)
   let op = R.add_headers headers op in
   let content_type = R.upload_content_type ?content_type op in
+  R.check_upload_length length;
   let request = R.to_http ~base_url:(need_base_url base_url op) ~agent ?user_agent ~auth { (op : _ R.op) with body = None } in
   let request = { request with headers = with_content_type request.headers content_type } in
   let meth = request.meth and url = request.url in

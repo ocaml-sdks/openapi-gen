@@ -303,8 +303,8 @@ module type S = sig
 
       An upload is not retried, since its source is consumed. It does not
       follow redirects, and gets no idempotency key. Raises
-      [Invalid_argument] when there is no base URL, or if [content_type]
-      contains CR, LF or NUL. *)
+      [Invalid_argument] when there is no base URL, if [content_type]
+      contains CR, LF or NUL, or if [length] is negative. *)
 
   (** {1 Code written once for every runner}
 

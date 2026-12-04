@@ -357,6 +357,11 @@ let () =
      redirect bodies. *)
   scase "URL with a fragment, not sent" (fun () ->
       Check_headers.fragment_target (Openapi_eio.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth client (Check_headers.target_op id)));
+  scase "upload, negative length" (fun () ->
+      try
+        Printf.sprintf "error: sent, server saw %d bytes"
+          (Openapi_eio.upload ~base_url ~timeout:5. ~length:(-1) ~auth client (Eio.Flow.string_source "abc") upload_op)
+      with Invalid_argument _ -> "ok, rejected");
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

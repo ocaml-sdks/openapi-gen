@@ -949,3 +949,7 @@ end
    operation's raw body's, else [application/octet-stream]. Raises
    [Invalid_argument] if it contains CR, LF or NUL. *)
 val upload_content_type : ?content_type:string -> 'a op -> string
+
+(* Raises [Invalid_argument] if the length of a runner's upload is
+   negative. *)
+val check_upload_length : int option -> unit

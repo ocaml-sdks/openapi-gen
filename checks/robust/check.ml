@@ -395,6 +395,14 @@ let run ~now ~sleep ~base_url =
     scase "URL with a fragment, not sent" (fun () ->
         Lwt.map Check_headers.fragment_target (Openapi_lwt.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth (Check_headers.target_op id)))
   in
+  let* () =
+    scase "upload, negative length" (fun () ->
+        Lwt.catch
+          (fun () ->
+            Lwt.map (Printf.sprintf "error: sent, server saw %d bytes")
+              (Openapi_lwt.upload ~base_url ~timeout:5. ~length:(-1) ~auth (Lwt_stream.of_list [ "abc" ]) upload_op))
+          (function Invalid_argument _ -> Lwt.return "ok, rejected" | e -> Lwt.fail e))
+  in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

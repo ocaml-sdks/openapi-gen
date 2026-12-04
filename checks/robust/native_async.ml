@@ -404,6 +404,17 @@ let main () =
         Deferred.map ~f:Check_headers.fragment_target
           (Openapi_async.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth (Check_headers.target_op id)))
   in
+  let* () =
+    scase "upload, negative length" (fun () ->
+        let* r =
+          Monitor.try_with ~extract_exn:true (fun () ->
+              Openapi_async.upload ~base_url ~timeout:5. ~length:(-1) ~auth (Pipe.of_list [ "abc" ]) upload_op)
+        in
+        match r with
+        | Ok n -> return (Printf.sprintf "error: sent, server saw %d bytes" n)
+        | Error (Invalid_argument _) -> return "ok, rejected"
+        | Error e -> raise e)
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
