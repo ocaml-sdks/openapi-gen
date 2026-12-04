@@ -47,8 +47,20 @@ base64:
   "aGVsbG8" -> "hello" -> "aGVsbG8="
   "-_8=" -> "\251\255" -> "+/8="
   "+/8=" -> "\251\255" -> "+/8="
+  "-_8" -> "\251\255" -> "+/8="
+  "+/8" -> "\251\255" -> "+/8="
+  "YQ" -> "a" -> "YQ=="
+  "YQ==" -> "a" -> "YQ=="
+  "YR==" -> "a" -> "YQ=="
+  "YWJj\r\nZA==" -> "abcd" -> "YWJjZA=="
   "" -> "" -> ""
   "a b" -> error: Invalid base64 character ' '
+  "Y" -> error: Invalid base64: a last group of one character
+  "YQ=" -> error: Invalid base64: padding that does not complete the last group
+  "YQ==YQ==" -> error: Invalid base64: '=' before the end
+  "YQ===" -> error: Invalid base64: more than two '='
+  "YWJj=" -> error: Invalid base64: padding that does not complete the last group
+  "YWJjZ" -> error: Invalid base64: a last group of one character
   256 bytes: true; lengths 0-4:  YQ== YWI= YWJj YWJjZA==
 == Pages
   forward: next after_id=4

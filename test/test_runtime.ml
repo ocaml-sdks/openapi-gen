@@ -984,7 +984,8 @@ let formats () =
       match dec R.base64 s with
       | Ok v -> Printf.printf "  %s -> %S -> %s\n" s v (enc R.base64 v)
       | Error e -> Printf.printf "  %s -> error: %s\n" s e)
-    [ {|"aGVsbG8="|}; {|"aGVsbG8"|}; {|"-_8="|}; {|"+/8="|}; {|""|}; {|"a b"|} ];
+    [ {|"aGVsbG8="|}; {|"aGVsbG8"|}; {|"-_8="|}; {|"+/8="|}; {|"-_8"|}; {|"+/8"|}; {|"YQ"|}; {|"YQ=="|}; {|"YR=="|};
+      {|"YWJj\r\nZA=="|}; {|""|}; {|"a b"|}; {|"Y"|}; {|"YQ="|}; {|"YQ==YQ=="|}; {|"YQ==="|}; {|"YWJj="|}; {|"YWJjZ"|} ];
   Printf.printf "  256 bytes: %b; lengths 0-4: %s\n"
     (dec R.base64 (enc R.base64 bytes) = Ok bytes)
     (String.concat " " (List.map (fun n -> R.base64_encode (String.sub "abcd" 0 n)) [ 0; 1; 2; 3; 4 ]))

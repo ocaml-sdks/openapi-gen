@@ -462,7 +462,10 @@ val uint64_to_string : int64 -> string
 val base64 : string Jsont.t
 (** Bytes, written in base64 with the standard alphabet and padding.
     Decoding takes the standard or the URL-safe alphabet, with or without
-    padding. *)
+    padding, and skips line breaks. It fails on any other character, such
+    as a space, on a last group of a single character, on [=] before the
+    end or more than two of them, and on padding that does not complete
+    the last group. *)
 
 val base64_encode : string -> string
 (** Bytes in base64, with the standard alphabet and padding. *)
