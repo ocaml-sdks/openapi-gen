@@ -10,7 +10,7 @@ jobs:
   native:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
@@ -58,7 +58,7 @@ jobs:
     # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
@@ -73,7 +73,7 @@ jobs:
     # OCaml >= 5.1).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "4.14"
@@ -113,7 +113,7 @@ jobs:
       OPAMFIXUPCRITERIA: "+removed,+count[version-lag,solution]"
       OPAMUPGRADECRITERIA: "+removed,+count[version-lag,solution]"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: ${{ matrix.ocaml }}
@@ -145,7 +145,7 @@ jobs:
           - openapi-async
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
