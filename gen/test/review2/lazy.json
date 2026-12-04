@@ -1,52 +1,185 @@
 {
   "openapi": "3.0.3",
-  "info": { "title": "Lazy", "version": "1" },
+  "info": {
+    "title": "Lazy",
+    "version": "1"
+  },
   "paths": {
     "/lazy": {
       "get": {
-        "tags": [ "trees" ],
+        "tags": [
+          "trees"
+        ],
         "operationId": "getLazy",
         "responses": {
-          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lazy" } } } }
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lazy"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/nodes": {
       "get": {
-        "tags": [ "trees" ],
+        "tags": [
+          "trees"
+        ],
         "operationId": "getNode",
         "responses": {
-          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Node" } } } }
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/forests": {
       "get": {
-        "tags": [ "trees" ],
+        "tags": [
+          "trees"
+        ],
         "operationId": "getForest",
         "responses": {
-          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Forest" } } } }
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/times": {
+      "get": {
+        "tags": [
+          "trees"
+        ],
+        "operationId": "getTime",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ptime"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stamps": {
+      "get": {
+        "tags": [
+          "trees"
+        ],
+        "operationId": "getStamp",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stamp"
+                }
+              }
+            }
+          }
         }
       }
     }
   },
   "components": {
     "schemas": {
-      "Lazy": { "type": "object", "properties": { "name": { "type": "string" } } },
+      "Lazy": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Node": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "children": { "type": "array", "items": { "$ref": "#/components/schemas/Node" } }
+          "name": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            }
+          }
         }
       },
       "Forest": {
         "type": "object",
-        "properties": { "trees": { "type": "array", "items": { "$ref": "#/components/schemas/Tree" } } }
+        "properties": {
+          "trees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tree"
+            }
+          }
+        }
       },
       "Tree": {
         "type": "object",
-        "properties": { "name": { "type": "string" }, "forest": { "$ref": "#/components/schemas/Forest" } }
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "forest": {
+            "$ref": "#/components/schemas/Forest"
+          }
+        }
+      },
+      "Ptime": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Stamp": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "$ref": "#/components/schemas/Ptime"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
       }
     }
   }

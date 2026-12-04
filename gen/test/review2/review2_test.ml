@@ -47,7 +47,8 @@ let () =
   let module T = Gen_test_review2.Trees in
   round "node" T.Node.jsont {|{"name":"a","children":[{"name":"b"}]}|};
   round "forest" T.Forest.jsont {|{"trees":[{"name":"t","forest":{"trees":[]}}]}|};
-  round "lazy" T.Lazy.jsont {|{"name":"l"}|}
+  round "lazy" T.Lazy.jsont {|{"name":"l"}|};
+  round "stamp" T.Stamp.jsont {|{"time":{"at":"2026-12-04T10:00:00Z"},"at":"2026-12-04T11:00:00Z","on":"2026-12-04"}|}
 
 let () = Printf.printf "base URL: %s\n" (Option.get Review2_lib.Api.base_url)
 
