@@ -433,26 +433,41 @@ let base64_encode s =
   go 0;
   Buffer.contents b
 
+(* Both alphabets, padded or not, and line breaks skipped (line-wrapped
+   base64). Refused: other characters, a last group of one character
+   (6 bits, not a byte), "=" before the end or more than two, and padding
+   that does not complete the last group. Bits left over in the last
+   group are ignored, as most decoders do. *)
 let base64_decode s =
+  let fail fmt = Jsont.Error.msgf Jsont.Meta.none fmt in
   let value = function
     | 'A' .. 'Z' as c -> Char.code c - 65
     | 'a' .. 'z' as c -> Char.code c - 71
     | '0' .. '9' as c -> Char.code c + 4
     | '+' | '-' -> 62
     | '/' | '_' -> 63
-    | c -> Jsont.Error.msgf Jsont.Meta.none "Invalid base64 character %C" c
+    | c -> fail "Invalid base64 character %C" c
   in
   let b = Buffer.create (String.length s * 3 / 4) in
-  let acc = ref 0 and bits = ref 0 in
+  let acc = ref 0 and bits = ref 0 and chars = ref 0 and pad = ref 0 in
   String.iter
     (fun c ->
-      if c <> '=' && c <> '\n' && c <> '\r' then (
-        acc := ((!acc lsl 6) lor value c) land 0xffffff;
-        bits := !bits + 6;
-        if !bits >= 8 then (
-          bits := !bits - 8;
-          Buffer.add_char b (Char.chr ((!acc lsr !bits) land 0xff)))))
+      match c with
+      | '\n' | '\r' -> ()
+      | '=' ->
+          incr pad;
+          if !pad > 2 then fail "Invalid base64: more than two '='"
+      | c ->
+          if !pad > 0 then fail "Invalid base64: '=' before the end";
+          acc := ((!acc lsl 6) lor value c) land 0xffffff;
+          bits := !bits + 6;
+          incr chars;
+          if !bits >= 8 then (
+            bits := !bits - 8;
+            Buffer.add_char b (Char.chr ((!acc lsr !bits) land 0xff))))
     s;
+  if !chars mod 4 = 1 then fail "Invalid base64: a last group of one character";
+  if !pad > 0 && (!chars + !pad) mod 4 <> 0 then fail "Invalid base64: padding that does not complete the last group";
   Buffer.contents b
 
 let base64 = Jsont.map ~kind:"base64" ~dec:base64_decode ~enc:base64_encode Jsont.string
