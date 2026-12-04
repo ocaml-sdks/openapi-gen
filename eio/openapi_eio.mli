@@ -25,8 +25,8 @@
     {!Openapi_runner.Redirect} describes. It paces requests as the API asks
     ({!Openapi_runner.Pacing}), which by default it does not. Each
     {!S.Client.t} paces its own requests, and the functions without a
-    client share one pacing. A [download] counts as in flight while its
-    function reads the body.
+    client share one pacing. A [download] counts as in flight until its
+    response's status and headers arrive.
 
     {b Logs.} At debug level, the [tls] library's [Logs] source
     ["tls.tracing"] logs every decrypted TLS record and the handshake

@@ -162,22 +162,30 @@ let make_limiter (pacing : R.Pacing.t) =
     schedule = R.Pacing.schedule ();
   }
 
-(* [pace t lim ~meth f]: [f ()] once [lim] allows a request: a mutation
-   waits for its own slot and its start, then any request for a slot. *)
+(* [pace t lim ~meth f]: [f release] once [lim] allows a request: a
+   mutation waits for its own slot and its start, then any request for a
+   slot. The slots are given back when [f] ends, or before with
+   [release ()]. *)
 let pace t lim ~meth f =
-  let use sem f =
-    match sem with
-    | None -> f ()
+  let held = ref [] in
+  let release () =
+    List.iter Eio.Semaphore.release !held;
+    held := []
+  in
+  let acquire = function
+    | None -> ()
     | Some s ->
         Eio.Semaphore.acquire s;
-        Fun.protect ~finally:(fun () -> Eio.Semaphore.release s) f
+        held := s :: !held
   in
-  if R.Pacing.mutating meth then
-    use lim.mutations (fun () ->
+  Fun.protect ~finally:release (fun () ->
+      if R.Pacing.mutating meth then begin
+        acquire lim.mutations;
         let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(Eio.Time.now t.clock) in
-        if d > 0. then Eio.Time.sleep t.clock d;
-        use lim.all f)
-  else use lim.all f
+        if d > 0. then Eio.Time.sleep t.clock d
+      end;
+      acquire lim.all;
+      f release)
 
 (* An attempt on a switch of its own, finished before the next one
    (closing its connection). A failure of the switch itself (e.g. of
@@ -199,11 +207,18 @@ let on_switch ?(committed = fun () -> false) once ~attempt:_ ~response ~received
   in
   match r with `Outcome o -> o | `Raise (e, bt) -> Printexc.raise_with_backtrace e bt
 
-(* The retry and redirect loop (Openapi_runner.Loop). *)
-let loop ?committed ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
+(* The retry and redirect loop (Openapi_runner.Loop). [paced] gets the
+   function that gives back an attempt's pacing slots (see [pace]). *)
+let loop ?committed ?(paced = ignore) ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
+    once =
   L.run ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth)
     ~now:(fun () -> Eio.Time.now t.clock)
-    ~sleep:(Eio.Time.sleep t.clock) ~pace:(pace t limiter) request (on_switch ?committed once)
+    ~sleep:(Eio.Time.sleep t.clock)
+    ~pace:(fun ~meth f ->
+      pace t limiter ~meth (fun release ->
+          paced release;
+          f ()))
+    request (on_switch ?committed once)
 
 (* A source calling [touch] when a read starts and when it ends: progress,
    for the idle timeout. *)
@@ -640,8 +655,8 @@ let checked_source =
 let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op f =
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  let committed = ref false in
-  loop ~committed:(fun () -> !committed) ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth
+  let committed = ref false and release = ref ignore in
+  loop ~committed:(fun () -> !committed) ~paced:(fun r -> release := r) ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth
     ~limiter request (fun ~sw ~response ~received:_ ~redirect request ->
       match attempt t ~timeout (fun () -> call t ~sw request) with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
@@ -650,6 +665,9 @@ let download_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idemp
           if s >= 200 && s < 300 then (
             response ~status:s ~headers:hs;
             committed := true;
+            (* The pacing slots are given back once the response comes, as
+               the other runners' downloads do. *)
+            !release ();
             (* The body under the idle timeout: [f] is cancelled, with a
                timeout error, if nothing moves for [timeout] seconds. *)
             match
@@ -689,7 +707,7 @@ let upload_with_log ?base_url ?(timeout = 60.) ?content_type ?length ?(headers =
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
-  pace t limiter ~meth @@ fun () ->
+  pace t limiter ~meth @@ fun _ ->
   report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
   let started = Eio.Time.now t.clock in
   let fail error =

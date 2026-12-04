@@ -74,5 +74,6 @@ upload, negative length ok
 download, body answered early (401) error
 download, 400, long body stalled ok
 download, 302, its body stalled ok
+a paced download frees its slot ok
 URL without a host error
 6 unread downloads, then a request ok

@@ -427,6 +427,20 @@ let run ~now ~sleep ~base_url =
         let* d = Openapi_lwt.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stall302") in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
   in
+  let* () =
+    scase "a paced download frees its slot" (fun () ->
+        let* d = Serial.download ~base_url ~timeout:5. ~auth (raw "/big") in
+        let* r =
+          Lwt.pick
+            [
+              Lwt.map Option.some
+                (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ()));
+              Lwt.map (fun () -> None) (sleep 2.);
+            ]
+        in
+        d.close ();
+        Lwt.return (match r with Some n -> Printf.sprintf "ok, server saw %d request(s)" n | None -> "error: blocked by the download"))
+  in
   let* () = case "URL without a host" ~retry:Openapi_lwt.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->

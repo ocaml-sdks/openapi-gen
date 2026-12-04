@@ -373,6 +373,14 @@ let () =
       http_status 400 (fun () -> Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stallbig") read_all));
   scase "download, 302, its body stalled" (fun () ->
       Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stall302") read_all);
+  scase "a paced download frees its slot" (fun () ->
+      Serial.download ~base_url ~timeout:5. ~auth client (raw "/big") (fun _ ->
+          match
+            Eio.Time.with_timeout clock 2. (fun () ->
+                Ok (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ())))
+          with
+          | Ok n -> Printf.sprintf "ok, server saw %d request(s)" n
+          | Error `Timeout -> "error: blocked by the download"));
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

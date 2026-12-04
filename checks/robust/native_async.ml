@@ -441,6 +441,16 @@ let main () =
         let* d = Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stall302") in
         read_all d)
   in
+  let* () =
+    scase "a paced download frees its slot" (fun () ->
+        let* d = Serial.download ~base_url ~timeout:5. ~auth (raw "/big") in
+        let* r =
+          Clock_ns.with_timeout (Core.Time_ns.Span.of_sec 2.)
+            (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ()))
+        in
+        Pipe.close_read d.body;
+        return (match r with `Result n -> Printf.sprintf "ok, server saw %d request(s)" n | `Timeout -> "error: blocked by the download"))
+  in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in
   let* () =
     scase "6 unread downloads, then a request" (fun () ->
