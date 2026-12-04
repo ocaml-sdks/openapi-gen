@@ -7,7 +7,9 @@
 ; a 200 and a 2XX (Success, Success_2). body.json: bodies left out (an
 ; optional form without fields, optional JSON without a schema) have no
 ; [@param body]. lazy.json: a schema named Lazy, before recursive ones
-; (the code refers to Stdlib.Lazy). The interfaces are compared with
+; (the code refers to Stdlib.Lazy). path.json: an operation whose path
+; has a parameter that none declares is not generated (listed as such),
+; the others are. The interfaces are compared with
 ; expected ones; the code is compiled and run.
 (rule
  (targets shapes.ml shapes.mli boxes.ml boxes.mli)
@@ -36,6 +38,12 @@
   (run %{exe:../../main.exe} --group default lazy.json trees trees .)))
 
 (rule
+ (targets items.ml items.mli)
+ (deps path.json)
+ (action
+  (run %{exe:../../main.exe} --group default path.json items items .)))
+
+(rule
  (alias runtest)
  (package openapi-gen)
  (action
@@ -43,11 +51,12 @@
    (diff shapes.mli.expected shapes.mli)
    (diff boxes.mli.expected boxes.mli)
    (diff stats.mli.expected stats.mli)
-   (diff notes.mli.expected notes.mli))))
+   (diff notes.mli.expected notes.mli)
+   (diff items.mli.expected items.mli))))
 
 (library
  (name gen_test_review2)
- (modules shapes boxes stats notes trees)
+ (modules shapes boxes stats notes trees items)
  (flags (:standard -w -a))
  (libraries openapi-runtime jsont))
 

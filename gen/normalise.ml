@@ -1307,6 +1307,27 @@ let operations st ~group =
               let skip reason =
                 skipped := { sk_fn = fn; sk_meth = meth; sk_path = path; reason } :: !skipped
               in
+              (* A parameter of the path that no parameter declares: the
+                 operation is skipped, before its types are defined. *)
+              let undeclared =
+                let declared =
+                  List.filter_map
+                    (fun p ->
+                      let p = deref st p in
+                      if str "in" p = Some "path" then str "name" p else None)
+                    ((match member "parameters" o with Some (`List l) -> l | _ -> [])
+                    @ match member "parameters" item with Some (`List l) -> l | _ -> [])
+                in
+                List.find_map
+                  (function
+                    | Str.Delim d ->
+                        let name = String.sub d 1 (String.length d - 2) in
+                        if List.mem name declared then None else Some name
+                    | Str.Text _ -> None)
+                  (Str.full_split (Str.regexp "{[^}]*}") path)
+              in
+              if undeclared <> None then skip ("path parameter not declared: " ^ Option.get undeclared)
+              else
               let body_content =
                 Option.bind (member "requestBody" o) (fun rb -> member "content" (deref st rb))
               in

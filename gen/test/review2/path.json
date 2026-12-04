@@ -1,0 +1,27 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Path", "version": "1" },
+  "paths": {
+    "/items": {
+      "get": {
+        "tags": [ "items" ],
+        "operationId": "listItems",
+        "responses": { "204": { "description": "" } }
+      }
+    },
+    "/items/{id}/parts/{part}": {
+      "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+      "get": {
+        "tags": [ "items" ],
+        "operationId": "getPart",
+        "responses": { "204": { "description": "" } }
+      },
+      "delete": {
+        "tags": [ "items" ],
+        "operationId": "deletePart",
+        "parameters": [ { "name": "part", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "204": { "description": "" } }
+      }
+    }
+  }
+}
