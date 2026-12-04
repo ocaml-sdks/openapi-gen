@@ -75,6 +75,22 @@ let () =
              (fun () -> Lwt.map (fun _ -> Printf.printf "%-50s succeeded\n%!" name) p)
              (fun e -> Lwt.return (Printf.printf "%-50s a failed promise: %s\n%!" name (Printexc.to_string e)))
      in
+     (* A client's copy with another base URL, or none: the same headers
+        and credentials; with none, the operation's own base URL. *)
+     let unreachable = Cloudflare.Client.make ~base_url:"http://127.0.0.1:9" ~headers:[ ("X-Client", "1") ] auth in
+     let* () =
+       case "with_base_url (Some _)" (fun () ->
+           Cloudflare.Client.exchange (Cloudflare.Client.with_base_url unreachable (Some base_url)) (op `GET))
+     in
+     let* () =
+       case "with_base_url None, the operation's" (fun () ->
+           Cloudflare.Client.exchange
+             (Cloudflare.Client.with_base_url unreachable None)
+             (R.make ~base_url ~meth:`GET ~path:"/" ~response:R.Text ()))
+     in
+     Printf.printf "headers of the copy: %s\n%!"
+       (String.concat ", "
+          (List.map (fun (k, v) -> k ^ ": " ^ v) (Cloudflare.Client.headers (Cloudflare.Client.with_base_url unreachable None))));
      let* () = check "provider raises: run" (fun () -> Lwt.map ignore (Cloudflare.Client.run client (op `GET))) in
      let* () = check "provider raises: exchange" (fun () -> Lwt.map ignore (Cloudflare.Client.exchange client (op `GET))) in
      check "provider raises: upload" (fun () ->

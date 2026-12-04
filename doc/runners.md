@@ -64,6 +64,16 @@ The generated `Api` module says which variables hold credentials, from
 the specification's security schemes or the profile: see [the
 generator's guide](generator.md#the-api-module).
 
+A client can be copied with other settings. The copy shares the
+client's pacing and response cache, so that the two never send more
+requests together than the API allows. `Client.with_auth` gives it other
+credentials, and `Client.with_base_url` another base URL, or none. With
+none, each request goes to its operation's own base URL, or else to the
+API's: that is how a client sends an operation made for a URL that a
+server gave, such as the session URI of a resumable upload, with the
+same headers and credentials. `Client.headers` gives the headers that a
+client adds to its requests.
+
 ### Credentials that expire
 
 Some credentials only last an hour, such as Google's access tokens or the

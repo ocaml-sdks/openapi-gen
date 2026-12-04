@@ -456,6 +456,20 @@ module type S = sig
         pacing and the cache of [c], and has its settings, credentials and
         headers. *)
 
+    val with_base_url : t -> string option -> t
+    (** [with_base_url c base_url] is the client [c] with the base URL
+        [base_url] instead of its own. It shares the pacing and the cache of
+        [c], and has its other settings, its credentials, its provider and
+        its headers. With [None], each request goes to its operation's base
+        URL, or else to the API's ({!Openapi_runner.Config.t.base_url}): an
+        operation made for a URL given by a server, such as the session URI
+        of a resumable upload, then goes there. *)
+
+    val headers : t -> (string * string) list
+    (** The client's headers: its [?headers], without the [Content-Type] or
+        [User-Agent] that they cannot set. *)
+
+
     (** The functions above, with the client's settings. A call can
         override the client's [timeout] and [retry]. With
         [~credentials:false], a call sends no credentials at all: neither
