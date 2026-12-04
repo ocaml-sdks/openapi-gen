@@ -275,8 +275,14 @@ still writing the response then gets `SIGPIPE`, which kills the process
 unless the server ignores it, as servers do:
 `Sys.set_signal Sys.sigpipe Sys.Signal_ignore`.
 
-The libcurl backends and `fetch` ask for compressed responses, and hand
-over the decoded body. The libcurl backends go through the proxies that
+The libcurl backends ask for compressed responses for `run`,
+`fold_pages` and `all`, whose results they decode; the headers that
+`on_response` sees there still describe the encoded body
+(`Content-Encoding`, `Content-Length`). `exchange` and
+`download` hand over the body as the server sent it, so that its
+checksums and ranges hold. `fetch` asks for compressed responses
+everywhere, and hands over the decoded body. The libcurl backends go
+through the proxies that
 libcurl's environment variables name, such as `https_proxy` and
 `no_proxy`, and check certificates against the system's CA certificates.
 

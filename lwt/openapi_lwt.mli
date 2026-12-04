@@ -7,11 +7,14 @@
     - [openapi-lwt-curl] uses libcurl. It checks certificates against the
       system's CA certificates, goes through the proxies that libcurl's
       environment variables name, such as [https_proxy] and [no_proxy],
-      and asks for compressed responses, which it decodes;
+      and, for the operations whose result it decodes ([run],
+      [fold_pages], [all]), asks for compressed responses, which it
+      decodes;
     - [openapi-lwt-cohttp] uses cohttp, without compression;
     - [openapi-lwt-js] uses fetch, for programs compiled with js_of_ocaml
       or wasm_of_ocaml, in a browser, in Node.js or in a Cloudflare Worker.
-      fetch asks for compressed responses, and decodes them.
+      fetch asks for compressed responses, and decodes them, downloads
+      included.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
     operations} shows how to use it.
@@ -39,10 +42,10 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** The response headers. The case of their names depends on the
-          backend: compare them in any case. With libcurl or fetch, a
-          body with a [Content-Encoding] such as gzip arrives decoded,
-          while [Content-Length] is its encoded size: do not compare
-          them. *)
+          backend: compare them in any case. With libcurl or cohttp, the
+          body is the bytes as sent, still encoded if the server sent a
+          [Content-Encoding]. fetch decodes it, while [Content-Length]
+          stays its encoded size: do not compare them. *)
   body : string Lwt_stream.t;
       (** The body, as it arrives. Reading it fails with
           {!Openapi_runner.Error}: a [Transport] error if the transfer

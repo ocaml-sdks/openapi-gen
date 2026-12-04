@@ -50,7 +50,7 @@ type transfer = {
 
 (* Progress, for the idle timeout: data arriving, the reader taking it
    (a write into the pipe completing), and upload chunks being taken. *)
-let start ?upload ?idempotent (r : R.http_request) =
+let start ?upload ?idempotent ?decode (r : R.http_request) =
   (* Async's scheduler, made now (in Async) if need be, so that the
      worker's jobs wake it up. *)
   ignore (Async_unix.Thread_safe.am_holding_async_lock () : bool);
@@ -101,7 +101,7 @@ let start ?upload ?idempotent (r : R.http_request) =
       upload
   in
   let on_done res = Ivar.fill_if_empty finished res in
-  let curl = Curl_transfer.start ?upload ?idempotent ~on_head ~on_data ~on_done r in
+  let curl = Curl_transfer.start ?upload ?idempotent ?decode ~on_head ~on_data ~on_done r in
   let finished =
     Deferred.map (Ivar.read finished) ~f:(fun res ->
         (match res with Error m -> Ivar.fill_if_empty head (Error m) | Ok () -> ());
@@ -192,8 +192,8 @@ let read_body_prefix t ~idle ~max =
   loop ()
 
 (* The whole response. *)
-let send ?upload ~idempotent ~timeout r =
-  let t = start ?upload ~idempotent r in
+let send ?upload ?decode ~idempotent ~timeout r =
+  let t = start ?upload ?decode ~idempotent r in
   with_timeout t timeout
     (let* h = Ivar.read t.head in
      match h with
@@ -278,7 +278,8 @@ let run_with_log ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
   loop ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~attempt:_ ~response:_ ~received ~redirect request ->
-      Deferred.map (send ~idempotent ~timeout request) ~f:(function
+      (* Decoded (JSON): compressed, decoded by libcurl. *)
+      Deferred.map (send ~decode:true ~idempotent ~timeout request) ~f:(function
         | Error e -> L.Failed (e, R.Retry.transport)
         | Ok (status, headers, body) -> (
             (* The response to decode: the cache's on a 304 it answers. *)

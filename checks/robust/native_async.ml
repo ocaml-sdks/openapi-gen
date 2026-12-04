@@ -470,11 +470,11 @@ let main () =
   in
   let* () =
     scase "compressed body, download" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/gzip/download") in
+        let* d = Openapi_async.download ~base_url ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] ~auth (raw "/gzip/download") in
         let* l = Pipe.to_list d.body in
         let* t = d.transfer in
         match t with
-        | Ok () -> return (Check_headers.decoded (String.length (String.concat "" l)) d.headers)
+        | Ok () -> return (Check_headers.downloaded (String.concat "" l) d.headers)
         | Error e -> raise (R.Error e))
   in
   let* () = case "URL without a host" ~retry:Openapi_async.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x" in

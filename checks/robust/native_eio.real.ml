@@ -395,8 +395,8 @@ let () =
       let s = Openapi_eio.run ~base_url ~timeout:5. ~on_response ~auth client (raw "/gzip/run") in
       Check_headers.decoded (String.length s) !headers);
   scase "compressed body, download" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/gzip/download") (fun d ->
-          Check_headers.decoded (String.length (Eio.Buf_read.(parse_exn take_all) d.body ~max_size:max_int)) d.headers));
+      Openapi_eio.download ~base_url ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] ~auth client (raw "/gzip/download") (fun d ->
+          Check_headers.downloaded (Eio.Buf_read.(parse_exn take_all) d.body ~max_size:max_int) d.headers));
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->

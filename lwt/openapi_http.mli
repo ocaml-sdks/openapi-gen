@@ -6,14 +6,21 @@
 type response = { status : int; headers : (string * string) list; body : string }
 (** A response: its status, headers and body. *)
 
-val send : ?idempotent:bool -> Openapi_runner.http_request -> (response, string) result Lwt.t
+val send : ?idempotent:bool -> ?decode:bool -> Openapi_runner.http_request -> (response, string) result Lwt.t
 (** [send r] sends the request [r], or returns [Error] with a message when
     no response came. [idempotent] says whether [r] may be sent twice, as
     the runner decides ({!Openapi_runner.Retry.prepare}). By default, that
     is whether its method is idempotent. The libcurl backend sends a
     request that must not be sent twice on a new connection, since libcurl
     sends a request again, on another connection, when a reused one turns
-    out to be closed. *)
+    out to be closed.
+
+    With [decode] ([false] by default), the libcurl backend asks for a
+    compressed response and hands over its body decoded, while the headers
+    still describe it encoded ([Content-Encoding], [Content-Length]).
+    Otherwise the body is the bytes as sent. cohttp never asks for
+    compression; fetch always does, and decodes. [send_stream] does not
+    decode. *)
 
 val sleep : float -> unit Lwt.t
 (** [sleep s] waits for [s] seconds. *)

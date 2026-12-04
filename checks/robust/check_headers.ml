@@ -85,5 +85,14 @@ let decoded n headers =
   let encoding = Option.value ~default:"-" (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-encoded" then Some v else None) headers) in
   if n = 100000 then Printf.sprintf "ok, %d bytes, sent %s" n encoding else Printf.sprintf "error: %d bytes, sent %s" n encoding
 
+(* A download of 100,000 bytes, asked for with Accept-Encoding: gzip:
+   its body as sent (gzip's magic bytes), or decoded (fetch). *)
+let downloaded body headers =
+  let encoding = Option.value ~default:"-" (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-encoded" then Some v else None) headers) in
+  let n = String.length body in
+  if n = 100000 then Printf.sprintf "ok, decoded, sent %s" encoding
+  else if encoding = "gzip" && n > 2 && body.[0] = '\x1f' && body.[1] = '\x8b' then "ok, as sent, sent gzip"
+  else Printf.sprintf "error: %d bytes, sent %s" n encoding
+
 (* The request target of a URL with a fragment and no path: "/". *)
 let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got
