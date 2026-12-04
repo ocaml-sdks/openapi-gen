@@ -173,8 +173,8 @@ val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -
     operation [op] from its status, headers and body. A 2xx response is
     decoded as [op.response] says, and so is a 3xx when that response is
     [Raw]. An empty 2xx body decodes as JSON [null]. Any other status is an
-    error: {!Api} or {!Status} when the body has one of their forms, and
-    {!Unexpected} otherwise. *)
+    error: {!constructor-Api} or {!constructor-Status} when the body has
+    one of their forms, and {!constructor-Unexpected} otherwise. *)
 
 (** {1 The runners' exception} *)
 
