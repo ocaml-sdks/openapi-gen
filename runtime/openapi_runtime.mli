@@ -401,7 +401,16 @@ val decode_json : 'a Jsont.t -> string -> ('a, string) result
     (at .notes[2].title)"]. *)
 
 val json_error : Jsont.Error.t -> string
-(** The message that {!decode_json} gives for a jsont error. *)
+(** The message that {!decode_json} gives for a jsont error, which the
+    runtime's other errors use too.
+
+    The runtime's messages are plain text, the same in a terminal, a log
+    file or a test's output. jsont's own messages are not: it adds ANSI
+    escapes, for colours, when [TERM] is set and [NO_COLOR] is not, and
+    under js_of_ocaml. *)
+
+val plain : string -> string
+(** [plain s] is [s] without ANSI escapes, such as a message of jsont. *)
 
 val nullable : 'a Jsont.t -> 'a option option Jsont.t
 (** [nullable codec] is the codec of an optional member that may be
@@ -671,6 +680,5 @@ val rng : unit -> Random.State.t
 
 val check_header_value : what:string -> string -> unit
 val check_header_name : what:string -> string -> unit
-val plain : string -> string
 val set_query : string -> string -> (string * string) list -> (string * string) list
 val pct_decode : string -> string

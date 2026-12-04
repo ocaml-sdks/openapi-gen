@@ -93,6 +93,10 @@ runners do.
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
   that expire.
+- Error messages are plain text: those of failed encodings, raised as
+  `Invalid_argument`, now go through `json_error`, on one line with the
+  path to the value, and never carry the ANSI escapes that jsont adds in
+  a terminal. `Openapi_runtime.plain` removes them from other messages.
 - A client's **credentials provider**, `Client.make ~credentials`, gives
   the headers to send before each attempt, so that a retry after a long
   wait gets a valid token. After a 401, the client asks it again with the
