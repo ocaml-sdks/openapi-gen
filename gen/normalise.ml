@@ -820,8 +820,9 @@ and fields_of st ~parent ~required props =
    label (after the group, unique among the record's labels), its type
    name (also escaped if it is a type the module's code refers to:
    [t], [patch], a predefined type) and constructors (after the members;
-   [None] and [Some] escaped). Other marks are dropped: the members stay
-   fields of their own. *)
+   [None] and [Some] escaped; unique among the record's constructors, as
+   the record's code refers to them unqualified). Other marks are dropped:
+   the members stay fields of their own. *)
 and oneof_groups fields =
   let group (f : field) = Option.map (fun a -> a.group) f.alternative in
   let groups = List.sort_uniq compare (List.filter_map group fields) in
@@ -845,14 +846,15 @@ and oneof_groups fields =
           uniq !types n
         in
         types := type_name :: !types;
-        (g, (label, type_name, ref [])))
+        (g, (label, type_name)))
       valid
   in
+  let used = ref [] in
   List.map
     (fun (f : field) ->
       match f.alternative with
       | Some a when List.mem_assoc a.group named ->
-          let label, type_name, used = List.assoc a.group named in
+          let label, type_name = List.assoc a.group named in
           let c = String.capitalize_ascii (snake f.json_name) in
           let c = if c = "" || (c.[0] >= '0' && c.[0] <= '9') then "V" ^ c else c in
           let c = if c = "None" || c = "Some" then c ^ "_" else c in
@@ -1027,7 +1029,11 @@ and union_def st ~mname v branches =
       let required =
         v.required @ List.filter_map (fun (p, _) -> if required_in_all p then Some p else None) hoisted
       in
-      let common = fields_of st ~parent:mname ~required common_props in
+      (* Groups of alternatives ([x-oneof]) are for records: the common
+         members stay fields of their own. *)
+      let common =
+        List.map (fun (f : field) -> { f with alternative = None }) (fields_of st ~parent:mname ~required common_props)
+      in
       let used = ref [ "Other" ] in
       let cases =
         List.map
@@ -1054,7 +1060,7 @@ and union_def st ~mname v branches =
                       ( (* Only the case's own [required]: case modules are shared between
                            unions (request and response bodies) whose union-level
                            [required] lists differ. *)
-                        Record (fields_of st ~parent:cm ~required:vb.required own),
+                        Record (oneof_groups (fields_of st ~parent:cm ~required:vb.required own)),
                         match vb.descr with Some d -> Some d | None -> str "title" (deref st b) ))
                 with
                 | `Ok m -> Some m

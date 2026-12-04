@@ -1,0 +1,61 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Oneof", "version": "1" },
+  "paths": {
+    "/shapes": {
+      "get": {
+        "tags": [ "shapes" ],
+        "operationId": "getShape",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shape" } } } }
+        }
+      }
+    },
+    "/boxes": {
+      "get": {
+        "tags": [ "boxes" ],
+        "operationId": "getBox",
+        "responses": {
+          "200": { "description": "", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Box" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Shape": {
+        "oneOf": [ { "$ref": "#/components/schemas/Circle" }, { "$ref": "#/components/schemas/Square" } ]
+      },
+      "Circle": {
+        "type": "object",
+        "required": [ "kind" ],
+        "properties": {
+          "kind": { "type": "string", "enum": [ "circle" ] },
+          "name": { "type": "string", "x-oneof": "label" },
+          "id": { "type": "string", "x-oneof": "label" },
+          "radius": { "type": "number", "x-oneof": "size" },
+          "diameter": { "type": "number", "x-oneof": "size" }
+        }
+      },
+      "Square": {
+        "type": "object",
+        "required": [ "kind" ],
+        "properties": {
+          "kind": { "type": "string", "enum": [ "square" ] },
+          "name": { "type": "string", "x-oneof": "label" },
+          "id": { "type": "string", "x-oneof": "label" },
+          "side": { "type": "number" }
+        }
+      },
+      "Box": {
+        "type": "object",
+        "properties": {
+          "foo_bar": { "type": "string", "x-oneof": "first" },
+          "baz": { "type": "string", "x-oneof": "first" },
+          "fooBar": { "type": "integer", "x-oneof": "second" },
+          "qux": { "type": "integer", "x-oneof": "second" }
+        }
+      }
+    }
+  }
+}

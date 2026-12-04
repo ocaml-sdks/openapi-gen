@@ -1,0 +1,33 @@
+; Findings of a second review. oneof.json: groups of alternatives
+; (x-oneof) in a tagged union, among the common members (which stay
+; fields of their own) and in a case's own members (a group, as in a
+; record); two groups of a record whose members' constructors would be
+; the same (Foo_bar, Foo_bar_2). The interfaces are compared with expected
+; ones; the code is compiled and run.
+(rule
+ (targets shapes.ml shapes.mli boxes.ml boxes.mli)
+ (deps oneof.json)
+ (action
+  (progn
+   (run %{exe:../../main.exe} --group default oneof.json shapes shapes .)
+   (run %{exe:../../main.exe} --group default oneof.json boxes boxes .))))
+
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action
+  (progn
+   (diff shapes.mli.expected shapes.mli)
+   (diff boxes.mli.expected boxes.mli))))
+
+(library
+ (name gen_test_review2)
+ (modules shapes boxes)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name review2_test)
+ (modules review2_test)
+ (package openapi-gen)
+ (libraries gen_test_review2 openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))

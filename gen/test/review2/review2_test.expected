@@ -1,0 +1,6 @@
+shape: {"kind":"circle","name":"a","radius":1} -> {"kind":"circle","name":"a","radius":1}
+shape: {"kind":"square","id":"b","side":2} -> {"kind":"square","id":"b","side":2}
+circle of diameter 2
+box: {"foo_bar":"x","fooBar":1} -> {"foo_bar":"x","fooBar":1}
+box: {"baz":"y","qux":2} -> {"baz":"y","qux":2}
+box: {"foo_bar":"z","fooBar":3}
