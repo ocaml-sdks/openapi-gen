@@ -1,8 +1,0 @@
-data                               ok, login octocat, 0 error(s)
-errors, no data                    error: Could not resolve to a User. (NOT_FOUND) at viewer
-partial result                     ok, viewer null, Could not resolve to a User. (NOT_FOUND) at viewer
-RATE_LIMITED, reset in 1 s         ok, login octocat, 0 error(s)
-RATE_LIMITED, reset in an hour     error: API rate limit exceeded (RATE_LIMITED) (rate limited)
-query, 502 then data               ok, login octocat, 0 error(s)
-mutation, 502 (not sent again)     error: HTTP 502, unexpected response: Expected JSON value but found B
-connection, 2 pages                ok, a, b, c

@@ -16,7 +16,6 @@ depends: [
   "cmarkit" {>= "0.3.0"}
   "yojson" {>= "2.0.0"}
   "openapi-runtime" {= version & with-test}
-  "graphql-select-openapi" {= version & with-test}
   "jsont" {>= "0.4.0" & with-test}
   "bytesrw" {>= "0.1.0" & with-test}
   "ptime" {>= "1.2.0" & with-test}

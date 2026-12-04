@@ -317,80 +317,11 @@ Errors are raised to the current monitor: catch them with
 ## GraphQL
 
 GraphQL APIs, such as GitHub's API v4, are not described by OpenAPI.
-`Graphql_select_openapi`, package `graphql-select-openapi`, makes their
-requests operations, so that every runner, retry rule and pacing applies.
-`op` takes a GraphQL document and a jsont codec for its `data`:
-
-```ocaml
-module Github_v4 = struct
-  include Openapi_runner.Env_api (struct
-    let name = "GITHUB"
-    let base_url = Some "https://api.github.com"
-    let credentials = [ ("GITHUB_TOKEN", fun t -> Openapi_runner.Token t) ]
-    let headers = []
-  end)
-
-  let retry_rules =
-    let rules = Openapi_runner.Retry.github_rules in
-    { rules with classify = Graphql_select_openapi.classify rules.classify }
-end
-
-module Github = Openapi_lwt.Make (Github_v4)
-
-let viewer =
-  Jsont.Object.map Fun.id
-  |> Jsont.Object.mem "viewer"
-       (Jsont.Object.map Fun.id |> Jsont.Object.mem "login" Jsont.string ~enc:Fun.id |> Jsont.Object.finish)
-       ~enc:Fun.id
-  |> Jsont.Object.finish
-
-let viewer_login client =
-  Lwt.map Graphql_select_openapi.data
-    (Github.Client.run client (Graphql_select_openapi.op ~query:"{ viewer { login } }" viewer))
-```
-
-`Github_v4` is an API module written by hand: GitHub's base URL, a
-token from `GITHUB_TOKEN`, and GitHub's retry rules, which
-`Graphql_select_openapi.classify` extends to rate limits reported in a
-200. The `github` profile generates the same rules for GitHub's REST
-API.
-
-A GraphQL server answers with `data` and `errors`, with status 200 even
-when there are errors. `op` returns both, a partial result when there
-are both. A response without data fails, and
-`Graphql_select_openapi.errors` gives its errors.
-`Graphql_select_openapi.Make (Runner)` follows a connection's pages,
-with `fold_connection`.
-
-`Graphql_select`, package `graphql-select`, types GraphQL queries: a
-**selection** picks fields of one GraphQL type, and `let+` and `and+`
-combine selections. With a module for each GraphQL type and a value for
-each field, queries are valid by construction:
-
-```ocaml
-open Github_graphql
-open Selection
-
-let issue =
-  let+ number = Issue.number and+ title = Issue.title in
-  (number, title)
-
-let two_repositories =
-  let+ dune = Query.repository ~owner:"ocaml" ~name:"dune" (Repository.issues ~first:10 (Connection.nodes issue))
-  and+ opam = Query.repository ~owner:"ocaml" ~name:"opam" Repository.stargazer_count in
-  (dune, opam)
-
-module Graphql = Graphql_select_openapi.Make (Github.Runner)
-
-let fetch client = Graphql.run client (Graphql_select_openapi.Query.op two_repositories)
-```
-
-This prints one document, which asks for both repositories, and decodes
-the response into a pair. The generator of such modules from a GraphQL
-schema is still to come: `Github_graphql` has a few of GitHub's types,
-written by hand as it will write them, in `test/graphql-selection`. [The
-design of graphql-select](graphql-select-design.md) explains selections,
-printing, decoding and errors.
+[graphql-gen](https://github.com/ocaml-sdks/graphql-gen) sends their
+requests as operations, so the runners, their retry rules and their
+pacing apply to them too. GraphQL servers report rate limits in a 200
+response: `Openapi_runner.Retry.graphql_rate_limits` recognises them, and
+the `github` profile's rules use it.
 
 ## What GitHub asks of clients
 

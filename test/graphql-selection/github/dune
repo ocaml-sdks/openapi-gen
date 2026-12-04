@@ -1,6 +1,0 @@
-; A few of GitHub's GraphQL types, written as a GraphQL generator is to
-; emit them: one module per type, one value per field (graphql-select
-; only).
-(library
- (name github_graphql)
- (libraries graphql-select jsont ptime))

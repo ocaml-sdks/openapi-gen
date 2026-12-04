@@ -288,7 +288,8 @@ module Retry : sig
       default {!graphql_rate_limit_codes}, or any error with
       [x-ratelimit-remaining: 0], as GitHub sends. The delay is
       [Retry-After]'s, or until [x-ratelimit-reset]. The [github] profile's
-      [Api] uses it, and so does [Graphql_select_openapi.classify]. *)
+      [Api] uses it, and so does graphql-gen's
+      [Graphql_select_openapi.classify]. *)
 
   val github_rules : rules
   (** GitHub's: [{ default_rules with classify = forbidden_rate_limits

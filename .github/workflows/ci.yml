@@ -18,17 +18,14 @@ jobs:
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
-          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam ./graphql-select.opam
-          ./graphql-select-openapi.opam
+          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam
       # The opam files (generated from dune-project) as opam-repository
       # checks them.
       - run: opam lint *.opam
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,graphql-select,graphql-select-openapi
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen
           @install
-      # graphql-select alone (jsont and ptime), with its test.
-      - run: opam exec -- dune build -p graphql-select @install @test/graphql-select/runtest
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       # The guides' examples (README.md, doc/*.md) are checked by mdx in
       # the dev profile: generated excerpts, command lines, OCaml examples
@@ -56,11 +53,6 @@ jobs:
           opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
           ./checks/robust/native_eio.exe ./checks/robust/native_async.exe
       - run: checks/robust/run.sh native native_cohttp native_eio native_async
-      # GraphQL (Graphql_select_openapi) against a fake server, with every runner.
-      - run: >
-          opam exec -- dune build ./checks/graphql/native.exe ./checks/graphql/native_cohttp.exe
-          ./checks/graphql/native_eio.exe ./checks/graphql/native_async.exe
-      - run: checks/graphql/run.sh native native_cohttp native_eio native_async
 
   js:
     # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
@@ -70,17 +62,14 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./graphql-select.opam ./graphql-select-openapi.opam
-      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,graphql-select,graphql-select-openapi @install
+      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam
+      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js @install
       # The robustness checks with fetch, in node.
       - run: opam exec -- dune build ./checks/robust/node.bc.js
       - run: checks/robust/run.sh node
-      - run: opam exec -- dune build ./checks/graphql/node.bc.js
-      - run: checks/graphql/run.sh node
 
   ocaml-4_14:
-    # The Lwt side on OCaml 4.14: the runtime, the generator, graphql-select,
-    # openapi-lwt and its backends (openapi-eio and openapi-async need
+    # The Lwt side on OCaml 4.14: the runtime, the generator, openapi-lwt and its backends (openapi-eio and openapi-async need
     # OCaml >= 5.1).
     runs-on: ubuntu-latest
     steps:
@@ -91,21 +80,17 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-gen.opam
-          ./graphql-select.opam ./graphql-select-openapi.opam ./openapi-lwt.opam
+          ./openapi-lwt.opam
           ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam ./openapi-lwt-js.opam
       # The tests of these packages (with js_of_ocaml's tests in node).
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-gen,graphql-select,graphql-select-openapi,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
+          -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
           @install @runtest
       - run: >
           opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
           ./checks/robust/node.bc.js
       - run: checks/robust/run.sh native native_cohttp node
-      - run: >
-          opam exec -- dune build ./checks/graphql/native.exe ./checks/graphql/native_cohttp.exe
-          ./checks/graphql/node.bc.js
-      - run: checks/graphql/run.sh native native_cohttp node
 
   lower-bounds:
     # The oldest versions the opam files allow (as opam-repository's
@@ -119,7 +104,7 @@ jobs:
       matrix:
         include:
           - ocaml: "4.14"
-            packages: openapi-runtime,openapi-gen,graphql-select,graphql-select-openapi,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
+            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
           - ocaml: "5.1"
             packages: openapi-runtime,openapi-eio,openapi-async
     runs-on: ubuntu-latest
@@ -152,8 +137,6 @@ jobs:
         package:
           - openapi-runtime
           - openapi-gen
-          - graphql-select
-          - graphql-select-openapi
           - openapi-lwt
           - openapi-lwt-curl
           - openapi-lwt-cohttp

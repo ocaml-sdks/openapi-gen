@@ -106,10 +106,8 @@ GitHub asks. The other profiles are `anthropic` and `stripe`.
 - [The generator](doc/generator.md): what openapi-gen writes for a
   specification, profiles, overrides, and the generator as a library.
 - [Running operations](doc/runners.md): clients and credentials, pages,
-  errors, retries, redirects, pacing, logs, streamed bodies, Eio, Async
-  and GraphQL.
-- [The design of graphql-select](doc/graphql-select-design.md): typed
-  GraphQL queries.
+  errors, retries, redirects, pacing, logs, streamed bodies, Eio and
+  Async.
 - [The API documentation](https://ocaml-sdks.github.io/openapi-gen/).
 
 ## Packages
@@ -124,8 +122,6 @@ GitHub asks. The other profiles are `anthropic` and `stripe`.
 | `openapi-lwt-js` | Backend of `openapi-lwt` with `fetch`, for js_of_ocaml and wasm_of_ocaml 6.4.0 or later |
 | `openapi-eio` | `Openapi_eio`, the runner for Eio, natively: cohttp's HTTP/1.1 codec, and TLS from tls-eio |
 | `openapi-async` | `Openapi_async`, the runner for Async, with libcurl |
-| `graphql-select` | `Graphql_select`, typed GraphQL queries. Depends only on jsont and ptime |
-| `graphql-select-openapi` | `Graphql_select_openapi`: GraphQL requests as operations, for every runner |
 
 `openapi-eio` and `openapi-async` need OCaml 5.1 or later. The other
 packages work with OCaml 4.14 or later.
@@ -143,11 +139,10 @@ every Logs source to debug, or keep `tls.tracing` above debug: see
   `runtime/runner/`.
 - `lwt/`, with its backends in `curl/`, `cohttp/` and `js/`, `eio/` and
   `async/`: the runners.
-- `graphql-select/` and `graphql-select-openapi/`.
-- `test/`: the tests of the runtime and of graphql-select.
+- `test/`: the tests of the runtime.
 - `checks/robust/`: retries, rate limits, redirects, pacing, timeouts and
   streamed bodies, against a server that injects faults, with every
-  runner. `checks/graphql/`: GraphQL against a fake server. CI runs both.
+  runner. CI runs it.
 - `checks/anthropic/`: Anthropic's API, live, with `ANTHROPIC_API_KEY`.
 - `doc/`: the guides, and the small specification their examples use.
 

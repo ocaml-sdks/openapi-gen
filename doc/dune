@@ -132,5 +132,5 @@
  (enabled_if (= %{profile} dev))
  (deps %{bin:openapi-gen} notes.json)
  (libraries notes_api notes_patch secrets openapi-runtime openapi-runtime.runner openapi-lwt openapi-lwt-curl
-  openapi-eio openapi-async graphql-select graphql-select-openapi github_graphql lwt lwt.unix eio
+  openapi-eio openapi-async lwt lwt.unix eio
   async_kernel jsont ptime logs))

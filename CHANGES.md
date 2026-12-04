@@ -55,7 +55,9 @@ runners do.
   - **Errors** with the API's error code and parameter. A rate limit is
     its own error, with when the limit resets and the request ids.
   - **Retries.** Rate limits are retried after `Retry-After` or the reset
-    time; GitHub's rules also recognise its 403s and secondary limits.
+    time; GitHub's rules also recognise its 403s and secondary limits,
+    and `Retry.graphql_rate_limits` the rate limits that GraphQL servers
+    report in a 200.
     Timeouts, 5xx and transport errors are retried when the request is
     idempotent: by its method, because the call or the operation says
     so, because it has an idempotency key, or because the API retries
@@ -88,15 +90,3 @@ runners do.
 - With `openapi-eio`, the `tls` library logs decrypted TLS records,
   credentials included, through the Logs source `tls.tracing` at debug
   level: see [Logs](doc/runners.md#logs).
-
-### GraphQL: graphql-select and graphql-select-openapi
-
-- `graphql-select`: typed GraphQL queries. Selections are combined with
-  `let+` and `and+`, and printed as one document with typed variables,
-  fields of equal arguments merged and the others aliased. Type
-  conditions, connections, and errors routed to the field they concern.
-  It depends only on jsont and ptime.
-- `graphql-select-openapi`: GraphQL requests as operations, for every
-  runner. `classify` lets an API's retry rules recognise rate limits
-  reported in a 200 response, as GitHub, Linear and Shopify do; the
-  `github` profile uses it. Connections are followed page by page.
