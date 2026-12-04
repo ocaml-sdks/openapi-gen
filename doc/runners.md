@@ -251,6 +251,22 @@ how many of them change something, and how often such a request starts.
 The `github` profile allows 4 requests at once, and one mutation at a
 time, a second apart, as GitHub asks. Other profiles do not pace.
 
+A **mutation** is a request with any method but `GET`, `HEAD` and
+`OPTIONS`, unless its operation says otherwise. A GraphQL query is sent
+with `POST` but changes nothing, so its operation is made with
+`~mutation:false`, and it waits only for a free slot:
+
+```ocaml
+let search =
+  Openapi_runtime.make ~meth:`POST ~mutation:false ~path:"/graphql"
+    ~body:
+      (Openapi_runtime.Raw_body
+         { content_type = "application/json"; data = {|{"query":"{ viewer { login } }"}|} })
+    ~response:Openapi_runtime.Empty ()
+```
+
+A redirect that turns it into a `GET` (a 303) is paced by its method.
+
 Each client paces its own requests. The functions without a client share
 one pacing for each runner made by `Make`. The time spent waiting does
 not count in the timeout.

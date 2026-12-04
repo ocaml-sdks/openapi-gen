@@ -530,7 +530,9 @@ end
     An API's [Api] module can {b pace} requests ({!API.pacing}): cap how
     many are in flight at once, how many of them are mutations, and how
     often a mutation starts. A {b mutation} is a request with any method
-    but [GET], [HEAD] and [OPTIONS]. Nothing is paced by default. GitHub
+    but [GET], [HEAD] and [OPTIONS], unless its operation says otherwise
+    with its [mutation] field ({!Openapi_runtime.type-op}): a GraphQL
+    query, sent with [POST], is not one. Nothing is paced by default. GitHub
     asks for requests to be sent in series, and for mutations to be at
     least a second apart.
 
@@ -923,7 +925,10 @@ val add_credentials : keep:string list -> (string * string) list -> http_request
    (with [follow]) as {!Redirect.next} says, events logged. With
    [provider], each attempt gets its headers ({!add_credentials}), until a
    redirect to another origin; after a 401, it is asked again with the
-   rejected headers, and the request sent again at once, one time. *)
+   rejected headers, and the request sent again at once, one time.
+   [mutation] is the operation's [mutation]: [pace] gets whether an attempt
+   is a mutation, that or {!Pacing.mutating} of its method (after a 303,
+   the GET's). *)
 module Loop (M : sig
   type 'a t
 
@@ -938,6 +943,7 @@ end) : sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?provider:(?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
     ?keep:string list ->
+    ?mutation:bool ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->
     rules:Retry.rules ->
@@ -947,7 +953,7 @@ end) : sig
     credentials:string list ->
     now:(unit -> float) ->
     sleep:(float -> unit M.t) ->
-    pace:(meth:string -> (unit -> 'a outcome M.t) -> 'a outcome M.t) ->
+    pace:(mutation:bool -> (unit -> 'a outcome M.t) -> 'a outcome M.t) ->
     http_request ->
     (attempt:int ->
     response:(status:int -> headers:(string * string) list -> unit) ->

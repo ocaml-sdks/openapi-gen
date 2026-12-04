@@ -246,6 +246,18 @@ let main () =
         return (if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d))
   in
   let* () =
+    scase "3 POSTs marked as reads, not spaced" (fun () ->
+        let t0 = Unix.gettimeofday () in
+        let client = Paced.Client.make ~base_url ~timeout:5. auth in
+        let* _ =
+          Deferred.List.map ~how:`Parallel [ 1; 2; 3 ] ~f:(fun i ->
+              Paced.Client.run client
+                (R.make ~meth:`POST ~mutation:false ~path:(Printf.sprintf "/q%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+        in
+        let d = Unix.gettimeofday () -. t0 in
+        return (if d < 0.45 then "ok, under 0.5s" else Printf.sprintf "error: %.2fs" d))
+  in
+  let* () =
     scase "4 reads, at most 2 at once" (fun () ->
         let* peaks =
           Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4 ] ~f:(fun _ ->

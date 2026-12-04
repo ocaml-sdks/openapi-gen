@@ -398,6 +398,14 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   none: 0.0
   mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true
   Openapi_runner.Pacing.make: max_concurrent < 1
+== Pacing by operation
+  POST: true
+  POST, mutation false: false
+  GET, mutation true: true
+  POST, mutation false, 307: false, false
+  POST, mutation true, 303: true, false
+  POST, 307: true, true
+  make: None; make ~mutation:false: false
 == Errors
 reason has escapes: false
 error body kept: 65536 of 200000 bytes

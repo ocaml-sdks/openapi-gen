@@ -251,11 +251,11 @@ let make_limiter (pacing : R.Pacing.t) =
     schedule = R.Pacing.schedule ();
   }
 
-(* [pace lim ~meth f]: [f ()] once [lim] allows a request: a mutation
+(* [pace lim ~mutation f]: [f ()] once [lim] allows a request: a mutation
    waits for its own slot and its start, then any request for a slot. *)
-let pace lim ~meth f =
+let pace lim ~mutation f =
   let use throttle f = match throttle with None -> f () | Some t -> Throttle.enqueue t f in
-  if R.Pacing.mutating meth then
+  if mutation then
     use lim.mutations (fun () ->
         let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(now ()) in
         if d > 0. then Deferred.bind (sleep d) ~f:(fun () -> use lim.all f) else use lim.all f)
@@ -264,13 +264,17 @@ let pace lim ~meth f =
 (* A client's credentials provider. *)
 type credentials = ?rejected:(string * string) list -> unit -> (string * string) list Deferred.t
 
+(* Whether an upload is a mutation, for pacing: as its operation says,
+   else by its method. *)
+let upload_mutation (op : _ R.op) meth = match op.mutation with Some m -> m | None -> R.Pacing.mutating meth
+
 (* The names of a call's headers, which a credentials provider's do not
    replace. *)
 let keep headers = List.map fst (Option.value headers ~default:[])
 
 (* The retry and redirect loop (Openapi_runner.Loop). *)
-let loop ?cache ?on_response ?provider ?headers ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
-  L.run ?cache ?on_response ?provider ~keep:(keep headers) ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now ~sleep
+let loop ?mutation ?cache ?on_response ?provider ?headers ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request once =
+  L.run ?cache ?on_response ?provider ~keep:(keep headers) ?mutation ~log ~retry ~rules ~idempotent ~on_retry ~follow ~credentials:(R.Redirect.credentials auth) ~now ~sleep
     ~pace:(pace limiter) request once
 
 (* [later f]: [f ()] in a job of its own, so that what it raises, such as
@@ -283,7 +287,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
   later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
-  loop ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
     (fun ~attempt:_ ~response:_ ~received ~redirect request ->
       (* Decoded (JSON): compressed, decoded by libcurl. *)
       Deferred.map (send ~decode:true ~idempotent ~timeout request) ~f:(function
@@ -303,7 +307,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       Deferred.map (send ~idempotent ~timeout request) ~f:(function
         | Error e -> L.Failed (e, R.Retry.transport)
@@ -347,7 +351,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
-  loop ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~response ~received:_ ~redirect request ->
       let t = start ~idempotent request in
       let* h = with_timeout t timeout (Deferred.map (Ivar.read t.head) ~f:(Result.map_error (fun m -> R.Transport m))) in
@@ -395,7 +399,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?
   let meth = request.meth and url = request.url in
   (* Paced as any request; redirects are not followed (the body is a
      stream). *)
-  pace limiter ~meth @@ fun () ->
+  pace limiter ~mutation:(upload_mutation op meth) @@ fun () ->
   (* The provider's headers, asked for once the pacing allows the request.
      A 401 is not retried: the body, a stream, cannot be sent again. *)
   with_provided ?provider ~headers request @@ fun request ->
