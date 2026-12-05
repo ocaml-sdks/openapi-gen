@@ -1,4 +1,4 @@
-(* Emit an .mli (types, docs) and an .ml (types, jsont codecs, operations)
+(** Emit an .mli (types, docs) and an .ml (types, jsont codecs, operations)
    from the normalised IR. *)
 
 open Normalise

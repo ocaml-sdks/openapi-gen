@@ -5,3 +5,7 @@
  (public_name openapi-lwt-cohttp)
  (implements openapi_lwt)
  (libraries openapi_runtime openapi_runner cohttp cohttp-lwt cohttp-lwt-unix conduit-lwt-unix http lwt lwt.unix unix uri))
+
+(documentation
+ (package openapi-lwt-cohttp)
+ (mld_files index))

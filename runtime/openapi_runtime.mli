@@ -6,9 +6,9 @@
     request and of how to decode its response. These functions perform no
     I/O. A {b runner} sends the operation: [Openapi_lwt], [Openapi_eio] or
     [Openapi_async].
-    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/generator.md}The
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md}The
     generator} describes the generated code, and
-    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} the runners.
 
     This module holds what generated code uses: operations, the encoding
@@ -310,6 +310,7 @@ val next_page : 'a page op -> 'a page -> 'a page op option
     names, rank the candidates, which are tried in order until one
     decodes. *)
 
+(** Decoding unions without a tag. *)
 module Untagged : sig
   (** The values a candidate decodes. *)
   type kind =
@@ -357,6 +358,7 @@ end
     keeps its tag: [Other j] holds the whole object, tag member included,
     and encodes back to it. *)
 
+(** Tagged unions whose unknown tags are kept. *)
 module Tagged : sig
   type t
   (** A tagged union. *)
@@ -430,9 +432,10 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
     patches. The [patch] constructors and [patch_of] functions, generated
     in the modules of the records that these bodies reach, call this
     module: see
-    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/generator.md#merge-patches}Merge
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md#merge-patches}Merge
     patches}. *)
 
+(** JSON merge patches: built member by member, or from two values. *)
 module Patch : sig
   type member
   (** A member of a patch: left out, [null], or a value. *)

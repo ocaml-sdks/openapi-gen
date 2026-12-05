@@ -5,3 +5,7 @@
  (public_name openapi-eio)
  (libraries openapi_runtime openapi_runner cstruct eio cohttp http uri tls tls-eio x509 ca-certs domain-name
   mirage-crypto-rng mirage-crypto-rng.unix unix))
+
+(documentation
+ (package openapi-eio)
+ (mld_files index))

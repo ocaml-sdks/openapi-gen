@@ -41,11 +41,25 @@ jobs:
       # The documentation of SDK runtimes built on openapi-runtime
       # (test/doc: odoc's warnings are fatal there): no ambiguous reference.
       - run: opam exec -- dune build @test/doc/doc-private
+      # The site: the API documentation, whose top page leads to the
+      # openapi-gen package's page, which links the guides and the other
+      # packages.
+      - run: |
+          cp -r _build/default/_doc/_html site
+          chmod -R u+w site
+          cat > site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <meta charset="utf-8">
+          <title>openapi-gen</title>
+          <meta http-equiv="refresh" content="0; url=openapi-gen/index.html">
+          <p><a href="openapi-gen/index.html">openapi-gen</a></p>
+          EOF
+          test -f site/openapi-gen/index.html
       # Published on GitHub Pages by the pages job (pushes to main).
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
-          path: _build/default/_doc/_html
+          path: site
       # Retries, Retry-After, timeouts and streamed bodies against a
       # fault-injection server: the same outcomes with every native runner.
       - run: opam install eio_main

@@ -1,4 +1,4 @@
-(* Alternatives between lists of objects ([anyOf]/[oneOf] whose branches are
+(** Alternatives between lists of objects ([anyOf]/[oneOf] whose branches are
    all arrays of objects, as GitHub's stargazers: users, or users with the
    date they starred) become a list of the alternatives between the
    objects. Decoding then tells each item apart by its members; a list of

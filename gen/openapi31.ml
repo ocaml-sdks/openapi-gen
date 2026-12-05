@@ -1,4 +1,4 @@
-(* OpenAPI 3.1 schemas (JSON Schema 2020-12) rewritten into the OpenAPI 3.0
+(** OpenAPI 3.1 schemas (JSON Schema 2020-12) rewritten into the OpenAPI 3.0
    forms the generator reads, over a whole specification:
    - an [anyOf]/[oneOf] alternative [{"type": "null"}] becomes
      [nullable: true] on the schema; with a single other alternative, the

@@ -12,3 +12,7 @@
  (package openapi-gen)
  (modules main)
  (libraries openapi_gen yojson))
+
+(documentation
+ (package openapi-gen)
+ (mld_files index))

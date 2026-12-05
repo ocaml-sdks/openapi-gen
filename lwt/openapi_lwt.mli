@@ -16,13 +16,13 @@
       fetch asks for compressed responses, and decodes them, downloads
       included.
 
-    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use it.
 
     [Make (Api)] is the runner for an API, made from the [Api] module of
     its generated library ({!Openapi_runner.API}), which gives its default
     base URL, its environment variables, its retry rules and its pacing.
-    [Cloudflare_lwt], for one, is [Make (Cloudflare_runtime.Api)]. This
+    The runner of the README's notes API is [Make (Notes_api.Api)]. This
     module itself is the runner for {!Openapi_runner.Default_api}, which
     has no default base URL.
 
@@ -64,6 +64,8 @@ type download = {
 
 (** {1 Running operations} *)
 
+(** What a runner gives: the functions below, in this module and in the
+    runner [Make (Api)] of each API. *)
 module type S = sig
   exception Error of Openapi_runner.error
   (** How the runner reports failures: {!Openapi_runner.exception-Error},
@@ -288,7 +290,7 @@ module type S = sig
 
   (** {1 Code written once for every runner}
 
-      Such code, as the REST implementations of Cloudflare's services, is a
+      Such code, as the service layers of an SDK, is a
       functor over {!Openapi_runner.IO} and {!Openapi_runner.RUNNER}. *)
 
   module Io : Openapi_runner.IO with type 'a t = 'a Lwt.t
@@ -302,10 +304,11 @@ module type S = sig
       functions are those above, without these settings:
       {[
         let fetch_all op =
-          let client = Openapi_lwt.Client.from_env ~user_agent:"my-app/1.0" () in
-          Openapi_lwt.Client.all client op
+          let client = Client.from_env ~user_agent:"my-app/1.0" () in
+          Client.all client op
       ]} *)
 
+  (** Clients: credentials and settings kept for every request. *)
   module Client : sig
     type t
     (** A client: credentials and settings, its own pacing, and maybe a
@@ -403,10 +406,11 @@ module type S = sig
       t
     (** [from_env ()] is a client whose settings come from environment
         variables, as the API says ({!Openapi_runner.API.config_from_env}):
-        [CLOUDFLARE_API_TOKEN] for [Cloudflare_runtime.Api], for example,
+        [NOTES_TOKEN] for the README's [Notes_api.Api], for example,
         or [OPENAPI_TOKEN] for {!Openapi_runner.Default_api}. Raises
-        [Failure] when no credentials are set. In a Cloudflare Worker, pass
-        [~getenv:(Cloudflare_worker.var env)]. *)
+        [Failure] when no credentials are set. Where there is no process
+        environment, as in a Cloudflare Worker, pass [~getenv], a function
+        that reads the variables. *)
 
     val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> Openapi_runner.Config.t -> t
     (** [of_config config] is a client with these settings. *)
@@ -538,7 +542,7 @@ module type S = sig
       result instead of failing with {!Error}. *)
 end
 
-module Make (_ : Openapi_runner.API) : S
+module Make (Api : Openapi_runner.API) : S [@@warning "-67"]
 (** [Make (Api)] is the runner for an API, from its [Api] module. *)
 
 include S with type download := download

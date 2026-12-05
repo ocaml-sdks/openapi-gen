@@ -1,0 +1,13 @@
+{0 openapi-lwt-cohttp}
+
+A backend of {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/index.html}openapi-lwt} that sends
+requests with cohttp-lwt-unix, for native programs, with TLS through OpenSSL, which checks the certificate chain and the host name.
+
+It has no module of its own. Link it next to openapi-lwt, and use
+{{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/Openapi_lwt/index.html}[Openapi_lwt]}:
+
+{v
+(executable
+ (name notes)
+ (libraries notes_api openapi-lwt openapi-lwt-cohttp))
+v}

@@ -4,3 +4,7 @@
  (implements openapi_lwt)
  (libraries openapi_runtime openapi_runner lwt js_of_ocaml js_of_ocaml-lwt)
  (preprocess (pps js_of_ocaml-ppx)))
+
+(documentation
+ (package openapi-lwt-js)
+ (mld_files index))

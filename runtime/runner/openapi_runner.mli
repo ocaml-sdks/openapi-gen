@@ -6,7 +6,7 @@
     common: the errors they raise, the credentials they send, how they
     retry, redirect and pace requests, their response cache, their logs
     and settings, and the {!API} module type that a runner is made for.
-    {{:https://github.com/ocaml-sdks/openapi-gen/blob/main/doc/runners.md}Running
+    {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use the runners.
 
     Generated code uses this module only in its [Api] module, which
@@ -181,7 +181,7 @@ val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -
 exception Error of error
 (** How the runners report failures. The error says what went wrong: an API
     error, a response that could not be decoded, a network error or a
-    timeout, a rate limit, or a failed call to a Worker binding. *)
+    timeout, a rate limit, or a failure that the platform reports. *)
 
 (** {1 Retries} *)
 
@@ -303,9 +303,10 @@ module Retry : sig
             idempotent. [upload] sends no key. *)
   }
   (** An API's retry rules ({!API.retry_rules}): how its failures are
-      classified, and which requests may be sent again. For example, these
-      rules retry a 409 and count every request as idempotent, as
-      Cloudflare's SDKs do:
+      classified, and which requests may be sent again.
+
+      For example, these rules retry a 409 and count every request as
+      idempotent, as Cloudflare's SDKs do:
       {[
         let rules =
           {
@@ -742,13 +743,13 @@ end
 
 (** {1 Code written once for every runner}
 
-    Code that works with every runner, such as the REST implementations of
-    Cloudflare's services, is a functor over these signatures. Each runner
+    Code that works with every runner, such as the service layers of an
+    SDK, is a functor over these signatures. Each runner
     gives its own [Io] and [Runner] modules, as [Openapi_lwt.Io] and
     [Openapi_lwt.Runner]. With [Openapi_eio], [type 'a t = 'a]: the code
     runs in direct style. *)
 
-(** What such code needs from an I/O library. *)
+(** What code written once for every runner needs from an I/O library. *)
 module type IO = sig
   type 'a t
 
@@ -763,7 +764,7 @@ module type IO = sig
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
 end
 
-(** A runner, as such code sees it. *)
+(** A runner, as code written once for every runner sees it. *)
 module type RUNNER = sig
   module Io : IO
 
@@ -841,8 +842,9 @@ module type API = sig
       for an API that takes some. *)
 end
 
-(** An API configured by environment variables, where [NAME] is the
-    [name] parameter, such as [GITHUB]:
+(** An API configured by environment variables.
+
+    [NAME] is the [name] parameter, such as [GITHUB]:
     - its credentials are those of the first variable of [credentials]
       that is set, such as [[("GITHUB_TOKEN", fun t -> Token t)]];
     - [NAME_BASE_URL] sets its base URL;
@@ -893,7 +895,7 @@ end
         let pacing = Openapi_runner.Pacing.make ~max_concurrent:4 ()
       end
     ]} *)
-module Env_api (_ : sig
+module Env_api (Config : sig
   val name : string  (** The prefix of the variables, such as ["GITHUB"]. *)
 
   val base_url : string option
@@ -906,7 +908,7 @@ module Env_api (_ : sig
 
   val headers : (string * string) list
   (** The API's default headers ({!API.headers}). *)
-end) : API
+end) : API [@@warning "-67"]
 
 module Default_api : API
 (** The default API, which the runner modules use: credentials from

@@ -1,0 +1,45 @@
+{0 openapi-gen}
+
+openapi-gen generates OCaml bindings from the OpenAPI specification of
+an HTTP API. For each group of operations, it writes a module with a
+function for each operation and a type, with a jsont codec, for each
+schema. A generated function sends nothing: it returns an operation,
+which a runner sends.
+
+{v
+$ openapi-gen default notes.json notes notes_api
+1 groups, 5 operations (0 skipped), 5 schemas in 1 units
+v}
+
+{1 Guides}
+
+{ul
+{- {{:https://github.com/ocaml-sdks/openapi-gen#readme}The README}: installing, and a
+   quick start.}
+{- {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md}The generator}: the command line, profiles, and
+   what is generated from a specification.}
+{- {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running operations}: clients, retries, pages,
+   streaming and logs.}}
+
+{1 Packages}
+
+{ul
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-runtime/index.html}openapi-runtime}: what generated code
+   uses, and what the runners share.}
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/index.html}openapi-lwt}, with a backend:
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-curl/index.html}openapi-lwt-curl},
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-cohttp/index.html}openapi-lwt-cohttp} or
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-js/index.html}openapi-lwt-js}: the runner for Lwt.}
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-eio/index.html}openapi-eio}: the runner for Eio.}
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-async/index.html}openapi-async}: the runner for Async.}}
+
+{1 The generator as a library}
+
+The library [openapi-gen] is what the command and other front ends,
+such as Cloudflare's and Google's, are built on. Its interface may
+change before version 1.0. {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md#the-generator-as-a-library}The
+generator as a library} describes its entry points.
+
+{!modules: Openapi_gen.Profile Openapi_gen.Normalise Openapi_gen.Emit Openapi_gen.Api_emit
+Openapi_gen.Shared Openapi_gen.Overrides Openapi_gen.Openapi31 Openapi_gen.Alternatives
+Openapi_gen.Markdown_odoc}

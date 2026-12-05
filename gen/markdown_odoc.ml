@@ -1,4 +1,4 @@
-(* Convert the CommonMark found in OpenAPI descriptions to odoc markup.
+(** Convert the CommonMark found in OpenAPI descriptions to odoc markup.
 
    Design notes:
    - Raw HTML is printed as literal text: in the Cloudflare spec it is almost

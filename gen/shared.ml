@@ -1,4 +1,4 @@
-(* Schemas shared by the groups of a library (openapi-gen's library mode,
+(** Schemas shared by the groups of a library (openapi-gen's library mode,
    and other front ends: gcloud's), generated once in units.
 
    The component schemas are defined in units of at most [chunk] schemas

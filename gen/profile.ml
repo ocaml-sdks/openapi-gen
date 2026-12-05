@@ -1,4 +1,4 @@
-(* What a generator run needs to know about an API beyond its OpenAPI
+(** What a generator run needs to know about an API beyond its OpenAPI
    specification: how its operations are grouped and named, how its
    responses are wrapped, what to add to their documentation, and which
    runtime the generated code calls. [default] is for a plain OpenAPI

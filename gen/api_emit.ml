@@ -1,4 +1,4 @@
-(* The [Api] module of a generated library: what the runners need to know of
+(** The [Api] module of a generated library: what the runners need to know of
    the API (Openapi_runner.API), from the specification and the profile.
    Its base URL is the first server's; its credentials come from
    environment variables, given by the profile, else by the specification's

@@ -7,3 +7,7 @@
  (implements openapi_lwt)
  (private_modules openapi_curl)
  (libraries openapi_runtime openapi_runner curl lwt lwt.unix threads.posix unix))
+
+(documentation
+ (package openapi-lwt-curl)
+ (mld_files index))

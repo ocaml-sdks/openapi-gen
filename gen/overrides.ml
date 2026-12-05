@@ -1,4 +1,4 @@
-(* Corrections to a specification, e.g. from observed API behaviour, in a
+(** Corrections to a specification, e.g. from observed API behaviour, in a
    JSON file: a map from a JSON pointer to a JSON Merge Patch (RFC 7386)
    applied to the object found there: its members are merged recursively,
    and a null member deletes the key. Members whose name starts with "_"

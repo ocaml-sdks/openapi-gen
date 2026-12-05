@@ -1,4 +1,4 @@
-(* Turn the OpenAPI schemas used by a group of operations into a small IR of
+(** Turn the OpenAPI schemas used by a group of operations into a small IR of
    named type definitions (records, enums, tagged unions) and operations.
 
    Passes, in order, for each schema:
