@@ -72,7 +72,7 @@ end
 
 (** {1 Operations}
 
-    Each function describes a request; run it with a transport. *)
+    Each function returns an operation, which a runner sends. *)
 
 (** {b Request:} [GET /things/{id}] *)
 val get :

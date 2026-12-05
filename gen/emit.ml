@@ -1232,13 +1232,10 @@ let generate ?env ?(aliases = []) ?(externals = []) ?patches ?read_only ?header 
     | Some header -> header
     | None ->
         (* The spec's names and the reasons are text: escaped. *)
-        Printf.sprintf
-          "%s\n\n\
-          \    Bindings for the operations of %s group %s.%s%s"
-          (Markdown_odoc.escape title) profile.api (Markdown_odoc.code_span group)
-          (match ops with
-          | [] -> ""
-          | ops -> "\n\n    Operations: " ^ String.concat ", " (List.map (fun op -> Printf.sprintf "{!val-%s}" op.fn) ops) ^ ".")
+        Printf.sprintf "%sThe operations of %s group %s.%s"
+          (* The first paragraph, which odoc shows in the list of groups. *)
+          (if title = group then "" else Markdown_odoc.escape title ^ "\n\n    ")
+          profile.api (Markdown_odoc.code_span group)
           (match skipped with
           | [] -> ""
           | l ->
@@ -1268,6 +1265,6 @@ let generate ?env ?(aliases = []) ?(externals = []) ?patches ?read_only ?header 
     aliases;
   emit_entries env ~fallback mli ml entries;
   if section (ops <> []) then
-    Buffer.add_string mli "(** {1 Operations}\n\n    Each function describes a request; run it with a transport. *)\n\n";
+    Buffer.add_string mli "(** {1 Operations}\n\n    Each function returns an operation, which a runner sends. *)\n\n";
   List.iter (emit_op env (entries @ externals) mli ml) ops;
   (Buffer.contents mli, Buffer.contents ml)

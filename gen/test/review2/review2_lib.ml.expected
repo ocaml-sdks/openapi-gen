@@ -10,13 +10,10 @@ module Api = Api
 (** The API, for the runners: its base URL, credentials and settings. *)
 
 module Odd_tag = Odd_tag
-[@@ocaml.doc "Group [odd *) tag]."]
 
 module Odd_tag_2 = Odd_tag_2
-(** Group [odd \[tag]. *)
 
 module Plain = Plain
-(** Group [plain]. *)
 
 (** {1 Schemas}
 

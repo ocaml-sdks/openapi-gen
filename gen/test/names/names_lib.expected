@@ -10,7 +10,6 @@ module Api = Api
 (** The API, for the runners: its base URL, credentials and settings. *)
 
 module Customers = Customers
-(** Group [customers]. *)
 
 (** {1 Schemas}
 
