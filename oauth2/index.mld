@@ -1,0 +1,20 @@
+{0 openapi-oauth2}
+
+Gets access tokens that act for a user, with OAuth 2.0, for the clients
+of every runner: the user signs in on the server's site and allows the
+application. Three parts:
+
+{ul
+{- the device flow (RFC 8628), for programs without a browser:
+   {!Openapi_oauth2.Make.device} and {!Openapi_oauth2.Make.poll};}
+{- the web flow with PKCE (RFC 7636): {!Openapi_oauth2.start},
+   {!Openapi_oauth2.redirect} and {!Openapi_oauth2.Make.exchange}, with
+   {!Openapi_oauth2_loopback} to receive the redirect on [127.0.0.1];}
+{- a credentials provider that refreshes tokens that expire:
+   {!Openapi_oauth2.Make.val-credentials}.}}
+
+The guide
+{{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User
+tokens with OAuth} shows each flow with Lwt.
+
+{!modules: Openapi_oauth2 Openapi_oauth2_loopback}

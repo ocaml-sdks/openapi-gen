@@ -1,0 +1,27 @@
+; Openapi_oauth2 with a scripted runner (test_oauth2.ml): natively, and
+; under node with js_of_ocaml when it is installed, with the same expected
+; output. wasm_of_ocaml gives the same output too: add wasm to the modes,
+; and run node on test_oauth2.bc.wasm.js. digestif.ocaml is digestif's
+; implementation without C, which JavaScript and WebAssembly need.
+(executable
+ (name test_oauth2)
+ (modes exe js)
+ (libraries openapi-oauth2 openapi-runtime openapi-runtime.runner jsont jsont.bytesrw ptime digestif.ocaml))
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2)
+ (action
+  (progn
+   (with-stdout-to test_oauth2.output (run %{exe:test_oauth2.exe}))
+   (diff test_oauth2.expected test_oauth2.output))))
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2)
+ (enabled_if (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (action
+  (progn
+   (with-stdout-to test_oauth2.js.output (run node %{dep:test_oauth2.bc.js}))
+   (diff test_oauth2.expected test_oauth2.js.output))))
+

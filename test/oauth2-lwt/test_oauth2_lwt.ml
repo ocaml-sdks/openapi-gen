@@ -1,0 +1,108 @@
+(* Openapi_oauth2's credentials provider with Lwt: requests that need the
+   token while it is being refreshed wait for that refresh, rather than
+   start their own, which would fail since GitHub's refresh tokens work
+   once. Also: a refresh that fails, then one that works. *)
+module O = Openapi_oauth2
+open Lwt.Syntax
+
+(* The answer to the next refresh, sent once [gate] is resolved. *)
+let gate = ref Lwt.return_unit
+let answer = ref (200, "")
+let refreshes = ref 0
+
+module Runner = struct
+  module Io = struct
+    type 'a t = 'a Lwt.t
+
+    let return = Lwt.return
+    let bind = Lwt.bind
+    let map = Lwt.map
+    let fail = Lwt.fail
+    let catch = Lwt.catch
+  end
+
+  type client = unit
+
+  let run () op =
+    incr refreshes;
+    let* () = !gate in
+    let status, body = !answer in
+    Lwt.return (Openapi_runner.of_http op ~status body)
+end
+
+module Lock = struct
+  type t = Lwt_mutex.t
+
+  let create = Lwt_mutex.create
+  let with_lock = Lwt_mutex.with_lock
+end
+
+module M = O.Make (Runner) (Lock)
+
+let clock = ref 1_800_000_000.
+let now () = Option.get (Ptime.of_float_s !clock)
+
+let app =
+  O.client ~token_endpoint:"https://github.com/login/oauth/access_token" "Iv1.CLIENT"
+
+let token n =
+  Printf.sprintf {|{"access_token":"ghu_%d","expires_in":28800,"refresh_token":"ghr_%d","token_type":"bearer"}|} n n
+
+let main () =
+  let t0 : O.token =
+    {
+      access_token = "ghu_0";
+      token_type = "bearer";
+      expires_at = Ptime.add_span (now ()) (Ptime.Span.of_int_s 3600);
+      refresh_token = Some "ghr_0";
+      refresh_token_expires_at = None;
+      scope = None;
+      id_token = None;
+    }
+  in
+  let saved = ref [] in
+  let on_refresh (t : O.token) =
+    saved := t.access_token :: !saved;
+    Lwt.return_unit
+  in
+  let provider = M.credentials ~now ~on_refresh () app t0 in
+  let auth h = List.assoc "Authorization" h in
+  clock := !clock +. 3400.;
+  print_endline "Three requests at once, when the token is due:";
+  let wait, go = Lwt.wait () in
+  gate := wait;
+  answer := (200, token 1);
+  let all = Lwt_list.map_p (fun i -> Lwt.map (fun h -> (i, h)) (provider ())) [ 1; 2; 3 ] in
+  let* () = Lwt.pause () in
+  Lwt.wakeup go ();
+  gate := Lwt.return_unit;
+  let* results = all in
+  List.iter (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h)) results;
+  Printf.printf "  refreshes: %d, saved: %s\n" !refreshes (String.concat ", " (List.rev !saved));
+  print_endline "Three requests rejected with the same token, at once:";
+  refreshes := 0;
+  let wait, go = Lwt.wait () in
+  gate := wait;
+  answer := (200, token 2);
+  let all =
+    Lwt_list.map_p (fun i -> Lwt.map (fun h -> (i, h)) (provider ~rejected:[ ("Authorization", "Bearer ghu_1") ] ())) [ 1; 2; 3 ]
+  in
+  let* () = Lwt.pause () in
+  Lwt.wakeup go ();
+  gate := Lwt.return_unit;
+  let* results = all in
+  List.iter (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h)) results;
+  Printf.printf "  refreshes: %d\n" !refreshes;
+  print_endline "The refresh fails, then the next request tries again:";
+  answer := (400, {|{"error":"invalid_grant","error_description":"The refresh token is invalid."}|});
+  let* r = Lwt.catch (fun () -> Lwt.map (fun h -> Ok h) (provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] ())) (fun e -> Lwt.return (Error e)) in
+  (match r with
+  | Error (Openapi_runner.Error e) -> Format.printf "  failed: %a@." Openapi_runner.pp_error e
+  | Error e -> raise e
+  | Ok h -> Printf.printf "  %s\n" (auth h));
+  answer := (200, token 3);
+  let* h = provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] () in
+  Printf.printf "  %s\n" (auth h);
+  Lwt.return_unit
+
+let () = Lwt_main.run (main ())

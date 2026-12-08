@@ -1,0 +1,13 @@
+Three requests at once, when the token is due:
+  request 1: Bearer ghu_1
+  request 2: Bearer ghu_1
+  request 3: Bearer ghu_1
+  refreshes: 1, saved: ghu_1
+Three requests rejected with the same token, at once:
+  request 1: Bearer ghu_2
+  request 2: Bearer ghu_2
+  request 3: Bearer ghu_2
+  refreshes: 1
+The refresh fails, then the next request tries again:
+  failed: HTTP 400, code invalid_grant: OAuth error invalid_grant: The refresh token is invalid.
+  Bearer ghu_3

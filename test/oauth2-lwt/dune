@@ -1,0 +1,6 @@
+; Openapi_oauth2's credentials provider with Lwt: one refresh for the
+; requests that need the token at once.
+(test
+ (name test_oauth2_lwt)
+ (package openapi-oauth2)
+ (libraries openapi-oauth2 openapi-runtime openapi-runtime.runner ptime lwt lwt.unix))

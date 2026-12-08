@@ -18,13 +18,13 @@ jobs:
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
-          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam
+          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam ./openapi-oauth2.opam
       # The opam files (generated from dune-project) as opam-repository
       # checks them.
       - run: opam lint *.opam
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,openapi-oauth2
           @install
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       # The guides' examples (README.md, doc/*.md) are checked by mdx in
@@ -83,8 +83,8 @@ jobs:
       - run: checks/robust/run.sh node
 
   ocaml-4_14:
-    # The Lwt side on OCaml 4.14: the runtime, the generator, openapi-lwt and its backends (openapi-eio and openapi-async need
-    # OCaml >= 5.1).
+    # The Lwt side on OCaml 4.14: the runtime, the generator, openapi-lwt and its backends, and openapi-oauth2 (openapi-eio
+    # and openapi-async need OCaml >= 5.1).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -95,11 +95,11 @@ jobs:
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-gen.opam
           ./openapi-lwt.opam
-          ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam ./openapi-lwt-js.opam
+          ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam
       # The tests of these packages (with js_of_ocaml's tests in node).
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
+          -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2
           @install @runtest
       - run: >
           opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
@@ -118,7 +118,7 @@ jobs:
       matrix:
         include:
           - ocaml: "4.14"
-            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js
+            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2
           - ocaml: "5.1"
             packages: openapi-runtime,openapi-eio,openapi-async
     runs-on: ubuntu-latest
@@ -157,6 +157,7 @@ jobs:
           - openapi-lwt-js
           - openapi-eio
           - openapi-async
+          - openapi-oauth2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

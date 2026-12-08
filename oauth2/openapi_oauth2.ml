@@ -1,0 +1,566 @@
+(* Clients *)
+
+type endpoint = { base : string; path : string }
+
+type client = {
+  client_id : string;
+  client_secret : string option;
+  authorization_endpoint : string option;
+  device_authorization_endpoint : string option;
+  token_endpoint : endpoint;
+}
+
+(* An endpoint's origin and path: an operation's base URL and path. *)
+let endpoint what url =
+  let fail m = invalid_arg (Printf.sprintf "Openapi_oauth2.client: %s: %s" what m) in
+  let rest =
+    if String.starts_with ~prefix:"https://" url then 8
+    else if String.starts_with ~prefix:"http://" url then 7
+    else fail "not an https or http URL"
+  in
+  if String.contains url '?' || String.contains url '#' then fail "a URL with a query or a fragment";
+  match String.index_from_opt url rest '/' with
+  | None -> { base = url; path = "/" }
+  | Some i -> { base = String.sub url 0 i; path = String.sub url i (String.length url - i) }
+
+let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint ~token_endpoint client_id =
+  let check what = Option.iter (fun u -> ignore (endpoint what u)) in
+  check "authorization_endpoint" authorization_endpoint;
+  check "device_authorization_endpoint" device_authorization_endpoint;
+  {
+    client_id;
+    client_secret;
+    authorization_endpoint;
+    device_authorization_endpoint;
+    token_endpoint = endpoint "token_endpoint" token_endpoint;
+  }
+
+let client_id c = c.client_id
+
+(* Tokens *)
+
+type token = {
+  access_token : string;
+  token_type : string;
+  expires_at : Ptime.t option;
+  refresh_token : string option;
+  refresh_token_expires_at : Ptime.t option;
+  scope : string option;
+  id_token : string option;
+}
+
+let headers t = [ ("Authorization", "Bearer " ^ t.access_token) ]
+
+let token_jsont =
+  let time = Openapi_runtime.date_time in
+  Jsont.Object.map ~kind:"OAuth token"
+    (fun access_token token_type expires_at refresh_token refresh_token_expires_at scope id_token ->
+      { access_token; token_type; expires_at; refresh_token; refresh_token_expires_at; scope; id_token })
+  |> Jsont.Object.mem "access_token" Jsont.string ~enc:(fun t -> t.access_token)
+  |> Jsont.Object.mem "token_type" Jsont.string ~enc:(fun t -> t.token_type)
+  |> Jsont.Object.opt_mem "expires_at" time ~enc:(fun t -> t.expires_at)
+  |> Jsont.Object.opt_mem "refresh_token" Jsont.string ~enc:(fun t -> t.refresh_token)
+  |> Jsont.Object.opt_mem "refresh_token_expires_at" time ~enc:(fun t -> t.refresh_token_expires_at)
+  |> Jsont.Object.opt_mem "scope" Jsont.string ~enc:(fun t -> t.scope)
+  |> Jsont.Object.opt_mem "id_token" Jsont.string ~enc:(fun t -> t.id_token)
+  |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+(* Errors *)
+
+type error =
+  | Refused of { error : string; description : string option; uri : string option }
+  | Failed of Openapi_runner.error
+  | Invalid of string
+  | Stopped of string
+
+(* Text of the server's, or of a redirect's query: printable ASCII, cut. *)
+let sanitize ?(max = 200) s =
+  let s = if String.length s > max then String.sub s 0 max ^ "..." else s in
+  String.map (fun c -> if c >= ' ' && c <= '~' then c else '?') s
+
+let pp_error ppf = function
+  | Refused { error; description; uri = _ } -> (
+      match description with
+      | Some d when d <> "" -> Format.fprintf ppf "OAuth error %s: %s" (sanitize ~max:64 error) (sanitize d)
+      | _ -> Format.fprintf ppf "OAuth error %s" (sanitize ~max:64 error))
+  | Failed e -> Openapi_runner.pp_error ppf e
+  | Invalid m | Stopped m -> Format.fprintf ppf "OAuth: %s" m
+
+let runner_error = function
+  | Failed e -> e
+  | Refused { error; description; uri } ->
+      Openapi_runner.Status
+        {
+          status = 400;
+          kind = None;
+          message = Format.asprintf "%a" pp_error (Refused { error; description; uri });
+          code = Some error;
+          param = None;
+          details = [];
+          body = "";
+        }
+  | Invalid m | Stopped m ->
+      Openapi_runner.Status
+        { status = 400; kind = None; message = "OAuth: " ^ m; code = None; param = None; details = []; body = "" }
+
+(* Encodings *)
+
+let base64url s =
+  let e = Openapi_runtime.base64_encode s in
+  let b = Buffer.create (String.length e) in
+  String.iter (function '+' -> Buffer.add_char b '-' | '/' -> Buffer.add_char b '_' | '=' -> () | c -> Buffer.add_char b c) e;
+  Buffer.contents b
+
+let pct_encode s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | ('A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~') as c -> Buffer.add_char b c
+      | c -> Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c)))
+    s;
+  Buffer.contents b
+
+let form_encode fields = String.concat "&" (List.map (fun (k, v) -> pct_encode k ^ "=" ^ pct_encode v) fields)
+
+let constant_time_equal a b =
+  String.length a = String.length b
+  &&
+  let d = ref 0 in
+  String.iteri (fun i c -> d := !d lor (Char.code c lxor Char.code b.[i])) a;
+  !d = 0
+
+(* The web flow *)
+
+let random_bytes ~random n =
+  let s = random n in
+  if String.length s <> n then
+    invalid_arg (Printf.sprintf "Openapi_oauth2: ~random gave %d bytes, not %d" (String.length s) n);
+  s
+
+module Pkce = struct
+  let verifier ~random = base64url (random_bytes ~random 32)
+  let challenge v = base64url Digestif.SHA256.(to_raw_string (digest_string v))
+end
+
+type session = { client : client; redirect_uri : string; state : string; verifier : string; url : string }
+
+let reserved =
+  [
+    "response_type";
+    "client_id";
+    "redirect_uri";
+    "scope";
+    "state";
+    "code_challenge";
+    "code_challenge_method";
+    "client_secret";
+    "response_mode";
+  ]
+
+let start ~random ~redirect_uri ?(scope = []) ?(params = []) client =
+  let endpoint =
+    match client.authorization_endpoint with
+    | Some e -> e
+    | None -> invalid_arg "Openapi_oauth2.start: the client has no authorization endpoint"
+  in
+  List.iter (fun (k, _) -> if List.mem k reserved then invalid_arg ("Openapi_oauth2.start: ~params sets " ^ k)) params;
+  let state = base64url (random_bytes ~random 32) in
+  let verifier = Pkce.verifier ~random in
+  if String.equal state verifier then
+    invalid_arg "Openapi_oauth2.start: ~random gave the same bytes twice (not a random source)";
+  let query =
+    [ ("response_type", "code"); ("client_id", client.client_id); ("redirect_uri", redirect_uri) ]
+    @ (match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ])
+    @ [ ("state", state); ("code_challenge", Pkce.challenge verifier); ("code_challenge_method", "S256") ]
+    @ params
+  in
+  { client; redirect_uri; state; verifier; url = endpoint ^ "?" ^ form_encode query }
+
+let url s = s.url
+let redirect_uri s = s.redirect_uri
+let session_client s = s.client
+
+type code = string
+
+let pct_decode s =
+  let n = String.length s in
+  let b = Buffer.create n in
+  let hex c =
+    match c with
+    | '0' .. '9' -> Some (Char.code c - 48)
+    | 'a' .. 'f' -> Some (Char.code c - 87)
+    | 'A' .. 'F' -> Some (Char.code c - 55)
+    | _ -> None
+  in
+  let rec go i =
+    if i < n then
+      match s.[i] with
+      | '+' ->
+          Buffer.add_char b ' ';
+          go (i + 1)
+      | '%' when i + 2 < n -> (
+          match (hex s.[i + 1], hex s.[i + 2]) with
+          | Some h, Some l ->
+              Buffer.add_char b (Char.chr ((h * 16) + l));
+              go (i + 3)
+          | _ ->
+              Buffer.add_char b '%';
+              go (i + 1))
+      | c ->
+          Buffer.add_char b c;
+          go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
+let redirect s query =
+  let params =
+    List.filter_map
+      (fun kv ->
+        if kv = "" then None
+        else
+          match String.index_opt kv '=' with
+          | Some i -> Some (pct_decode (String.sub kv 0 i), pct_decode (String.sub kv (i + 1) (String.length kv - i - 1)))
+          | None -> Some (pct_decode kv, ""))
+      (String.split_on_char '&' query)
+  in
+  let one k =
+    match List.filter (fun (n, _) -> n = k) params with [] -> Ok None | [ (_, v) ] -> Ok (Some v) | _ -> Error k
+  in
+  let invalid m = Some (Error (Invalid m)) in
+  match (one "state", one "code", one "error") with
+  | Error k, _, _ | _, Error k, _ | _, _, Error k -> invalid ("the redirect has several " ^ k ^ " parameters")
+  | Ok None, Ok None, Ok None -> None
+  | Ok None, _, _ -> invalid "the redirect has no state"
+  | Ok (Some st), _, _ when not (constant_time_equal st s.state) ->
+      invalid "the redirect's state is not this session's (a redirect of another authorization)"
+  | Ok (Some _), _, Ok (Some error) ->
+      let opt k = match one k with Ok (Some v) when v <> "" -> Some v | _ -> None in
+      Some (Error (Refused { error; description = opt "error_description"; uri = opt "error_uri" }))
+  | Ok (Some _), Ok (Some code), Ok None when code <> "" -> Some (Ok code)
+  | Ok (Some _), _, Ok None -> invalid "the redirect has no code"
+
+(* The device flow *)
+
+type device = {
+  device_code : string;
+  user_code : string;
+  verification_uri : string;
+  verification_uri_complete : string option;
+  expires_at : Ptime.t;
+  interval : float;
+}
+
+let user_code d = d.user_code
+let verification_uri d = d.verification_uri
+let verification_uri_complete d = d.verification_uri_complete
+let device_expires_at d = d.expires_at
+
+(* Answers of the token and device endpoints *)
+
+(* A duration in seconds: a number, or a string of one, as some servers
+   send. *)
+let seconds =
+  Jsont.any ~kind:"seconds" ~dec_number:Jsont.number
+    ~dec_string:
+      (Jsont.map
+         ~dec:(fun s ->
+           match float_of_string_opt (String.trim s) with
+           | Some f -> f
+           | None -> Jsont.Error.msg Jsont.Meta.none "not a number of seconds")
+         Jsont.string)
+    ()
+
+type answer = {
+  error : string option;
+  error_description : string option;
+  error_uri : string option;
+  access_token : string option;
+  token_type : string option;
+  expires_in : float option;
+  refresh_token : string option;
+  refresh_token_expires_in : float option;
+  scope : string option;
+  id_token : string option;
+  device_code : string option;
+  user_code : string option;
+  verification_uri : string option;
+  verification_uri_complete : string option;
+  interval : float option;
+}
+
+let answer_jsont =
+  let str name = Jsont.Object.opt_mem name Jsont.string in
+  Jsont.Object.map ~kind:"OAuth answer"
+    (fun
+      error
+      error_description
+      error_uri
+      access_token
+      token_type
+      expires_in
+      refresh_token
+      refresh_token_expires_in
+      scope
+      id_token
+      device_code
+      user_code
+      verification_uri
+      verification_url
+      verification_uri_complete
+      interval
+    ->
+      {
+        error;
+        error_description;
+        error_uri;
+        access_token;
+        token_type;
+        expires_in;
+        refresh_token;
+        refresh_token_expires_in;
+        scope;
+        id_token;
+        device_code;
+        user_code;
+        verification_uri = (match verification_uri with Some _ -> verification_uri | None -> verification_url);
+        verification_uri_complete;
+        interval;
+      })
+  |> str "error" |> str "error_description" |> str "error_uri" |> str "access_token" |> str "token_type"
+  |> Jsont.Object.opt_mem "expires_in" seconds
+  |> str "refresh_token"
+  |> Jsont.Object.opt_mem "refresh_token_expires_in" seconds
+  |> str "scope" |> str "id_token" |> str "device_code" |> str "user_code" |> str "verification_uri"
+  (* Google's device endpoint says verification_url. *)
+  |> str "verification_url"
+  |> str "verification_uri_complete"
+  |> Jsont.Object.opt_mem "interval" seconds
+  |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+
+let decode_answer body =
+  match Openapi_runtime.decode_json answer_jsont body with Ok a -> Some a | Error _ -> None
+
+let refused (a : answer) =
+  match a.error with
+  | Some error -> Some (Refused { error; description = a.error_description; uri = a.error_uri })
+  | None -> None
+
+(* The answer of a 2xx response, or the OAuth error of another one: the
+   RFC's 400 and 401 come as a runner's error with the body. *)
+let classify = function
+  | Ok (raw : Openapi_runtime.raw) -> (
+      match decode_answer raw.body with
+      | Some a -> ( match refused a with Some e -> Error e | None -> Ok a)
+      | None ->
+          Error
+            (Failed
+               (Openapi_runner.Unexpected
+                  {
+                    status = raw.status;
+                    reason =
+                      (if raw.status >= 300 then "a redirect, not an OAuth answer" else "not an OAuth answer in JSON");
+                    body =
+                      (if String.length raw.body > Openapi_runner.max_error_body then
+                         String.sub raw.body 0 Openapi_runner.max_error_body
+                       else raw.body);
+                  })))
+  | Error e -> (
+      let rec body = function
+        | Openapi_runner.Status { body; _ } | Unexpected { body; _ } -> Some body
+        | Rate_limited { error; _ } -> body error
+        | Api _ | Transport _ | Runtime _ -> None
+      in
+      match Option.bind (body e) decode_answer with
+      | Some a -> ( match refused a with Some r -> Error r | None -> Error (Failed e))
+      | None -> Error (Failed e))
+
+let add_seconds now s =
+  match Ptime.add_span now (Ptime.Span.of_float_s s |> Option.value ~default:Ptime.Span.zero) with
+  | Some t -> t
+  | None -> now
+
+let token_of_answer ~now (a : answer) =
+  match a.access_token with
+  | None | Some "" -> Error (Invalid "the token response has no access_token")
+  | Some access_token -> (
+      let token_type = Option.value a.token_type ~default:"bearer" in
+      if String.lowercase_ascii token_type <> "bearer" then
+        Error (Invalid (Printf.sprintf "a token of type %s, not bearer" (sanitize ~max:32 token_type)))
+      else
+        let at = Option.map (add_seconds now) in
+        Ok
+          {
+            access_token;
+            token_type;
+            expires_at = at a.expires_in;
+            refresh_token = (match a.refresh_token with Some "" -> None | r -> r);
+            refresh_token_expires_at = at a.refresh_token_expires_in;
+            scope = a.scope;
+            id_token = a.id_token;
+          })
+
+let request ?(secret = true) client endpoint fields =
+  let fields =
+    fields @ [ ("client_id", client.client_id) ]
+    @ match client.client_secret with Some s when secret -> [ ("client_secret", s) ] | _ -> []
+  in
+  Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
+    ~headers:[ ("Accept", "application/json") ]
+    ~body:(Form_body fields) ~idempotent:false ~response:Raw ()
+
+(* Requests *)
+
+(* The system's time. Not ptime.clock, which has no implementation for
+   wasm_of_ocaml: js_of_ocaml and wasm_of_ocaml both implement
+   Unix.gettimeofday. *)
+let system_now () =
+  match Ptime.of_float_s (Unix.gettimeofday ()) with Some t -> t | None -> Ptime.epoch
+
+module type LOCK = sig
+  type 'a io
+  type t
+
+  val create : unit -> t
+  val with_lock : t -> (unit -> 'a io) -> 'a io
+end
+
+let authorization headers =
+  List.find_map (fun (k, v) -> if String.lowercase_ascii k = "authorization" then Some v else None) headers
+
+module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
+  let ( let* ) = R.Io.bind
+
+  let send http op = R.Io.map classify (R.run http op)
+
+  let token ~now http op =
+    let* r = send http op in
+    R.Io.return (Result.bind r (token_of_answer ~now:(now ())))
+
+  let exchange ?(now = system_now) http s code =
+    token ~now http
+      (request s.client s.client.token_endpoint
+         [
+           ("grant_type", "authorization_code");
+           ("code", code);
+           ("redirect_uri", s.redirect_uri);
+           ("code_verifier", s.verifier);
+         ])
+
+  let device ?(now = system_now) ?(scope = []) http client =
+    match client.device_authorization_endpoint with
+    | None -> R.Io.return (Error (Invalid "the client has no device authorization endpoint"))
+    | Some url ->
+        let* r =
+          send http
+            (request ~secret:false client (endpoint "device_authorization_endpoint" url)
+               (match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
+        in
+        R.Io.return
+          (Result.bind r (fun (a : answer) ->
+               match (a.device_code, a.user_code, a.verification_uri) with
+               | Some device_code, Some user_code, Some verification_uri ->
+                   Ok
+                     {
+                       device_code;
+                       user_code;
+                       verification_uri;
+                       verification_uri_complete = a.verification_uri_complete;
+                       (* RFC 8628 3.2: expires_in is required; 15 minutes,
+                          GitHub's, if it is missing. *)
+                       expires_at = add_seconds (now ()) (Option.value a.expires_in ~default:900.);
+                       interval = Float.max 1. (Option.value a.interval ~default:5.);
+                     }
+               | _ -> Error (Invalid "the device authorization response lacks device_code, user_code or verification_uri")))
+
+  let expired =
+    Refused
+      { error = "expired_token"; description = Some "The device code expired before it was used."; uri = None }
+
+  let poll ?(now = system_now) ~sleep http client (d : device) =
+    let op =
+      request client client.token_endpoint
+        [ ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"); ("device_code", d.device_code) ]
+    in
+    let rec loop interval =
+      if Ptime.is_later (add_seconds (now ()) interval) ~than:d.expires_at then R.Io.return (Error expired)
+      else
+        let* () = sleep interval in
+        let* r = send http op in
+        match r with
+        | Error (Refused { error = "authorization_pending"; _ }) -> loop interval
+        | Error (Refused { error = "slow_down"; _ }) ->
+            (* RFC 8628 3.5: 5 seconds more, for this and later requests. *)
+            loop (interval +. 5.)
+        | Error _ as e -> R.Io.return e
+        | Ok a -> R.Io.return (token_of_answer ~now:(now ()) a)
+    in
+    loop d.interval
+
+  let refresh ?(now = system_now) ?(scope = []) http client (t : token) =
+    match t.refresh_token with
+    | None -> R.Io.return (Error (Invalid "the token has no refresh token"))
+    | Some refresh_token ->
+        let* r =
+          token ~now http
+            (request client client.token_endpoint
+               ([ ("grant_type", "refresh_token"); ("refresh_token", refresh_token) ]
+               @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
+        in
+        R.Io.return
+          (Result.map
+             (fun (n : token) ->
+               (* Without a new refresh token, the old one stays. *)
+               match n.refresh_token with
+               | Some _ -> n
+               | None -> { n with refresh_token = t.refresh_token; refresh_token_expires_at = t.refresh_token_expires_at })
+             r)
+
+  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
+
+  let credentials ?(now = system_now) ?(margin = 300.) ?on_refresh http client t : credentials =
+    let lock = L.create () in
+    let current = ref t in
+    let fresh (t : token) =
+      match t.expires_at with
+      | Some e -> Ptime.Span.to_float_s (Ptime.diff e (now ())) > margin
+      | None -> true
+    in
+    let usable rejected t =
+      fresh t
+      && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
+    in
+    let renew () =
+      let* r = refresh ~now http client !current in
+      match r with
+      | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
+      | Ok n -> (
+          current := n;
+          match on_refresh with
+          | None -> R.Io.return (headers n)
+          | Some f ->
+              let* () = f n in
+              R.Io.return (headers n))
+    in
+    fun ?rejected () ->
+      let t = !current in
+      if usable rejected t then R.Io.return (headers t)
+      else if t.refresh_token = None then
+        (* Nothing to renew it with: the rejected headers as they were,
+           and the request fails with its 401. *)
+        R.Io.return (match rejected with Some sent -> sent | None -> headers t)
+      else
+        (* One renewal at a time: the requests that wait find the token
+           that the first one got. A failure leaves the lock as a result,
+           and is raised once it is released: Eio's mutexes and Async's
+           sequencers stop working when an exception crosses them. *)
+        let* r =
+          L.with_lock lock (fun () ->
+              R.Io.catch
+                (fun () ->
+                  let t = !current in
+                  if usable rejected t then R.Io.return (Ok (headers t)) else R.Io.map (fun h -> Ok h) (renew ()))
+                (fun e -> R.Io.return (Error e)))
+        in
+        match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
+end

@@ -1,0 +1,11 @@
+; OAuth 2.0 user access tokens for the runners' clients: the device flow,
+; the web flow with PKCE, and a credentials provider that refreshes
+; tokens. The loopback listener, native, is in loopback/.
+(library
+ (name openapi_oauth2)
+ (public_name openapi-oauth2)
+ (libraries openapi-runtime openapi-runtime.runner jsont digestif ptime unix))
+
+(documentation
+ (package openapi-oauth2)
+ (mld_files index))

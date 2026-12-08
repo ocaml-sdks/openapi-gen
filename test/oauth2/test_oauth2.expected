@@ -1,0 +1,171 @@
+
+Clients:
+  https://example.com/token: ok
+  https://example.com: ok
+  ftp://example.com/token: Openapi_oauth2.client: token_endpoint: not an https or http URL
+  https://example.com/t?x=1: Openapi_oauth2.client: token_endpoint: a URL with a query or a fragment
+
+Device flow: the code, without the client secret:
+  > POST https://github.com/login/device/code
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    client_id=Iv1.CLIENT
+  user code WDJB-MJHT at https://github.com/login/device, expires 2027-01-15T08:15:00Z
+
+Device flow: pending, slow_down, pending, then the token (GitHub's 200s):
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  token ghu_ACCESS (bearer), expires 2027-01-15T16:00:00Z, refresh ghr_REFRESH (expires 2027-07-18T08:00:00Z), scope "", id_token -
+  slept 5s, 5s, 10s, 10s
+
+Device flow: the user said no (a 200):
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth error access_denied: The authorization request was denied.
+
+Device flow: an RFC server's 400:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth error expired_token
+
+Device flow: a server error, not OAuth's:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: HTTP 502: Bad gateway
+
+Device flow: a redirect is an answer, not followed:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: HTTP 302, unexpected response: a redirect, not an OAuth answer
+
+Device flow: the codes expire while the user waits:
+  > POST https://github.com/login/device/code
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    client_id=Iv1.CLIENT
+  error: OAuth error expired_token: The device code expired before it was used.
+  after 180 requests
+
+Web flow: the authorization URL:
+  https://github.com/login/oauth/authorize?response_type=code&client_id=Iv1.CLIENT&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE&code_challenge=dpSIltH1Qleurm3f_xNkUnBTdqwmVVafNnhuYkt-oNE&code_challenge_method=S256&login=octocat
+  Openapi_oauth2.start: ~params sets state
+  Openapi_oauth2.start: ~random gave the same bytes twice (not a random source)
+  challenge of RFC 7636 appendix B (E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM): E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+
+Web flow: redirects:
+  ?:
+    not a redirect
+  ?foo=bar:
+    not a redirect
+  ?code=CODE:
+    OAuth: the redirect has no state
+  ?code=CODE&state=ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ:
+    OAuth: the redirect's state is not this session's (a redirect of another authorization)
+  ?code=CODE&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
+    a code
+  ?code=CODE&code=CODE2&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
+    OAuth: the redirect has several code parameters
+  ?state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
+    OAuth: the redirect has no code
+  ?error=access_denied&error_description=The+user+has+denied+your+application+access.&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
+    OAuth error access_denied: The user has denied your application access.
+
+Web flow: the exchange, with the verifier and the secret:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  token ghu_ACCESS (Bearer), expires 2027-01-15T16:15:00Z, refresh - (expires -), scope -, id_token ID
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth error bad_verification_code: The code passed is incorrect or expired.
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth: a token of type mac, not bearer
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth: the token response has no access_token
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: HTTP 200, unexpected response: not an OAuth answer in JSON
+
+The system's clock, the default ~now, in each mode:
+  expires after 2026: true
+
+Refresh: a new refresh token, or the old one kept:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
+  token ghu_ACCESS (bearer), expires 2027-01-15T16:15:00Z, refresh ghr_REFRESH (expires 2027-07-18T08:15:00Z), scope "", id_token -
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
+  token ya29.NEW (Bearer), expires 2027-01-15T09:14:59Z, refresh ghr_OLD (expires -), scope -, id_token -
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: OAuth error bad_refresh_token: The refresh token passed is incorrect or expired.
+  error: OAuth: the token has no refresh token
+
+Tokens saved and read back:
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
+  {"access_token":"ghu_ACCESS","token_type":"bearer","expires_at":"2027-01-15T16:15:00Z","refresh_token":"ghr_REFRESH","refresh_token_expires_at":"2027-07-18T08:15:00Z","scope":""}
+  the same back: true
+
+The credentials provider:
+  fresh: Authorization: Bearer ghu_ONE
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_ONE&client_id=Iv1.CLIENT&client_secret=SECRET
+  five minutes before it expires: Authorization: Bearer ghu_TWO
+  again: Authorization: Bearer ghu_TWO
+  an old token rejected: Authorization: Bearer ghu_TWO
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_TWO&client_id=Iv1.CLIENT&client_secret=SECRET
+  the current token rejected: Authorization: Bearer ghu_THREE
+  saved: ghu_TWO, ghu_THREE
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=refresh_token&refresh_token=ghr_THREE&client_id=Iv1.CLIENT&client_secret=SECRET
+  refused: HTTP 400, code bad_refresh_token: OAuth error bad_refresh_token: The refresh token passed is incorrect or expired.
+  no refresh token, rejected: Authorization: Bearer ghu_ONE

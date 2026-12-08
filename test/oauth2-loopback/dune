@@ -1,0 +1,12 @@
+; Openapi_oauth2_loopback over real sockets on 127.0.0.1.
+(executable
+ (name test_loopback)
+ (libraries openapi-oauth2 openapi-oauth2.loopback unix threads.posix ptime))
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2)
+ (action
+  (progn
+   (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
+   (diff test_loopback.expected test_loopback.output))))

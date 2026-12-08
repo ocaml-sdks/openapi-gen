@@ -19,7 +19,9 @@ v}
 {- {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md}The generator}: the command line, profiles, and
    what is generated from a specification.}
 {- {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running operations}: clients, retries, pages,
-   streaming and logs.}}
+   streaming and logs.}
+{- {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User tokens with OAuth}: the device
+   flow, the web flow, and tokens that expire.}}
 
 {1 Packages}
 
@@ -31,7 +33,9 @@ v}
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-cohttp/index.html}openapi-lwt-cohttp} or
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-js/index.html}openapi-lwt-js}: the runner for Lwt.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-eio/index.html}openapi-eio}: the runner for Eio.}
-{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-async/index.html}openapi-async}: the runner for Async.}}
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-async/index.html}openapi-async}: the runner for Async.}
+{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2/index.html}openapi-oauth2}: user access tokens
+   with OAuth 2.0, for every runner.}}
 
 {1 The generator as a library}
 

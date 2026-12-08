@@ -128,9 +128,9 @@
    (with-stdout-to secret.txt (run sed -n "/^module Secret : sig/,/^end/p" secrets.mli)))))
 
 (mdx
- (files generator.md runners.md)
+ (files generator.md runners.md oauth2.md)
  (enabled_if (= %{profile} dev))
  (deps %{bin:openapi-gen} notes.json)
  (libraries notes_api notes_patch secrets openapi-runtime openapi-runtime.runner openapi-lwt openapi-lwt-curl
   openapi-eio openapi-async lwt lwt.unix eio
-  async_kernel jsont ptime logs))
+  async_kernel jsont ptime logs openapi-oauth2 openapi-oauth2.loopback))

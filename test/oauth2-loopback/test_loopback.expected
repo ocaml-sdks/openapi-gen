@@ -1,0 +1,22 @@
+The redirect, after requests to ignore:
+  another path: HTTP/1.1 404 Not Found
+  another host: HTTP/1.1 400 Bad Request
+  no parameters: HTTP/1.1 404 Not Found
+  POST: HTTP/1.1 405 Method Not Allowed
+  too large: HTTP/1.1 431 Request Header Fields Too Large
+  the redirect: HTTP/1.1 200 OK
+  wait: a code
+A redirect with another state:
+  wait: OAuth: the redirect's state is not this session's (a redirect of another authorization)
+The user said no:
+  wait: OAuth error access_denied
+Closed from another thread:
+  wait: OAuth: the listener was closed
+No redirect in time:
+  wait: OAuth: no redirect reached the listener within 0.2s
+  Openapi_oauth2_loopback.wait: the session's redirect URI is not the listener's
+A token saved and read back:
+  mode 600
+  the same back: true
+  token.json: not a saved token
+  .: not a regular file

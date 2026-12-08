@@ -1,0 +1,293 @@
+(** OAuth 2.0 user access tokens, for the clients of every runner.
+
+    An application that acts for a user, rather than with a key of its
+    own, gets an access token from the user's account: the user signs in
+    on the server's site and allows the application. This library does
+    the client's part of three ways of getting there:
+
+    - the {b device flow} (RFC 8628), for programs without a browser: the
+      program shows a short code, the user enters it on the server's site,
+      and the program asks the server for the token until it is granted
+      ({!Make.device}, {!Make.poll});
+    - the {b web flow} (RFC 6749, with PKCE, RFC 7636): the program sends
+      the user's browser to the server's authorization page, which sends
+      it back with a code that the program exchanges for the token
+      ({!start}, {!redirect}, {!Make.exchange}). [openapi-oauth2.loopback]
+      receives the redirect on [127.0.0.1], for programs that run on the
+      user's machine;
+    - the {b refresh} of tokens that expire: a credentials provider for the
+      runners' clients that keeps a token and renews it with its refresh
+      token ({!Make.val-credentials}).
+
+    Requests go through a runner's client, as an API's operations do: a
+    {!Make} instance for [Openapi_lwt], [Openapi_eio] or [Openapi_async].
+    That client must have no credentials of its own and no base URL. Its
+    credentials would be sent to the authorization server along with the
+    request, and a base URL would replace the server's, so that the client
+    secret would go to the API's host. A client made for the purpose does:
+    [Client.make (Openapi_runner.Headers [])].
+
+    A server may answer an error with a 400 status, as the RFC says, or
+    with a 200, as GitHub does: both give {!Refused}.
+
+    PKCE needs SHA-256, from [digestif]. A program compiled to JavaScript
+    or WebAssembly links [digestif.ocaml], [digestif]'s implementation
+    without C. *)
+
+(** {1 Clients} *)
+
+type client
+(** An application registered with an authorization server: its client
+    ID, maybe its client secret, and the server's endpoints. No function
+    of this library prints the secret. *)
+
+val client :
+  ?client_secret:string ->
+  ?authorization_endpoint:string ->
+  ?device_authorization_endpoint:string ->
+  token_endpoint:string ->
+  string ->
+  client
+(** [client ~token_endpoint client_id] is the application [client_id] of
+    the server whose token endpoint is [token_endpoint], the URL where
+    grants are exchanged for tokens. The web flow needs
+    [authorization_endpoint], the page where users allow applications, and
+    the device flow needs [device_authorization_endpoint]. Some servers
+    need [client_secret] for some grants: GitHub needs it for the web
+    flow, and for refreshing a token that the device flow did not give.
+
+    Raises [Invalid_argument] if an endpoint is not an [https] or [http]
+    URL, or has a query or a fragment. *)
+
+val client_id : client -> string
+
+(** {1 Tokens} *)
+
+type token = {
+  access_token : string;
+  token_type : string;  (** [bearer], in any case, for the tokens that {!headers} sends. *)
+  expires_at : Ptime.t option;  (** When the access token expires, if the server said. *)
+  refresh_token : string option;  (** The token that gets a new access token, for a token that expires. *)
+  refresh_token_expires_at : Ptime.t option;
+      (** When the refresh token expires, if the server said, as GitHub
+          does ([refresh_token_expires_in]). *)
+  scope : string option;  (** The scopes granted, separated by spaces, if the server said. *)
+  id_token : string option;
+      (** An OpenID Connect ID token, a JWT that says who the user is,
+          which servers such as Google's give with the [openid] scope.
+          This library does not check its signature. *)
+}
+(** An access token, as a token endpoint gives it. Times are computed from
+    the durations of the response ([expires_in]) when it came. *)
+
+val headers : token -> (string * string) list
+(** [headers t] is [[("Authorization", "Bearer " ^ t.access_token)]]: the
+    credentials of a client, as [Client.make ~headers] or
+    [Client.with_auth c (Headers (headers t))] take them. *)
+
+val token_jsont : token Jsont.t
+(** A JSON codec of tokens, to save them: an object with the fields of
+    {!token}, times in RFC 3339. *)
+
+(** {1 Errors} *)
+
+type error =
+  | Refused of { error : string; description : string option; uri : string option }
+      (** The server refused, with an OAuth error code (RFC 6749, 5.2):
+          [invalid_grant], [access_denied], [expired_token],
+          [incorrect_client_credentials] (GitHub, for a refresh token used
+          twice)... [description] and [uri] are the
+          server's [error_description] and [error_uri]. A redirect with an
+          [error] parameter gives it too. *)
+  | Failed of Openapi_runner.error
+      (** The request failed without such an answer: a network error, or
+          a response that is neither a token nor an OAuth error. *)
+  | Invalid of string
+      (** An answer that this library does not accept: a redirect without
+          the session's [state], a token response without a token, a token
+          type other than [bearer]. *)
+  | Stopped of string
+      (** The flow stopped before the server's answer: the loopback
+          listener waited too long for the redirect, or was closed
+          ([Openapi_oauth2_loopback.wait]). *)
+
+val pp_error : Format.formatter -> error -> unit
+(** Prints an error for people. It prints the server's description
+    reduced to printable ASCII. *)
+
+val runner_error : error -> Openapi_runner.error
+(** [runner_error e] is [e] as a runner's error: [Failed e] is [e], and
+    the others are a {!Openapi_runner.constructor-Status} error with status
+    400 whose [code] is the OAuth error code. A credentials provider fails
+    with it ({!Make.val-credentials}). *)
+
+(** {1 The web flow} *)
+
+module Pkce : sig
+  val verifier : random:(int -> string) -> string
+  (** A code verifier: 32 bytes of [random] in base64url, 43 characters.
+      [random n] gives [n] bytes of a cryptographically secure generator,
+      such as [Openapi_oauth2_loopback.random], or [crypto.getRandomValues]
+      in JavaScript. Raises [Invalid_argument] if it gives another number
+      of bytes. *)
+
+  val challenge : string -> string
+  (** The S256 challenge of a verifier: the base64url of its SHA-256,
+      without padding. *)
+end
+
+type session
+(** One authorization of the web flow: the client, the redirect URI, and
+    two random values that only the program knows, the [state], which
+    tells this authorization's redirect from another one, and the PKCE
+    verifier, which makes the code useless to whoever steals it. *)
+
+val start :
+  random:(int -> string) ->
+  redirect_uri:string ->
+  ?scope:string list ->
+  ?params:(string * string) list ->
+  client ->
+  session
+(** [start ~random ~redirect_uri client] is a new authorization, whose
+    redirect comes back to [redirect_uri]. [random] is as
+    {!Pkce.verifier}'s. [scope] is the scopes to ask for; GitHub Apps take
+    none, their permissions are the app's. [params] are other parameters
+    of the authorization URL, such as GitHub's [login] or [prompt].
+
+    Raises [Invalid_argument] if [client] has no authorization endpoint,
+    if [params] sets a parameter that [start] sets, or if [random] gives
+    the same bytes twice. *)
+
+val url : session -> string
+(** The authorization URL, to open in the user's browser:
+    [response_type=code], [client_id], [redirect_uri], [scope], [state],
+    [code_challenge] and [code_challenge_method=S256], then [params]. *)
+
+val redirect_uri : session -> string
+val session_client : session -> client
+
+type code
+(** An authorization code, received by the redirect. It has no printer:
+    it is a secret until it is exchanged. *)
+
+val redirect : session -> string -> (code, error) result option
+(** [redirect session query] reads the query of a request to the redirect
+    URI, without its [?]. It is [None] when the query has no [state],
+    [code] or [error]: not a redirect. Otherwise it is [Ok] with the code
+    when [state] is the session's, compared in constant time, and else an
+    error: {!Refused} for an [error] parameter, {!Invalid} for a missing
+    or wrong [state], a missing [code], or a parameter given twice. *)
+
+(** {1 The device flow} *)
+
+type device
+(** A device authorization: the code that the user enters, and the code
+    that the program polls with, which has no printer. *)
+
+val user_code : device -> string
+(** The code to show the user, such as [WDJB-MJHT]. *)
+
+val verification_uri : device -> string
+(** Where the user enters the code, such as
+    [https://github.com/login/device]. *)
+
+val verification_uri_complete : device -> string option
+(** A URL with the code in it, if the server gives one: it needs no
+    typing, so it fits a QR code. *)
+
+val device_expires_at : device -> Ptime.t
+(** When the codes expire. *)
+
+(** {1 Requests} *)
+
+(** A lock, for one renewal at a time. Each runner has one:
+
+    - Lwt:
+      {[module Lock = struct
+          type t = Lwt_mutex.t
+          let create = Lwt_mutex.create
+          let with_lock = Lwt_mutex.with_lock
+        end]}
+    - Eio:
+      {[module Lock = struct
+          type t = Eio.Mutex.t
+          let create = Eio.Mutex.create
+          let with_lock = Eio.Mutex.use_ro
+        end]}
+    - Async:
+      {[module Lock = struct
+          type t = unit Async.Throttle.Sequencer.t
+          let create () = Async.Throttle.Sequencer.create ~continue_on_error:true ()
+          let with_lock = Async.Throttle.enqueue
+        end]} *)
+module type LOCK = sig
+  type 'a io
+  type t
+
+  val create : unit -> t
+  val with_lock : t -> (unit -> 'a io) -> 'a io
+end
+
+module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) : sig
+  val exchange : ?now:(unit -> Ptime.t) -> R.client -> session -> code -> (token, error) result R.Io.t
+  (** [exchange http session code] exchanges the code of the session's
+      redirect for a token, with the PKCE verifier, and the client secret
+      if the client has one. [now] is the clock, by default the system's.
+      A code works once. *)
+
+  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> R.client -> client -> (device, error) result R.Io.t
+  (** [device http client] asks for a device authorization: show
+      {!user_code} and {!verification_uri} to the user, then {!poll}.
+      [scope] is the scopes to ask for. *)
+
+  val poll :
+    ?now:(unit -> Ptime.t) -> sleep:(float -> unit R.Io.t) -> R.client -> client -> device -> (token, error) result R.Io.t
+  (** [poll ~sleep http client device] asks for the token every few
+      seconds until the user has allowed the application. [sleep d] waits
+      [d] seconds: [Lwt_unix.sleep], [Eio.Time.sleep clock] or
+      [fun d -> Async.after (Time_float.Span.of_sec d)]. It waits as the
+      server says, and 5 seconds more each time it says [slow_down]. It
+      stops when the server refuses ([access_denied] when the user did
+      not allow the application, [expired_token]), or with
+      [Refused {error = "expired_token"; _}] once the codes expire. *)
+
+  val refresh : ?now:(unit -> Ptime.t) -> ?scope:string list -> R.client -> client -> token -> (token, error) result R.Io.t
+  (** [refresh http client token] is a new token for [token], obtained
+      with its refresh token. A server may give a new refresh token, as
+      GitHub does, and the old one then no longer works: save the new
+      token before anything else. Without a new refresh token, the new
+      token keeps the old one. An error is {!Invalid} if [token] has no
+      refresh token. *)
+
+  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
+  (** The runner's credentials provider. *)
+
+  val credentials :
+    ?now:(unit -> Ptime.t) ->
+    ?margin:float ->
+    ?on_refresh:(token -> unit R.Io.t) ->
+    R.client ->
+    client ->
+    token ->
+    credentials
+  (** [credentials http client token] gives the access token of [token]
+      as a bearer token, and refreshes it with [http] {!refresh} until
+      [margin] seconds (5 minutes by default) before it expires, or when
+      the server rejects it. It refreshes one at a time: requests that
+      need the token meanwhile wait for it. [on_refresh t] is called with
+      each new token before the requests that wait get it, to save it:
+      the refresh token that it replaces no longer works.
+
+      [http] must be another client than the one that the provider serves,
+      made apart from it, without credentials and without a base URL (see
+      above): [Client.make (Openapi_runner.Headers [])].
+
+      A token without a refresh token is never refreshed: when the server
+      rejects it, the request fails with the 401. When the refresh fails,
+      the provider fails with {!Openapi_runner.Error} ({!runner_error}),
+      and so does the request that wanted the token. The next request
+      tries again. When [on_refresh] fails, the request fails with its
+      exception, and the provider keeps the new token. *)
+end
+

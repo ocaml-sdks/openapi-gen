@@ -135,3 +135,17 @@ runners do.
 - With `openapi-eio`, the `tls` library logs decrypted TLS records,
   credentials included, through the Logs source `tls.tracing` at debug
   level: see [Logs](doc/runners.md#logs).
+
+### User tokens: openapi-oauth2
+
+- Access tokens that act for a user, with OAuth 2.0, for the clients of
+  every runner: the device flow (RFC 8628), the web flow with PKCE
+  (RFC 7636), and `Make.credentials`, a credentials provider that
+  refreshes tokens that expire, one refresh at a time, and hands each
+  new token to the program to save. A server's error is `Refused`
+  whether it comes with a 400, as the RFC says, or with a 200, as
+  GitHub's does.
+- `openapi-oauth2.loopback` receives the web flow's redirect on
+  `127.0.0.1`, opens the browser, and saves tokens to files that only
+  their owner can read. It is adapted from gcloud's consent listener.
+- [User tokens with OAuth](doc/oauth2.md) shows each flow.
