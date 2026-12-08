@@ -20,7 +20,8 @@ runners do.
 - Each schema is generated once, and shared by the groups that use it.
   The library's main module gives access to every group and schema, such
   as `Github_api.Issue`.
-- Types: dates and times as Ptime values; `int64`, `uint32` and Stripe's
+- Types: dates and times as Ptime values (a date-time also decodes from
+  a Unix time, as GitHub's webhooks send some); `int64`, `uint32` and Stripe's
   Unix times, with a profile's small integers kept `int`s (GitHub's
   `per_page` and issue numbers); tagged and untagged unions; recursive types; enums, with
   the documentation and deprecation of their values.

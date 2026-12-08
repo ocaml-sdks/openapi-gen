@@ -520,8 +520,9 @@ val date_time : Ptime.t Jsont.t
     Decoding takes any UTC offset, [-00:00] included, and any number of
     fractional digits, kept to the picosecond. It accepts [t], [z] and a
     space as well. A date-time without an offset, such as
-    [2021-03-09T00:58:59.045655], is read as UTC. A malformed value fails
-    decoding, with a message that names it.
+    [2021-03-09T00:58:59.045655], is read as UTC. A JSON number is a time
+    in seconds since 1970, as GitHub's webhooks send some. A malformed
+    value fails decoding, with a message that names it.
 
     Encoding writes UTC with [Z], and the fractional digits needed, at
     most 9, finer ones being truncated: [2026-12-02T09:15:40.5Z]. *)

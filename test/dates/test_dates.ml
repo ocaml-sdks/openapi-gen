@@ -62,7 +62,18 @@ let () =
             (match v with Some t -> R.date_time_to_string t | None -> "None")
             (Result.get_ok (Jsont_bytesrw.encode_string codec v))
       | Error e -> Printf.printf "  %-34s -> error: %s\n" s e)
-    [ {|{}|}; {|{"at":null}|}; {|{"at":""}|}; {|{"at":"2026-12-02T10:15:40.25Z"}|}; {|{"at":"yesterday"}|}; {|{"at":3}|} ];
+    [
+      {|{}|};
+      {|{"at":null}|};
+      {|{"at":""}|};
+      {|{"at":"2026-12-02T10:15:40.25Z"}|};
+      {|{"at":"yesterday"}|};
+      {|{"at":3}|};
+      (* Seconds since 1970, as GitHub's webhooks send some. *)
+      {|{"at":1525109898}|};
+      {|{"at":1e300}|};
+      {|{"at":true}|};
+    ];
   print_endline "encoding:";
   let t = Option.get (Ptime.of_date_time ((2026, 12, 2), ((10, 15, 40), 3600))) in
   List.iter

@@ -44,12 +44,22 @@ let date_of_string s =
 
 let date_to_string (y, m, d) = Printf.sprintf "%04d-%02d-%02d" y m d
 (* A string codec; decoding errors name the value. *)
-let of_string ~kind ~enc of_string =
+let of_string ?dec_number ~kind ~enc of_string =
   let t = Jsont.map ~kind ~dec:(fun s -> match of_string s with Ok v -> v | Error e -> Jsont.Error.msg Jsont.Meta.none e) ~enc Jsont.string in
   (* Other kinds of values fail with the expected kind in the message. *)
-  Jsont.any ~kind ~dec_string:t ~enc:(fun _ -> t) ()
+  Jsont.any ~kind ~dec_string:t ?dec_number ~enc:(fun _ -> t) ()
 
-let date_time = of_string ~kind:"date-time" ~enc:date_time_to_string date_time_of_string
+(* A date-time may also be a number of seconds since 1970: GitHub's
+   webhooks send some so, such as an installation's [created_at]. *)
+let unix_seconds =
+  Jsont.map ~kind:"date-time"
+    ~dec:(fun f ->
+      match Ptime.of_float_s f with
+      | Some t -> t
+      | None -> Jsont.Error.msg Jsont.Meta.none (Printf.sprintf "%.15g is not a time in seconds since 1970" f))
+    Jsont.number
+
+let date_time = of_string ~dec_number:unix_seconds ~kind:"date-time" ~enc:date_time_to_string date_time_of_string
 let date = of_string ~kind:"date" ~enc:date_to_string date_of_string
 
 (* An optional member: absent (the member's [dec_absent]), [null] and [""]
