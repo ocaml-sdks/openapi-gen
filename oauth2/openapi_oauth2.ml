@@ -352,24 +352,30 @@ let classify = function
   | Ok (raw : Openapi_runtime.raw) -> (
       match decode_answer raw.body with
       | Some a -> ( match refused a with Some e -> Error e | None -> Ok a)
-      | None ->
-          Error
-            (Failed
-               (Openapi_runner.Unexpected
-                  {
-                    status = raw.status;
-                    reason =
-                      (if raw.status >= 300 then "a redirect, not an OAuth answer" else "not an OAuth answer in JSON");
-                    body =
-                      (if String.length raw.body > Openapi_runner.max_error_body then
-                         String.sub raw.body 0 Openapi_runner.max_error_body
-                       else raw.body);
-                  })))
+      | None -> (
+          let body =
+            if String.length raw.body > Openapi_runner.max_error_body then
+              String.sub raw.body 0 Openapi_runner.max_error_body
+            else raw.body
+          in
+          match (raw.status, List.assoc_opt "location" raw.headers) with
+          | (301 | 302 | 303 | 307 | 308), Some location ->
+              Error (Failed (Openapi_runner.Redirected { status = raw.status; location; body }))
+          | _ ->
+              Error
+                (Failed
+                   (Openapi_runner.Unexpected
+                      {
+                        status = raw.status;
+                        reason =
+                          (if raw.status >= 300 then "a redirect, not an OAuth answer" else "not an OAuth answer in JSON");
+                        body;
+                      }))))
   | Error e -> (
       let rec body = function
         | Openapi_runner.Status { body; _ } | Unexpected { body; _ } -> Some body
         | Rate_limited { error; _ } -> body error
-        | Api _ | Transport _ | Runtime _ -> None
+        | Api _ | Redirected _ | Transport _ | Runtime _ -> None
       in
       match Option.bind (body e) decode_answer with
       | Some a -> ( match refused a with Some r -> Error r | None -> Error (Failed e))

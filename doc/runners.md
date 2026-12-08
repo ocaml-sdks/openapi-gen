@@ -195,6 +195,7 @@ Failures raise `Openapi_runner.Error`, also available as
   error above, with how long the server asked to wait and when the limit
   resets.
 - `Unexpected`: a response that could not be decoded.
+- `Redirected`: a redirect that was not followed, with its `Location`.
 - `Transport`: no HTTP response at all, such as a network error, a TLS
   error or a timeout.
 
@@ -292,7 +293,10 @@ Only `http` and `https` locations are followed.
 that only answer with one, such as GitHub's downloads: their result is
 the redirect, whose `Location` is the answer. `download` follows them
 too, `exchange` does not, and `upload` never does. `?follow_redirects`
-changes the default.
+changes the default. A redirect that is not followed fails with a
+`Redirected` error, which gives the status and the `Location` header as
+the server sent it. `exchange` is the exception, since it returns any
+response.
 
 ## Pacing
 

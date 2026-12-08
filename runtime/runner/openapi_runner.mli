@@ -64,6 +64,16 @@ type error =
           operation expects, and [reason] says why. [body] holds its first
           64 KiB. Too many redirects in a row also give this error
           ({!Redirect.too_many}). *)
+  | Redirected of { status : int; location : string; body : string }
+      (** The API answered with a redirect that was not followed: the call
+          asked not to follow it ([~follow_redirects:false]), never
+          follows redirects, as [upload], or the [Location] is not an
+          [http] or [https] URL ({!Redirect.next}). Here a redirect is a
+          301, 302, 303, 307 or 308 with a [Location] header, and
+          [location] is that header as sent, which may be relative to the
+          request's URL ({!Redirect.resolve}). [body] holds the first
+          64 KiB of the body. A 3xx answer to an operation whose response
+          is [Raw] is not an error. *)
   | Transport of string  (** No HTTP response came: a network or TLS error, or a timeout. *)
   | Runtime of string
       (** A failure outside HTTP, reported by the platform. For example, a
@@ -173,8 +183,9 @@ val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -
     operation [op] from its status, headers and body. A 2xx response is
     decoded as [op.response] says, and so is a 3xx when that response is
     [Raw]. An empty 2xx body decodes as JSON [null]. Any other status is an
-    error: {!constructor-Api} or {!constructor-Status} when the body has
-    one of their forms, and {!constructor-Unexpected} otherwise. *)
+    error: {!constructor-Redirected} for a redirect, {!constructor-Api} or
+    {!constructor-Status} when the body has one of their forms, and
+    {!constructor-Unexpected} otherwise. *)
 
 (** {1 The runners' exception} *)
 
@@ -421,8 +432,10 @@ module Retry : sig
   val failure :
     ?rules:rules -> now:float -> headers:(string * string) list -> status:int -> string -> error * verdict
   (** [failure ~now ~headers ~status body] is the error for a response that
-      failed, whatever the operation, and the rules' verdict. For a 2xx or
-      3xx status, it is an {!Unexpected} error with the verdict {!Fail}. *)
+      failed, whatever the operation, and the rules' verdict. For a
+      redirect, it is a {!constructor-Redirected} error, and for another
+      2xx or 3xx status an {!constructor-Unexpected} error, both with the
+      verdict {!Fail}. *)
 
   val decide : t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option
   (** [decide policy rules ~idempotent ~attempt verdict] is the delay
@@ -473,7 +486,8 @@ end
     [Location] is the answer, as GitHub's downloads do. [exchange] does
     not follow them, and [upload] never does, since its body is a stream
     that cannot be sent again. All but [upload] take [?follow_redirects]
-    to change the default.
+    to change the default. A redirect that is not followed fails with a
+    {!constructor-Redirected} error, with the [Location] it gave.
 
     With [openapi-lwt-js] in a browser, fetch hides redirects, which then
     fail. In Node.js, fetch gives the redirect itself, which the runner
@@ -507,7 +521,8 @@ module Redirect : sig
       A redirect is a 301, 302, 303, 307 or 308 with a [Location] to an
       [http] or [https] URL. A 308 without [Location], as Google's
       resumable uploads answer, is not one, nor a redirect to another
-      scheme such as [file:].
+      scheme such as [file:], which fails with a
+      {!constructor-Redirected} error instead.
 
       The next request is [r] at the new URL. After a 303, it is a [GET]
       without a body, nor the headers that describe the body, unless [r]

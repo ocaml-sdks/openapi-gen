@@ -52,6 +52,16 @@ for v in "$@"; do
   awk '/^redirect loop/ { found = 1; ok = /too many redirects/; next }
        found == 1 { if (/^    retry/) ok = 0; found = 2 }
        END { exit !ok }' "$TMP/$v.txt"
+  # Redirects not followed: their own error, with the Location as sent
+  # (with node's fetch, an upload's may be a transport error, as above).
+  grep -Eq '^301, redirects off +error: HTTP 301, redirect to /creds/yes/[^ ]+ not followed' "$TMP/$v.txt"
+  grep -Eq '^download, redirects off +error: HTTP 302, redirect to /x/[^ ]+ not followed' "$TMP/$v.txt"
+  case $v in
+    node) re='(HTTP 307, redirect to /echo/[^ ]+ not followed|transport error)' ;;
+    *) re='HTTP 307, redirect to /echo/[^ ]+ not followed' ;;
+  esac
+  grep -Eq "^upload answered with a 307 +error: $re" "$TMP/$v.txt"
+  grep -Eq '^run, redirect to file:// +error: HTTP 302, redirect to file://[^ ]+ not followed' "$TMP/$v.txt"
   # Each case's outcome (ok or error), without timings.
   grep -v '^ ' "$TMP/$v.txt" | sed -E 's/ (ok|error)(,|:) .*/ \1/; s/ +/ /g' > "$TMP/$v.outcomes"
   diff checks/robust/outcomes.expected "$TMP/$v.outcomes"

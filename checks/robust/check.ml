@@ -227,6 +227,24 @@ let run ~now ~sleep ~base_url =
         let* d = Openapi_lwt.download ~timeout:5. (Openapi_lwt.Client.make ~base_url auth) (raw "/dl302") in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
   in
+  (* Redirects not followed: an error that gives the Location. *)
+  let* () =
+    scase "301, redirects off" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_lwt.run ~follow_redirects:false ~timeout:5. (Openapi_lwt.Client.make ~base_url auth)
+             (R.make ~meth:`GET ~path:("/r301/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "download, redirects off" (fun () ->
+        let* d = Openapi_lwt.download ~follow_redirects:false ~timeout:5. (Openapi_lwt.Client.make ~base_url auth) (raw "/dl302") in
+        Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
+  in
+  let* () =
+    scase "upload answered with a 307" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d bytes")
+          (Openapi_lwt.upload ~timeout:5. (Openapi_lwt.Client.make ~base_url auth) (Lwt_stream.of_list [ String.make 1234 'b' ])
+             (R.make ~meth:`PUT ~path:("/r307/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
   (* Pacing. *)
   let* () =
     scase "3 mutations, 0.5s apart" (fun () ->
@@ -368,6 +386,12 @@ let run ~now ~sleep ~base_url =
           (fun (r : R.raw) ->
             if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body))
           (Openapi_lwt.exchange ~follow_redirects:true ~timeout:5. ~retry:once (Openapi_lwt.Client.make ~base_url auth) (raw "/tofile")))
+  in
+  let* () =
+    scase "run, redirect to file://" (fun () ->
+        Lwt.map (Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_lwt.run ~timeout:5. ~retry:once (Openapi_lwt.Client.make ~base_url auth)
+             (R.make ~meth:`GET ~path:("/tofile/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "upload, CR LF in the content type" (fun () ->

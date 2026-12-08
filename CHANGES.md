@@ -84,7 +84,8 @@ runners do.
     so, because it has an idempotency key, or because the API retries
     every method.
   - **Redirects**, followed by every backend in the same way. Credentials
-    are only sent to the same origin.
+    are only sent to the same origin. A redirect that is not followed
+    fails with a `Redirected` error, which gives its `Location`.
   - **Pacing**: how many requests and mutations are in flight, and the
     interval between mutations. A mutation is a request with any method
     but `GET`, `HEAD` and `OPTIONS`, unless its operation says otherwise

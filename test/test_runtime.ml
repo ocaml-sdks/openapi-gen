@@ -382,7 +382,35 @@ let redirects () =
   Printf.printf "  token credentials: %s\n" (String.concat ", " (R.Redirect.credentials (R.Token "t")));
   Format.printf "  too many: %a@." R.pp_error (R.Redirect.too_many ~status:302);
   let raw = R.make ~meth:`GET ~path:"/zipball" ~response:R.Raw () and json = R.make ~meth:`GET ~path:"/x" ~response:R.Empty () in
-  Printf.printf "  follows: Raw %b, other %b\n" (R.Redirect.follows raw) (R.Redirect.follows json)
+  Printf.printf "  follows: Raw %b, other %b\n" (R.Redirect.follows raw) (R.Redirect.follows json);
+  (* A redirect that is not followed: an error of its own, whatever its
+     body, but not a 304, a 308 without Location, nor a Raw op's 3xx. *)
+  let json_op = R.make ~meth:`GET ~path:"/x" ~response:(R.Json Jsont.int) () in
+  let show name result =
+    match result with
+    | Ok _ -> Printf.printf "  %s: ok\n" name
+    | Error (R.Redirected { location; _ } as e) -> Format.printf "  %s: Redirected (%s): %a@." name location R.pp_error e
+    | Error e -> Format.printf "  %s: %a@." name R.pp_error e
+  in
+  show "302, relative Location" (R.of_http json_op ~status:302 ~headers:[ ("Location", "/v2/x") ] "");
+  show "301, JSON error body" (R.of_http json_op ~status:301 ~headers:[ ("location", "https://b.example/x") ] {|{"message": "moved"}|});
+  show "304" (R.of_http json_op ~status:304 ~headers:[ ("Location", "/x") ] "");
+  show "308 without Location" (R.of_http json_op ~status:308 "");
+  show "302 for a Raw op" (R.of_http raw ~status:302 ~headers:[ ("Location", "/x") ] "");
+  let e, v = R.Retry.failure ~now:0. ~headers:[ ("Location", "/elsewhere") ] ~status:307 "" in
+  show (Printf.sprintf "failure, 307 (%s)" (match v with R.Retry.Fail -> "fail" | _ -> "retry?!")) (Error e);
+  let e, _ = R.Retry.failure ~now:0. ~headers:[] ~status:302 "" in
+  show "failure, 302 without Location" (Error e);
+  (* Through the rules, as run decodes: a redirect is never a rate limit,
+     whatever its headers say. *)
+  let limited = [ ("Location", "/x"); ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "60") ] in
+  List.iter
+    (fun (name, rules) ->
+      match R.Retry.decode ~rules ~now:0. ~headers:limited json_op ~status:302 "" with
+      | `Ok _ -> Printf.printf "  decode, %s: ok?!\n" name
+      | `Error (e, v) ->
+          show (Printf.sprintf "decode, %s rules (%s)" name (match v with R.Retry.Fail -> "fail" | _ -> "not fail")) (Error e))
+    [ ("default", R.Retry.default_rules); ("GitHub", R.Retry.github_rules) ]
 
 (* The runners' loop, over the identity monad, with scripted attempts:
    retries after a redirect, the redirect limit, the events. *)

@@ -45,6 +45,7 @@ Redirects:
   /creds/no/ID   200 without an Authorization header, else 400
   POST /r303/ID  303 to ../seeget/ID; GET /seeget/ID: 200 without a body
   POST /r307/ID  307 to /echo/ID; POST /echo/ID: 200 if it has 1234 bytes
+  PUT /r307/ID   reads the body, then 307 to /echo/ID
   /loop/ID       302 to itself
   /moved/ID, /dl302/ID  302 to /x/ID
 Truncated bodies (the connection closed early):
@@ -245,6 +246,13 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ValueError):
                 return
             self.fresh(self.count())
+            return
+        if self.path.strip("/").split("/")[0] == "r307":
+            try:
+                self.read_body()
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                return
+            self.redirect(307, "/echo/" + self.path.strip("/").split("/", 1)[1])
             return
         if self.path.strip("/").split("/")[0] == "early":
             self.close_connection = True

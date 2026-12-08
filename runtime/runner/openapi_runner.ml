@@ -20,6 +20,7 @@ type error =
       body : string;
     }
   | Unexpected of { status : int; reason : string; body : string }
+  | Redirected of { status : int; location : string; body : string }
   | Transport of string
   | Runtime of string
   | Rate_limited of {
@@ -118,6 +119,7 @@ let rec pp_error ppf = function
       let opt prefix = function Some v -> prefix ^ v | None -> "" in
       Format.fprintf ppf "HTTP %d%s%s%s: %s" status (opt ", " kind) (opt ", code " code) (opt ", param " param) message
   | Unexpected { status; reason; _ } -> Format.fprintf ppf "HTTP %d, unexpected response: %s" status reason
+  | Redirected { status; location; _ } -> Format.fprintf ppf "HTTP %d, redirect to %s not followed" status location
   | Transport msg -> Format.fprintf ppf "transport error: %s" msg
   | Runtime msg -> Format.fprintf ppf "%s" msg
   | Rate_limited { error; retry_after; reset; _ } ->
@@ -218,6 +220,15 @@ let error_body body =
   if String.length body <= max_error_body then body else String.sub body 0 max_error_body
 
 let unexpected ~status ~reason body = Unexpected { status; reason = plain reason; body = error_body body }
+
+(* A redirect: one of these statuses, with a Location. A 304 is not one,
+   nor a 308 without Location, as Google's resumable uploads answer. *)
+let redirect_location ~status headers =
+  if List.mem status [ 301; 302; 303; 307; 308 ] then
+    Option.map snd (List.find_opt (fun (k, _) -> String.lowercase_ascii k = "location") headers)
+  else None
+
+let redirected ~status ~location body = Redirected { status; location; body = error_body body }
 
 (* The general forms of error bodies: {"error": {"type": T, "message": M}}
    (Anthropic's, among others; a top-level "message" if the error object
@@ -350,6 +361,9 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
                     { page = None; per_page = None; count = Some (List.length items); total_count; total_pages = None; cursor; raw };
               })
   else
+    match redirect_location ~status headers with
+    | Some location -> Error (redirected ~status ~location body)
+    | None -> (
     match decode_json failure_jsont body with
     | Ok (errors, messages) -> (
         let api = Api { status; errors; messages } in
@@ -359,7 +373,7 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
         | [], [] -> ( match status_error ~status body with Some e -> Error e | None -> Error api)
         | _ -> Error api)
     | Error reason -> (
-        match status_error ~status body with Some e -> Error e | None -> Error (unexpected ~status ~reason body))
+        match status_error ~status body with Some e -> Error e | None -> Error (unexpected ~status ~reason body)))
 
 exception Error of error
 
@@ -662,9 +676,12 @@ module Retry = struct
   let raw_op = Openapi_runtime.make ~meth:`GET ~path:"" ~response:Raw ()
 
   let failure ?rules ~now ~headers ~status body =
+    match redirect_location ~status headers with
+    | Some location -> (redirected ~status ~location body, Fail)
+    | None -> (
     match decode ?rules ~now ~headers raw_op ~status body with
     | `Error (e, v) -> (e, v)
-    | `Ok _ -> (unexpected ~status ~reason:"unexpected status" body, Fail)
+    | `Ok _ -> (unexpected ~status ~reason:"unexpected status" body, Fail))
 
   let timed_out timeout = Transport (Printf.sprintf "timed out after %gs" timeout)
 end
@@ -780,17 +797,12 @@ module Redirect = struct
     let names = match auth with Token _ -> [] | Headers h -> List.map (fun (k, _) -> String.lowercase_ascii k) h in
     [ "authorization"; "proxy-authorization"; "cookie" ] @ names
 
-  let header headers name =
-    Option.map snd (List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers)
-
   let without names headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) headers
 
   let next ?(credentials = credentials (Headers [])) (r : http_request) ~status ~headers =
-    if not (List.mem status [ 301; 302; 303; 307; 308 ]) then None
-    else
-      (* HTTP and HTTPS only: not file://, ftp://, ... *)
-      let web url = match split url with Some (("http" | "https"), _, _, _) -> true | _ -> false in
-      match Option.bind (header headers "location") (fun l -> resolve ~base:r.url l) with
+    (* HTTP and HTTPS only: not file://, ftp://, ... *)
+    let web url = match split url with Some (("http" | "https"), _, _, _) -> true | _ -> false in
+    match Option.bind (redirect_location ~status headers) (fun l -> resolve ~base:r.url l) with
       | Some url when not (web url) -> None
       | None -> None
       | Some url ->

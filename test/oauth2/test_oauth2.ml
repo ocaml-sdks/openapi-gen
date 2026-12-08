@@ -17,6 +17,9 @@ end
 (* The answers to come, in order. *)
 let script : (int * string) list ref = ref []
 
+(* The headers of the next answer, none by default. *)
+let next_headers : (string * string) list ref = ref []
+
 (* Whether to print the requests. *)
 let verbose = ref true
 
@@ -39,7 +42,9 @@ module Runner = struct
     match !script with
     | (status, body) :: rest ->
         script := rest;
-        Openapi_runner.of_http op ~status body
+        let headers = !next_headers in
+        next_headers := [];
+        Openapi_runner.of_http ~headers op ~status body
     | [] -> failwith "no answer left in the script"
 end
 
@@ -129,6 +134,9 @@ let () =
 
   section "Device flow: a redirect is an answer, not followed:";
   script := [ (302, "") ];
+  pp_result pp_token (M.poll ~now ~sleep () github d);
+  script := [ (302, "") ];
+  next_headers := [ ("Location", "https://example.com/login") ];
   pp_result pp_token (M.poll ~now ~sleep () github d);
 
   section "Device flow: the codes expire while the user waits:";

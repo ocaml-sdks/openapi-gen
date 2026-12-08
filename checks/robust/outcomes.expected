@@ -44,6 +44,9 @@ POST 307, the body sent again ok
 redirect loop (at most 5) error
 302 for a Raw op, not followed ok
 download through a 302 ok
+301, redirects off error
+download, redirects off error
+upload answered with a 307 error
 3 mutations, 0.5s apart ok
 3 POSTs marked as reads, not spaced ok
 4 reads, at most 2 at once ok
@@ -65,6 +68,7 @@ download with a per-call Accept ok
 request target sent as built ok
 exchange on a file:// URL error
 redirect to file://, not followed ok
+run, redirect to file:// error
 upload, CR LF in the content type ok
 upload, its source failing ok
 upload, its source too short ok

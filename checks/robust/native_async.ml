@@ -236,6 +236,24 @@ let main () =
         let* d = Openapi_async.download ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/dl302") in
         read_all d)
   in
+  (* Redirects not followed: an error that gives the Location. *)
+  let* () =
+    scase "301, redirects off" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_async.run ~follow_redirects:false ~timeout:5. (Openapi_async.Client.make ~base_url auth)
+             (R.make ~meth:`GET ~path:("/r301/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
+  let* () =
+    scase "download, redirects off" (fun () ->
+        let* d = Openapi_async.download ~follow_redirects:false ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/dl302") in
+        read_all d)
+  in
+  let* () =
+    scase "upload answered with a 307" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
+          (Openapi_async.upload ~timeout:5. (Openapi_async.Client.make ~base_url auth) (Pipe.of_list [ String.make 1234 'b' ])
+             (R.make ~meth:`PUT ~path:("/r307/" ^ id) ~response:(R.Json hits_jsont) ())))
+  in
   (* Pacing. *)
   let* () =
     scase "3 mutations, 0.5s apart" (fun () ->
@@ -372,6 +390,12 @@ let main () =
           ~f:(fun (r : R.raw) ->
             if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body))
           (Openapi_async.exchange ~follow_redirects:true ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/tofile")))
+  in
+  let* () =
+    scase "run, redirect to file://" (fun () ->
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
+          (Openapi_async.run ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth)
+             (R.make ~meth:`GET ~path:("/tofile/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "upload, CR LF in the content type" (fun () ->

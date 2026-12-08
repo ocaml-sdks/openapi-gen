@@ -235,6 +235,18 @@ let () =
       let (r : R.raw) = Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ()) in
       Printf.sprintf "ok, status %d" r.status);
   scase "download through a 302" (fun () -> Openapi_eio.download ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/dl302") read_all);
+  (* Redirects not followed: an error that gives the Location. *)
+  scase "301, redirects off" (fun () ->
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Openapi_eio.run ~follow_redirects:false ~timeout:5. (Openapi_eio.Client.make ~base_url auth client)
+           (R.make ~meth:`GET ~path:("/r301/" ^ id) ~response:(R.Json hits_jsont) ())));
+  scase "download, redirects off" (fun () ->
+      Openapi_eio.download ~follow_redirects:false ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/dl302") read_all);
+  scase "upload answered with a 307" (fun () ->
+      Printf.sprintf "ok, server saw %d bytes"
+        (Openapi_eio.upload ~timeout:5. (Openapi_eio.Client.make ~base_url auth client)
+           (Eio.Flow.string_source (String.make 1234 'b'))
+           (R.make ~meth:`PUT ~path:("/r307/" ^ id) ~response:(R.Json hits_jsont) ())));
   (* Pacing. *)
   scase "3 mutations, 0.5s apart" (fun () ->
       let t0 = now () in
@@ -344,6 +356,10 @@ let () =
   scase "redirect to file://, not followed" (fun () ->
       let (r : R.raw) = Openapi_eio.exchange ~follow_redirects:true ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/tofile") in
       if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body));
+  scase "run, redirect to file://" (fun () ->
+      Printf.sprintf "ok, server saw %d request(s)"
+        (Openapi_eio.run ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client)
+           (R.make ~meth:`GET ~path:("/tofile/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "upload, CR LF in the content type" (fun () ->
       try
         Printf.sprintf "error: sent, server saw %d bytes"

@@ -248,6 +248,15 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   token credentials: authorization, proxy-authorization, cookie
   too many: HTTP 302, unexpected response: too many redirects (more than 5)
   follows: Raw false, other true
+  302, relative Location: Redirected (/v2/x): HTTP 302, redirect to /v2/x not followed
+  301, JSON error body: Redirected (https://b.example/x): HTTP 301, redirect to https://b.example/x not followed
+  304: HTTP 304, unexpected response: Expected JSON value but found end of text
+  308 without Location: HTTP 308, unexpected response: Expected JSON value but found end of text
+  302 for a Raw op: ok
+  failure, 307 (fail): Redirected (/elsewhere): HTTP 307, redirect to /elsewhere not followed
+  failure, 302 without Location: HTTP 302, unexpected response: unexpected status
+  decode, default rules (fail): Redirected (/x): HTTP 302, redirect to /x not followed
+  decode, GitHub rules (fail): Redirected (/x): HTTP 302, redirect to /x not followed
 == Loop
   POST, 303, then a transport error: done: GET https://api.example.com/v1/jobs/1
     POST https://api.example.com/v1/jobs

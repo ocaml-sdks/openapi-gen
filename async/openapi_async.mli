@@ -105,7 +105,9 @@ module type CALLS = sig
         says, or else the method, the idempotency key and the API do
         ({!Openapi_runner.Retry.prepare}).
       - [follow_redirects] says whether to follow redirects. By default,
-        [run] does, unless the operation's response is [Raw].
+        [run] does, unless the operation's response is [Raw]. A redirect
+        that is not followed fails with
+        {!Openapi_runner.constructor-Redirected}.
       - [headers] are added to the operation's and the client's, and
         replace those of the same names, such as GitHub's [Accept:
         application/vnd.github.raw] ({!Openapi_runtime.add_headers}).
