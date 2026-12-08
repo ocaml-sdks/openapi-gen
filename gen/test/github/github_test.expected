@@ -17,3 +17,10 @@ x-github-api-version: 2022-11-28
 with the credentials' Accept: Accept: application/vnd.github.raw+json
 with the credentials' Accept: x-github-api-version: 2022-11-28
 GraphQL RATE_LIMITED: a rate limit, retry after 31s
+GET https://api.github.com/repos/o/r/commits/main, accept: application/vnd.github+json
+GET https://api.github.com/repos/o/r/commits/main, Accept: application/vnd.github.diff
+GET https://api.github.com/repos/o/r/commits/main, Accept: application/vnd.github.sha
+GET https://api.github.com/repos/o/r/contents/src, Accept: application/vnd.github.object
+GET https://api.github.com/user/starred, Accept: application/vnd.github.v3.star+json
+patch: "From 1a2b3c\n"
+with a call's Accept: accept: application/vnd.github.patch

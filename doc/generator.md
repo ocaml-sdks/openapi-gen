@@ -531,6 +531,18 @@ The function's result is the type of the 2xx response:
   `Accepted`, `Multi_status` and `Status_NNN`. GitHub's statistics
   answer 200 with the data, or 202 while they are being computed.
 
+A JSON response may also come in other media types, which the client
+chooses with the `Accept` header. Each gets a function of its own,
+named after the media type, which sends that `Accept`: GitHub's
+`Repos.get_commit` gives the commit's data, and `get_commit_diff`,
+`get_commit_patch` and `get_commit_sha` ask for
+`application/vnd.github.diff`, `.patch` and `.sha`. Their result is a
+`string`, or the type of their schema when it is not a string, as for
+`list_repos_starred_by_authenticated_user_star`, whose items have the
+date each repository was starred. `text/plain` gives `_text` and
+`application/octet-stream` `_bytes`. Server-sent events and multipart
+responses get no function of their own.
+
 A **paginated list** returns an `'a Openapi_runtime.page`: a page of
 items, with what is needed to request the next one. The runners' `all`
 and `fold_pages` follow the pages. In the example, `GET /v1/notes`

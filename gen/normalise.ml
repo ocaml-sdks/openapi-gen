@@ -204,6 +204,9 @@ type op = {
       (** the media type of its JSON body when the body cannot be
           [application/json] (only [application/merge-patch+json], or
           another [+json] type, listed): the request's [Content-Type] *)
+  accept : string option;
+      (** the media type it asks for ([Accept]): one of the others that its
+          response may have, besides JSON (see [alternative_responses]) *)
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
@@ -1250,6 +1253,20 @@ let json_content l =
   | Some c -> Some c
   | None -> ( match find (( = ) "application/merge-patch+json") with Some c -> Some c | None -> find is_json)
 
+(* The name of a response's media type, for the operation that asks for
+   it: [diff] for [application/vnd.github.diff], [star] for
+   [application/vnd.github.v3.star+json], [ndjson] for
+   [application/x-ndjson]. *)
+let media_suffix mt =
+  match mt with
+  | "text/plain" -> "text"
+  | "application/octet-stream" -> "bytes"
+  | _ ->
+      let after c s = match String.rindex_opt s c with Some i -> String.sub s (i + 1) (String.length s - i - 1) | None -> s in
+      let before c s = match String.index_opt s c with Some i -> String.sub s 0 i | None -> s in
+      let sub = after '.' (before '+' (after '/' mt)) in
+      snake (if String.starts_with ~prefix:"x-" sub then String.sub sub 2 (String.length sub - 2) else sub)
+
 (* The result of an envelope, if the profile has one (Cloudflare's:
    {success, errors, messages, result, result_info}), or the body. *)
 (* A JSON response's type: an option if the response says it may be null
@@ -1439,6 +1456,10 @@ let operations st ~group =
                             | None -> (Error ("request body is " ^ String.concat ", " (List.map fst l)), None))))
                 | Some _ -> (Error "unexpected request body", None)
               in
+              (* The other media types of a JSON response (GitHub's diff,
+                 patch and sha of a commit, Cloudflare's CSV): an
+                 operation each, which asks for it. *)
+              let alternatives = ref [] in
               let response =
                 let responses = Option.value ~default:(`Assoc []) (member "responses" o) in
                 let codes = match responses with `Assoc l -> List.map fst l | _ -> [] in
@@ -1546,8 +1567,13 @@ let operations st ~group =
                     match member "content" (deref st r) with
                     | None | Some (`Assoc []) -> Ok (if exists then Exists_response else Empty_response)
                     | Some (`Assoc l) -> (
-                        match List.find_opt (fun (ct, _) -> is_json ct) l with
-                        | Some (_, c) -> (
+                        let json =
+                          match List.find_opt (fun (ct, _) -> media_type ct = "application/json") l with
+                          | Some _ as j -> j
+                          | None -> List.find_opt (fun (ct, _) -> is_json ct) l
+                        in
+                        match json with
+                        | Some (json_ct, c) -> (
                             match member "schema" c with
                             | Some s ->
                                 let query_names =
@@ -1564,6 +1590,27 @@ let operations st ~group =
                                   | Some (`Assoc l) -> List.exists (fun (k, _) -> String.lowercase_ascii k = "link") l
                                   | _ -> false
                                 in
+                                alternatives :=
+                                  List.filter_map
+                                    (fun (ct, c) ->
+                                      let mt = media_type ct in
+                                      let schema = member "schema" c in
+                                      if
+                                        ct = json_ct || mt = "text/event-stream"
+                                        || String.starts_with ~prefix:"multipart/" mt
+                                        (* another JSON variant of the same schema *)
+                                        || (is_json mt && schema = Some s)
+                                      then None
+                                      else
+                                        let suffix = media_suffix mt in
+                                        match schema with
+                                        | Some s' when schema_type (deref st s') <> Some "string" ->
+                                            Some
+                                              ( mt,
+                                                suffix,
+                                                response_of st ~meth ~hint:(hint ^ "_" ^ suffix) ~query_names ~link s' )
+                                        | _ -> Some (mt, suffix, Text_response))
+                                    l;
                                 Ok (response_of st ~meth ~hint ~query_names ~link s)
                             | None -> Ok (Json_response (Prim Json)))
                         | None -> Ok Text_response)
@@ -1691,18 +1738,30 @@ let operations st ~group =
                         | _ -> None)
                     | _ -> None
                   in
-                  ops :=
+                  let op =
+                    {
+                      fn; meth; path; fixed_query; params; body; body_doc; response; json_content_type;
+                      base_url = st.profile.base_url ~spec:st.spec o;
+                      summary = str "summary" o;
+                      description = str "description" o;
+                      deprecated = bool "deprecated" o;
+                      extra_docs = st.profile.docs o;
+                      merge_patch;
+                      accept = None;
+                    }
+                  in
+                  let alternative (mt, suffix, response) =
+                    let note = Printf.sprintf "Asks for the response as `%s` (the request's `Accept`)." mt in
                     ( {
-                        fn; meth; path; fixed_query; params; body; body_doc; response; json_content_type;
-                        base_url = st.profile.base_url ~spec:st.spec o;
-                        summary = str "summary" o;
-                        description = str "description" o;
-                        deprecated = bool "deprecated" o;
-                        extra_docs = st.profile.docs o;
-                        merge_patch;
+                        op with
+                        fn = fn ^ "_" ^ suffix;
+                        response;
+                        accept = Some mt;
+                        description = Some (match op.description with Some d -> note ^ "\n\n" ^ d | None -> note);
                       },
                       deferred )
-                    :: !ops
+                  in
+                  ops := List.rev_append (List.map alternative !alternatives) ((op, deferred) :: !ops)
               | Error e, _ | _, Error e -> skip e)
           | _ -> ())
         methods)

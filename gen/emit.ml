@@ -1084,6 +1084,12 @@ let emit_op env entries mli ml (op : op) =
         [ Printf.sprintf "[ (\"Content-Type\", %S) ]" ct ]
     | _ -> []
   in
+  let content_type =
+    match op.accept with
+    | Some mt when not (List.exists (fun p -> String.lowercase_ascii p.wire_name = "accept") header_params) ->
+        content_type @ [ Printf.sprintf "[ (\"Accept\", %S) ]" mt ]
+    | _ -> content_type
+  in
   if header_params <> [] || content_type <> [] then
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
       (String.concat ""

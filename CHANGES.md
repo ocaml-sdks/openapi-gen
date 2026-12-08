@@ -39,6 +39,9 @@ runners do.
 - An enum that is the type of a parameter of several operations is
   named after the parameter (`Direction`), not after the first
   operation (`List_for_org_direction`).
+- A JSON response's other media types get a function each, which asks
+  for one with `Accept`: GitHub's `get_commit_diff`, `get_commit_patch`
+  and `get_commit_sha`, Cloudflare's CSV and NDJSON.
 - A path parameter with a default, such as Gmail's `userId`, whose
   default is `me`, is an optional argument.
 - A profile can choose how path parameters are encoded

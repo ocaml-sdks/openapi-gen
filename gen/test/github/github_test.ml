@@ -67,3 +67,26 @@ let () =
   with
   | R.Retry.Rate_limit { delay = Some d; _ } -> Printf.printf "GraphQL RATE_LIMITED: a rate limit, retry after %gs\n" d
   | _ -> print_endline "GraphQL RATE_LIMITED: not a rate limit?"
+
+(* The other media types of a response: an operation each, which asks
+   for its media type. *)
+let () =
+  let show op =
+    let r = R.to_http ~base_url:"https://api.github.com" ~auth:(R.with_headers G.Api.headers (R.Token "t")) op in
+    let accept = List.filter (fun (k, _) -> String.lowercase_ascii k = "accept") r.headers in
+    Printf.printf "%s %s, %s\n" r.meth r.url (String.concat ", " (List.map (fun (k, v) -> k ^ ": " ^ v) accept))
+  in
+  show (G.Repos.get_commit ~owner:"o" ~repo:"r" ~ref:"main" ());
+  show (G.Repos.get_commit_diff ~owner:"o" ~repo:"r" ~ref:"main" ());
+  show (G.Repos.get_commit_sha ~owner:"o" ~repo:"r" ~ref:"main" ());
+  show (G.Repos.get_content_object ~owner:"o" ~repo:"r" ~path:"src" ());
+  show (G.Repos.list_starred_star ());
+  (match R.of_http (G.Repos.get_commit_patch ~owner:"o" ~repo:"r" ~ref:"main" ()) ~status:200 "From 1a2b3c\n" with
+  | Ok s -> Printf.printf "patch: %S\n" s
+  | Error e -> Format.printf "patch: %a@." R.pp_error e);
+  (* A call's own Accept wins. *)
+  let r =
+    R.to_http ~base_url:"https://api.github.com" ~auth:(R.with_headers G.Api.headers (R.Token "t"))
+      (Openapi_runtime.add_headers [ ("accept", "application/vnd.github.patch") ] (G.Repos.get_commit_diff ~owner:"o" ~repo:"r" ~ref:"main" ()))
+  in
+  List.iter (fun (k, v) -> if String.lowercase_ascii k = "accept" then Printf.printf "with a call's Accept: %s: %s\n" k v) r.headers

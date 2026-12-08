@@ -160,6 +160,68 @@ module List_alerts_sort : sig
   (** JSON codec. *)
 end
 
+(** Response of {!val-get_commit}. *)
+module Commit : sig
+  type t = {
+    sha : string;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    sha:string ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
+(** An item of the response of {!val-list_starred_star}. *)
+module Starred_repository : sig
+  type t = {
+    starred_at : string;
+    repo : string;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    starred_at:string ->
+    repo:string ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
+(** Response of {!val-get_content_object}. *)
+module Content_tree : sig
+  type t = {
+    entries : (string list) option;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?entries:string list ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
+(** Response of {!val-get_content}. *)
+module Get_content_response : sig
+  type t = {
+    name : string option;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    ?name:string ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
 (** {1 Operations}
 
     Each function returns an operation, which a runner sends. *)
@@ -267,4 +329,109 @@ val list_alerts_for_repo :
   ?direction:Direction.t ->
   unit ->
   (string list) Openapi_runtime.op
+
+(** Returns a commit.
+
+{b Request:} [GET /repos/{owner}/{repo}/commits/{ref}] *)
+val get_commit :
+  owner:string ->
+  repo:string ->
+  ref:string ->
+  unit ->
+  Commit.t Openapi_runtime.op
+
+(** Asks for the response as [application/vnd.github.diff] (the request's [Accept]).
+
+Returns a commit.
+
+{b Request:} [GET /repos/{owner}/{repo}/commits/{ref}] *)
+val get_commit_diff :
+  owner:string ->
+  repo:string ->
+  ref:string ->
+  unit ->
+  string Openapi_runtime.op
+
+(** Asks for the response as [application/vnd.github.patch] (the request's [Accept]).
+
+Returns a commit.
+
+{b Request:} [GET /repos/{owner}/{repo}/commits/{ref}] *)
+val get_commit_patch :
+  owner:string ->
+  repo:string ->
+  ref:string ->
+  unit ->
+  string Openapi_runtime.op
+
+(** Asks for the response as [application/vnd.github.sha] (the request's [Accept]).
+
+Returns a commit.
+
+{b Request:} [GET /repos/{owner}/{repo}/commits/{ref}] *)
+val get_commit_sha :
+  owner:string ->
+  repo:string ->
+  ref:string ->
+  unit ->
+  string Openapi_runtime.op
+
+(** {b Request:} [GET /user/starred] *)
+val list_starred :
+  ?per_page:int ->
+  ?page:int ->
+  unit ->
+  (string Openapi_runtime.page) Openapi_runtime.op
+
+(** Asks for the response as [application/vnd.github.v3.star+json] (the request's [Accept]).
+
+{b Request:} [GET /user/starred] *)
+val list_starred_star :
+  ?per_page:int ->
+  ?page:int ->
+  unit ->
+  (Starred_repository.t Openapi_runtime.page) Openapi_runtime.op
+
+(** {b Request:} [GET /repos/{owner}/{repo}/contents/{path}] *)
+val get_content :
+  owner:string ->
+  repo:string ->
+  path:string ->
+  unit ->
+  Get_content_response.t Openapi_runtime.op
+
+(** Asks for the response as [application/vnd.github.object] (the request's [Accept]).
+
+{b Request:} [GET /repos/{owner}/{repo}/contents/{path}] *)
+val get_content_object :
+  owner:string ->
+  repo:string ->
+  path:string ->
+  unit ->
+  Content_tree.t Openapi_runtime.op
+
+(** {b Request:} [GET /repos/{owner}/{repo}/readme] *)
+val get_readme :
+  owner:string ->
+  repo:string ->
+  unit ->
+  string Openapi_runtime.op
+
+(** Asks for the response as [text/html] (the request's [Accept]).
+
+{b Request:} [GET /repos/{owner}/{repo}/readme] *)
+val get_readme_html :
+  owner:string ->
+  repo:string ->
+  unit ->
+  string Openapi_runtime.op
+
+(** Asks for the response as [text/plain] (the request's [Accept]).
+
+{b Request:} [GET /repos/{owner}/{repo}/readme] *)
+val get_readme_text :
+  owner:string ->
+  repo:string ->
+  unit ->
+  string Openapi_runtime.op
 
