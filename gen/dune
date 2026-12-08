@@ -3,7 +3,7 @@
 (library
  (name openapi_gen)
  (public_name openapi-gen)
- (modules markdown_odoc profile openapi31 alternatives normalise emit shared api_emit overrides)
+ (modules markdown_odoc profile openapi31 alternatives normalise emit shared api_emit overrides library)
  (libraries cmarkit yojson str))
 
 (executable
