@@ -18,7 +18,7 @@ let prepare ?overrides spec =
    schemas (see Shared) and the main module. Each group keeps an alias for
    each schema it uses, directly or not, as when it had its own copies
    (Github_api.Issues.Issue). *)
-let generate ?(chunk = 100) ?(strip_area = false) ~(profile : Profile.t) ~spec ~library:lib () =
+let generate ?(chunk = 100) ?(strip_area = false) ?public_name ~(profile : Profile.t) ~spec ~library:lib () =
   let open Normalise in
   let files = ref [] in
   let write f s = files := (f, s) :: !files in
@@ -163,7 +163,8 @@ let generate ?(chunk = 100) ?(strip_area = false) ~(profile : Profile.t) ~spec ~
     lib :: "api" :: List.map (fun (_, m) -> String.lowercase_ascii m) named @ List.map (fun (u, _) -> String.lowercase_ascii u) shared.units
   in
   write "dune"
-    (Printf.sprintf "(library\n (name %s)\n (modules %s)\n (libraries %s jsont ptime)\n (flags (:standard -w -a)))\n" lib
+    (Printf.sprintf "(library\n (name %s)%s\n (modules %s)\n (libraries %s jsont ptime)\n (flags (:standard -w -a)))\n" lib
+       (match public_name with Some p -> "\n (public_name " ^ p ^ ")" | None -> "")
        (String.concat " " modules) (String.concat " " ((profile.runtime_library :: profile.libraries) @ [ "openapi-runtime.runner" ])));
   {
     files = List.rev !files;

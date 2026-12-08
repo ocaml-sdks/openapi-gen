@@ -29,10 +29,13 @@ type result = {
   units : int;  (** The number of units that hold them. *)
 }
 
-val generate : ?chunk:int -> ?strip_area:bool -> profile:Profile.t -> spec:Yojson.Safe.t -> library:string -> unit -> result
+val generate :
+  ?chunk:int -> ?strip_area:bool -> ?public_name:string -> profile:Profile.t -> spec:Yojson.Safe.t -> library:string -> unit -> result
 (** [generate ~profile ~spec ~library ()] is the library [library] for
     the specification [spec], prepared by {!prepare}: one module per
     group of operations ({!Profile.t.group}), and the schemas they use,
     once, in units of at most [chunk] schemas (default 100). With
     [strip_area], component names lose Cloudflare's area prefix
-    ([dns-records_]), as {!Normalise.run} does; default: [false]. *)
+    ([dns-records_]), as {!Normalise.run} does; default: [false]. The
+    [dune] file gives the library the public name [public_name], if
+    given, so that a package installs it. *)
