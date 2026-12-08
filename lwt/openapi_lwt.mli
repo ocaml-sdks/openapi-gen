@@ -408,7 +408,10 @@ module type S = sig
         variables, as the API says ({!Openapi_runner.API.config_from_env}):
         [NOTES_TOKEN] for the README's [Notes_api.Api], for example,
         or [OPENAPI_TOKEN] for {!Openapi_runner.Default_api}. Raises
-        [Failure] when no credentials are set. Where there is no process
+        [Failure] when no credentials are set. For an API that serves some requests
+        without credentials, as GitHub does public data, [make
+        (Openapi_runner.Headers [])] is a client without them, with
+        the API's base URL and logger. Where there is no process
         environment, as in a Cloudflare Worker, pass [~getenv], a function
         that reads the variables. *)
 
