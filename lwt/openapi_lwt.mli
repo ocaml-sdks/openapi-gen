@@ -77,7 +77,7 @@ type download = {
 module type CALLS = sig
   type client
   (** What holds the credentials and the settings: a runner's
-      {!S.Client.t}. *)
+      {!Openapi_lwt.S.Client.t}. *)
 
   val run :
     ?timeout:float ->
@@ -127,7 +127,7 @@ end
 (** Getting the pages of a paginated list. *)
 module type PAGES = sig
   type client
-  (** As in {!CALLS}. *)
+  (** As in {!Openapi_lwt.CALLS}. *)
 
   type ('r, 'i) page
   (** A page of a list of ['i], from a response of type ['r]. A runner of
@@ -151,7 +151,7 @@ module type PAGES = sig
   (** [fold_pages client f acc op] requests the pages of a paginated list
       one after the other, starting with the page that [op] asks for, and
       folds [f] over them. The optional arguments are those of
-      {!CALLS.run}, for each page. *)
+      {!Openapi_lwt.CALLS.val-run}, for each page. *)
 
   val all :
     ?timeout:float ->
