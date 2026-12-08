@@ -232,7 +232,21 @@ let rec block ctx (bl : Block.t) : string list =
       buf_add_escaped b (String.concat " " (List.map Block_line.to_string lines));
       let s = String.trim (Buffer.contents b) in
       if s = "" then [] else [ s ]
-  | Block.Block_quote (q, _) -> block ctx (Block.Block_quote.block q)
+  | Block.Block_quote (q, _) -> (
+      (* GitHub's alerts, [> [!NOTE]], start with their kind. *)
+      match block ctx (Block.Block_quote.block q) with
+      | first :: rest -> (
+          let alert =
+            List.find_map
+              (fun (kind, label) ->
+                let marker = "\\[!" ^ kind ^ "\\]" in
+                if String.starts_with ~prefix:marker first then
+                  Some ("{b " ^ label ^ ":} " ^ String.trim (String.sub first (String.length marker) (String.length first - String.length marker)))
+                else None)
+              [ ("NOTE", "Note"); ("TIP", "Tip"); ("IMPORTANT", "Important"); ("WARNING", "Warning"); ("CAUTION", "Caution") ]
+          in
+          match alert with Some a -> a :: rest | None -> first :: rest)
+      | [] -> [])
   | Block.List (l, _) ->
       let tag =
         match Block.List'.type' l with `Unordered _ -> "{ul" | `Ordered _ -> "{ol"
