@@ -317,9 +317,9 @@ let search =
 
 A redirect that turns it into a `GET` (a 303) is paced by its method.
 
-Each client paces its own requests, and so do the copies made with
-`Client.with_auth` and the like. The time spent waiting does not count in
-the timeout.
+Each client paces its own requests, and shares that pacing with the
+copies made from it by `Client.with_auth` and the like. The time spent
+waiting does not count in the timeout.
 
 ## Headers and responses
 
