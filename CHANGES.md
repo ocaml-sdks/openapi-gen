@@ -49,7 +49,8 @@ runners do.
   specification without editing it.
 - The generator is also a library, `Openapi_gen`, for other front ends:
   they can generate a whole library as the command does with a profile
-  of their own, add responses of their own, use schemas defined
+  of their own, with schemas that no operation uses, such as the
+  payloads of webhooks, add responses of their own, use schemas defined
   elsewhere, and write the documentation of a group's module.
 - Generated and compiled: all 3,687 of Cloudflare's operations, all 1,288
   of GitHub's, and Stripe's and Anthropic's specifications.

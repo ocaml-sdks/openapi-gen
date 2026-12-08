@@ -27,10 +27,23 @@ type result = {
       (** The operations left out, with the file of their group. *)
   schemas : int;  (** The number of shared schemas. *)
   units : int;  (** The number of units that hold them. *)
+  schema_module : string -> string option;
+      (** The module of a component schema, by its name in the
+          specification, as the main module names it: [Some "Issue"] for
+          ["issue"]. [None] for a schema that is not generated, or that is
+          inlined where it is used, such as an alias of [string]. *)
 }
 
 val generate :
-  ?chunk:int -> ?strip_area:bool -> ?public_name:string -> profile:Profile.t -> spec:Yojson.Safe.t -> library:string -> unit -> result
+  ?chunk:int ->
+  ?strip_area:bool ->
+  ?public_name:string ->
+  ?extra:(string * string list) list ->
+  profile:Profile.t ->
+  spec:Yojson.Safe.t ->
+  library:string ->
+  unit ->
+  result
 (** [generate ~profile ~spec ~library ()] is the library [library] for
     the specification [spec], prepared by {!prepare}: one module per
     group of operations ({!Profile.t.group}), and the schemas they use,
@@ -38,4 +51,9 @@ val generate :
     [strip_area], component names lose Cloudflare's area prefix
     ([dns-records_]), as {!Normalise.run} does; default: [false]. The
     [dune] file gives the library the public name [public_name], if
-    given, so that a package installs it. *)
+    given, so that a package installs it.
+
+    [extra] adds component schemas that no operation uses, such as the
+    payloads of an OpenAPI 3.1 description's [webhooks]: each item is a
+    name, for the units that hold them, and the schemas' names. The main
+    module lists them with the others. *)

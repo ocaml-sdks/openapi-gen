@@ -26,4 +26,18 @@ let () =
   write "repos.ml" ml;
   let mli, ml = Api_emit.generate ~profile ~spec ~library:"github_api" in
   write "api.mli" mli;
-  write "api.ml" ml
+  write "api.ml" ml;
+  (* The whole library, with the payload of a webhook, which no operation
+     uses: its units, and where the schemas are. *)
+  let r = Library.generate ~extra:[ ("webhooks", [ "webhook-issues-opened" ]) ] ~profile ~spec ~library:"github_api" () in
+  let main = List.assoc "github_api.ml" r.files in
+  let b = Buffer.create 256 in
+  Printf.bprintf b "files: %s\n" (String.concat " " (List.sort compare (List.map fst r.files)));
+  List.iter
+    (fun c ->
+      Printf.bprintf b "%s: %s\n" c (match r.schema_module c with Some m -> m | None -> "none"))
+    [ "webhook-issues-opened"; "issue"; "no-such-schema" ];
+  String.split_on_char '\n' main
+  |> List.filter (fun l -> String.starts_with ~prefix:"module Webhook" l)
+  |> List.iter (fun l -> Printf.bprintf b "%s\n" l);
+  write "library.txt" (Buffer.contents b)

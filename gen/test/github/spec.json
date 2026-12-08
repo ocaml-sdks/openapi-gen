@@ -434,6 +434,46 @@
             "type": "integer"
           }
         }
+      },
+      "webhook-issues-opened": {
+        "title": "issues opened event",
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "opened"
+            ]
+          },
+          "issue": {
+            "$ref": "#/components/schemas/issue"
+          }
+        },
+        "required": [
+          "action",
+          "issue"
+        ]
+      }
+    }
+  },
+  "webhooks": {
+    "issues-opened": {
+      "post": {
+        "description": "An issue was opened.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/webhook-issues-opened"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
       }
     }
   }

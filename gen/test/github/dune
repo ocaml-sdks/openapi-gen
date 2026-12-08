@@ -3,9 +3,10 @@
 ; unchanged; the Api's headers (Accept, X-GitHub-Api-Version) and retry
 ; rules (GraphQL's rate limits); checks that answer yes or no (bool), small
 ; integers (per_page, number) beside int64 ids, an operation's own server and
-; body media type, multi-segment path parameters, and Markdown alerts.
+; body media type, multi-segment path parameters, Markdown alerts, and
+; (library.txt) the whole library with a webhook's payload.
 (rule
- (targets repos.ml repos.mli api.ml api.mli)
+ (targets repos.ml repos.mli api.ml api.mli library.txt)
  (deps spec.json)
  (action (run %{exe:gen.exe} spec.json)))
 
@@ -18,6 +19,12 @@
  (alias runtest)
  (package openapi-gen)
  (action (diff repos.mli.expected repos.mli)))
+
+; Library.generate ~extra: a webhook's payload, which no operation uses.
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action (diff library.txt.expected library.txt)))
 
 (library
  (name gen_test_github)

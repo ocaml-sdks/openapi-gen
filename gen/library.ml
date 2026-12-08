@@ -8,6 +8,7 @@ type result = {
   skipped : (string * Normalise.skipped) list;
   schemas : int;
   units : int;
+  schema_module : string -> string option;
 }
 
 let prepare ?overrides spec =
@@ -18,7 +19,7 @@ let prepare ?overrides spec =
    schemas (see Shared) and the main module. Each group keeps an alias for
    each schema it uses, directly or not, as when it had its own copies
    (Github_api.Issues.Issue). *)
-let generate ?(chunk = 100) ?(strip_area = false) ?public_name ~(profile : Profile.t) ~spec ~library:lib () =
+let generate ?(chunk = 100) ?(strip_area = false) ?public_name ?(extra = []) ~(profile : Profile.t) ~spec ~library:lib () =
   let open Normalise in
   let files = ref [] in
   let write f s = files := (f, s) :: !files in
@@ -84,9 +85,19 @@ let generate ?(chunk = 100) ?(strip_area = false) ?public_name ~(profile : Profi
         { Shared.name = group; module_name = m; roots = List.sort_uniq compare !refs; sent = !sent })
       named
   in
+  (* The extra schemas, as groups without operations, for the units'
+     names. *)
+  let components = match Option.bind (member "components" spec) (member "schemas") with Some (`Assoc l) -> l | _ -> [] in
+  let extra =
+    List.map
+      (fun (name, roots) ->
+        List.iter (fun c -> if not (List.mem_assoc c components) then failwith ("Library.generate: no schema " ^ c)) roots;
+        { Shared.name; module_name = module_name name; roots; sent = [] })
+      extra
+  in
   (* The schemas, once, in the specification's order. *)
   let reached = Hashtbl.create 1024 in
-  List.iter (fun (g : Shared.group) -> List.iter (fun c -> Hashtbl.replace reached c ()) g.roots) runs;
+  List.iter (fun (g : Shared.group) -> List.iter (fun c -> Hashtbl.replace reached c ()) g.roots) (runs @ extra);
   let names =
     match Option.bind (member "components" spec) (member "schemas") with
     | Some (`Assoc l) -> List.filter (Hashtbl.mem reached) (List.map fst l)
@@ -94,7 +105,7 @@ let generate ?(chunk = 100) ?(strip_area = false) ?public_name ~(profile : Profi
   in
   let shared =
     Shared.plan ~chunk ~strip_area ~patch_roots:(List.sort_uniq compare !patch_roots) ~profile ~spec ~used:!used
-      ~names runs
+      ~names (runs @ extra)
   in
   (* The units. *)
   List.iter
@@ -173,4 +184,5 @@ let generate ?(chunk = 100) ?(strip_area = false) ?public_name ~(profile : Profi
     skipped = List.rev !all_skipped;
     schemas = List.length shared.entries;
     units = List.length shared.units;
+    schema_module = (fun c -> match shared.module_of c with m -> Some (shared.top m) | exception (Failure _ | Not_found) -> None);
   }

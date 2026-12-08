@@ -1,0 +1,5 @@
+files: api.ml api.mli dune github_api.ml repos.ml repos.mli schemas_d9f6d092.ml schemas_d9f6d092.mli schemas_repos.ml schemas_repos.mli schemas_webhooks.ml schemas_webhooks.mli
+webhook-issues-opened: Webhook_issues_opened
+issue: Issue
+no-such-schema: none
+module Webhook_issues_opened = Schemas_webhooks.Webhook_issues_opened

@@ -955,7 +955,10 @@ and other front ends, such as Cloudflare's and Google's, are built on:
 - `Library.generate` writes a whole library, as the command does,
   with the profile it is given. `Library.prepare` reads a
   specification as the command does: overrides applied, OpenAPI 3.1
-  forms rewritten.
+  forms rewritten. `~extra` adds schemas that no operation uses, such
+  as the payloads of an OpenAPI 3.1 description's `webhooks`: GitHub's
+  SDK passes its 276 webhooks' payloads, and its own code tells their
+  events apart.
 - `Normalise.run` turns a group of operations into the generator's
   intermediate form: type definitions, operations, and the operations
   left out with the reason.
