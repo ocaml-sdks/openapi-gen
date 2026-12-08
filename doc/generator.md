@@ -848,12 +848,15 @@ that suits a plain specification.
 
 - `base_url`: a base URL of an operation's own, for APIs whose operations
   are not all on one host. Google's APIs have one per API, and one front
-  end covers many.
+  end covers many. By default, the URL of the operation's `servers`, if
+  it has no variables.
 - `reserved_paths`: whether a path parameter with `allowReserved` keeps
   its slashes, as Google's resource names do, such as
   `projects/p/topics/t`. Other characters are encoded as Google's Go
   client does. Off by default, because Cloudflare's R2 object keys
-  declare `allowReserved` and their encoding would change.
+  declare `allowReserved` and their encoding would change. A path
+  parameter marked `x-multi-segment`, as GitHub marks Git refs and file
+  paths, keeps its slashes whatever the profile.
 - `path_encoder`: the function that encodes a path parameter, for an API
   that reads some characters of a path its own way. Firestore takes a `+`
   for a space, and a `:` before the end of a document's name for the

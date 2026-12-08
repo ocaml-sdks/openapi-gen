@@ -1628,7 +1628,12 @@ let operations st ~group =
                                     pdefault;
                                     pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";
-                                    reserved = loc = Path && st.profile.reserved_paths && bool "allowReserved" p;
+                                    reserved =
+                                      loc = Path
+                                      && ((st.profile.reserved_paths && bool "allowReserved" p)
+                                         (* GitHub's mark of a parameter that spans
+                                            segments: a Git ref, a file's path. *)
+                                         || bool "x-multi-segment" p);
                                     pencoder = None;
                                     pdoc =
                                       (match str "description" p with
