@@ -109,6 +109,10 @@ type 'a response =
           [Cloudflare_runtime.result_jsont] does. *)
   | Text : string response  (** A body that is not JSON, as bytes. *)
   | Empty : unit response  (** No result: the body is ignored. *)
+  | Exists : bool response
+      (** [true] for a 2xx status and [false] for a 404, whose body is
+          ignored: GitHub's operations that check something answer 204
+          for yes and 404 for no. *)
   | Raw : raw response
       (** The response itself, for a 2xx or 3xx status. Generated
           operations that only answer with a redirect, such as a

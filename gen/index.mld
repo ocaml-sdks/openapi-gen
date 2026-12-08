@@ -40,6 +40,6 @@ such as Cloudflare's and Google's, are built on. Its interface may
 change before version 1.0. {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md#the-generator-as-a-library}The
 generator as a library} describes its entry points.
 
-{!modules: Openapi_gen.Profile Openapi_gen.Normalise Openapi_gen.Emit Openapi_gen.Api_emit
+{!modules: Openapi_gen.Library Openapi_gen.Profile Openapi_gen.Normalise Openapi_gen.Emit Openapi_gen.Api_emit
 Openapi_gen.Shared Openapi_gen.Overrides Openapi_gen.Openapi31 Openapi_gen.Alternatives
 Openapi_gen.Markdown_odoc}

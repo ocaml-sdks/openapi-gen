@@ -30,8 +30,9 @@ runners do.
   `application/json`; forms and multipart forms; merge patches
   (RFC 7396), with a constructor, `M.patch`, and the difference of two
   records, `M.patch_of`, which never send read-only members.
-- Responses: paginated lists, server-sent events, and a union by status
-  when an operation answers 2xx statuses with different schemas.
+- Responses: paginated lists, server-sent events, a union by status
+  when an operation answers 2xx statuses with different schemas, and a
+  `bool` for a `GET` that answers 204 for yes and 404 for no.
 - A path parameter with a default, such as Gmail's `userId`, whose
   default is `me`, is an optional argument.
 - A profile can choose how path parameters are encoded
@@ -45,8 +46,9 @@ runners do.
   `anthropic`, `github` and `stripe`. **Overrides** correct a
   specification without editing it.
 - The generator is also a library, `Openapi_gen`, for other front ends:
-  they can add responses of their own, use schemas defined elsewhere, and
-  write the documentation of a group's module.
+  they can generate a whole library as the command does with a profile
+  of their own, add responses of their own, use schemas defined
+  elsewhere, and write the documentation of a group's module.
 - Generated and compiled: all 3,687 of Cloudflare's operations, all 1,288
   of GitHub's, and Stripe's and Anthropic's specifications.
 

@@ -298,6 +298,9 @@ let link_next link =
 
 let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> string -> (a, error) result =
  fun ?(headers = []) op ~status body ->
+  match op.response with
+  | Exists when status = 404 -> Ok false
+  | _ ->
   let redirect = match op.response with Raw -> status >= 300 && status < 400 | _ -> false in
   (* An empty 2xx body (a 204, or a 200 declared without content beside
      one with) decodes as null. *)
@@ -310,6 +313,7 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
         | Error reason -> Error (unexpected ~status ~reason body))
     | Text -> Ok body
     | Empty -> Ok ()
+    | Exists -> Ok true
     | Raw -> Ok { status; headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v)) headers; body }
     | Link_page (t, member) -> (
         (* Lenient, as list pages: no list (or null) is an empty one. *)

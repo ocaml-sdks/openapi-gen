@@ -168,6 +168,7 @@ type response =
           parameter, and the member holding the items (or the body) *)
   | Text_response
   | Empty_response
+  | Exists_response  (** a GET's 204 (yes) or 404 (no): a [bool] *)
   | Redirect_response  (** only a 3xx (a download's Location): the raw response *)
   | Custom_response of custom
       (** written by a front end after [run], for responses no profile
@@ -1430,6 +1431,9 @@ let operations st ~group =
                 let codes = match responses with `Assoc l -> List.map fst l | _ -> [] in
                 let success c = String.length c = 3 && c.[0] = '2' in
                 let chosen = List.find_opt (fun code -> List.mem code codes) [ "200"; "201"; "202"; "2XX"; "204" ] in
+                (* A GET that answers 204 for yes and 404 for no
+                   (GitHub's "check" operations): a [bool]. *)
+                let exists = meth = "get" && List.filter success codes = [ "204" ] && List.mem "404" codes in
                 (* Another 2xx without content (GitHub's 204 when nothing
                    changed): the response is optional. *)
                 let other_empty =
@@ -1527,7 +1531,7 @@ let operations st ~group =
                 match Option.bind chosen (fun code -> member code responses) with
                 | Some r -> (
                     match member "content" (deref st r) with
-                    | None | Some (`Assoc []) -> Ok Empty_response
+                    | None | Some (`Assoc []) -> Ok (if exists then Exists_response else Empty_response)
                     | Some (`Assoc l) -> (
                         match List.find_opt (fun (ct, _) -> is_json ct) l with
                         | Some (_, c) -> (
@@ -2018,7 +2022,7 @@ let map_op f op =
       | List_page (ty, p) -> List_page (t ty, p)
       | Link_list (ty, p, m) -> Link_list (t ty, p, m)
       | Custom_response c -> Custom_response { c with custom_named = Option.map f c.custom_named }
-      | (Unit_envelope | Text_response | Empty_response | Redirect_response) as r -> r);
+      | (Unit_envelope | Text_response | Empty_response | Exists_response | Redirect_response) as r -> r);
   }
 
 (* The definitions and operations of a group. [reserved]: module names its

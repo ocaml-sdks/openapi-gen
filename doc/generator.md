@@ -507,6 +507,9 @@ The function's result is the type of the 2xx response:
   schema.
 - Any other content gives a `string`.
 - A response without content gives `unit`, as `delete` above.
+- A `GET` that answers 204 without content for yes and 404 for no, as
+  GitHub's checks do, gives a `bool`: `true` for the 204 and `false`
+  for the 404.
 - An operation that only answers with a redirect gives the raw response,
   an `Openapi_runtime.raw`, so that you can read its `Location`.
 - When other 2xx statuses come with other schemas, the result is a union
@@ -934,6 +937,10 @@ mappings. List items and map values that may be `null` are options.
 The library `openapi-gen`, module `Openapi_gen`, is what `openapi-gen`
 and other front ends, such as Cloudflare's and Google's, are built on:
 
+- `Library.generate` writes a whole library, as the command does,
+  with the profile it is given. `Library.prepare` reads a
+  specification as the command does: overrides applied, OpenAPI 3.1
+  forms rewritten.
 - `Normalise.run` turns a group of operations into the generator's
   intermediate form: type definitions, operations, and the operations
   left out with the reason.

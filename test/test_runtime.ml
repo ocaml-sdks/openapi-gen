@@ -1156,6 +1156,17 @@ let formats () =
     (dec R.base64 (enc R.base64 bytes) = Ok bytes)
     (String.concat " " (List.map (fun n -> R.base64_encode (String.sub "abcd" 0 n)) [ 0; 1; 2; 3; 4 ]))
 
+(* A GET that answers 204 for yes and 404 for no. *)
+let exists () =
+  print_endline "exists:";
+  let op = R.make ~meth:`GET ~path:"/user/starred/o/r" ~response:R.Exists () in
+  List.iter
+    (fun (status, body) ->
+      match R.of_http op ~status body with
+      | Ok b -> Printf.printf "  %d: %b\n" status b
+      | Error e -> Format.printf "  %d: %a@." status R.pp_error e)
+    [ (204, ""); (200, "{}"); (404, {|{"message":"Not Found"}|}); (401, {|{"message":"Requires authentication"}|}) ]
+
 let () =
   formats ();
   pages ();
@@ -1176,4 +1187,5 @@ let () =
   errors ();
   config ();
   log ();
-  redact ()
+  redact ();
+  exists ()

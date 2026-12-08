@@ -939,6 +939,7 @@ let response_ty env = function
   | Result_response (t, true) -> ty_atom env t ^ " option"
   | Page_response t | List_page (t, _) | Link_list (t, _, _) -> ty_atom env t ^ " " ^ env.rt ^ ".page"
   | Unit_envelope | Empty_response -> "unit"
+  | Exists_response -> "bool"
   | Text_response -> "string"
   | Redirect_response -> env.rt ^ ".raw"
   | Custom_response c -> c.custom_ty
@@ -1121,6 +1122,7 @@ let emit_op env entries mli ml (op : op) =
   | Unit_envelope -> Printf.bprintf ml "    ~response:(%s.Json %s.unit_result_jsont)\n" env.rt env.rt
   | Text_response -> Printf.bprintf ml "    ~response:%s.Text\n" env.rt
   | Empty_response -> Printf.bprintf ml "    ~response:%s.Empty\n" env.rt
+  | Exists_response -> Printf.bprintf ml "    ~response:%s.Exists\n" env.rt
   | Redirect_response -> Printf.bprintf ml "    ~response:%s.Raw\n" env.rt
   | Custom_response c -> Printf.bprintf ml "    %s\n" c.custom_args);
   Buffer.add_string ml "    ()\n\n"
@@ -1142,7 +1144,7 @@ let fallback_docs env entries ops =
       | Page_response t | List_page (t, _) | Link_list (t, _, _) ->
           Option.iter (fun m -> add m (Printf.sprintf "An item of the response of {!val-%s}." op.fn)) (named t)
       | Custom_response { custom_named = Some m; _ } -> add m (Printf.sprintf "Response of {!val-%s}." op.fn)
-      | Text_response | Empty_response | Redirect_response | Unit_envelope | Custom_response _ -> ());
+      | Text_response | Empty_response | Exists_response | Redirect_response | Unit_envelope | Custom_response _ -> ());
       List.iter
         (fun p ->
           Option.iter

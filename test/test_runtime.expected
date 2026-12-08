@@ -486,3 +486,8 @@ GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
   PUT https://h/u?upload_id=REDACTED: 308, to https://h/u?upload_id=REDACTED
   PUT https://h/u?upload_id=REDACTED&x=y: failed after 1 attempt: transport error: reset
   GET https://REDACTED@h/x?key=k
+exists:
+  204: true
+  200: true
+  404: false
+  401: HTTP 401: Requires authentication

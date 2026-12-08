@@ -184,6 +184,7 @@ type 'a response =
   | Json : 'a Jsont.t -> 'a response
   | Text : string response
   | Empty : unit response
+  | Exists : bool response
   | Raw : raw response
   | Link_page : 'a Jsont.t * string option -> 'a page response
 
