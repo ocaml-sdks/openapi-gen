@@ -1,0 +1,6 @@
+; openapi-gen-diff: what changed between two trees of generated modules,
+; for the scripts that update an SDK's specification.
+(executable
+ (name openapi_gen_diff)
+ (public_name openapi-gen-diff)
+ (package openapi-gen))

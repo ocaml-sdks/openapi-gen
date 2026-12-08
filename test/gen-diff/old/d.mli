@@ -1,0 +1,2 @@
+(** Old. *)
+val k : int

@@ -1,0 +1,20 @@
+modules removed: 1
+modules added: 1
+a.mli: -val 1 +val 1 +module 1
+sub/c.ml: -val 1 +val 1
+Example: modules: 1 removed, 1 added, 2 with values or types changed, 1 with fields or documentation changed (of 4); values: 2 removed, 2 added; types: 0 removed, 1 added
+== -v
+modules removed: 1
+  - b.mli
+modules added: 1
+  + e.mli
+a.mli: -val 1 +val 1 +module 1
+    -val g
+    +val g2
+    +module Y
+sub/c.ml: -val 1 +val 1
+    -val q
+    +val r
+fields or documentation changed:
+  d.mli
+modules: 1 removed, 1 added, 2 with values or types changed, 1 with fields or documentation changed (of 4); values: 2 removed, 2 added; types: 0 removed, 1 added

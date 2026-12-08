@@ -1,0 +1,20 @@
+; openapi-gen-diff on two small trees (old/, new/; data, not compiled): a
+; module removed and one added, values and types changed, a module in a
+; subdirectory without an interface, and one whose documentation changed.
+(rule
+ (deps
+  (source_tree old)
+  (source_tree new))
+ (action
+  (with-stdout-to
+   gen_diff.output
+   (progn
+    (run %{exe:../../gen/diff/openapi_gen_diff.exe} -name Example old new)
+    (echo "== -v\n")
+    (run %{exe:../../gen/diff/openapi_gen_diff.exe} -v old new)))))
+
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action
+  (diff gen_diff.expected gen_diff.output)))

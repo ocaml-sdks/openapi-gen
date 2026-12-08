@@ -1,0 +1,2 @@
+(** New. *)
+val k : int

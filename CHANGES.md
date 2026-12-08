@@ -59,6 +59,9 @@ runners do.
   of their own, with schemas that no operation uses, such as the
   payloads of webhooks, add responses of their own, use schemas defined
   elsewhere, and write the documentation of a group's module.
+- `openapi-gen-diff` compares two trees of generated modules: the
+  modules, values and types removed or added between two versions of a
+  specification.
 - Generated and compiled: all 3,687 of Cloudflare's operations, all 1,288
   of GitHub's, and Stripe's and Anthropic's specifications.
 

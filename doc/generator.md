@@ -706,6 +706,43 @@ optional. In a pointer, `~1` stands for `/` and `~0` for `~`, so the
 path `/v1/notes` is `/paths/~1v1~1notes`. The object the pointer names
 must exist, or the generator fails.
 
+## A new version of a specification
+
+When an API publishes a new version of its specification, the bindings
+generated from it change, and the change can break programs that use
+them. `openapi-gen-diff`, installed with openapi-gen, says how. It
+compares two directories of generated modules, such as the bindings
+before and after, and lists the modules removed or added, and for each
+module the values and the types removed or added. These are GitHub's
+GraphQL bindings before and after graphql-gen gave connections their
+`_paged` variants, shortened:
+
+```shell
+openapi-gen-diff -name GraphQL old/graphql graphql
+```
+
+<!-- $MDX skip -->
+```
+modules added: 1
+app.ml: +val 1
+...
+issue.ml: +val 20
+...
+GraphQL: modules: 0 removed, 1 added, 60 with values or types changed, 0 with fields or documentation changed (of 1866); values: 0 removed, 266 added; types: 0 removed, 0 added
+```
+
+A value removed breaks the programs that use it; a type removed and
+another added in the same module is usually a schema renamed. Changes
+inside a type, such as a new field of a record, are only counted on the
+last line: `-v` lists the modules where they are, and the names of the
+values and types. Directories are read with their subdirectories. A
+module is an `.mli` file, or an `.ml` file without one, as graphql-gen
+writes them, so the tool works for GraphQL bindings too.
+
+The Cloudflare and GitHub SDKs run it in `gen/update-spec.sh`, which
+fetches the latest specification, regenerates the bindings, and prints
+what changed, for a pull request.
+
 ## Profiles
 
 A profile is what the generator knows about an API beyond its
