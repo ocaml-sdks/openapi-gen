@@ -10,7 +10,7 @@ module Notes_eio = Openapi_eio.Make (Notes_api.Api)
 let print_titles env =
   let conn = Notes_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
   let client = Notes_eio.Client.from_env conn in
-  let notes = Notes_eio.Client.all client (Notes_api.Notes.list ()) in
+  let notes = Notes_eio.all client (Notes_api.Notes.list ()) in
   List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes
 ]}
 

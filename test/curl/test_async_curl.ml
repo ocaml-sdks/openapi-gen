@@ -50,39 +50,39 @@ let no_base_url name f =
   return ()
 
 let main () =
-  let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
-     let* () = case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET)) in
+  let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
+     let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
      let* () =
-       case "GET, ~idempotent:false" (fun () -> Openapi_async.exchange ~base_url ~idempotent:false ~auth (op `GET))
+       case "GET, ~idempotent:false" (fun () -> Openapi_async.exchange ~idempotent:false (Openapi_async.Client.make ~base_url auth) (op `GET))
      in
-     let* () = case "POST" (fun () -> Openapi_async.exchange ~base_url ~auth (op `POST)) in
-     let* () = case "PATCH" (fun () -> Openapi_async.exchange ~base_url ~auth (op `PATCH)) in
-     let* () = case "PUT" (fun () -> Openapi_async.exchange ~base_url ~auth (op `PUT)) in
-     let* () = case "DELETE" (fun () -> Openapi_async.exchange ~base_url ~auth (op `DELETE)) in
+     let* () = case "POST" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `POST)) in
+     let* () = case "PATCH" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `PATCH)) in
+     let* () = case "PUT" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `PUT)) in
+     let* () = case "DELETE" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `DELETE)) in
      let* () =
-       case "POST, ~idempotent:true" (fun () -> Openapi_async.exchange ~base_url ~idempotent:true ~auth (op `POST))
+       case "POST, ~idempotent:true" (fun () -> Openapi_async.exchange ~idempotent:true (Openapi_async.Client.make ~base_url auth) (op `POST))
      in
      let* () =
-       case "POST, an idempotent operation" (fun () -> Openapi_async.exchange ~base_url ~auth (op ~idempotent:true `POST))
+       case "POST, an idempotent operation" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op ~idempotent:true `POST))
      in
      let* () =
        case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
-           Openapi_async.exchange ~base_url ~idempotent:false ~auth (op ~idempotent:true `POST))
+           Openapi_async.exchange ~idempotent:false (Openapi_async.Client.make ~base_url auth) (op ~idempotent:true `POST))
      in
-     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange ~base_url ~auth (op `POST)) in
+     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange (Stripe.Client.make ~base_url auth) (op `POST)) in
      let* () =
-       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange ~base_url ~auth (op `POST))
+       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange (Cloudflare.Client.make ~base_url auth) (op `POST))
      in
      let* () =
        case "PUT, streamed body" (fun () ->
            Deferred.map
              ~f:(fun body -> { R.status = 200; headers = []; body })
-             (Openapi_async.upload ~base_url ~length:3 ~auth (Pipe.of_list [ "abc" ]) (op `PUT)))
+             (Openapi_async.upload ~length:3 (Openapi_async.Client.make ~base_url auth) (Pipe.of_list [ "abc" ]) (op `PUT)))
      in
-     let* () = no_base_url "run" (fun () -> Openapi_async.run ~auth (op `GET)) in
+     let* () = no_base_url "run" (fun () -> Openapi_async.run (Openapi_async.Client.make auth) (op `GET)) in
      let* () =
-       no_base_url "upload" (fun () -> Openapi_async.upload ~auth (Pipe.of_list [ "abc" ]) (op `PUT))
+       no_base_url "upload" (fun () -> Openapi_async.upload (Openapi_async.Client.make auth) (Pipe.of_list [ "abc" ]) (op `PUT))
      in
-     case "GET" (fun () -> Openapi_async.exchange ~base_url ~auth (op `GET))
+     case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET))
 
 let () = Async_unix.Thread_safe.block_on_async_exn main

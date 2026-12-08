@@ -70,6 +70,8 @@ upload, its source failing ok
 upload, its source too short ok
 upload, its source too long ok
 Link headers: two lines, REL=NEXT ok
+items, two pages ok
+a bound client's all ok
 URL with a fragment, not sent ok
 upload, negative length ok
 download, body answered early (401) error

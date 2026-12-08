@@ -103,6 +103,10 @@ let () =
   Random.self_init ();
   let id = Printf.sprintf "%08x" (Random.bits ()) in
   let auth = R.Token "unused" in
+  (* The paced APIs' clients, each of which paces its own requests, for
+     cases that follow one another. *)
+  let paced_client = Paced.Client.make ~base_url auth client in
+  let serial_client = Serial.Client.make ~base_url auth client in
   let now () = Eio.Time.now (Eio.Stdenv.clock env) in
   (* With [~via_client:true], through a client made by [Client.from_env]. *)
   let getenv base_url = function
@@ -121,13 +125,13 @@ let () =
         Printf.sprintf "ok, server saw %d request(s)"
           (match api with
           | _ when via_client ->
-              Openapi_eio.Client.run ?idempotent ~on_retry
+              Openapi_eio.run ?idempotent ~on_retry
                 (Openapi_eio.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent client)
                 op
-          | `Default -> Openapi_eio.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
-          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
-          | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op
-          | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth client op)
+          | `Default -> Openapi_eio.run ?timeout ?retry ?idempotent ~on_retry (Openapi_eio.Client.make ~base_url ?user_agent auth client) op
+          | `Github -> Github.run ?timeout ?retry ?idempotent ~on_retry (Github.Client.make ~base_url ?user_agent auth client) op
+          | `Stripe -> Stripe.run ?timeout ?retry ?idempotent ~on_retry (Stripe.Client.make ~base_url ?user_agent auth client) op
+          | `Cloudflare -> Cloudflare.run ?timeout ?retry ?idempotent ~on_retry (Cloudflare.Client.make ~base_url ?user_agent auth client) op)
       with R.Error e -> Format.asprintf "error: %a" R.pp_error e
     in
     Printf.printf "%-34s %-45s %.1fs\n%!" name outcome (now () -. t0);
@@ -171,66 +175,66 @@ let () =
     Printf.sprintf "ok, %d bytes" (String.length (Eio.Buf_read.(parse_exn take_all) d.body ~max_size:max_int))
   in
   scase "stalled 2xx body, timeout 1s" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:1. ~auth client (raw "/stall") read_all);
+      Openapi_eio.download ~timeout:1. (Openapi_eio.Client.make ~base_url auth client) (raw "/stall") read_all);
   scase "stalled error body, timeout 1s" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:1. ~retry:Openapi_eio.no_retry ~auth client (raw "/stallerr") read_all);
+      Openapi_eio.download ~timeout:1. ~retry:Openapi_eio.no_retry (Openapi_eio.Client.make ~base_url auth client) (raw "/stallerr") read_all);
   scase "download unread past its timeout" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:1. ~auth client (raw "/big") (fun d ->
+      Openapi_eio.download ~timeout:1. (Openapi_eio.Client.make ~base_url auth client) (raw "/big") (fun d ->
           Eio.Time.sleep clock 2.5;
           read_all d));
   let upload_op = R.make ~meth:`PUT ~path:("/upload/" ^ id) ~response:(R.Json hits_jsont) () in
   scase "upload of 2.5s, progressing, timeout 1s" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Openapi_eio.upload ~base_url ~timeout:1. ~auth client (slow_source ~clock ~every:0.5 ~n:5) upload_op));
+        (Openapi_eio.upload ~timeout:1. (Openapi_eio.Client.make ~base_url auth client) (slow_source ~clock ~every:0.5 ~n:5) upload_op));
   scase "upload stalling, timeout 1s" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Openapi_eio.upload ~base_url ~timeout:1. ~auth client (slow_source ~clock ~every:3. ~n:2) upload_op));
+        (Openapi_eio.upload ~timeout:1. (Openapi_eio.Client.make ~base_url auth client) (slow_source ~clock ~every:3. ~n:2) upload_op));
   scase "upload answered early (401)" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Openapi_eio.upload ~base_url ~timeout:5. ~auth client
+        (Openapi_eio.upload ~timeout:5. (Openapi_eio.Client.make ~base_url auth client)
            (Eio.Flow.string_source (String.make (320 * 65536) 'u'))
            (R.make ~meth:`PUT ~path:("/early/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "request body, accepted" (fun () ->
-      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/upload/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`PUT ~path:("/upload/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
   scase "request body answered early (401)" (fun () ->
-      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())));
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())));
   scase "request body with Content-Range" (fun () ->
-      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())));
   scase "upload with Content-Range" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Openapi_eio.upload ~base_url ~timeout:5. ~length:5000 ~auth client (slow_source ~clock ~every:0. ~n:5)
+        (Openapi_eio.upload ~timeout:5. ~length:5000 (Openapi_eio.Client.make ~base_url auth client) (slow_source ~clock ~every:0. ~n:5)
            (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())));
   (* A client without base URL, on an API with one: the API's. *)
   scase "client upload, the API's base URL" (fun () ->
       let api_base_url = Some base_url in
       let module M = Openapi_eio.Make (struct include R.Default_api let base_url = api_base_url end) in
       Printf.sprintf "ok, server saw %d bytes"
-        (M.Client.upload ~timeout:5. (M.Client.make auth client) (slow_source ~clock ~every:0. ~n:3) upload_op));
+        (M.upload ~timeout:5. (M.Client.make auth client) (slow_source ~clock ~every:0. ~n:3) upload_op));
   scase "exchange: 400 as a response" (fun () ->
-      let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~auth client (raw "/bad") in
+      let (r : R.raw) = Openapi_eio.exchange ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/bad") in
       Printf.sprintf "ok, status %d" r.status);
   scase "Log.Response: rate-limit headers" (fun () ->
       let seen = ref [] in
       let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
-      let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ()) in
+      let _ = Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url ~log auth client) (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ()) in
       Check_headers.rate_limit_headers !seen);
   scase "download, secondary limit, retried" (fun () ->
-      Github.download ~base_url ~timeout:5. ~auth client (raw "/secondary/download") read_all);
+      Github.download ~timeout:5. (Github.Client.make ~base_url auth client) (raw "/secondary/download") read_all);
   (* Redirects. *)
   case "301, same origin, credentials kept" "/r301";
   case "302, other origin, credentials gone" "/r302x";
   let body = R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' } in
   scase "POST 303, then a GET" (fun () ->
       Printf.sprintf "ok, server saw %d request(s)"
-        (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
+        (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
   scase "POST 307, the body sent again" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
+        (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())));
   case "redirect loop (at most 5)" "/loop";
   scase "302 for a Raw op, not followed" (fun () ->
-      let (r : R.raw) = Openapi_eio.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ()) in
+      let (r : R.raw) = Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ()) in
       Printf.sprintf "ok, status %d" r.status);
-  scase "download through a 302" (fun () -> Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/dl302") read_all);
+  scase "download through a 302" (fun () -> Openapi_eio.download ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/dl302") read_all);
   (* Pacing. *)
   scase "3 mutations, 0.5s apart" (fun () ->
       let t0 = now () in
@@ -238,7 +242,7 @@ let () =
       let paced = Paced.Client.make ~base_url ~timeout:5. auth client in
       let _ =
         Eio.Fiber.List.map
-          (fun i -> Paced.Client.run paced (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+          (fun i -> Paced.run paced (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
           [ 1; 2; 3 ]
       in
       let d = now () -. t0 in
@@ -249,7 +253,7 @@ let () =
       let _ =
         Eio.Fiber.List.map
           (fun i ->
-            Paced.Client.run paced
+            Paced.run paced
               (R.make ~meth:`POST ~mutation:false ~path:(Printf.sprintf "/q%d/%s" i id) ~response:(R.Json hits_jsont) ()))
           [ 1; 2; 3 ]
       in
@@ -258,7 +262,7 @@ let () =
   scase "4 reads, at most 2 at once" (fun () ->
       let peaks =
         Eio.Fiber.List.map
-          (fun _ -> Paced.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
+          (fun _ -> Paced.run ~timeout:5. paced_client (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
           [ 1; 2; 3; 4 ]
       in
       let peak = List.fold_left max 0 peaks in
@@ -267,42 +271,42 @@ let () =
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 2 do
         Eio.Fiber.fork ~sw (fun () ->
-            try Serial.download ~base_url ~timeout:5. ~auth client (raw "/big") (fun _ -> Eio.Time.sleep clock 1.5)
+            try Serial.download ~timeout:5. serial_client (raw "/big") (fun _ -> Eio.Time.sleep clock 1.5)
             with R.Error _ -> ())
       done;
       Eio.Time.sleep clock 0.5;
       Printf.sprintf "ok, server saw %d request(s)"
-        (Serial.run ~base_url ~timeout:5. ~retry:Openapi_eio.no_retry ~auth client
+        (Serial.run ~timeout:5. ~retry:Openapi_eio.no_retry serial_client
            (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "paced upload answered early (401)" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
-        (Serial.upload ~base_url ~timeout:5. ~auth client
+        (Serial.upload ~timeout:5. serial_client
            (Eio.Flow.string_source (String.make (32 * 65536) 'u'))
            (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())));
   scase "then a paced request" (fun () ->
       Printf.sprintf "ok, server saw %d request(s)"
-        (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())));
+        (Serial.run ~timeout:5. serial_client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())));
   (* Truncated bodies are transport errors (retried where allowed). *)
   let bytes s = Printf.sprintf "ok, %d bytes" (String.length s) in
   let once = Openapi_eio.no_retry in
-  scase "truncated chunked body, run" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/run")));
-  scase "short body, run" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncshort/run")));
+  scase "truncated chunked body, run" (fun () -> bytes (Openapi_eio.run ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/truncchunked/run")));
+  scase "short body, run" (fun () -> bytes (Openapi_eio.run ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/truncshort/run")));
   scase "truncated chunked body, download" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/download") read_all);
+      Openapi_eio.download ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/truncchunked/download") read_all);
   scase "short body, download" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncshort/download") read_all);
+      Openapi_eio.download ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/truncshort/download") read_all);
   scase "truncated chunked body, exchange" (fun () ->
-      let (r : R.raw) = Openapi_eio.exchange ~base_url ~timeout:5. ~retry:once ~auth client (raw "/truncchunked/exchange") in
+      let (r : R.raw) = Openapi_eio.exchange ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/truncchunked/exchange") in
       bytes r.body);
   scase "truncated body after a POST" (fun () ->
       bytes
-        (Openapi_eio.run ~base_url ~timeout:5. ~retry:once ~auth client
+        (Openapi_eio.run ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client)
            (R.make ~meth:`POST ~path:("/truncchunked/post/" ^ id) ~body:(R.Raw_body { content_type = "text/plain"; data = "hello" }) ~response:R.Text ())));
-  scase "truncated once, then retried" (fun () -> bytes (Openapi_eio.run ~base_url ~timeout:5. ~auth client (raw "/trunconce")));
+  scase "truncated once, then retried" (fun () -> bytes (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/trunconce")));
   scase "logged URL, key redacted" (fun () ->
       let urls = ref [] in
       let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
-      let _ = Openapi_eio.run ~base_url ~timeout:5. ~log ~auth client (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ()) in
+      let _ = Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url ~log auth client) (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ()) in
       Check_headers.redacted !urls);
   (* GitHub: conditional requests, per-call headers. *)
   let etag_op path = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
@@ -311,39 +315,39 @@ let () =
       let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~cache auth client in
       let poll = ref None in
       let on_response ~status:_ ~headers = poll := R.poll_interval headers in
-      let a = Openapi_eio.Client.run c (etag_op "/etag") in
-      let b = Openapi_eio.Client.run ~on_response c (etag_op "/etag") in
+      let a = Openapi_eio.run c (etag_op "/etag") in
+      let b = Openapi_eio.run ~on_response c (etag_op "/etag") in
       Check_headers.conditional a b !poll);
   scase "cache: another token, a fresh 200" (fun () ->
       let cache = R.Cache.lru () in
       let c1 = Openapi_eio.Client.make ~base_url ~timeout:5. ~cache (R.Token "a") client
       and c2 = Openapi_eio.Client.make ~base_url ~timeout:5. ~cache (R.Token "b") client in
-      let a = Openapi_eio.Client.run c1 (etag_op "/etagauth") in
-      let b = Openapi_eio.Client.run c2 (etag_op "/etagauth") in
+      let a = Openapi_eio.run c1 (etag_op "/etagauth") in
+      let b = Openapi_eio.run c2 (etag_op "/etagauth") in
       Check_headers.fresh a b);
   scase "per-call Accept header" (fun () ->
       Printf.sprintf "ok, server saw %d request(s)"
-        (Openapi_eio.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth client (etag_op "/accept")));
+        (Openapi_eio.run ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] (Openapi_eio.Client.make ~base_url auth client) (etag_op "/accept")));
   scase "download with a per-call Accept" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth client (raw "/accept/download") read_all);
+      Openapi_eio.download ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] (Openapi_eio.Client.make ~base_url auth client) (raw "/accept/download") read_all);
   scase "request target sent as built" (fun () ->
-      Check_headers.same_target id (Openapi_eio.run ~base_url ~timeout:5. ~auth client (Check_headers.target_op id)));
+      Check_headers.same_target id (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (Check_headers.target_op id)));
   (* Review fixes: schemes, header values, upload sources, Link headers,
      URLs without host. *)
   let raw_op path = R.make ~meth:`GET ~path ~response:R.Raw () in
   scase "exchange on a file:// URL" (fun () ->
       let (r : R.raw) =
-        Openapi_eio.exchange ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") ~timeout:5. ~retry:once ~auth client
+        Openapi_eio.exchange ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") auth client)
           (raw_op "/outcomes.expected")
       in
       Printf.sprintf "ok, status %d, %d bytes" r.status (String.length r.body));
   scase "redirect to file://, not followed" (fun () ->
-      let (r : R.raw) = Openapi_eio.exchange ~base_url ~follow_redirects:true ~timeout:5. ~retry:once ~auth client (raw "/tofile") in
+      let (r : R.raw) = Openapi_eio.exchange ~follow_redirects:true ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/tofile") in
       if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body));
   scase "upload, CR LF in the content type" (fun () ->
       try
         Printf.sprintf "error: sent, server saw %d bytes"
-          (Openapi_eio.upload ~base_url ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" ~auth client
+          (Openapi_eio.upload ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" (Openapi_eio.Client.make ~base_url auth client)
              (Eio.Flow.string_source "abc")
              (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ()))
       with Invalid_argument _ -> "ok, rejected");
@@ -352,7 +356,7 @@ let () =
         let t0 = now () in
         try
           Printf.sprintf "error: server saw %d bytes"
-            (Openapi_eio.upload ~base_url ~timeout:5. ~length ~auth client source
+            (Openapi_eio.upload ~timeout:5. ~length (Openapi_eio.Client.make ~base_url auth client) source
                (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
@@ -364,42 +368,48 @@ let () =
   source_case "upload, its source too short" (Eio.Flow.string_source (String.make 1000 'u')) "/upload/short/";
   source_case ~length:1000 "upload, its source too long" (Eio.Flow.string_source (String.make 2000 'u')) "/upload/long/";
   scase "Link headers: two lines, REL=NEXT" (fun () ->
-      Check_headers.pages (Openapi_eio.all ~base_url ~timeout:5. ~auth client (Check_headers.links_op id)));
+      Check_headers.pages (Openapi_eio.all ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (Check_headers.links_op id)));
+  scase "items, two pages" (fun () ->
+      Check_headers.pages
+        (List.of_seq (Openapi_eio.items ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (Check_headers.links_op id))));
+  scase "a bound client's all" (fun () ->
+      let c = Openapi_eio.bound (Openapi_eio.Client.make ~base_url auth client) in
+      Check_headers.pages (c.all ~timeout:5. (Check_headers.links_op id)));
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   scase "URL with a fragment, not sent" (fun () ->
-      Check_headers.fragment_target (Openapi_eio.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth client (Check_headers.target_op id)));
+      Check_headers.fragment_target (Openapi_eio.run ~timeout:5. (Openapi_eio.Client.make ~base_url:(base_url ^ "#frag") auth client) (Check_headers.target_op id)));
   scase "upload, negative length" (fun () ->
       try
         Printf.sprintf "error: sent, server saw %d bytes"
-          (Openapi_eio.upload ~base_url ~timeout:5. ~length:(-1) ~auth client (Eio.Flow.string_source "abc") upload_op)
+          (Openapi_eio.upload ~timeout:5. ~length:(-1) (Openapi_eio.Client.make ~base_url auth client) (Eio.Flow.string_source "abc") upload_op)
       with Invalid_argument _ -> "ok, rejected");
   let http_status status f = try "error: " ^ f () with R.Error e -> Check_headers.http_status status e in
   scase "download, body answered early (401)" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~retry:once ~auth client
+      Openapi_eio.download ~timeout:5. ~retry:once (Openapi_eio.Client.make ~base_url auth client)
         (R.make ~meth:`PUT ~path:("/early/download/" ^ id)
            ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' })
            ~response:R.Text ())
         read_all);
   scase "download, 400, long body stalled" (fun () ->
-      http_status 400 (fun () -> Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stallbig") read_all));
+      http_status 400 (fun () -> Openapi_eio.download ~timeout:1. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/stallbig") read_all));
   scase "download, 302, its body stalled" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:1. ~retry:once ~auth client (raw "/stall302") read_all);
+      Openapi_eio.download ~timeout:1. ~retry:once (Openapi_eio.Client.make ~base_url auth client) (raw "/stall302") read_all);
   scase "a paced download frees its slot" (fun () ->
-      Serial.download ~base_url ~timeout:5. ~auth client (raw "/big") (fun _ ->
+      Serial.download ~timeout:5. serial_client (raw "/big") (fun _ ->
           match
             Eio.Time.with_timeout clock 2. (fun () ->
-                Ok (Serial.run ~base_url ~timeout:5. ~auth client (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ())))
+                Ok (Serial.run ~timeout:5. serial_client (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ())))
           with
           | Ok n -> Printf.sprintf "ok, server saw %d request(s)" n
           | Error `Timeout -> "error: blocked by the download"));
   scase "client headers, with_auth" (fun () ->
       let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") client in
       let op = raw "/whoami" in
-      let a = Openapi_eio.Client.run c op in
-      let b = Openapi_eio.Client.run c (R.add_headers [ ("X-Client", "op") ] op) in
-      let d = Openapi_eio.Client.run ~headers:[ ("X-Client", "call") ] c op in
-      let e = Openapi_eio.Client.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
+      let a = Openapi_eio.run c op in
+      let b = Openapi_eio.run c (R.add_headers [ ("X-Client", "op") ] op) in
+      let d = Openapi_eio.run ~headers:[ ("X-Client", "call") ] c op in
+      let e = Openapi_eio.run (Openapi_eio.Client.with_auth c (R.Token "b")) op in
       Check_headers.client_headers [ a; b; d; e ]);
   (* A credentials provider (as in check.ml). *)
   let fresh ?(meth = `GET) ?body suffix = R.make ~meth ~path:("/fresh/" ^ id ^ suffix) ?body ~response:(R.Json hits_jsont) () in
@@ -411,40 +421,40 @@ let () =
   scase "provider: 401, renewed" (fun () ->
       let logged = ref [] in
       let p, c = with_provider ~log:(fun e -> logged := Format.asprintf "%a" R.Log.pp e :: !logged) () in
-      let n = Openapi_eio.Client.run c (fresh "") in
+      let n = Openapi_eio.run c (fresh "") in
       Check_headers.renewed ~logged:!logged p (Printf.sprintf "ok, server saw %d request(s)" n));
   scase "provider: POST 401, sent again" (fun () ->
       let p, c = with_provider () in
       let body = R.Raw_body { content_type = "application/json"; data = "{}" } in
-      let n = Openapi_eio.Client.run c (fresh ~meth:`POST ~body "-post") in
+      let n = Openapi_eio.run c (fresh ~meth:`POST ~body "-post") in
       Check_headers.renewed p (Printf.sprintf "ok, server saw %d request(s)" n));
   scase "provider: 4 at once, 1 renewal" (fun () ->
       let p, c = with_provider () in
-      let l = Eio.Fiber.List.map (fun _ -> Openapi_eio.Client.run c (fresh "-many")) [ 1; 2; 3; 4 ] in
+      let l = Eio.Fiber.List.map (fun _ -> Openapi_eio.run c (fresh "-many")) [ 1; 2; 3; 4 ] in
       Check_headers.renewed p (Printf.sprintf "ok, %d answers" (List.length l)));
   scase "provider, credentials:false" (fun () ->
       let c = Openapi_eio.Client.make ~base_url ~timeout:5. ~credentials:(fun ?rejected:_ () -> [ ("Authorization", "Bearer x") ]) (R.Token "a") client in
-      "ok, " ^ Openapi_eio.Client.run ~credentials:false c (raw "/creds/no"));
+      "ok, " ^ Openapi_eio.run ~credentials:false c (raw "/creds/no"));
   scase "provider: upload 401, not sent again" (fun () ->
       let _, c = with_provider () in
-      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.Client.upload c (slow_source ~clock ~every:0. ~n:3) (fresh ~meth:`PUT "-up")));
+      Printf.sprintf "ok, server saw %d bytes" (Openapi_eio.upload c (slow_source ~clock ~every:0. ~n:3) (fresh ~meth:`PUT "-up")));
   scase "compressed body, run" (fun () ->
       let headers = ref [] in
       let on_response ~status:_ ~headers:h = headers := h in
-      let s = Openapi_eio.run ~base_url ~timeout:5. ~on_response ~auth client (raw "/gzip/run") in
+      let s = Openapi_eio.run ~timeout:5. ~on_response (Openapi_eio.Client.make ~base_url auth client) (raw "/gzip/run") in
       Check_headers.decoded (String.length s) !headers);
   scase "compressed body, download" (fun () ->
-      Openapi_eio.download ~base_url ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] ~auth client (raw "/gzip/download") (fun d ->
+      Openapi_eio.download ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] (Openapi_eio.Client.make ~base_url auth client) (raw "/gzip/download") (fun d ->
           Check_headers.downloaded (Eio.Buf_read.(parse_exn take_all) d.body ~max_size:max_int) d.headers));
   case "URL without a host" ~retry:Openapi_eio.no_retry ~base_url:("http://:" ^ Check_headers.port base_url) "/x";
   scase "6 unread downloads, then a request" (fun () ->
       Eio.Switch.run @@ fun sw ->
       for _ = 1 to 6 do
         Eio.Fiber.fork ~sw (fun () ->
-            try Openapi_eio.download ~base_url ~timeout:5. ~auth client (raw "/big") (fun _ -> Eio.Time.sleep clock 1.5)
+            try Openapi_eio.download ~timeout:5. (Openapi_eio.Client.make ~base_url auth client) (raw "/big") (fun _ -> Eio.Time.sleep clock 1.5)
             with R.Error _ -> ())
       done;
       Eio.Time.sleep clock 0.5;
       Printf.sprintf "ok, server saw %d request(s)"
-        (Openapi_eio.run ~base_url ~timeout:5. ~retry:Openapi_eio.no_retry ~auth client
+        (Openapi_eio.run ~timeout:5. ~retry:Openapi_eio.no_retry (Openapi_eio.Client.make ~base_url auth client)
            (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))

@@ -79,13 +79,13 @@ module Notes_lwt = Openapi_lwt.Make (Notes_api.Api)
 let main () =
   let open Lwt.Syntax in
   let client = Notes_lwt.Client.from_env () in
-  let+ notes = Notes_lwt.Client.all client (Notes_api.Notes.list ()) in
+  let+ notes = Notes_lwt.all client (Notes_api.Notes.list ()) in
   List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes
 
 let run () = Lwt_main.run (main ())
 ```
 
-`Client.from_env` reads the token from `NOTES_TOKEN`, and `Client.all`
+`Client.from_env` reads the token from `NOTES_TOKEN`, and `all`
 follows the pages of the list. Failed requests are retried when that is
 safe, and `NOTES_LOG=debug` shows every request on stderr.
 

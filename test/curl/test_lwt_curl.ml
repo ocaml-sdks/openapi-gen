@@ -34,36 +34,36 @@ let case name f =
 
 let () =
   Lwt_main.run
-    (let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
-     let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
+    (let* () = case "GET" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `GET)) in
+     let* () = case "GET" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `GET)) in
      let* () =
-       case "GET, ~idempotent:false" (fun () -> Openapi_lwt.exchange ~base_url ~idempotent:false ~auth (op `GET))
+       case "GET, ~idempotent:false" (fun () -> Openapi_lwt.exchange ~idempotent:false (Openapi_lwt.Client.make ~base_url auth) (op `GET))
      in
-     let* () = case "POST" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `POST)) in
-     let* () = case "PATCH" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `PATCH)) in
-     let* () = case "PUT" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `PUT)) in
-     let* () = case "DELETE" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `DELETE)) in
+     let* () = case "POST" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `POST)) in
+     let* () = case "PATCH" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `PATCH)) in
+     let* () = case "PUT" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `PUT)) in
+     let* () = case "DELETE" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `DELETE)) in
      let* () =
-       case "POST, ~idempotent:true" (fun () -> Openapi_lwt.exchange ~base_url ~idempotent:true ~auth (op `POST))
+       case "POST, ~idempotent:true" (fun () -> Openapi_lwt.exchange ~idempotent:true (Openapi_lwt.Client.make ~base_url auth) (op `POST))
      in
      let* () =
-       case "POST, an idempotent operation" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op ~idempotent:true `POST))
+       case "POST, an idempotent operation" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op ~idempotent:true `POST))
      in
      let* () =
        case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
-           Openapi_lwt.exchange ~base_url ~idempotent:false ~auth (op ~idempotent:true `POST))
+           Openapi_lwt.exchange ~idempotent:false (Openapi_lwt.Client.make ~base_url auth) (op ~idempotent:true `POST))
      in
-     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange ~base_url ~auth (op `POST)) in
+     let* () = case "POST, an idempotency key (Stripe's rules)" (fun () -> Stripe.exchange (Stripe.Client.make ~base_url auth) (op `POST)) in
      let* () =
-       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange ~base_url ~auth (op `POST))
+       case "POST, every method retried (Cloudflare's rules)" (fun () -> Cloudflare.exchange (Cloudflare.Client.make ~base_url auth) (op `POST))
      in
      let* () =
        case "PUT, streamed body" (fun () ->
            Lwt.map
              (fun body -> { R.status = 200; headers = []; body })
-             (Openapi_lwt.upload ~base_url ~length:3 ~auth (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
+             (Openapi_lwt.upload ~length:3 (Openapi_lwt.Client.make ~base_url auth) (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
      in
-     let* () = case "GET" (fun () -> Openapi_lwt.exchange ~base_url ~auth (op `GET)) in
+     let* () = case "GET" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `GET)) in
      (* A credentials provider that raises rather than failing its promise:
         the call returns a failed promise, for run, exchange and upload. *)
      let client = Cloudflare.Client.make ~base_url ~credentials:(fun ?rejected:_ () -> failwith "no token") auth in
@@ -80,18 +80,18 @@ let () =
      let unreachable = Cloudflare.Client.make ~base_url:"http://127.0.0.1:9" ~headers:[ ("X-Client", "1") ] auth in
      let* () =
        case "with_base_url (Some _)" (fun () ->
-           Cloudflare.Client.exchange (Cloudflare.Client.with_base_url unreachable (Some base_url)) (op `GET))
+           Cloudflare.exchange (Cloudflare.Client.with_base_url unreachable (Some base_url)) (op `GET))
      in
      let* () =
        case "with_base_url None, the operation's" (fun () ->
-           Cloudflare.Client.exchange
+           Cloudflare.exchange
              (Cloudflare.Client.with_base_url unreachable None)
              (R.make ~base_url ~meth:`GET ~path:"/" ~response:R.Text ()))
      in
      Printf.printf "headers of the copy: %s\n%!"
        (String.concat ", "
           (List.map (fun (k, v) -> k ^ ": " ^ v) (Cloudflare.Client.headers (Cloudflare.Client.with_base_url unreachable None))));
-     let* () = check "provider raises: run" (fun () -> Lwt.map ignore (Cloudflare.Client.run client (op `GET))) in
-     let* () = check "provider raises: exchange" (fun () -> Lwt.map ignore (Cloudflare.Client.exchange client (op `GET))) in
+     let* () = check "provider raises: run" (fun () -> Lwt.map ignore (Cloudflare.run client (op `GET))) in
+     let* () = check "provider raises: exchange" (fun () -> Lwt.map ignore (Cloudflare.exchange client (op `GET))) in
      check "provider raises: upload" (fun () ->
-         Lwt.map ignore (Cloudflare.Client.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT))))
+         Lwt.map ignore (Cloudflare.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT))))

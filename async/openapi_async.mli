@@ -164,7 +164,7 @@ module type PAGES = sig
     client ->
     ('r, 'i) page Openapi_runtime.op ->
     'i list Deferred.t
-  (** [all client op] is the items of all the pages, as {!fold_pages} gets
+  (** [all client op] is the items of all the pages, as {!val-fold_pages} gets
       them. *)
 
   val items :
@@ -181,10 +181,9 @@ module type PAGES = sig
     ('i, exn) result Pipe.Reader.t
   (** [items client op] is the items of the pages, as they are needed: a
       page is requested when the items of the one before have been read,
-      and the first one at once. The pipe gives [Ok] items,
-      then, if a page cannot be had, [Error e] as its last element, where
-      [e] is what {!fold_pages} would raise. Closing the pipe stops the
-      requests. *)
+      and the first one at once. The pipe gives [Ok] items, then, if a
+      page cannot be had, [Error e] as its last element, where [e] is what
+      {!val-fold_pages} would raise. Closing the pipe stops the requests. *)
 end
 
 (** {1 Running operations} *)
@@ -424,7 +423,7 @@ module type S = sig
       an error, such as 308 in Google's resumable uploads. The operation's
       [response] is ignored. Only network errors and timeouts are retried,
       and redirects are not followed by default. The optional arguments are
-      those of {!run}. *)
+      those of {!val-run}. *)
 
   (** {1 Pages}
 
@@ -472,7 +471,7 @@ module type S = sig
       nothing has moved for [timeout] seconds, also when it is left unread.
       [transfer] then gives the timeout.
 
-      The optional arguments are those of {!run}, and redirects are
+      The optional arguments are those of {!val-run}, and redirects are
       followed by default. *)
 
   val upload :
@@ -524,7 +523,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      'a Deferred.t;  (** {!run} *)
+      'a Deferred.t;  (** {!val-run} *)
     exchange :
       'a.
       ?timeout:float ->
@@ -536,7 +535,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      Openapi_runtime.raw Deferred.t;  (** {!exchange} *)
+      Openapi_runtime.raw Deferred.t;  (** {!val-exchange} *)
     fold_pages :
       'a 'acc.
       ?timeout:float ->
@@ -550,7 +549,7 @@ module type S = sig
       ('acc -> 'a Openapi_runtime.page -> 'acc Deferred.t) ->
       'acc ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'acc Deferred.t;  (** {!fold_pages} *)
+      'acc Deferred.t;  (** {!val-fold_pages} *)
     all :
       'a.
       ?timeout:float ->
@@ -562,7 +561,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'a list Deferred.t;  (** {!all} *)
+      'a list Deferred.t;  (** {!val-all} *)
     items :
       'a.
       ?timeout:float ->
@@ -574,7 +573,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      ('a, exn) result Pipe.Reader.t;  (** {!items} *)
+      ('a, exn) result Pipe.Reader.t;  (** {!val-items} *)
     download :
       'a.
       ?timeout:float ->
@@ -586,7 +585,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      download Deferred.t;  (** {!download} *)
+      download Deferred.t;  (** {!val-download} *)
     upload :
       'a.
       ?timeout:float ->
@@ -597,7 +596,7 @@ module type S = sig
       ?credentials:bool ->
       string Pipe.Reader.t ->
       'a Openapi_runtime.op ->
-      'a Deferred.t;  (** {!upload} *)
+      'a Deferred.t;  (** {!val-upload} *)
   }
   (** The functions of a runner, bound to a client. *)
 

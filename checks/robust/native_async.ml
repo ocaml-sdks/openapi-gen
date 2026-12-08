@@ -41,6 +41,10 @@ let main () =
   Random.self_init ();
   let id = Printf.sprintf "%08x" (Random.bits ()) in
   let auth = R.Token "unused" in
+  (* The paced APIs' clients, each of which paces its own requests, for
+     cases that follow one another. *)
+  let paced_client = Paced.Client.make ~base_url auth in
+  let serial_client = Serial.Client.make ~base_url auth in
   (* With [~via_client:true], through a client made by [Client.from_env]. *)
   let getenv base_url = function
     | "OPENAPI_TOKEN" -> Some "unused"
@@ -57,13 +61,13 @@ let main () =
       Monitor.try_with ~extract_exn:true (fun () ->
           match api with
           | _ when via_client ->
-              Openapi_async.Client.run ?idempotent ~on_retry
+              Openapi_async.run ?idempotent ~on_retry
                 (Openapi_async.Client.from_env ~getenv:(getenv base_url) ?timeout ?retry ?user_agent ())
                 op
-          | `Default -> Openapi_async.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-          | `Github -> Github.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-          | `Stripe -> Stripe.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op
-          | `Cloudflare -> Cloudflare.run ~base_url ?timeout ?retry ?idempotent ~on_retry ?user_agent ~auth op)
+          | `Default -> Openapi_async.run ?timeout ?retry ?idempotent ~on_retry (Openapi_async.Client.make ~base_url ?user_agent auth) op
+          | `Github -> Github.run ?timeout ?retry ?idempotent ~on_retry (Github.Client.make ~base_url ?user_agent auth) op
+          | `Stripe -> Stripe.run ?timeout ?retry ?idempotent ~on_retry (Stripe.Client.make ~base_url ?user_agent auth) op
+          | `Cloudflare -> Cloudflare.run ?timeout ?retry ?idempotent ~on_retry (Cloudflare.Client.make ~base_url ?user_agent auth) op)
     in
     let outcome =
       match r with
@@ -121,17 +125,17 @@ let main () =
   in
   let* () =
     scase "stalled 2xx body, timeout 1s" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:1. ~auth (raw "/stall") in
+        let* d = Openapi_async.download ~timeout:1. (Openapi_async.Client.make ~base_url auth) (raw "/stall") in
         read_all d)
   in
   let* () =
     scase "stalled error body, timeout 1s" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:1. ~retry:Openapi_async.no_retry ~auth (raw "/stallerr") in
+        let* d = Openapi_async.download ~timeout:1. ~retry:Openapi_async.no_retry (Openapi_async.Client.make ~base_url auth) (raw "/stallerr") in
         read_all d)
   in
   let* () =
     scase "download unread past its timeout" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:1. ~auth (raw "/big") in
+        let* d = Openapi_async.download ~timeout:1. (Openapi_async.Client.make ~base_url auth) (raw "/big") in
         let* () = sleep 2.5 in
         read_all d)
   in
@@ -150,36 +154,36 @@ let main () =
   let* () =
     scase "upload of 2.5s, progressing, timeout 1s" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_async.upload ~base_url ~timeout:1. ~auth (chunks ~every:0.5 ~n:5) upload_op))
+          (Openapi_async.upload ~timeout:1. (Openapi_async.Client.make ~base_url auth) (chunks ~every:0.5 ~n:5) upload_op))
   in
   let* () =
     scase "upload stalling, timeout 1s" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_async.upload ~base_url ~timeout:1. ~auth (chunks ~every:3. ~n:2) upload_op))
+          (Openapi_async.upload ~timeout:1. (Openapi_async.Client.make ~base_url auth) (chunks ~every:3. ~n:2) upload_op))
   in
   let* () =
     scase "upload answered early (401)" (fun () ->
         let big = Pipe.of_list (List.init 320 (fun _ -> String.make 65536 'u')) in
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_async.upload ~base_url ~timeout:5. ~auth big
+          (Openapi_async.upload ~timeout:5. (Openapi_async.Client.make ~base_url auth) big
              (R.make ~meth:`PUT ~path:("/early/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "request body, accepted" (fun () ->
-        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`PUT ~path:("/upload/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())))
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`PUT ~path:("/upload/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "request body answered early (401)" (fun () ->
-        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())))
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`PUT ~path:("/early/" ^ id) ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' }) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "request body with Content-Range" (fun () ->
-        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())))
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 100-1333/5000") ] ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make 1234 'b' }) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "upload with Content-Range" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_async.upload ~base_url ~timeout:5. ~length:5000 ~auth (chunks ~every:0. ~n:5)
+          (Openapi_async.upload ~timeout:5. ~length:5000 (Openapi_async.Client.make ~base_url auth) (chunks ~every:0. ~n:5)
              (R.make ~meth:`PUT ~path:("/range/" ^ id) ~headers:[ ("Content-Range", "bytes 0-4999/8000") ] ~response:(R.Json hits_jsont) ())))
   in
   (* A client without base URL, on an API with one: the API's. *)
@@ -188,11 +192,11 @@ let main () =
         let api_base_url = Some base_url in
         let module M = Openapi_async.Make (struct include R.Default_api let base_url = api_base_url end) in
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (M.Client.upload ~timeout:5. (M.Client.make auth) (chunks ~every:0. ~n:3) upload_op))
+          (M.upload ~timeout:5. (M.Client.make auth) (chunks ~every:0. ~n:3) upload_op))
   in
   let* () =
     scase "exchange: 400 as a response" (fun () ->
-        Deferred.map ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status) (Openapi_async.exchange ~base_url ~timeout:5. ~auth (raw "/bad")))
+        Deferred.map ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status) (Openapi_async.exchange ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/bad")))
   in
   let* () =
     scase "Log.Response: rate-limit headers" (fun () ->
@@ -200,11 +204,11 @@ let main () =
         let log = function R.Log.Response { headers; _ } -> seen := headers | _ -> () in
         Deferred.map
           ~f:(fun _ -> Check_headers.rate_limit_headers !seen)
-          (Openapi_async.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
+          (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url ~log auth) (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "download, secondary limit, retried" (fun () ->
-        let* d = Github.download ~base_url ~timeout:5. ~auth (raw "/secondary/download") in
+        let* d = Github.download ~timeout:5. (Github.Client.make ~base_url auth) (raw "/secondary/download") in
         read_all d)
   in
   (* Redirects. *)
@@ -214,22 +218,22 @@ let main () =
   let* () =
     scase "POST 303, then a GET" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+          (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "POST 307, the body sent again" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
+          (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body ~response:(R.Json hits_jsont) ())))
   in
   let* () = case "redirect loop (at most 5)" "/loop" in
   let* () =
     scase "302 for a Raw op, not followed" (fun () ->
         Deferred.map ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status)
-          (Openapi_async.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())))
+          (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())))
   in
   let* () =
     scase "download through a 302" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/dl302") in
+        let* d = Openapi_async.download ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/dl302") in
         read_all d)
   in
   (* Pacing. *)
@@ -240,7 +244,7 @@ let main () =
         let client = Paced.Client.make ~base_url ~timeout:5. auth in
         let* _ =
           Deferred.List.map ~how:`Parallel [ 1; 2; 3 ] ~f:(fun i ->
-              Paced.Client.run client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
+              Paced.run client (R.make ~meth:`POST ~path:(Printf.sprintf "/m%d/%s" i id) ~response:(R.Json hits_jsont) ()))
         in
         let d = Unix.gettimeofday () -. t0 in
         return (if d >= 0.95 then "ok, 1s or more" else Printf.sprintf "error: %.2fs" d))
@@ -251,7 +255,7 @@ let main () =
         let client = Paced.Client.make ~base_url ~timeout:5. auth in
         let* _ =
           Deferred.List.map ~how:`Parallel [ 1; 2; 3 ] ~f:(fun i ->
-              Paced.Client.run client
+              Paced.run client
                 (R.make ~meth:`POST ~mutation:false ~path:(Printf.sprintf "/q%d/%s" i id) ~response:(R.Json hits_jsont) ()))
         in
         let d = Unix.gettimeofday () -. t0 in
@@ -261,61 +265,61 @@ let main () =
     scase "4 reads, at most 2 at once" (fun () ->
         let* peaks =
           Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4 ] ~f:(fun _ ->
-              Paced.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
+              Paced.run ~timeout:5. paced_client (R.make ~meth:`GET ~path:("/inflight/" ^ id) ~response:(R.Json hits_jsont) ()))
         in
         let peak = List.fold_left max 0 peaks in
         return (if peak <= 2 then Printf.sprintf "ok, %d at most" peak else Printf.sprintf "error: %d at once" peak))
   in
   let* () =
     scase "unread downloads, 1 at a time" (fun () ->
-        let* _ds = Deferred.List.map ~how:`Sequential [ 1; 2 ] ~f:(fun _ -> Serial.download ~base_url ~timeout:5. ~auth (raw "/big")) in
+        let* _ds = Deferred.List.map ~how:`Sequential [ 1; 2 ] ~f:(fun _ -> Serial.download ~timeout:5. serial_client (raw "/big")) in
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
-          (Serial.run ~base_url ~timeout:5. ~retry:Openapi_async.no_retry ~auth
+          (Serial.run ~timeout:5. ~retry:Openapi_async.no_retry serial_client
              (R.make ~meth:`GET ~path:("/x/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "paced upload answered early (401)" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes")
-          (Serial.upload ~base_url ~timeout:5. ~auth
+          (Serial.upload ~timeout:5. serial_client
              (Pipe.of_list (List.init 32 (fun _ -> String.make 65536 'u')))
              (R.make ~meth:`PUT ~path:("/early/serial/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "then a paced request" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
-          (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
+          (Serial.run ~timeout:5. serial_client (R.make ~meth:`GET ~path:("/x/serial2/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   (* Truncated bodies are transport errors (retried where allowed). *)
   let bytes s = Printf.sprintf "ok, %d bytes" (String.length s) in
   let once = Openapi_async.no_retry in
-  let* () = scase "truncated chunked body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/run"))) in
-  let* () = scase "short body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/run"))) in
+  let* () = scase "truncated chunked body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/truncchunked/run"))) in
+  let* () = scase "short body, run" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/truncshort/run"))) in
   let* () =
     scase "truncated chunked body, download" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/download") in
+        let* d = Openapi_async.download ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/truncchunked/download") in
         read_all d)
   in
   let* () =
     scase "short body, download" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncshort/download") in
+        let* d = Openapi_async.download ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/truncshort/download") in
         read_all d)
   in
   let* () =
     scase "truncated chunked body, exchange" (fun () ->
-        Deferred.map ~f:(fun (r : R.raw) -> bytes r.body) (Openapi_async.exchange ~base_url ~timeout:5. ~retry:once ~auth (raw "/truncchunked/exchange")))
+        Deferred.map ~f:(fun (r : R.raw) -> bytes r.body) (Openapi_async.exchange ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/truncchunked/exchange")))
   in
   let* () =
     scase "truncated body after a POST" (fun () ->
         Deferred.map ~f:bytes
-          (Openapi_async.run ~base_url ~timeout:5. ~retry:once ~auth
+          (Openapi_async.run ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth)
              (R.make ~meth:`POST ~path:("/truncchunked/post/" ^ id) ~body:(R.Raw_body { content_type = "text/plain"; data = "hello" }) ~response:R.Text ())))
   in
-  let* () = scase "truncated once, then retried" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~base_url ~timeout:5. ~auth (raw "/trunconce"))) in
+  let* () = scase "truncated once, then retried" (fun () -> Deferred.map ~f:bytes (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/trunconce"))) in
   let* () =
     scase "logged URL, key redacted" (fun () ->
         let urls = ref [] in
         let log = function R.Log.Request { url; _ } -> urls := url :: !urls | _ -> () in
-        Deferred.map ~f:(fun _ -> Check_headers.redacted !urls) (Openapi_async.run ~base_url ~timeout:5. ~log ~auth (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
+        Deferred.map ~f:(fun _ -> Check_headers.redacted !urls) (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url ~log auth) (R.make ~meth:`GET ~path:("/x/key/" ^ id) ~query:[ ("key", "secret"); ("a", "b") ] ~response:(R.Json hits_jsont) ())))
   in
   (* GitHub: conditional requests, per-call headers. *)
   let etag_op path = R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) () in
@@ -325,8 +329,8 @@ let main () =
         let c = Openapi_async.Client.make ~base_url ~timeout:5. ~cache auth in
         let poll = ref None in
         let on_response ~status:_ ~headers = poll := R.poll_interval headers in
-        let* a = Openapi_async.Client.run c (etag_op "/etag") in
-        let* b = Openapi_async.Client.run ~on_response c (etag_op "/etag") in
+        let* a = Openapi_async.run c (etag_op "/etag") in
+        let* b = Openapi_async.run ~on_response c (etag_op "/etag") in
         return (Check_headers.conditional a b !poll))
   in
   let* () =
@@ -334,23 +338,23 @@ let main () =
         let cache = R.Cache.lru () in
         let c1 = Openapi_async.Client.make ~base_url ~timeout:5. ~cache (R.Token "a")
         and c2 = Openapi_async.Client.make ~base_url ~timeout:5. ~cache (R.Token "b") in
-        let* a = Openapi_async.Client.run c1 (etag_op "/etagauth") in
-        let* b = Openapi_async.Client.run c2 (etag_op "/etagauth") in
+        let* a = Openapi_async.run c1 (etag_op "/etagauth") in
+        let* b = Openapi_async.run c2 (etag_op "/etagauth") in
         return (Check_headers.fresh a b))
   in
   let* () =
     scase "per-call Accept header" (fun () ->
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_async.run ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (etag_op "/accept")))
+          (Openapi_async.run ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] (Openapi_async.Client.make ~base_url auth) (etag_op "/accept")))
   in
   let* () =
     scase "download with a per-call Accept" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] ~auth (raw "/accept/download") in
+        let* d = Openapi_async.download ~timeout:5. ~headers:[ ("Accept", "application/vnd.github.raw") ] (Openapi_async.Client.make ~base_url auth) (raw "/accept/download") in
         read_all d)
   in
   let* () =
     scase "request target sent as built" (fun () ->
-        Deferred.map ~f:(Check_headers.same_target id) (Openapi_async.run ~base_url ~timeout:5. ~auth (Check_headers.target_op id)))
+        Deferred.map ~f:(Check_headers.same_target id) (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url auth) (Check_headers.target_op id)))
   in
   (* Review fixes: schemes, header values, upload sources, Link headers,
      URLs without host. *)
@@ -359,7 +363,7 @@ let main () =
     scase "exchange on a file:// URL" (fun () ->
         Deferred.map
           ~f:(fun (r : R.raw) -> Printf.sprintf "ok, status %d, %d bytes" r.status (String.length r.body))
-          (Openapi_async.exchange ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") ~timeout:5. ~retry:once ~auth
+          (Openapi_async.exchange ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust") auth)
              (raw_op "/outcomes.expected")))
   in
   let* () =
@@ -367,13 +371,13 @@ let main () =
         Deferred.map
           ~f:(fun (r : R.raw) ->
             if r.status = 302 then "ok, status 302" else Printf.sprintf "error: status %d, %d bytes" r.status (String.length r.body))
-          (Openapi_async.exchange ~base_url ~follow_redirects:true ~timeout:5. ~retry:once ~auth (raw "/tofile")))
+          (Openapi_async.exchange ~follow_redirects:true ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/tofile")))
   in
   let* () =
     scase "upload, CR LF in the content type" (fun () ->
         let* r =
           Monitor.try_with ~extract_exn:true (fun () ->
-              Openapi_async.upload ~base_url ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" ~auth
+              Openapi_async.upload ~timeout:5. ~content_type:"text/plain\r\nX-Injected: 1" (Openapi_async.Client.make ~base_url auth)
                 (Pipe.of_list [ "abc" ])
                 (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id) ~response:(R.Json hits_jsont) ()))
         in
@@ -387,7 +391,7 @@ let main () =
         let t0 = Unix.gettimeofday () in
         let* r =
           Monitor.try_with ~extract_exn:true (fun () ->
-              Openapi_async.upload ~base_url ~timeout:5. ~length ~auth chunks
+              Openapi_async.upload ~timeout:5. ~length (Openapi_async.Client.make ~base_url auth) chunks
                 (R.make ~meth:`PUT ~path:(path ^ id) ~response:(R.Json hits_jsont) ()))
         in
         match r with
@@ -407,20 +411,31 @@ let main () =
   let* () = source_case ~length:1000 "upload, its source too long" (Pipe.of_list [ String.make 2000 'u' ]) "/upload/long/" in
   let* () =
     scase "Link headers: two lines, REL=NEXT" (fun () ->
-        Deferred.map ~f:Check_headers.pages (Openapi_async.all ~base_url ~timeout:5. ~auth (Check_headers.links_op id)))
+        Deferred.map ~f:Check_headers.pages (Openapi_async.all ~timeout:5. (Openapi_async.Client.make ~base_url auth) (Check_headers.links_op id)))
+  in
+  let* () =
+    scase "items, two pages" (fun () ->
+        Deferred.map
+          (Pipe.to_list (Openapi_async.items ~timeout:5. (Openapi_async.Client.make ~base_url auth) (Check_headers.links_op id)))
+          ~f:(fun l -> Check_headers.pages (List.map (function Ok x -> x | Error e -> raise e) l)))
+  in
+  let* () =
+    scase "a bound client's all" (fun () ->
+        let c = Openapi_async.bound (Openapi_async.Client.make ~base_url auth) in
+        Deferred.map ~f:Check_headers.pages (c.all ~timeout:5. (Check_headers.links_op id)))
   in
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   let* () =
     scase "URL with a fragment, not sent" (fun () ->
         Deferred.map ~f:Check_headers.fragment_target
-          (Openapi_async.run ~base_url:(base_url ^ "#frag") ~timeout:5. ~auth (Check_headers.target_op id)))
+          (Openapi_async.run ~timeout:5. (Openapi_async.Client.make ~base_url:(base_url ^ "#frag") auth) (Check_headers.target_op id)))
   in
   let* () =
     scase "upload, negative length" (fun () ->
         let* r =
           Monitor.try_with ~extract_exn:true (fun () ->
-              Openapi_async.upload ~base_url ~timeout:5. ~length:(-1) ~auth (Pipe.of_list [ "abc" ]) upload_op)
+              Openapi_async.upload ~timeout:5. ~length:(-1) (Openapi_async.Client.make ~base_url auth) (Pipe.of_list [ "abc" ]) upload_op)
         in
         match r with
         | Ok n -> return (Printf.sprintf "error: sent, server saw %d bytes" n)
@@ -437,7 +452,7 @@ let main () =
   let* () =
     scase "download, body answered early (401)" (fun () ->
         let* d =
-          Openapi_async.download ~base_url ~timeout:5. ~retry:once ~auth
+          Openapi_async.download ~timeout:5. ~retry:once (Openapi_async.Client.make ~base_url auth)
             (R.make ~meth:`PUT ~path:("/early/download/" ^ id)
                ~body:(R.Raw_body { content_type = "application/octet-stream"; data = String.make (320 * 65536) 'u' })
                ~response:R.Text ())
@@ -446,19 +461,19 @@ let main () =
   in
   let* () =
     scase "download, 400, long body stalled" (fun () ->
-        http_status 400 (fun () -> Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stallbig")))
+        http_status 400 (fun () -> Openapi_async.download ~timeout:1. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/stallbig")))
   in
   let* () =
     scase "download, 302, its body stalled" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:1. ~retry:once ~auth (raw "/stall302") in
+        let* d = Openapi_async.download ~timeout:1. ~retry:once (Openapi_async.Client.make ~base_url auth) (raw "/stall302") in
         read_all d)
   in
   let* () =
     scase "a paced download frees its slot" (fun () ->
-        let* d = Serial.download ~base_url ~timeout:5. ~auth (raw "/big") in
+        let* d = Serial.download ~timeout:5. serial_client (raw "/big") in
         let* r =
           Clock_ns.with_timeout (Core.Time_ns.Span.of_sec 2.)
-            (Serial.run ~base_url ~timeout:5. ~auth (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ()))
+            (Serial.run ~timeout:5. serial_client (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id) ~response:(R.Json hits_jsont) ()))
         in
         Pipe.close_read d.body;
         return (match r with `Result n -> Printf.sprintf "ok, server saw %d request(s)" n | `Timeout -> "error: blocked by the download"))
@@ -467,10 +482,10 @@ let main () =
     scase "client headers, with_auth" (fun () ->
         let c = Openapi_async.Client.make ~base_url ~timeout:5. ~headers:[ ("X-Client", "client") ] (R.Token "a") in
         let op = raw "/whoami" in
-        let* a = Openapi_async.Client.run c op in
-        let* b = Openapi_async.Client.run c (R.add_headers [ ("X-Client", "op") ] op) in
-        let* d = Openapi_async.Client.run ~headers:[ ("X-Client", "call") ] c op in
-        let* e = Openapi_async.Client.run (Openapi_async.Client.with_auth c (R.Token "b")) op in
+        let* a = Openapi_async.run c op in
+        let* b = Openapi_async.run c (R.add_headers [ ("X-Client", "op") ] op) in
+        let* d = Openapi_async.run ~headers:[ ("X-Client", "call") ] c op in
+        let* e = Openapi_async.run (Openapi_async.Client.with_auth c (R.Token "b")) op in
         return (Check_headers.client_headers [ a; b; d; e ]))
   in
   (* A credentials provider (as in check.ml). *)
@@ -484,42 +499,42 @@ let main () =
     scase "provider: 401, renewed" (fun () ->
         let logged = ref [] in
         let p, c = with_provider ~log:(fun e -> logged := Format.asprintf "%a" R.Log.pp e :: !logged) () in
-        let* n = Openapi_async.Client.run c (fresh "") in
+        let* n = Openapi_async.run c (fresh "") in
         return (Check_headers.renewed ~logged:!logged p (Printf.sprintf "ok, server saw %d request(s)" n)))
   in
   let* () =
     scase "provider: POST 401, sent again" (fun () ->
         let p, c = with_provider () in
         let body = R.Raw_body { content_type = "application/json"; data = "{}" } in
-        let* n = Openapi_async.Client.run c (fresh ~meth:`POST ~body "-post") in
+        let* n = Openapi_async.run c (fresh ~meth:`POST ~body "-post") in
         return (Check_headers.renewed p (Printf.sprintf "ok, server saw %d request(s)" n)))
   in
   let* () =
     scase "provider: 4 at once, 1 renewal" (fun () ->
         let p, c = with_provider () in
-        let* l = Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4 ] ~f:(fun _ -> Openapi_async.Client.run c (fresh "-many")) in
+        let* l = Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4 ] ~f:(fun _ -> Openapi_async.run c (fresh "-many")) in
         return (Check_headers.renewed p (Printf.sprintf "ok, %d answers" (List.length l))))
   in
   let* () =
     scase "provider, credentials:false" (fun () ->
         let c = Openapi_async.Client.make ~base_url ~timeout:5. ~credentials:(fun ?rejected:_ () -> return [ ("Authorization", "Bearer x") ]) (R.Token "a") in
-        Deferred.map ~f:(fun s -> "ok, " ^ s) (Openapi_async.Client.run ~credentials:false c (raw "/creds/no")))
+        Deferred.map ~f:(fun s -> "ok, " ^ s) (Openapi_async.run ~credentials:false c (raw "/creds/no")))
   in
   let* () =
     scase "provider: upload 401, not sent again" (fun () ->
         let _, c = with_provider () in
-        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.Client.upload c (chunks ~every:0. ~n:3) (fresh ~meth:`PUT "-up")))
+        Deferred.map ~f:(Printf.sprintf "ok, server saw %d bytes") (Openapi_async.upload c (chunks ~every:0. ~n:3) (fresh ~meth:`PUT "-up")))
   in
   let* () =
     scase "compressed body, run" (fun () ->
         let headers = ref [] in
         let on_response ~status:_ ~headers:h = headers := h in
-        let* s = Openapi_async.run ~base_url ~timeout:5. ~on_response ~auth (raw "/gzip/run") in
+        let* s = Openapi_async.run ~timeout:5. ~on_response (Openapi_async.Client.make ~base_url auth) (raw "/gzip/run") in
         return (Check_headers.decoded (String.length s) !headers))
   in
   let* () =
     scase "compressed body, download" (fun () ->
-        let* d = Openapi_async.download ~base_url ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] ~auth (raw "/gzip/download") in
+        let* d = Openapi_async.download ~timeout:5. ~headers:[ ("Accept-Encoding", "gzip") ] (Openapi_async.Client.make ~base_url auth) (raw "/gzip/download") in
         let* l = Pipe.to_list d.body in
         let* t = d.transfer in
         match t with
@@ -531,11 +546,11 @@ let main () =
     scase "6 unread downloads, then a request" (fun () ->
         let* _ds =
           Deferred.List.map ~how:`Parallel [ 1; 2; 3; 4; 5; 6 ] ~f:(fun _ ->
-              Openapi_async.download ~base_url ~timeout:5. ~auth (raw "/big"))
+              Openapi_async.download ~timeout:5. (Openapi_async.Client.make ~base_url auth) (raw "/big"))
         in
         let* () = sleep 0.5 in
         Deferred.map ~f:(Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_async.run ~base_url ~timeout:5. ~retry:Openapi_async.no_retry ~auth
+          (Openapi_async.run ~timeout:5. ~retry:Openapi_async.no_retry (Openapi_async.Client.make ~base_url auth)
              (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont) ())))
   in
   Deferred.unit

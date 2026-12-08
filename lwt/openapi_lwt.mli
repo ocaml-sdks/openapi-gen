@@ -165,7 +165,7 @@ module type PAGES = sig
     client ->
     ('r, 'i) page Openapi_runtime.op ->
     'i list Lwt.t
-  (** [all client op] is the items of all the pages, as {!fold_pages} gets
+  (** [all client op] is the items of all the pages, as {!val-fold_pages} gets
       them. *)
 
   val items :
@@ -183,7 +183,7 @@ module type PAGES = sig
   (** [items client op] is the items of the pages, as they are needed: a
       page is requested when the items of the one before have been
       consumed, and nothing is requested before the first item is. Getting
-      an item fails as {!fold_pages} does when its page cannot be had. *)
+      an item fails as {!val-fold_pages} does when its page cannot be had. *)
 end
 
 (** {1 Running operations} *)
@@ -423,7 +423,7 @@ module type S = sig
       an error, such as 308 in Google's resumable uploads. The operation's
       [response] is ignored. Only network errors and timeouts are retried,
       and redirects are not followed by default. The optional arguments are
-      those of {!run}. *)
+      those of {!val-run}. *)
 
   (** {1 Pages}
 
@@ -472,7 +472,7 @@ module type S = sig
       A reader that waits longer than [timeout] between two reads gets a
       timeout.
 
-      The optional arguments are those of {!run}, and redirects are
+      The optional arguments are those of {!val-run}, and redirects are
       followed by default. *)
 
   val upload :
@@ -524,7 +524,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      'a Lwt.t;  (** {!run} *)
+      'a Lwt.t;  (** {!val-run} *)
     exchange :
       'a.
       ?timeout:float ->
@@ -536,7 +536,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      Openapi_runtime.raw Lwt.t;  (** {!exchange} *)
+      Openapi_runtime.raw Lwt.t;  (** {!val-exchange} *)
     fold_pages :
       'a 'acc.
       ?timeout:float ->
@@ -550,7 +550,7 @@ module type S = sig
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
       'acc ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'acc Lwt.t;  (** {!fold_pages} *)
+      'acc Lwt.t;  (** {!val-fold_pages} *)
     all :
       'a.
       ?timeout:float ->
@@ -562,7 +562,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'a list Lwt.t;  (** {!all} *)
+      'a list Lwt.t;  (** {!val-all} *)
     items :
       'a.
       ?timeout:float ->
@@ -574,7 +574,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'a Lwt_seq.t;  (** {!items} *)
+      'a Lwt_seq.t;  (** {!val-items} *)
     download :
       'a.
       ?timeout:float ->
@@ -586,7 +586,7 @@ module type S = sig
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      download Lwt.t;  (** {!download} *)
+      download Lwt.t;  (** {!val-download} *)
     upload :
       'a.
       ?timeout:float ->
@@ -597,7 +597,7 @@ module type S = sig
       ?credentials:bool ->
       string Lwt_stream.t ->
       'a Openapi_runtime.op ->
-      'a Lwt.t;  (** {!upload} *)
+      'a Lwt.t;  (** {!val-upload} *)
   }
   (** The functions of a runner, bound to a client. *)
 

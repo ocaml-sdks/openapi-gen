@@ -11,7 +11,7 @@ let titles () =
   let client = Notes_lwt.Client.from_env () in
   Lwt.map
     (List.map (fun (n : Notes_api.Note.t) -> n.title))
-    (Notes_lwt.Client.all client (Notes_api.Notes.list ()))
+    (Notes_lwt.all client (Notes_api.Notes.list ()))
 ]}
 
 openapi-lwt is a dune virtual library: a program links one of its

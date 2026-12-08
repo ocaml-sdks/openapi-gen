@@ -10,7 +10,7 @@ module Notes_async = Openapi_async.Make (Notes_api.Api)
 let note_titles () =
   let client = Notes_async.Client.from_env () in
   Async_kernel.Deferred.map
-    (Notes_async.Client.all client (Notes_api.Notes.list ()))
+    (Notes_async.all client (Notes_api.Notes.list ()))
     ~f:(List.map (fun (n : Notes_api.Note.t) -> n.title))
 ]}
 

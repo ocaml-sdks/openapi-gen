@@ -13,16 +13,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Runners
 
-- **Bound clients.** Running several operations with one client repeats
-  the runner and the client at each call, and `let run = Client.run
-  client` loses both the polymorphism (the value restriction) and the
-  optional arguments. `Client.bound : t -> bound` is to give a record
-  whose polymorphic fields, `run`, `all`, `fold_pages`, `exchange`,
-  `download` and `upload`, keep both: `let cf = Client.bound client in
-  cf.run ~timeout:5. op`. A record rather than a first-class module, since
-  it is an ordinary value; the cost is that `List.map cf.run ops` must be
-  written `List.map (fun op -> cf.run op) ops`. No binding operators:
-  `let* x = cf.run @@ op` is short enough.
 - **Credentials that the generated `Api` cannot express**: HTTP basic
   authentication, API keys in the query or in a cookie, and requirements
   that combine several schemes. They fall back to a bearer token from

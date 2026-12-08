@@ -101,14 +101,22 @@ runners do.
   `openapi-lwt-cohttp`, natively, and `openapi-lwt-js`, with `fetch`, for
   js_of_ocaml and wasm_of_ocaml. `openapi-eio`, natively. `openapi-async`,
   with libcurl.
-- `run`, `fold_pages`, `all`, `download`, `upload` and `exchange`, with
-  streamed request and response bodies, and per-call headers, response
-  callbacks and redirect settings.
+- `run`, `fold_pages`, `all`, `items`, `download`, `upload` and
+  `exchange`, with streamed request and response bodies, and per-call
+  headers, response callbacks and redirect settings. Each takes a client
+  first, then the operation. `items` gives the items of a paginated list
+  as they are needed: an `Lwt_seq`, a `Seq` with Eio, a pipe with Async.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
   that expire, and `Client.with_base_url` another base URL, or none, for
   URLs that a server gives. `Client.headers` gives a client's headers.
+- `bound client` binds the functions to a client, in a record whose
+  fields keep their optional arguments: `let gh = bound client in gh.run
+  op`.
+- The signatures `CALLS` and `PAGES` state the calling convention that
+  SDKs share, so that an SDK with a client of its own can check that its
+  functions follow it.
 - Names keep an acronym followed by a plural `s` or a version `v` in one
   word: `IPv4Range`, `externalIPs`, `TLSv1.2` and `TLSvQUIC` give
   `ipv4_range`, `external_ips`, `tlsv1_2` and `tlsv_quic`, not

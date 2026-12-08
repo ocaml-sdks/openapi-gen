@@ -19,15 +19,18 @@ show what changes with Eio and Async.
 ## A first request
 
 A runner is made for an API by applying `Make` to the library's `Api`
-module:
+module. A **client** holds what every request needs: the credentials,
+and optionally a base URL, a timeout, a retry policy, a logger and an
+application name for the `User-Agent`. Every function of the runner
+takes a client, then the operation:
 
 ```ocaml
 module Notes_lwt = Openapi_lwt.Make (Notes_api.Api)
 
 let print_note ~note_id =
   let open Lwt.Syntax in
-  let auth = Openapi_runner.Token (Sys.getenv "NOTES_TOKEN") in
-  let+ note = Notes_lwt.run ~auth (Notes_api.Notes.get ~note_id ()) in
+  let client = Notes_lwt.Client.make (Openapi_runner.Token (Sys.getenv "NOTES_TOKEN")) in
+  let+ note = Notes_lwt.run client (Notes_api.Notes.get ~note_id ()) in
   print_endline note.title
 ```
 
@@ -37,16 +40,13 @@ with the API's base URL, and decodes the response. The program links
 
 ## Clients and credentials
 
-A **client** holds what every request needs: the credentials, and
-optionally a base URL, a timeout, a retry policy, a logger and an
-application name for the `User-Agent`. Each runner has a `Client` module,
-with the same functions as the runner, minus these settings:
+A client is made once, and used for every request:
 
 ```ocaml
 let note_titles () =
   let open Lwt.Syntax in
   let client = Notes_lwt.Client.from_env ~user_agent:"notes-cli/1.0" () in
-  let+ notes = Notes_lwt.Client.all client (Notes_api.Notes.list ()) in
+  let+ notes = Notes_lwt.all client (Notes_api.Notes.list ()) in
   List.map (fun (n : Notes_api.Note.t) -> n.title) notes
 ```
 
@@ -155,11 +155,31 @@ arrives, so that you need not hold the whole list in memory:
 
 ```ocaml
 let count_notes client =
-  Notes_lwt.Client.fold_pages client
+  Notes_lwt.fold_pages client
     (fun n (page : _ Openapi_runtime.page) -> Lwt.return (n + List.length page.items))
     0
     (Notes_api.Notes.list ~limit:100 ())
 ```
+
+`items` gives the items one by one, as an `Lwt_seq.t`, and requests a
+page only when the items of the one before have been used. A program
+that stops early, here at the first note with a title, requests no more
+pages than it needs:
+
+```ocaml
+let first_titled client =
+  let open Lwt.Syntax in
+  let rec find notes =
+    let* node = notes () in
+    match node with
+    | Lwt_seq.Nil -> Lwt.return None
+    | Lwt_seq.Cons ((n : Notes_api.Note.t), rest) -> if n.title <> "" then Lwt.return (Some n) else find rest
+  in
+  find (Notes_lwt.items client (Notes_api.Notes.list ()))
+```
+
+When a page cannot be had, getting the next item fails, as `fold_pages`
+would.
 
 ## When a request fails
 
@@ -184,7 +204,7 @@ Failures raise `Openapi_runner.Error`, also available as
 ```ocaml
 let delete_note client ~note_id =
   Lwt.catch
-    (fun () -> Notes_lwt.Client.run client (Notes_api.Notes.delete ~note_id ()))
+    (fun () -> Notes_lwt.run client (Notes_api.Notes.delete ~note_id ()))
     (function
       | Openapi_runner.Error (Status { status = 404; _ }) -> Lwt.return ()
       | e -> Lwt.fail e)
@@ -200,7 +220,7 @@ note's JSON:
 ```ocaml
 let save_note client ~note_id file =
   let open Lwt.Syntax in
-  let* d = Notes_lwt.Client.download client (Notes_api.Notes.get ~note_id ()) in
+  let* d = Notes_lwt.download client (Notes_api.Notes.get ~note_id ()) in
   Lwt_io.with_file ~mode:Output file (fun oc -> Lwt_stream.iter_s (Lwt_io.write oc) d.body)
 ```
 
@@ -234,14 +254,15 @@ is 0, the runner waits that long, if it is at most 60 s. If the server
 asks for longer, the request fails at once with `Rate_limited`. Each
 attempt times out after 60 s.
 
-Every runner function takes `?timeout`, in seconds, and `?retry`.
+A client's `?timeout`, in seconds, and `?retry` apply to all its
+requests, and every runner function takes them too, for one call.
 `Openapi_runner.Retry.make` builds a retry policy, and
 `Notes_lwt.no_retry` turns retries off:
 
 ```ocaml
 let patient = Openapi_runner.Retry.make ~max_retries:5 ~max_delay:30. ()
 
-let all_notes client = Notes_lwt.Client.all ~timeout:120. ~retry:patient client (Notes_api.Notes.list ())
+let all_notes client = Notes_lwt.all ~timeout:120. ~retry:patient client (Notes_api.Notes.list ())
 ```
 
 `?idempotent` says whether a request may be sent again after a failure
@@ -267,7 +288,7 @@ keep the method and body, and 303 becomes a `GET`. Credentials are only
 sent along when the redirect stays on the same scheme, host and port.
 Only `http` and `https` locations are followed.
 
-`run`, `fold_pages` and `all` follow redirects, except for operations
+`run`, `fold_pages`, `all` and `items` follow redirects, except for operations
 that only answer with one, such as GitHub's downloads: their result is
 the redirect, whose `Location` is the answer. `download` follows them
 too, `exchange` does not, and `upload` never does. `?follow_redirects`
@@ -296,14 +317,14 @@ let search =
 
 A redirect that turns it into a `GET` (a 303) is paced by its method.
 
-Each client paces its own requests. The functions without a client share
-one pacing for each runner made by `Make`. The time spent waiting does
-not count in the timeout.
+Each client paces its own requests, and so do the copies made with
+`Client.with_auth` and the like. The time spent waiting does not count in
+the timeout.
 
 ## Headers and responses
 
-Every runner function takes `?headers`, which replace the operation's
-headers of the same names. With GitHub, `~headers:[ ("Accept",
+Every runner function takes `?headers`, which replace the headers of the
+same names that the operation and the client would send. With GitHub, `~headers:[ ("Accept",
 "application/vnd.github.raw") ]` asks for a file's raw contents.
 
 `?on_response` sees the status and headers of every response. GitHub
@@ -314,7 +335,7 @@ asks clients that poll its notifications or events to wait as long as
 let list_with_interval client =
   let interval = ref None in
   let on_response ~status:_ ~headers = interval := Openapi_runner.poll_interval headers in
-  Lwt.map (fun notes -> (notes, !interval)) (Notes_lwt.Client.run ~on_response client (Notes_api.Notes.list ()))
+  Lwt.map (fun notes -> (notes, !interval)) (Notes_lwt.run ~on_response client (Notes_api.Notes.list ()))
 ```
 
 **Conditional requests.** A client made with a cache sends
@@ -323,7 +344,7 @@ and decodes the stored answer when the server replies `304 Not
 Modified`. GitHub does not count such replies against its primary rate
 limit.
 Entries are per URL and request headers, so per token. Only `run`,
-`fold_pages` and `all` use the cache.
+`fold_pages`, `all` and `items` use the cache.
 
 ```ocaml
 let cached_client token = Notes_lwt.Client.make ~cache:(Openapi_runner.Cache.lru ()) (Openapi_runner.Token token)
@@ -334,7 +355,7 @@ let cached_client token = Notes_lwt.Client.make ~cache:(Openapi_runner.Cache.lru
 Set `NOTES_LOG=debug`, with the API's prefix, to see every request on
 stderr, or `NOTES_LOG=info` to see only retries and failures. To handle
 the events yourself, pass `~log`, a function that receives
-`Openapi_runner.Log.event`s, to a client or a runner function.
+`Openapi_runner.Log.event`s, to `Client.make`.
 
 The runners' log events never contain request headers, so they never
 contain credentials sent in headers. In URLs, the values of query parameters that usually
@@ -375,7 +396,7 @@ unless the server ignores it, as servers do:
 `Sys.set_signal Sys.sigpipe Sys.Signal_ignore`.
 
 The libcurl backends ask for compressed responses for `run`,
-`fold_pages` and `all`, whose results they decode; the headers that
+`fold_pages`, `all` and `items`, whose results they decode; the headers that
 `on_response` sees there still describe the encoded body
 (`Content-Encoding`, `Content-Length`). `exchange` and
 `download` hand over the body as the server sent it, so that its
@@ -387,8 +408,8 @@ libcurl's environment variables name, such as `https_proxy` and
 
 ## Eio
 
-`Openapi_eio` runs the same operations in direct style. Its functions
-take a value made from Eio's network and clock:
+`Openapi_eio` runs the same operations in direct style. Its clients
+hold a connection context, made from Eio's network and clock:
 
 ```ocaml
 module Notes_eio = Openapi_eio.Make (Notes_api.Api)
@@ -396,7 +417,7 @@ module Notes_eio = Openapi_eio.Make (Notes_api.Api)
 let print_titles env =
   let conn = Notes_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
   let client = Notes_eio.Client.from_env conn in
-  let notes = Notes_eio.Client.all client (Notes_api.Notes.list ()) in
+  let notes = Notes_eio.all client (Notes_api.Notes.list ()) in
   List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes
 ```
 
@@ -404,8 +425,9 @@ Pass it the environment of `Eio_main.run`. TLS is done by tls-eio, in
 OCaml, and certificates are checked against the system's CA
 certificates; `?authenticator` changes that. With `download`, you read
 the body inside the function you pass, which is cancelled if nothing is
-read for `timeout` seconds. Mind the `tls.tracing` logs described in
-[Logs](#logs).
+read for `timeout` seconds. `items` gives a `Seq.t`, which requests a
+page when the sequence reaches it, and raises when the page cannot be
+had. Mind the `tls.tracing` logs described in [Logs](#logs).
 
 ## Async
 
@@ -417,13 +439,66 @@ module Notes_async = Openapi_async.Make (Notes_api.Api)
 let note_titles () =
   let client = Notes_async.Client.from_env () in
   Async_kernel.Deferred.map
-    (Notes_async.Client.all client (Notes_api.Notes.list ()))
+    (Notes_async.all client (Notes_api.Notes.list ()))
     ~f:(List.map (fun (n : Notes_api.Note.t) -> n.title))
 ```
 
 Errors are raised to the current monitor: catch them with
 `Async.Monitor.try_with ~extract_exn:true`. Streamed bodies are
 `string Pipe.Reader.t`s, and closing the pipe aborts the transfer.
+`items` gives a pipe of results: the items, each as `Ok`, then `Error`
+if a page cannot be had. Closing it stops the requests.
+
+## Bound clients
+
+Code that runs many operations with one client repeats the client at
+each call. `let run = Notes_lwt.run client` would not do: the function
+it gives loses its optional arguments, and works at one type only.
+`bound` binds the functions to a client once, in a record:
+
+```ocaml
+let rename_all client ~title =
+  let open Lwt.Syntax in
+  let notes = Notes_lwt.bound client in
+  let* all = notes.all (Notes_api.Notes.list ()) in
+  Lwt_list.iter_s
+    (fun (n : Notes_api.Note.t) ->
+      Lwt.map ignore (notes.run ~timeout:10. (Notes_api.Notes.update ~note_id:n.id ~body:{ n with title } ())))
+    all
+```
+
+Its fields, `run`, `exchange`, `fold_pages`, `all`, `items`, `download`
+and `upload`, take the same arguments as the runner's functions, minus
+the client, and `notes.client` is the client. A field is not a function
+name, though: `List.map notes.run ops` is refused, and must be written
+`List.map (fun op -> notes.run op) ops`.
+
+## SDKs with a client of their own
+
+An SDK can wrap a runner in a client of its own, to hold settings that
+the API needs, such as Google Cloud's project and location. Its functions
+should still read like the runners': the client first, then the
+operation, with the same optional arguments in the same order. Each
+runner states that convention in two signatures: `CALLS`, for `run`, and
+`PAGES`, for `fold_pages`, `all` and `items`, over the SDK's own type of
+pages. A test in the SDK checks that its functions follow them, so that a
+difference breaks its build:
+
+```ocaml
+module type CHECK = sig
+  module Client : sig
+    type t
+  end
+
+  include Openapi_lwt.CALLS with type client := Client.t
+  include Openapi_lwt.PAGES with type client := Client.t and type ('r, 'i) page := 'i Openapi_runtime.page
+end
+
+module _ : CHECK = Notes_lwt
+```
+
+Here the check is on a runner itself, which follows both. An SDK names
+its own client and page types instead.
 
 ## GraphQL
 

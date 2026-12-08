@@ -45,7 +45,7 @@ let () =
   Lwt_main.run
     (Lwt.catch
        (fun () ->
-         let* d = Anthropic.Client.download client op in
+         let* d = Anthropic.download client op in
          Printf.printf "HTTP %d, %s\n" d.status
            (Option.value ~default:"?"
               (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Some v else None) d.headers));

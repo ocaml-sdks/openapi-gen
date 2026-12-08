@@ -138,13 +138,13 @@ module Notes_lwt = Openapi_lwt.Make (Notes_api.Api)
 let print_titles () =
   let open Lwt.Syntax in
   let client = Notes_lwt.Client.from_env () in
-  let* notes = Notes_lwt.Client.all client (Notes_api.Notes.list ~limit:50 ()) in
+  let* notes = Notes_lwt.all client (Notes_api.Notes.list ~limit:50 ()) in
   List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes;
   Lwt.return ()
 ```
 
 `Client.from_env` reads a token from `NOTES_TOKEN`, a name that `Api`
-takes from the library's name. `Client.all` requests page after page
+takes from the library's name. `all` requests page after page
 until it has the whole list. The program must also link a backend of
 `openapi-lwt`, such as `openapi-lwt-curl`. [Running
 operations](runners.md) covers runners, errors and retries.
