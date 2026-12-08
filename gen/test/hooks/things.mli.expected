@@ -74,17 +74,25 @@ end
 
     Each function returns an operation, which a runner sends. *)
 
-(** {b Request:} [GET /things/{id}] *)
+(** {b Request:} [GET /things/{id}]
+
+@param x_tags Tags, in one header. *)
 val get :
   id:string ->
+  ?x_tags:string list ->
   unit ->
   Thing.t Openapi_runtime.op
 
-(** {b Request:} [GET /things] *)
+(** {b Request:} [GET /things]
+
+{b Sends:} [x-features: listing-2026,paging-2026], followed by the values of [x_features].
+
+@param x_features Optional features. *)
 val list :
   ?max_results:int ->
   ?ids:int list ->
   ?limit:int ->
+  ?x_features:string list ->
   unit ->
   (Thing.t list) Openapi_runtime.op
 
@@ -94,7 +102,9 @@ val publish :
   unit ->
   unit Openapi_runtime.op
 
-(** {b Request:} [GET /count] *)
+(** {b Request:} [GET /count]
+
+{b Sends:} [x-features: counting-2026]. *)
 val count :
   unit ->
   int Openapi_runtime.op

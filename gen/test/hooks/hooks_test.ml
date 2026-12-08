@@ -78,3 +78,17 @@ let () =
       let show = function Some (u : R.Uint32.t) -> R.Uint32.to_string u | None -> "-" in
       Printf.printf "  members: asn %s, limit %s\n" (show t.asn) (show t.limit)
   | Error e -> Printf.printf "  error %s\n" e
+
+(* Headers that operations always send (Profile.operation_headers), before
+   the values of a parameter of the same name; a header's list is one
+   comma-separated value. *)
+let () =
+  print_endline "operation headers:";
+  let show op =
+    let r = R.to_http ~base_url:"https://api.example/v1" ~auth op in
+    String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) (List.filter (fun (k, _) -> k <> "User-Agent") r.headers))
+  in
+  Printf.printf "  list: %s\n" (show (T.list ()));
+  Printf.printf "  list, with features: %s\n" (show (T.list ~x_features:[ "extra"; "more" ] ()));
+  Printf.printf "  count: %s\n" (show (T.count ()));
+  Printf.printf "  get, tags: %s\n" (show (T.get ~id:"a" ~x_tags:[ "a"; "b" ] ()))

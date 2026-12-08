@@ -1,6 +1,7 @@
 (* A front end with Anthropic's profile, as Anthropic's SDK has
    (ocaml-sdks/anthropic): the version header, the key from
-   ANTHROPIC_API_KEY in x-api-key, the events of streamed messages, retry
+   ANTHROPIC_API_KEY in x-api-key, the beta features that operations
+   require, the events of streamed messages, retry
    rules as its official SDKs' and a 10-minute timeout. gen SPEC writes
    messages.ml(i), models.ml(i), files.ml(i) and api.ml(i). *)
 
@@ -12,6 +13,14 @@ let profile =
     api = "the Anthropic API";
     spec = "Anthropic's OpenAPI specification";
     client_headers = [ ("anthropic-version", "2023-06-01") ];
+    (* The beta features an operation requires, before those given in its
+       anthropic-beta parameter. *)
+    operation_headers =
+      (fun o ->
+        match Profile.member "x-anthropic-beta-required" o.operation with
+        | Some (`List (_ :: _ as l)) ->
+            [ ("anthropic-beta", String.concat "," (List.filter_map (function `String f -> Some f | _ -> None) l)) ]
+        | _ -> []);
     env = Some "ANTHROPIC";
     credentials = Some [ ("ANTHROPIC_API_KEY", Header "x-api-key") ];
     (* The events of streamed messages (stream: true), which the

@@ -22,3 +22,8 @@ zero defaults:
 parameter formats:
   https://api.example/v1/things?maxResults=3&ids=1&ids=2&limit=5
   members: asn 4294967295, limit 7
+operation headers:
+  list: x-features: listing-2026,paging-2026
+  list, with features: x-features: listing-2026,paging-2026,extra,more
+  count: x-features: counting-2026
+  get, tags: x-tags: a,b

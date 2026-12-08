@@ -110,6 +110,12 @@ type t = {
       (** Header parameters the client sends with every request (an API
           version), with their value: left out of the operations (lowercase
           names), and sent by the generated [Api]. *)
+  operation_headers : operation -> (string * string) list;
+      (** Headers that an operation always sends, with their value, such
+          as the [anthropic-beta] features that Anthropic's operations
+          require ([x-anthropic-beta-required]). If the operation has a
+          header parameter of the same name, the values given to it
+          follow, comma-separated. Default: none. *)
   env : string option;
       (** The prefix of the environment variables of the generated [Api]
           (NAME_TOKEN, NAME_BASE_URL, NAME_LOG); default: from the library's
@@ -468,6 +474,7 @@ let default =
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
     client_headers = [];
+    operation_headers = (fun _ -> []);
     env = None;
     credentials = None;
     retry_rules = None;

@@ -48,6 +48,12 @@ runners do.
   (`Profile.path_encoder`), such as with `Openapi_runtime.path_strict`,
   which keeps only the unreserved characters and slashes, as Firestore's
   document names need.
+- A profile can give headers that an operation always sends
+  (`Profile.operation_headers`), before the values of a header parameter
+  of the same name, such as the `anthropic-beta` features that
+  Anthropic's operations require.
+- A header parameter that takes a list sends one comma-separated header,
+  as OpenAPI's `simple` style says, not one header per value.
 - A generated `Api` module: the base URL, credentials from environment
   variables, and the client headers, retry rules, pacing and default
   timeout that the profile gives. The runners' clients take their

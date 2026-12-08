@@ -25,6 +25,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-tags",
+            "in": "header",
+            "required": false,
+            "description": "Tags, in one header.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -73,6 +85,18 @@
             "schema": {
               "$ref": "#/components/schemas/Limit"
             }
+          },
+          {
+            "name": "x-features",
+            "in": "header",
+            "required": false,
+            "description": "Optional features.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -89,7 +113,11 @@
               }
             }
           }
-        }
+        },
+        "x-required-features": [
+          "listing-2026",
+          "paging-2026"
+        ]
       }
     },
     "/{name}:publish": {
@@ -134,7 +162,10 @@
               }
             }
           }
-        }
+        },
+        "x-required-features": [
+          "counting-2026"
+        ]
       }
     },
     "/{document}:commit": {

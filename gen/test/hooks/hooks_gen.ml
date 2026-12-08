@@ -9,7 +9,9 @@
    whose absence stands for their zero value ([x-zero-default]) need no
    hook. The module's doc is the driver's ([Emit.generate ~header]).
    [uint32] parameters are [int]s ([Profile.param_formats], as gcloud's,
-   which checks their range), members [Uint32.t]s. *)
+   which checks their range), members [Uint32.t]s. Operations send the
+   features they need in [x-features] ([Profile.operation_headers], from
+   [x-required-features], as Anthropic's [anthropic-beta]). *)
 open Openapi_gen
 
 let profile =
@@ -28,6 +30,12 @@ let profile =
         | "integer", "uint32" ->
             Some { ocaml = "int"; codec = "Jsont.int"; to_text = "Stdlib.string_of_int"; zero = Some "0" }
         | _ -> None);
+    operation_headers =
+      (fun o ->
+        match Profile.member "x-required-features" o.operation with
+        | Some (`List l) ->
+            [ ("x-features", String.concat "," (List.filter_map (function `String f -> Some f | _ -> None) l)) ]
+        | _ -> []);
   }
 
 let () =

@@ -924,6 +924,14 @@ that suits a plain specification.
   `Profile.operation`, the parameter's name, and whether the parameter
   keeps its slashes. By default, it returns `None`, and the parameter is
   encoded as one segment, or as `reserved_paths` says.
+- `operation_headers`: headers that an operation always sends. Many of
+  Anthropic's operations work only with a beta feature named in the
+  `anthropic-beta` header, which the specification gives as
+  `x-anthropic-beta-required`. Its profile reads that extension and
+  returns `[ ("anthropic-beta", "managed-agents-2026-04-01") ]`. When the
+  operation has a header parameter of the same name, the values given to
+  it come after, comma-separated, so a caller can still add features. By
+  default, there are none.
 
 **The generated code**
 

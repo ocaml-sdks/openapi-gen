@@ -207,6 +207,7 @@ type op = {
   accept : string option;
       (** the media type it asks for ([Accept]): one of the others that its
           response may have, besides JSON (see [alternative_responses]) *)
+  fixed_headers : (string * string) list;  (** [Profile.operation_headers] *)
 }
 
 type skipped = { sk_fn : string; sk_meth : string; sk_path : string; reason : string }
@@ -1673,7 +1674,11 @@ let operations st ~group =
                                     pty;
                                     prequired = (bool "required" p || loc = Path) && pdefault = None;
                                     pdefault;
-                                    pexplode = (match member "explode" p with Some (`Bool b) -> b | _ -> true);
+                                    (* A header's list is one comma-separated value
+                                       (style simple), whatever [explode]. *)
+                                    pexplode =
+                                      loc <> Header
+                                      && (match member "explode" p with Some (`Bool b) -> b | _ -> true);
                                     pdeep = str "style" p = Some "deepObject";
                                     reserved =
                                       loc = Path
@@ -1748,6 +1753,7 @@ let operations st ~group =
                       extra_docs = st.profile.docs o;
                       merge_patch;
                       accept = None;
+                      fixed_headers = st.profile.operation_headers profile_op;
                     }
                   in
                   let alternative (mt, suffix, response) =

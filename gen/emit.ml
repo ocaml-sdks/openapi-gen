@@ -996,6 +996,13 @@ let op_doc ?patch (op : op) =
            ^ match op.fixed_query with
              | [] -> ""
              | q -> "?" ^ String.concat "&" (List.map (fun (k, v) -> if v = "" then k else k ^ "=" ^ v) q))) ]
+    @ List.map
+        (fun (name, v) ->
+          Printf.sprintf "{b Sends:} %s%s" (Markdown_odoc.code_span (name ^ ": " ^ v))
+            (match List.find_opt (fun p -> p.loc = Header && String.lowercase_ascii p.wire_name = String.lowercase_ascii name) op.params with
+            | Some p -> Printf.sprintf ", followed by the values of [%s]." p.label
+            | None -> "."))
+        op.fixed_headers
     @ op.extra_docs
     @
     match patch with
@@ -1090,10 +1097,24 @@ let emit_op env entries mli ml (op : op) =
         content_type @ [ Printf.sprintf "[ (\"Accept\", %S) ]" mt ]
     | _ -> content_type
   in
-  if header_params <> [] || content_type <> [] then
+  (* The profile's headers come first, and the values of a parameter of
+     the same name after them. *)
+  let same name p = String.lowercase_ascii p.wire_name = String.lowercase_ascii name in
+  let fixed =
+    List.map
+      (fun (name, v) ->
+        match List.find_opt (same name) header_params with
+        | Some p ->
+            Printf.sprintf "[ (%S, Stdlib.String.concat \",\" (%S :: Stdlib.List.map Stdlib.snd (%s))) ]" name v
+              (param_code env entries p)
+        | None -> Printf.sprintf "[ (%S, %S) ]" name v)
+      op.fixed_headers
+  in
+  let others = List.filter (fun p -> not (List.exists (fun (n, _) -> same n p) op.fixed_headers)) header_params in
+  let headers = content_type @ fixed @ List.map (param_code env entries) others in
+  if headers <> [] then
     Printf.bprintf ml "    ~headers:(Stdlib.List.concat [\n%s    ])\n"
-      (String.concat ""
-         (List.map (fun c -> "      " ^ c ^ ";\n") (content_type @ List.map (param_code env entries) header_params)));
+      (String.concat "" (List.map (fun c -> "      " ^ c ^ ";\n") headers));
   (match op.body with
   | Some (Json_body _) when patch <> None ->
       Printf.bprintf ml "    ~body:(%s.Json_body (%s.patch_jsont, body))\n" env.rt (Option.get patch)
