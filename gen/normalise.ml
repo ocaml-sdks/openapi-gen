@@ -660,6 +660,19 @@ let int_prim ~(profile : Profile.t) ~format ~maximum =
       | Some m when m > 1073741823. -> Prim Int64
       | _ -> ( match profile.integer with `Int64 -> Prim Int64 | `Int -> Prim Int))
 
+(* The type [ty] of the parameter or member [name], whose schema is [s],
+   with an int for an int64 that the profile says is small
+   ([Profile.small_integer]) and that neither a format nor a maximum
+   makes an int64. *)
+let small_integer ~(profile : Profile.t) ~name schema ty =
+  let fits =
+    profile.small_integer name
+    && (match member "format" schema with Some (`String ("int64" | "uint64")) -> false | _ -> true)
+    && match member "maximum" schema with Some (`Int m) -> m <= 1073741823 | Some (`Float m) -> m <= 1073741823. | _ -> true
+  in
+  let rec go = function Prim Int64 -> Prim Int | Nullable t -> Nullable (go t) | t -> t in
+  if fits then go ty else ty
+
 let is_simple st j =
   let j = deref st j in
   if scalar_union st j <> None then true
@@ -828,7 +841,7 @@ and fields_of st ~parent ~required props =
       let schemas = (s :: union_wrappers st s) @ [ target ] in
       let doc = List.find_map (str "description") schemas in
       let example = List.find_map (member "example") schemas in
-      let ty = ty_of st ~hint:(parent ^ "_" ^ snake k) s in
+      let ty = small_integer ~profile:st.profile ~name:k target (ty_of st ~hint:(parent ^ "_" ^ snake k) s) in
       acc
       @ [ {
             json_name = k;
@@ -1590,7 +1603,10 @@ let operations st ~group =
                             match (loc, str "name" p) with
                             | Some loc, Some wire_name ->
                                 let s = Option.value ~default:(`Assoc []) (member "schema" p) in
-                                let pty = ty_of ~param:true st ~hint:(hint ^ "_" ^ snake wire_name) s in
+                                let pty =
+                                  small_integer ~profile:st.profile ~name:wire_name (deref st s)
+                                    (ty_of ~param:true st ~hint:(hint ^ "_" ^ snake wire_name) s)
+                                in
                                 (* A path parameter with a default, of a
                                    string or integer type, is optional. *)
                                 let pdefault =

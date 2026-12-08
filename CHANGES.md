@@ -21,7 +21,8 @@ runners do.
   The library's main module gives access to every group and schema, such
   as `Github_api.Issue`.
 - Types: dates and times as Ptime values; `int64`, `uint32` and Stripe's
-  Unix times; tagged and untagged unions; recursive types; enums, with
+  Unix times, with a profile's small integers kept `int`s (GitHub's
+  `per_page` and issue numbers); tagged and untagged unions; recursive types; enums, with
   the documentation and deprecation of their values.
 - Groups of members of which at most one is present, marked
   `x-oneof` (protocol buffers' `oneof`), are one field of a variant type:

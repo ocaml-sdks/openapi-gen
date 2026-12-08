@@ -153,6 +153,13 @@ type t = {
           natively, but 32 with js_of_ocaml and 31 with wasm_of_ocaml), or
           an [int64]. [int32] included, as wasm_of_ocaml's ints do not hold
           it. *)
+  small_integer : string -> bool;
+      (** Parameters and members, by name, whose integers are OCaml [int]s
+          whatever [integer] says, unless their format or maximum says
+          otherwise: values that are small by nature, such as page sizes
+          and page numbers ([per_page], [page]), or GitHub's issue numbers
+          ([number], [issue_number]), so that a member and the parameter
+          it is passed to have the same type. Default: none. *)
   base_url : spec:json -> json -> string option;
       (** The base URL an operation carries ([op.base_url]), from the
           specification and the operation object, for APIs whose operations
@@ -456,6 +463,7 @@ let default =
     formats = standard_formats;
     param_formats = (fun ~typ:_ ~format:_ -> None);
     integer = `Int;
+    small_integer = (fun _ -> false);
     base_url = (fun ~spec:_ _ -> None);
     reserved_paths = false;
     path_encoder = (fun _ ~name:_ ~reserved:_ -> None);
@@ -491,6 +499,12 @@ let github =
     spec = "GitHub's OpenAPI description";
     (* Its ids are integers without format, beyond 2^30 already. *)
     integer = `Int64;
+    (* Page sizes and numbers, issue and pull request numbers (as
+       go-github, whose ids only are int64s), and dates. *)
+    small_integer =
+      (fun n ->
+        List.mem n [ "per_page"; "page"; "number"; "year"; "month"; "day"; "run_attempt"; "pr"; "pull_request" ]
+        || String.ends_with ~suffix:"_number" n);
     (* GitHub's rules (its 403 rate limits, at least a minute after a
        secondary limit without Retry-After), and GraphQL's rate limits too
        (a 200 with errors). *)

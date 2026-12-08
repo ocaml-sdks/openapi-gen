@@ -397,7 +397,11 @@ response with it. So integers become:
 - An `int` when their format does not say otherwise, `int32` included.
   The `github` profile makes them `int64`s, because GitHub's ids are
   already beyond 2<sup>30</sup>. `--int64` does the same with any
-  profile, for programs compiled to JavaScript or WebAssembly.
+  profile, for programs compiled to JavaScript or WebAssembly. A
+  profile's `small_integer` names the parameters and members that stay
+  `int`s all the same: with the `github` profile, page sizes and
+  numbers, and the numbers of issues and pull requests, so that
+  `~per_page:100` and `~issue_number:issue.number` read as they should.
 - An `int64` for the formats `int64` and `uint64`, and when the
   `maximum` is beyond 2<sup>30</sup>. Decoding accepts a JSON number or a
   decimal string. Beyond 2<sup>53</sup>, a JSON number decodes to the
