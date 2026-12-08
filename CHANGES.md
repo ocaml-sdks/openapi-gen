@@ -28,7 +28,8 @@ runners do.
   `x-oneof` (protocol buffers' `oneof`), are one field of a variant type:
   `expiration : expiration option`, with `Expire_time` and `Ttl`.
 - Request bodies: JSON, with its own `Content-Type` when it cannot be
-  `application/json`; forms and multipart forms; merge patches
+  `application/json`; raw bytes, with `?content_type` when their type is
+  `application/octet-stream`; forms and multipart forms; merge patches
   (RFC 7396), with a constructor, `M.patch`, and the difference of two
   records, `M.patch_of`, which never send read-only members.
 - Responses: paginated lists, server-sent events, a union by status

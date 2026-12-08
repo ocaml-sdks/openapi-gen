@@ -488,7 +488,10 @@ The body is the argument `~body`. Its type depends on the media type:
 - **A form**, `multipart/form-data` or
   `application/x-www-form-urlencoded`, takes a record with a field for
   each form field, and a `make` function.
-- **Anything else** is raw bytes: a `string`.
+- **Anything else** is raw bytes: a `string`. A body of the generic
+  type `application/octet-stream` also takes its media type,
+  `?content_type`, such as `application/zip` for a GitHub release
+  asset.
 
 In a form, a scalar is a text part. A string with `format: binary` is a
 file part, an `Openapi_runtime.Multipart.file`: bytes, with an optional
@@ -539,6 +542,12 @@ A list paginated by the `Link` response header, as GitHub's, is a page
 too, when the operation declares that header. Its body is the list, or
 an object whose one array member is the list, such as GitHub's
 `{total_count, workflow_runs}`.
+
+An operation whose `servers` give a URL of its own, without
+variables, is sent there rather than to the API's base URL: GitHub's
+release assets go to `https://uploads.github.com`. A client with a base
+URL of its own, such as one from `GITHUB_BASE_URL`, sends it there all
+the same.
 
 When the generator cannot handle an operation, it leaves it out. It
 prints the operation and the reason, and lists them in the group's

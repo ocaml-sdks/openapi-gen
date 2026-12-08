@@ -164,7 +164,9 @@ type t = {
       (** The base URL an operation carries ([op.base_url]), from the
           specification and the operation object, for APIs whose operations
           are not all on one host (Google's: one root URL per API); [None]:
-          the API's ([Api.base_url]). *)
+          the API's ([Api.base_url]). Default: the URL of the operation's
+          own [servers], when it has no variables (GitHub's
+          [https://uploads.github.com]). *)
   reserved_paths : bool;
       (** Path parameters with [allowReserved] keep their slashes
           (Google's resource names, [projects/p/topics/t]), encoded by
@@ -418,6 +420,17 @@ let path_scope ~name path =
    to [application/json]). *)
 let content_type_merge_patch o = List.mem "application/merge-patch+json" o.content_types
 
+(* The URL of an operation's own server, when its [servers] give one
+   without variables (GitHub's uploads.github.com). *)
+let operation_server ~spec:_ o =
+  match member "servers" o with
+  | Some (`List (s :: _)) -> (
+      match str "url" s with
+      | Some u when (String.starts_with ~prefix:"https://" u || String.starts_with ~prefix:"http://" u) && not (String.contains u '{') ->
+          Some u
+      | _ -> None)
+  | _ -> None
+
 (* A plain OpenAPI specification: one group per tag (the first one), or,
    without tags, per first segment of the path; names from operationIds;
    responses as they are. *)
@@ -464,7 +477,7 @@ let default =
     param_formats = (fun ~typ:_ ~format:_ -> None);
     integer = `Int;
     small_integer = (fun _ -> false);
-    base_url = (fun ~spec:_ _ -> None);
+    base_url = operation_server;
     reserved_paths = false;
     path_encoder = (fun _ ~name:_ ~reserved:_ -> None);
     merge_patch = content_type_merge_patch;

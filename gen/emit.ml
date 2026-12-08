@@ -959,6 +959,14 @@ let public_path env m =
       | Some i -> env.canonical (String.sub m (i + 1) (String.length m - i - 1))
       | None -> None)
 
+(* A raw body of a generic type ([application/octet-stream]: GitHub's
+   release assets) takes its own media type, [?content_type], unless a
+   parameter has that name. *)
+let content_type_arg (op : op) =
+  match op.body with
+  | Some (Raw_body "application/octet-stream") -> not (List.exists (fun p -> p.label = "content_type") op.params)
+  | _ -> false
+
 (* [patch m v]: how the docs name item [v] of module [m] (the operation's
    body). *)
 let op_doc ?patch (op : op) =
@@ -978,6 +986,7 @@ let op_doc ?patch (op : op) =
       op.params
     (* An operation may leave its body out (an optional one without a
        schema or fields): no [~body], no [@param body]. *)
+    @ (if content_type_arg op then [ "@param content_type The body's media type. Default: [application/octet-stream]." ] else [])
     @ match (op.body, md op.body_doc) with Some _, Some d -> [ "@param body " ^ d ] | _ -> []
   in
   let meta =
@@ -1021,6 +1030,7 @@ let emit_op env entries mli ml (op : op) =
     @ (match op.body with
       | Some (Json_body _) when patch <> None -> [ "body:" ^ Option.get patch ^ ".patch" ]
       | Some (Json_body t) -> [ "body:" ^ ty_s env t ]
+      | Some (Raw_body _) when content_type_arg op -> [ "?content_type:string"; "body:string" ]
       | Some (Raw_body _) -> [ "body:string" ]
       | Some (Multipart_body m | Form_body m) -> [ "body:" ^ m ^ ".t" ]
       | None -> [])
@@ -1048,7 +1058,10 @@ let emit_op env entries mli ml (op : op) =
            | Some (d, _) -> Printf.sprintf "?(%s = %s)" p.label d
            | None -> (if p.prequired then "~" else "?") ^ p.label)
          ordered
-      @ (match op.body with Some _ -> [ "~body" ] | None -> [])
+      @ (match op.body with
+        | Some _ when content_type_arg op -> [ "?(content_type = \"application/octet-stream\")"; "~body" ]
+        | Some _ -> [ "~body" ]
+        | None -> [])
       @ [ "()" ])
   in
   Printf.bprintf ml "let %s %s =\n" op.fn params_pat;
@@ -1079,6 +1092,8 @@ let emit_op env entries mli ml (op : op) =
   | Some (Json_body _) when patch <> None ->
       Printf.bprintf ml "    ~body:(%s.Json_body (%s.patch_jsont, body))\n" env.rt (Option.get patch)
   | Some (Json_body t) -> Printf.bprintf ml "    ~body:(%s.Json_body (%s, body))\n" env.rt (codec env t)
+  | Some (Raw_body _) when content_type_arg op ->
+      Printf.bprintf ml "    ~body:(%s.Raw_body { content_type; data = body })\n" env.rt
   | Some (Raw_body ct) -> Printf.bprintf ml "    ~body:(%s.Raw_body { content_type = %S; data = body })\n" env.rt ct
   | Some (Multipart_body m) -> Printf.bprintf ml "    ~body:(%s.Multipart_body (%s.to_parts body))\n" env.rt m
   | Some (Form_body m) -> Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" env.rt m
