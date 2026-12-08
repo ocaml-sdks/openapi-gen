@@ -24,9 +24,31 @@ let () =
   in
   deploy 201 {|{"id":42,"ref":"main"}|};
   deploy 202 {|{"message":"Auto-merged main into topic-branch on deployment."}|};
-  match R.of_http (G.Repos.get ~owner:"o" ~repo:"r" ()) ~status:200 {|{"id":1,"ref":"x"}|} with
+  (match R.of_http (G.Repos.get ~owner:"o" ~repo:"r" ()) ~status:200 {|{"id":1,"ref":"x"}|} with
   | Ok d -> Printf.printf "get: %s (the single-2xx case)\n" d.ref
-  | Error e -> Format.printf "get: %a@." R.pp_error e
+  | Error e -> Format.printf "get: %a@." R.pp_error e);
+  let request op =
+    let r = R.to_http ~base_url:(Option.value op.Openapi_runtime.base_url ~default:"https://api.github.com") ~auth:(R.Token "t") op in
+    Printf.printf "%s %s%s\n" r.meth r.url
+      (match op.body with Some (Raw_body { content_type; _ }) -> " (" ^ content_type ^ ")" | _ -> "")
+  in
+  (* Small integers are ints ([per_page], [number]); others int64s. *)
+  request (G.Repos.list_issues ~owner:"o" ~repo:"r" ~per_page:100 ~page:2 ~since:5_000_000_000L ());
+  (match R.of_http (G.Repos.list_issues ~owner:"o" ~repo:"r" ()) ~status:200 {|[{"id":5000000000,"number":7}]|} with
+  | Ok [ (i : G.Repos.Issue.t) ] -> Printf.printf "issue %d, id %Ld\n" i.number i.id
+  | Ok _ -> print_endline "issues?!"
+  | Error e -> Format.printf "issues: %a@." R.pp_error e);
+  (* Slashes kept, another host, a body's own media type. *)
+  request (G.Repos.get_ref ~owner:"o" ~repo:"r" ~ref:"heads/main" ());
+  request (G.Repos.upload_release_asset ~owner:"o" ~repo:"r" ~release_id:1L ~name:"a.zip" ~content_type:"application/zip" ~body:"PK" ());
+  request (G.Repos.upload_release_asset ~owner:"o" ~repo:"r" ~release_id:1L ~name:"a.bin" ~body:"" ());
+  (* Yes or no. *)
+  List.iter
+    (fun (status, body) ->
+      match R.of_http (G.Repos.check_starred ~owner:"o" ~repo:"r" ()) ~status body with
+      | Ok b -> Printf.printf "starred %d: %b\n" status b
+      | Error e -> Format.printf "starred %d: %a@." status R.pp_error e)
+    [ (204, ""); (404, {|{"message":"Not Found"}|}); (401, {|{"message":"Requires authentication"}|}) ]
 
 let () =
   let r = R.to_http ~base_url:"https://api.github.com" ~auth:(R.with_headers G.Api.headers (R.Token "t")) (G.Repos.get ~owner:"o" ~repo:"r" ()) in

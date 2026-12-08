@@ -88,6 +88,25 @@ module Create_deployment_response : sig
   (** JSON codec. *)
 end
 
+(** An item of the response of {!val-list_issues}. *)
+module Issue : sig
+  type t = {
+    id : int64;
+    number : int;
+    comments : int64 option;
+  }
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val make :
+    id:int64 ->
+    number:int ->
+    ?comments:int64 ->
+    unit ->
+    t
+  (** A {!type-t}, from its fields. *)
+end
+
 (** {1 Operations}
 
     Each function returns an operation, which a runner sends. *)
@@ -113,4 +132,46 @@ val get :
   repo:string ->
   unit ->
   Deployment.t Openapi_runtime.op
+
+(** {b Request:} [GET /user/starred/{owner}/{repo}] *)
+val check_starred :
+  owner:string ->
+  repo:string ->
+  unit ->
+  bool Openapi_runtime.op
+
+(** Lists issues.
+
+{b Note:} Pull requests are issues too.
+
+{b Request:} [GET /repos/{owner}/{repo}/issues] *)
+val list_issues :
+  owner:string ->
+  repo:string ->
+  ?per_page:int ->
+  ?page:int ->
+  ?since:int64 ->
+  unit ->
+  (Issue.t list) Openapi_runtime.op
+
+(** {b Request:} [POST /repos/{owner}/{repo}/releases/{release_id}/assets]
+
+@param content_type The body's media type. Default: [application/octet-stream]. *)
+val upload_release_asset :
+  owner:string ->
+  repo:string ->
+  release_id:int64 ->
+  name:string ->
+  ?content_type:string ->
+  body:string ->
+  unit ->
+  Issue.t Openapi_runtime.op
+
+(** {b Request:} [GET /repos/{owner}/{repo}/git/ref/{ref}] *)
+val get_ref :
+  owner:string ->
+  repo:string ->
+  ref:string ->
+  unit ->
+  Issue.t Openapi_runtime.op
 

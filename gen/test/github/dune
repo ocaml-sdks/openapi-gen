@@ -1,7 +1,9 @@
 ; The github profile: operations answering other 2xx statuses with other
 ; schemas (a union by status: Success, Created, Accepted), the single-2xx case
 ; unchanged; the Api's headers (Accept, X-GitHub-Api-Version) and retry
-; rules (GraphQL's rate limits).
+; rules (GraphQL's rate limits); checks that answer yes or no (bool), small
+; integers (per_page, number) beside int64 ids, an operation's own server and
+; body media type, multi-segment path parameters, and Markdown alerts.
 (rule
  (targets repos.ml repos.mli api.ml api.mli)
  (deps spec.json)

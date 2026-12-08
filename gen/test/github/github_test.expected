@@ -4,6 +4,14 @@ stats 204: no content
 deployment 201: Created 42
 deployment 202: Accepted, Auto-merged main into topic-branch on deployment.
 get: x (the single-2xx case)
+GET https://api.github.com/repos/o/r/issues?per_page=100&page=2&since=5000000000
+issue 7, id 5000000000
+GET https://api.github.com/repos/o/r/git/ref/heads/main
+POST https://uploads.github.com/repos/o/r/releases/1/assets?name=a.zip (application/zip)
+POST https://uploads.github.com/repos/o/r/releases/1/assets?name=a.bin (application/octet-stream)
+starred 204: true
+starred 404: false
+starred 401: HTTP 401: Requires authentication
 accept: application/vnd.github+json
 x-github-api-version: 2022-11-28
 with the credentials' Accept: Accept: application/vnd.github.raw+json
