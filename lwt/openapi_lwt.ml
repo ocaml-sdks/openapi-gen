@@ -407,83 +407,147 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?
           | `Ok v -> Lwt.return v
           | `Error (e, _) -> fail e))
 
-module type S = sig
-  exception Error of R.error
+module type CALLS = sig
+  type client
 
-  type retry = R.Retry.t = {
+  val run :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    'a Openapi_runtime.op ->
+    'a Lwt.t
+end
+
+module type PAGES = sig
+  type client
+  type ('r, 'i) page
+
+  val fold_pages :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('acc -> ('r, 'i) page -> 'acc Lwt.t) ->
+    'acc ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'acc Lwt.t
+
+  val all :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'i list Lwt.t
+
+  val items :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'i Lwt_seq.t
+end
+
+module type S = sig
+  exception Error of Openapi_runner.error
+
+  type retry = Openapi_runner.Retry.t = {
     max_retries : int;
     initial_delay : float;
     max_delay : float;
     max_retry_after : float;
+
     rate_limit_delay : float option;
+
   }
 
   val default_retry : retry
+
   val no_retry : retry
+
   val sleep : float -> unit Lwt.t
+
   val now : unit -> float
 
-  val run :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
-    'a R.op ->
-    'a Lwt.t
+  module Client : sig
+    type t
+
+    type credentials = ?rejected:(string * string) list -> unit -> (string * string) list Lwt.t
+
+    val make :
+      ?base_url:string ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(Openapi_runner.Log.event -> unit) ->
+      ?user_agent:string ->
+      ?cache:Openapi_runner.Cache.t ->
+      ?headers:(string * string) list ->
+      ?credentials:credentials ->
+      Openapi_runner.auth ->
+      t
+
+    val from_env :
+      ?getenv:(string -> string option) ->
+      ?timeout:float ->
+      ?retry:retry ->
+      ?log:(Openapi_runner.Log.event -> unit) ->
+      ?user_agent:string ->
+      ?cache:Openapi_runner.Cache.t ->
+      ?headers:(string * string) list ->
+      unit ->
+      t
+
+    val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> Openapi_runner.Config.t -> t
+
+    val config : t -> Openapi_runner.Config.t
+
+    val with_auth : t -> Openapi_runner.auth -> t
+
+    val with_credentials : t -> credentials -> t
+
+    val with_base_url : t -> string option -> t
+
+    val headers : t -> (string * string) list
+  end
+
+  include CALLS with type client := Client.t
 
   val exchange :
-    ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
-    'a R.op ->
-    R.raw Lwt.t
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    Client.t ->
+    'a Openapi_runtime.op ->
+    Openapi_runtime.raw Lwt.t
 
-  val fold_pages :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
-    ('acc -> 'a R.page -> 'acc Lwt.t) ->
-    'acc ->
-    'a R.page R.op ->
-    'acc Lwt.t
-
-  val all :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
-    'a R.page R.op ->
-    'a list Lwt.t
+  include PAGES with type client := Client.t and type ('r, 'i) page := 'i Openapi_runtime.page
 
   type nonrec download = download = {
     status : int;
@@ -493,153 +557,126 @@ module type S = sig
   }
 
   val download :
-    ?base_url:string ->
     ?timeout:float ->
     ?retry:retry ->
     ?idempotent:bool ->
     ?follow_redirects:bool ->
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
-    'a R.op ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    Client.t ->
+    'a Openapi_runtime.op ->
     download Lwt.t
 
   val upload :
-    ?base_url:string ->
     ?timeout:float ->
     ?content_type:string ->
     ?length:int ->
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?log:(R.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:R.auth ->
+    ?credentials:bool ->
+    Client.t ->
     string Lwt_stream.t ->
-    'a R.op ->
+    'a Openapi_runtime.op ->
     'a Lwt.t
 
-  module Io : R.IO with type 'a t = 'a Lwt.t
-
-  module Client : sig
-    type t
-
-    type nonrec credentials = credentials
-
-    val make :
-      ?base_url:string ->
-      ?timeout:float ->
-      ?retry:retry ->
-      ?log:(R.Log.event -> unit) ->
-      ?user_agent:string ->
-      ?cache:R.Cache.t ->
-      ?headers:(string * string) list ->
-      ?credentials:credentials ->
-      R.auth ->
-      t
-
-    val from_env :
-      ?getenv:(string -> string option) ->
-      ?timeout:float ->
-      ?retry:retry ->
-      ?log:(R.Log.event -> unit) ->
-      ?user_agent:string ->
-      ?cache:R.Cache.t ->
-      ?headers:(string * string) list ->
-      unit ->
-      t
-
-    val of_config : ?cache:R.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> R.Config.t -> t
-    val config : t -> R.Config.t
-    val with_auth : t -> R.auth -> t
-    val with_credentials : t -> credentials -> t
-    val with_base_url : t -> string option -> t
-    val headers : t -> (string * string) list
-
-    val run :
+  type bound = {
+    client : Client.t;
+    run :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
-      'a R.op ->
-      'a Lwt.t
-
-    val exchange :
+      'a Openapi_runtime.op ->
+      'a Lwt.t;
+    exchange :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
-      'a R.op ->
-      R.raw Lwt.t
-
-    val fold_pages :
+      'a Openapi_runtime.op ->
+      Openapi_runtime.raw Lwt.t;
+    fold_pages :
+      'a 'acc.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
-      ('acc -> 'a R.page -> 'acc Lwt.t) ->
+      ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
       'acc ->
-      'a R.page R.op ->
-      'acc Lwt.t
-
-    val all :
+      'a Openapi_runtime.page Openapi_runtime.op ->
+      'acc Lwt.t;
+    all :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
-      'a R.page R.op ->
-      'a list Lwt.t
-
-    val download :
+      'a Openapi_runtime.page Openapi_runtime.op ->
+      'a list Lwt.t;
+    items :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
       ?follow_redirects:bool ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
-      'a R.op ->
-      download Lwt.t
-
-    val upload :
+      'a Openapi_runtime.page Openapi_runtime.op ->
+      'a Lwt_seq.t;
+    download :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      'a Openapi_runtime.op ->
+      download Lwt.t;
+    upload :
+      'a.
       ?timeout:float ->
       ?content_type:string ->
       ?length:int ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?credentials:bool ->
-      t ->
       string Lwt_stream.t ->
-      'a R.op ->
-      'a Lwt.t
-  end
+      'a Openapi_runtime.op ->
+      'a Lwt.t;
+  }
 
-  module Runner : R.RUNNER with module Io = Io and type client = Client.t
+  val bound : Client.t -> bound
+
+  module Io : Openapi_runner.IO with type 'a t = 'a Lwt.t
+
+  module Runner : Openapi_runner.RUNNER with module Io = Io and type client = Client.t
 end
+
 
 (* An API's instance: its default base URL, logger, User-Agent and
    environment. *)
@@ -664,27 +701,9 @@ module Make (A : R.API) = struct
   (* Log events with the API's secrets out of their URLs. *)
   let redact log = R.Log.redacting A.log_redact log
 
-  (* The pacing of the functions without client. *)
-  let limiter = make_limiter A.pacing
   (* An operation without a base URL of its own has the API's. *)
   let api_op (op : _ R.op) = match op.base_url with Some _ -> op | None -> { op with base_url = A.base_url }
   let auth_of auth = R.with_headers A.headers auth
-
-  let run ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?log ?user_agent ~auth op =
-    run_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) (api_op op)
-
-  let exchange ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?log ?user_agent ~auth op =
-    exchange_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) (api_op op)
-
-  let fold_pages ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?log ?user_agent ~auth f acc op =
-    fold_pages_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) f acc (api_op op)
-
-  let all ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?log ?user_agent ~auth op =
-    all_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) (api_op op)
 
   type nonrec download = download = {
     status : int;
@@ -692,14 +711,6 @@ module Make (A : R.API) = struct
     body : string Lwt_stream.t;
     close : unit -> unit;
   }
-
-  let download ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?log ?user_agent ~auth op =
-    download_with_log ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter ~rules
-      ~log:(redact (A.log log)) ~agent ?user_agent ~auth:(auth_of auth) (api_op op)
-
-  let upload ?base_url ?timeout ?content_type ?length ?headers ?on_response ?log ?user_agent ~auth chunks op =
-    upload_with_log ?base_url ?timeout ?content_type ?length ?headers ?on_response ~limiter ~rules ~log:(redact (A.log log)) ~agent
-      ?user_agent ~auth:(auth_of auth) chunks (api_op op)
 
   (* For code written once for every runner. *)
 
@@ -765,37 +776,162 @@ module Make (A : R.API) = struct
     (* The credentials of a call: none at all with [~credentials:false]. *)
     let auth c credentials = auth_of (if credentials then c.config.auth else R.Headers [])
     let provider c credentials = if credentials then c.provider else None
-
-    let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
-      run_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c credentials) (client_op c op)
-
-    let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
-      exchange_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c credentials) (client_op c op)
-
-    let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c f acc op =
-      fold_pages_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c credentials) f acc (client_op c op)
-
-    let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
-      all_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c credentials) (client_op c op)
-
-    let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) c op =
-      download_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ~retry:(retry c r) ?idempotent
-        ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-        ~auth:(auth c credentials) (client_op c op)
-
-    let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) c chunks op =
-      upload_with_log ?provider:(provider c credentials) ?base_url:c.config.base_url ~timeout:(timeout c t) ?content_type ?length ?headers ?on_response
-        ~limiter:c.limiter
-        ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(auth c credentials) chunks (client_op c op)
   end
+
+  let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
+    run_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
+
+  let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
+    exchange_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
+
+  let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) f
+      acc op =
+    fold_pages_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) f acc (Client.client_op c op)
+
+  let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
+    all_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
+
+  (* A page is requested when the sequence reaches it. *)
+  let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =
+    let rec from op () =
+      Lwt.bind (run ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op) (fun (p : _ R.page) ->
+          let rest = match R.next_page op p with Some op -> from op | None -> Lwt_seq.empty in
+          Lwt_seq.append (Lwt_seq.of_list p.items) rest ())
+    in
+    from op
+
+  let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
+    download_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
+
+  let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) (c : Client.t) chunks op =
+    upload_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ?content_type
+      ?length ?headers ?on_response ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
+      ~auth:(Client.auth c credentials) chunks (Client.client_op c op)
+
+  type bound = {
+    client : Client.t;
+    run :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      'a R.op ->
+      'a Lwt.t;
+    exchange :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      'a R.op ->
+      R.raw Lwt.t;
+    fold_pages :
+      'a 'acc.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      ('acc -> 'a R.page -> 'acc Lwt.t) ->
+      'acc ->
+      'a R.page R.op ->
+      'acc Lwt.t;
+    all :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      'a R.page R.op ->
+      'a list Lwt.t;
+    items :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      'a R.page R.op ->
+      'a Lwt_seq.t;
+    download :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
+      ?credentials:bool ->
+      'a R.op ->
+      download Lwt.t;
+    upload :
+      'a.
+      ?timeout:float ->
+      ?content_type:string ->
+      ?length:int ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?credentials:bool ->
+      string Lwt_stream.t ->
+      'a R.op ->
+      'a Lwt.t;
+  }
+
+  let bound c =
+    {
+      client = c;
+      run =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
+          run ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+      exchange =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
+          exchange ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+      fold_pages =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials f acc op ->
+          fold_pages ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c f acc op);
+      all =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
+          all ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+      items =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
+          items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+      download =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
+          download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+      upload =
+        (fun ?timeout ?content_type ?length ?headers ?on_response ?credentials chunks op ->
+          upload ?timeout ?content_type ?length ?headers ?on_response ?credentials c chunks op);
+    }
 
   module Runner = struct
     module Io = Io
@@ -804,7 +940,7 @@ module Make (A : R.API) = struct
 
     let run client op =
       Lwt.catch
-        (fun () -> Lwt.map Result.ok (Client.run client op))
+        (fun () -> Lwt.map Result.ok (run client op))
         (function Error e -> Lwt.return (Stdlib.Error e) | e -> Lwt.fail e)
   end
 end

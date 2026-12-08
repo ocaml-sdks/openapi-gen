@@ -8,8 +8,8 @@
       system's CA certificates, goes through the proxies that libcurl's
       environment variables name, such as [https_proxy] and [no_proxy],
       and, for the operations whose result it decodes ([run],
-      [fold_pages], [all]), asks for compressed responses, which it
-      decodes;
+      [fold_pages], [all], [items]), asks for compressed responses, which
+      it decodes;
     - [openapi-lwt-cohttp] uses cohttp, without compression;
     - [openapi-lwt-js] uses fetch, for programs compiled with js_of_ocaml
       or wasm_of_ocaml, in a browser, in Node.js or in a Cloudflare Worker.
@@ -33,10 +33,9 @@
     error, a timeout, a 408 or a 5xx when the request is idempotent:
     {!Openapi_runner.Retry} describes the retries. It follows redirects as
     {!Openapi_runner.Redirect} describes. It paces requests as the API asks
-    ({!Openapi_runner.Pacing}), which by default it does not. Each
-    {!S.Client.t} paces its own requests, and the functions without a
-    client share one pacing. A [download] counts as in flight until its
-    response's status and headers arrive. *)
+    ({!Openapi_runner.Pacing}), which by default it does not. Each client
+    ({!S.Client.t}) paces its own requests. A [download] counts as in
+    flight until its response's status and headers arrive. *)
 
 type download = {
   status : int;
@@ -61,6 +60,131 @@ type download = {
           the body has been read to the end. *)
 }
 (** A response whose body is streamed, as {!S.val-download} gives it. *)
+
+(** {1 Calling conventions}
+
+    Every SDK built on openapi-gen calls operations the same way: the
+    client comes first, then the operation, and the optional arguments
+    are those below, in this order. [CALLS] and [PAGES] state it. A
+    runner's {!S} includes both, and an SDK with a client of its own can
+    check that its functions follow them:
+    {[
+      module _ : Openapi_lwt.CALLS with type client := My_sdk_lwt.Client.t =
+        My_sdk_lwt
+    ]} *)
+
+(** Running an operation. *)
+module type CALLS = sig
+  type client
+  (** What holds the credentials and the settings: a runner's
+      {!S.Client.t}. *)
+
+  val run :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    'a Openapi_runtime.op ->
+    'a Lwt.t
+  (** [run client op] sends the request of the operation [op] with the
+      credentials and settings of [client], and decodes the response. It
+      retries and follows redirects as needed. The promise fails when the
+      request fails: with {!Openapi_runner.exception-Error} for a runner of
+      openapi-gen.
+
+      The optional arguments, which the other functions share:
+      - [timeout] is the timeout of each attempt, in seconds, by default
+        the client's.
+      - [retry] is the retry policy, by default the client's.
+      - [idempotent] says whether the request may be sent again after a
+        failure that may have been performed. By default, the operation
+        says, or else the method, the idempotency key and the API do
+        ({!Openapi_runner.Retry.prepare}).
+      - [follow_redirects] says whether to follow redirects. By default,
+        [run] does, unless the operation's response is [Raw].
+      - [headers] are added to the operation's and the client's, and
+        replace those of the same names, such as GitHub's [Accept:
+        application/vnd.github.raw] ({!Openapi_runtime.add_headers}).
+      - [on_response] is called with the status and headers of every
+        response, for instance to read GitHub's [X-Poll-Interval] with
+        {!Openapi_runner.poll_interval}.
+      - [on_retry] is called before each retry, with the number of the
+        attempt that failed, counted from 1, the delay before the next
+        one, and the error.
+      - With [~credentials:false], the call sends no credentials at all.
+        That is for a URL that carries its own authorization, such as a
+        signed URL or the session URI of a resumable upload.
+
+      The promise fails with [Invalid_argument] when there is no base URL,
+      or when the request is invalid ({!Openapi_runner.to_http}). *)
+end
+
+(** Getting the pages of a paginated list. *)
+module type PAGES = sig
+  type client
+  (** As in {!CALLS}. *)
+
+  type ('r, 'i) page
+  (** A page of a list of ['i], from a response of type ['r]. A runner of
+      openapi-gen keeps the items only: its pages are
+      ['i Openapi_runtime.page]. *)
+
+  val fold_pages :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('acc -> ('r, 'i) page -> 'acc Lwt.t) ->
+    'acc ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'acc Lwt.t
+  (** [fold_pages client f acc op] requests the pages of a paginated list
+      one after the other, starting with the page that [op] asks for, and
+      folds [f] over them. The optional arguments are those of
+      {!CALLS.run}, for each page. *)
+
+  val all :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'i list Lwt.t
+  (** [all client op] is the items of all the pages, as {!fold_pages} gets
+      them. *)
+
+  val items :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    client ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'i Lwt_seq.t
+  (** [items client op] is the items of the pages, as they are needed: a
+      page is requested when the items of the one before have been
+      consumed, and nothing is requested before the first item is. Getting
+      an item fails as {!fold_pages} does when its page cannot be had. *)
+end
 
 (** {1 Running operations} *)
 
@@ -105,207 +229,16 @@ module type S = sig
   val now : unit -> float
   (** The current time from the backend, in seconds since the epoch. *)
 
-  val run :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    'a Openapi_runtime.op ->
-    'a Lwt.t
-  (** [run ~auth op] sends the request of the operation [op] with the
-      credentials [auth], and decodes the response. It retries and follows
-      redirects as needed. The promise fails with {!Error} when the request
-      fails.
-
-      The optional arguments, which the other functions share:
-      - [base_url] overrides the base URLs of the operation and of the
-        API.
-      - [timeout] is the timeout of each attempt, in seconds, by default
-        60.
-      - [retry] is the retry policy, by default {!default_retry}.
-      - [idempotent] says whether the request may be sent again after a
-        failure that may have been performed. By default, the operation
-        says, or else the method, the idempotency key and the API do
-        ({!Openapi_runner.Retry.prepare}).
-      - [follow_redirects] says whether to follow redirects. By default,
-        [run] does, unless the operation's response is [Raw].
-      - [headers] are added to the operation's, and replace those of the
-        same names, such as GitHub's [Accept:
-        application/vnd.github.raw] ({!Openapi_runtime.add_headers}).
-      - [on_response] is called with the status and headers of every
-        response, for instance to read GitHub's [X-Poll-Interval] with
-        {!Openapi_runner.poll_interval}.
-      - [on_retry] is called before each retry, with the number of the
-        attempt that failed, counted from 1, the delay before the next
-        one, and the error.
-      - [log] receives {!Openapi_runner.Log.event}s. By default, the API's
-        logger is used, which an environment variable turns on.
-      - [user_agent], an application's name and version, goes before the
-        library's part of the [User-Agent].
-
-      The promise fails with [Invalid_argument] when there is no base URL,
-      or when the request is invalid ({!Openapi_runner.to_http}). *)
-
-  val exchange :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    'a Openapi_runtime.op ->
-    Openapi_runtime.raw Lwt.t
-  (** [exchange ~auth op] sends the request of [op] and returns the whole
-      response, whatever its status, with header names in lowercase. It is
-      for protocols where a status other than 2xx is an answer rather than
-      an error, such as 308 in Google's resumable uploads. The operation's
-      [response] is ignored. Only network errors and timeouts are retried,
-      and redirects are not followed by default. The optional arguments are
-      those of {!run}. *)
-
-  val fold_pages :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
-    'acc ->
-    'a Openapi_runtime.page Openapi_runtime.op ->
-    'acc Lwt.t
-  (** [fold_pages ~auth f acc op] requests the pages of a paginated list
-      one after the other, starting with the page that [op] asks for, and
-      folds [f] over them. {!Openapi_runtime.next_page} gives the request
-      for the next page. The optional arguments are those of {!run}, for
-      each page. *)
-
-  val all :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    'a Openapi_runtime.page Openapi_runtime.op ->
-    'a list Lwt.t
-  (** [all ~auth op] is the items of all the pages of a paginated list, as
-      {!fold_pages} gets them. *)
-
-  (** {1 Streaming}
-
-      For large bodies: [download] and [upload] do not hold the whole body
-      in memory. *)
-
-  type nonrec download = download = {
-    status : int;
-    headers : (string * string) list;
-    body : string Lwt_stream.t;
-    close : unit -> unit;
-  }
-  (** See {!Openapi_lwt.type-download}. *)
-
-  val download :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    'a Openapi_runtime.op ->
-    download Lwt.t
-  (** [download ~auth op] sends the request of [op] and streams the
-      response body. It is meant for operations with large raw bodies, such
-      as reading an R2 object or a KV value. Retries apply until the
-      response's status and headers arrive, within [timeout] for each
-      attempt. A response that is still not a 2xx once redirects are
-      followed fails with {!Error}. The error comes from the first 64 KiB
-      of its body, and the rest is not read, nor is the body of a redirect
-      that is followed.
-
-      For the body, [timeout] applies to inactivity. A body may take as
-      long as it needs while it keeps moving, but it is aborted once
-      nothing has moved for [timeout] seconds, also when it is left unread.
-      A reader that waits longer than [timeout] between two reads gets a
-      timeout.
-
-      The optional arguments are those of {!run}, and redirects are
-      followed by default. *)
-
-  val upload :
-    ?base_url:string ->
-    ?timeout:float ->
-    ?content_type:string ->
-    ?length:int ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?log:(Openapi_runner.Log.event -> unit) ->
-    ?user_agent:string ->
-    auth:Openapi_runner.auth ->
-    string Lwt_stream.t ->
-    'a Openapi_runtime.op ->
-    'a Lwt.t
-  (** [upload ~auth chunks op] sends [op] with its body read from
-      [chunks], and decodes the response. [content_type] defaults to the
-      content type of [op]'s raw body, else [application/octet-stream], and
-      replaces a [Content-Type] in [headers]. With [length], the body is
-      sent with that [Content-Length], which some endpoints need. Without
-      it, the body is sent with chunked transfer encoding.
-
-      [timeout] applies to inactivity: the upload may take as long as it
-      needs while it takes chunks from [chunks], and it fails if [chunks]
-      stalls, or if the response does not come, for [timeout] seconds.
-
-      An upload is not retried, since its stream is consumed. It does not
-      follow redirects, and gets no idempotency key. The promise fails with
-      [Invalid_argument] when there is no base URL, if [content_type]
-      contains CR, LF or NUL, or if [length] is negative. *)
-
-  (** {1 Code written once for every runner}
-
-      Such code, as the service layers of an SDK, is a
-      functor over {!Openapi_runner.IO} and {!Openapi_runner.RUNNER}. *)
-
-  module Io : Openapi_runner.IO with type 'a t = 'a Lwt.t
-  (** Lwt's promises. *)
-
   (** {1 Clients}
 
       A {b client} holds what every request needs: the credentials, and
       optionally a base URL, a timeout, a retry policy, a logger, an
-      application name for the [User-Agent] and a response cache. Its
-      functions are those above, without these settings:
+      application name for the [User-Agent] and a response cache. Every
+      function below takes one:
       {[
         let fetch_all op =
           let client = Client.from_env ~user_agent:"my-app/1.0" () in
-          Client.all client op
+          all client op
       ]} *)
 
   (** Clients: credentials and settings kept for every request. *)
@@ -377,10 +310,21 @@ module type S = sig
       t
     (** [make auth] is a client with the credentials [auth], such as
         [make (Openapi_runner.Token token)]. The settings are those of
-        {!Openapi_runner.Config.make}. Without [log], the client uses the
-        API's logger ({!Openapi_runner.API.log}). With [cache], such as
-        [Openapi_runner.Cache.lru ()], [run], [fold_pages] and [all] send
-        conditional requests ({!Openapi_runner.Cache}).
+        {!Openapi_runner.Config.make}:
+        - [base_url] overrides the base URLs of the operations and of the
+          API.
+        - [timeout] is the timeout of each attempt, in seconds, by default
+          60.
+        - [retry] is the retry policy, by default {!default_retry}.
+        - [log] receives {!Openapi_runner.Log.event}s. By default, the
+          API's logger is used ({!Openapi_runner.API.log}), which an
+          environment variable turns on.
+        - [user_agent], an application's name and version, goes before the
+          library's part of the [User-Agent].
+
+        With [cache], such as [Openapi_runner.Cache.lru ()], [run],
+        [fold_pages], [all] and [items] send conditional requests
+        ({!Openapi_runner.Cache}).
 
         [headers] are sent with every request of the client, such as
         Stripe's [Stripe-Account]. They replace the headers of the same
@@ -392,7 +336,13 @@ module type S = sig
         With [credentials], a credentials provider ({!credentials}), the
         client asks it for headers before each attempt. They come on top of
         [auth], which can be [Openapi_runner.Headers []]. [of_config] takes
-        it too. *)
+        it too.
+
+        A call with [~credentials:false] sends neither [auth] nor the
+        provider's headers. The API's default headers
+        ({!Openapi_runner.API.headers}) are still sent. So are the client's
+        [headers], which are not credentials: a header that must not reach
+        a signed URL belongs in [auth] or in the provider's headers. *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -448,19 +398,123 @@ module type S = sig
     val headers : t -> (string * string) list
     (** The client's headers: its [?headers], without the [Content-Type] or
         [User-Agent] that they cannot set. *)
+  end
 
+  (** {1 Running operations} *)
 
-    (** The functions above, with the client's settings. A call can
-        override the client's [timeout] and [retry]. With
-        [~credentials:false], a call sends no credentials at all: neither
-        the client's [auth] nor its provider's headers. That is for a URL
-        that carries its own authorization, such as a signed URL or the
-        session URI of a resumable upload. The API's default headers
-        ({!Openapi_runner.API.headers}) are still sent. So are the client's
-        [headers], which are not credentials: a header that must not reach
-        such a URL belongs in [auth] or in the provider's headers. *)
+  include CALLS with type client := Client.t
+  (** @inline *)
 
-    val run :
+  val exchange :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    Client.t ->
+    'a Openapi_runtime.op ->
+    Openapi_runtime.raw Lwt.t
+  (** [exchange client op] sends the request of [op] and returns the whole
+      response, whatever its status, with header names in lowercase. It is
+      for protocols where a status other than 2xx is an answer rather than
+      an error, such as 308 in Google's resumable uploads. The operation's
+      [response] is ignored. Only network errors and timeouts are retried,
+      and redirects are not followed by default. The optional arguments are
+      those of {!run}. *)
+
+  (** {1 Pages}
+
+      {!Openapi_runtime.next_page} gives the request for the next page. *)
+
+  include PAGES with type client := Client.t and type ('r, 'i) page := 'i Openapi_runtime.page
+  (** @inline *)
+
+  (** {1 Streaming}
+
+      For large bodies: [download] and [upload] do not hold the whole body
+      in memory. *)
+
+  type nonrec download = download = {
+    status : int;
+    headers : (string * string) list;
+    body : string Lwt_stream.t;
+    close : unit -> unit;
+  }
+  (** See {!Openapi_lwt.type-download}. *)
+
+  val download :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    Client.t ->
+    'a Openapi_runtime.op ->
+    download Lwt.t
+  (** [download client op] sends the request of [op] and streams the
+      response body. It is meant for operations with large raw bodies, such
+      as reading an R2 object or a KV value. Retries apply until the
+      response's status and headers arrive, within [timeout] for each
+      attempt. A response that is still not a 2xx once redirects are
+      followed fails with {!Error}. The error comes from the first 64 KiB
+      of its body, and the rest is not read, nor is the body of a redirect
+      that is followed.
+
+      For the body, [timeout] applies to inactivity. A body may take as
+      long as it needs while it keeps moving, but it is aborted once
+      nothing has moved for [timeout] seconds, also when it is left unread.
+      A reader that waits longer than [timeout] between two reads gets a
+      timeout.
+
+      The optional arguments are those of {!run}, and redirects are
+      followed by default. *)
+
+  val upload :
+    ?timeout:float ->
+    ?content_type:string ->
+    ?length:int ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?credentials:bool ->
+    Client.t ->
+    string Lwt_stream.t ->
+    'a Openapi_runtime.op ->
+    'a Lwt.t
+  (** [upload client chunks op] sends [op] with its body read from
+      [chunks], and decodes the response. [content_type] defaults to the
+      content type of [op]'s raw body, else [application/octet-stream], and
+      replaces a [Content-Type] in [headers]. With [length], the body is
+      sent with that [Content-Length], which some endpoints need. Without
+      it, the body is sent with chunked transfer encoding.
+
+      [timeout] applies to inactivity: the upload may take as long as it
+      needs while it takes chunks from [chunks], and it fails if [chunks]
+      stalls, or if the response does not come, for [timeout] seconds.
+
+      An upload is not retried, since its stream is consumed. It does not
+      follow redirects, and gets no idempotency key. The promise fails with
+      [Invalid_argument] when there is no base URL, if [content_type]
+      contains CR, LF or NUL, or if [length] is negative. *)
+
+  (** {1 Bound clients}
+
+      Code that runs many operations with one client can bind the functions
+      above to it once: [let gh = bound client in gh.run op]. A field
+      keeps the function's optional arguments and works at any type, which
+      [let run = run client] would not. A field is not a function name,
+      though: [List.map gh.run ops] is refused, and must be written
+      [List.map (fun op -> gh.run op) ops]. *)
+
+  type bound = {
+    client : Client.t;  (** The client. *)
+    run :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
@@ -469,11 +523,10 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
       'a Openapi_runtime.op ->
-      'a Lwt.t
-
-    val exchange :
+      'a Lwt.t;  (** {!run} *)
+    exchange :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
@@ -482,11 +535,10 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
       'a Openapi_runtime.op ->
-      Openapi_runtime.raw Lwt.t
-
-    val fold_pages :
+      Openapi_runtime.raw Lwt.t;  (** {!exchange} *)
+    fold_pages :
+      'a 'acc.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
@@ -495,13 +547,12 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
       'acc ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'acc Lwt.t
-
-    val all :
+      'acc Lwt.t;  (** {!fold_pages} *)
+    all :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
@@ -510,11 +561,10 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'a list Lwt.t
-
-    val download :
+      'a list Lwt.t;  (** {!all} *)
+    items :
+      'a.
       ?timeout:float ->
       ?retry:retry ->
       ?idempotent:bool ->
@@ -523,22 +573,44 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
-      t ->
+      'a Openapi_runtime.page Openapi_runtime.op ->
+      'a Lwt_seq.t;  (** {!items} *)
+    download :
+      'a.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
       'a Openapi_runtime.op ->
-      download Lwt.t
-
-    val upload :
+      download Lwt.t;  (** {!download} *)
+    upload :
+      'a.
       ?timeout:float ->
       ?content_type:string ->
       ?length:int ->
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?credentials:bool ->
-      t ->
       string Lwt_stream.t ->
       'a Openapi_runtime.op ->
-      'a Lwt.t
-  end
+      'a Lwt.t;  (** {!upload} *)
+  }
+  (** The functions of a runner, bound to a client. *)
+
+  val bound : Client.t -> bound
+  (** [bound client] is the functions above, bound to [client]. *)
+
+  (** {1 Code written once for every runner}
+
+      Such code, as the service layers of an SDK, is a
+      functor over {!Openapi_runner.IO} and {!Openapi_runner.RUNNER}. *)
+
+  module Io : Openapi_runner.IO with type 'a t = 'a Lwt.t
+  (** Lwt's promises. *)
 
   module Runner : Openapi_runner.RUNNER with module Io = Io and type client = Client.t
   (** The runner as {!Openapi_runner.RUNNER}: its [run] gives an [Error]
