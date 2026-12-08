@@ -3,7 +3,9 @@
 ; unchanged; the Api's headers (Accept, X-GitHub-Api-Version) and retry
 ; rules (GraphQL's rate limits); checks that answer yes or no (bool), small
 ; integers (per_page, number) beside int64 ids, an operation's own server and
-; body media type, multi-segment path parameters, Markdown alerts, and
+; body media type, multi-segment path parameters, Markdown alerts, enums
+; shared by the parameters of several operations (Direction, List_sort,
+; List_alerts_sort), and
 ; (library.txt) the whole library with a webhook's payload.
 (rule
  (targets repos.ml repos.mli api.ml api.mli library.txt)

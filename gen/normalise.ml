@@ -2046,6 +2046,69 @@ let map_op f op =
       | (Unit_envelope | Text_response | Empty_response | Exists_response | Redirect_response) as r -> r);
   }
 
+(* An enum defined inline in the parameters of several operations is
+   defined once, under the name its first operation gave it
+   ([List_for_org_direction]), which reads as a mistake in the others'
+   signatures. It is renamed after its parameter ([Direction]) when no
+   other inline enum of the group is the type of a parameter of that name;
+   otherwise after the words that the operations' names start with and the
+   parameter ([List_alerts_sort] for list_alerts_for_org and
+   list_alerts_for_repo), without a trailing connective. A name already
+   taken, or given to two enums, leaves both as they were. *)
+let shared_enum_names st ops =
+  let inline = Hashtbl.create 64 in
+  Hashtbl.iter (fun k m -> if String.starts_with ~prefix:"i:" k then Hashtbl.replace inline m ()) st.keys;
+  let enums = Hashtbl.create 64 in
+  List.iter (fun e -> match e.def with Enum _ when Hashtbl.mem inline e.mname -> Hashtbl.replace enums e.mname () | _ -> ()) st.order;
+  let uses = Hashtbl.create 64 and order = ref [] in
+  List.iter
+    (fun op ->
+      List.iter
+        (fun p ->
+          match p.pty with
+          | Named m when Hashtbl.mem enums m ->
+              let l = Option.value ~default:[] (Hashtbl.find_opt uses m) in
+              if l = [] then order := m :: !order;
+              Hashtbl.replace uses m ((op.fn, snake p.wire_name) :: l)
+          | _ -> ())
+        op.params)
+    ops;
+  let modules = List.rev !order in
+  let uses m = List.rev (Hashtbl.find uses m) in
+  let distinct l = List.fold_left (fun acc x -> if List.mem x acc then acc else acc @ [ x ]) [] l in
+  let typing p = List.length (List.filter (fun m -> List.exists (fun (_, q) -> q = p) (uses m)) modules) in
+  let connectives = [ "a"; "and"; "by"; "for"; "from"; "in"; "of"; "on"; "the"; "to"; "with" ] in
+  let rec common = function
+    | (w :: _) :: _ as l when List.for_all (function w' :: _ -> w' = w | [] -> false) l -> w :: common (List.map List.tl l)
+    | _ -> []
+  in
+  let rec drop_connectives = function
+    | w :: rest when List.mem w connectives -> drop_connectives rest
+    | l -> l
+  in
+  let candidate m =
+    let us = uses m in
+    match (distinct (List.map fst us), distinct (List.map snd us)) with
+    | _ :: _ :: _ as fns, [ p ] -> (
+        if typing p = 1 then Some (m, module_name p)
+        else
+          match List.rev (drop_connectives (List.rev (common (List.map (String.split_on_char '_') fns)))) with
+          | [] -> None
+          | prefix -> Some (m, module_name (String.concat "_" prefix ^ "_" ^ p)))
+    | _ -> None
+  in
+  let chosen = List.filter_map candidate modules in
+  let free (m, c) =
+    c <> m && (not (List.mem c st.used)) && List.length (List.filter (fun (_, c') -> c' = c) chosen) = 1
+  in
+  match List.filter free chosen with
+  | [] -> ops
+  | renames ->
+      let f m = Option.value (List.assoc_opt m renames) ~default:m in
+      st.used <- List.map snd renames @ st.used;
+      st.order <- List.map (fun e -> { (map_entry f e) with mname = f e.mname }) st.order;
+      List.map (map_op f) ops
+
 (* The definitions and operations of a group. [reserved]: module names its
    definitions must not take (those of modules a front end adds to the
    group, such as aliases of schemas defined elsewhere). With an empty
@@ -2059,6 +2122,7 @@ let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec ~grou
       let r = `Assoc [ ("$ref", `String ("#/components/schemas/" ^ name)) ] in
       ignore (ty_of st ~hint:(module_name (strip_prefix st name)) r))
     (profile.extra_schemas group);
+  let ops = shared_enum_names st ops in
   (mark_nulls (entries st) ops, ops, skipped)
 
 (* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only

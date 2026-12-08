@@ -1147,6 +1147,33 @@ let fallback_docs env entries ops =
   let tbl = Hashtbl.create 64 in
   let add m d = if not (Hashtbl.mem tbl m) then Hashtbl.add tbl m d in
   let rec named = function Named m -> Some m | List t | Map t | Nullable t -> named t | Prim _ | Self -> None in
+  (* A type of parameters of several operations, of one name (an enum
+     defined inline in each of them): all are named. *)
+  let param_users = Hashtbl.create 64 in
+  List.iter
+    (fun op ->
+      List.iter
+        (fun p ->
+          Option.iter
+            (fun m ->
+              let l = Option.value ~default:[] (Hashtbl.find_opt param_users m) in
+              if not (List.mem (p.wire_name, op.fn) l) then Hashtbl.replace param_users m ((p.wire_name, op.fn) :: l))
+            (named p.pty))
+        op.params)
+    ops;
+  let param_doc m p op =
+    let users = List.rev (Option.value ~default:[] (Hashtbl.find_opt param_users m)) in
+    let fns =
+      if List.for_all (fun (w, _) -> w = p.wire_name) users then List.map snd users else [ op.fn ]
+    in
+    let refs = List.map (Printf.sprintf "{!val-%s}") fns in
+    let list =
+      match List.rev refs with
+      | last :: (_ :: _ as rest) -> String.concat ", " (List.rev rest) ^ " and " ^ last
+      | _ -> String.concat "" refs
+    in
+    Printf.sprintf "Type of the %s parameter of %s." (Markdown_odoc.code_span p.wire_name) list
+  in
   List.iter
     (fun op ->
       Option.iter
@@ -1163,7 +1190,7 @@ let fallback_docs env entries ops =
       List.iter
         (fun p ->
           Option.iter
-            (fun m -> add m (Printf.sprintf "Type of the %s parameter of {!val-%s}." (Markdown_odoc.code_span p.wire_name) op.fn))
+            (fun m -> if not (Hashtbl.mem tbl m) then add m (param_doc m p op))
             (named p.pty))
         op.params)
     ops;

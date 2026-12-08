@@ -107,6 +107,59 @@ module Issue : sig
   (** A {!type-t}, from its fields. *)
 end
 
+(** Type of the [sort] parameter of {!val-list_for_org}, {!val-list_for_user} and {!val-list_for_authenticated_user}. *)
+module List_sort : sig
+  type t =
+    | Created
+    | Updated
+    | Pushed
+    | Full_name
+    | Other of string
+        (** A value that was not known when these bindings were generated. *)
+
+  val to_string : t -> string
+  (** The JSON (and query string) representation. *)
+
+  val of_string : string -> t
+
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+end
+
+(** Type of the [direction] parameter of {!val-list_for_org}, {!val-list_for_user}, {!val-list_for_authenticated_user}, {!val-list_alerts_for_org} and {!val-list_alerts_for_repo}. *)
+module Direction : sig
+  type t =
+    | Asc
+    | Desc
+    | Other of string
+        (** A value that was not known when these bindings were generated. *)
+
+  val to_string : t -> string
+  (** The JSON (and query string) representation. *)
+
+  val of_string : string -> t
+
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+end
+
+(** Type of the [sort] parameter of {!val-list_alerts_for_org} and {!val-list_alerts_for_repo}. *)
+module List_alerts_sort : sig
+  type t =
+    | Created
+    | Updated
+    | Other of string
+        (** A value that was not known when these bindings were generated. *)
+
+  val to_string : t -> string
+  (** The JSON (and query string) representation. *)
+
+  val of_string : string -> t
+
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+end
+
 (** {1 Operations}
 
     Each function returns an operation, which a runner sends. *)
@@ -174,4 +227,44 @@ val get_ref :
   ref:string ->
   unit ->
   Issue.t Openapi_runtime.op
+
+(** {b Request:} [GET /orgs/{org}/repos] *)
+val list_for_org :
+  org:string ->
+  ?sort:List_sort.t ->
+  ?direction:Direction.t ->
+  unit ->
+  (string list) Openapi_runtime.op
+
+(** {b Request:} [GET /users/{username}/repos] *)
+val list_for_user :
+  username:string ->
+  ?sort:List_sort.t ->
+  ?direction:Direction.t ->
+  unit ->
+  (string list) Openapi_runtime.op
+
+(** {b Request:} [GET /user/repos] *)
+val list_for_authenticated_user :
+  ?sort:List_sort.t ->
+  ?direction:Direction.t ->
+  unit ->
+  (string list) Openapi_runtime.op
+
+(** {b Request:} [GET /orgs/{org}/alerts] *)
+val list_alerts_for_org :
+  org:string ->
+  ?sort:List_alerts_sort.t ->
+  ?direction:Direction.t ->
+  unit ->
+  (string list) Openapi_runtime.op
+
+(** {b Request:} [GET /repos/{owner}/{repo}/alerts] *)
+val list_alerts_for_repo :
+  owner:string ->
+  repo:string ->
+  ?sort:List_alerts_sort.t ->
+  ?direction:Direction.t ->
+  unit ->
+  (string list) Openapi_runtime.op
 

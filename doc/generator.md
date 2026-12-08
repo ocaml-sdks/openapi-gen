@@ -295,7 +295,14 @@ Other unions become:
 - Recursive schemas, and mutually recursive ones, become recursive
   modules.
 - A schema defined inline, such as an object in a property, gets a
-  module named after where it appears, such as `Note_colour`.
+  module named after where it appears, such as `Note_colour`. Equal
+  schemas defined inline in one group share a module. An enum that is
+  the type of a parameter of several operations is named after the
+  parameter, such as `Direction`, or, when the group has other enums for
+  parameters of that name, after the words that the operations' names
+  start with, such as `List_alerts_sort` for `list_alerts_for_org` and
+  `list_alerts_for_repo`. Adding an operation that uses such an enum can
+  therefore rename it.
 - A `$ref` is a JSON pointer, so a schema named `Owner/record` is
   `#/components/schemas/Owner~1record`.
 - Keywords next to a `$ref` describe the use, not the type: `description`

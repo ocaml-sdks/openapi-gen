@@ -36,6 +36,9 @@ runners do.
 - Responses: paginated lists, server-sent events, a union by status
   when an operation answers 2xx statuses with different schemas, and a
   `bool` for a `GET` that answers 204 for yes and 404 for no.
+- An enum that is the type of a parameter of several operations is
+  named after the parameter (`Direction`), not after the first
+  operation (`List_for_org_direction`).
 - A path parameter with a default, such as Gmail's `userId`, whose
   default is `me`, is an optional argument.
 - A profile can choose how path parameters are encoded
