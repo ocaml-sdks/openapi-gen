@@ -49,10 +49,11 @@ runners do.
   which keeps only the unreserved characters and slashes, as Firestore's
   document names need.
 - A generated `Api` module: the base URL, credentials from environment
-  variables, and the client headers, retry rules and pacing that the
-  profile gives.
-- **Profiles** say what a specification does not: `default`,
-  `anthropic` and `stripe`. **Overrides** correct a
+  variables, and the client headers, retry rules, pacing and default
+  timeout that the profile gives. The runners' clients take their
+  timeout from it unless they set one: 60 s by default.
+- **Profiles** say what a specification does not: `default` and
+  `stripe`. **Overrides** correct a
   specification without editing it.
 - The generator is also a library, `Openapi_gen`, for other front ends:
   they can generate a whole library as the command does with a profile

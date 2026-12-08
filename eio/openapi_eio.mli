@@ -338,7 +338,7 @@ module type S = sig
         - [base_url] overrides the base URLs of the operations and of the
           API.
         - [timeout] is the timeout of each attempt, in seconds, by default
-          60.
+          the API's ({!Openapi_runner.API.val-timeout}), usually 60.
         - [retry] is the retry policy, by default {!default_retry}.
         - [log] receives {!Openapi_runner.Log.event}s. By default, the
           API's logger is used ({!Openapi_runner.API.log}), which an

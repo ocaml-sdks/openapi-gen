@@ -89,11 +89,11 @@ let run () = Lwt_main.run (main ())
 follows the pages of the list. Failed requests are retried when that is
 safe, and `NOTES_LOG=debug` shows every request on stderr.
 
-For a real API, pass its specification and the matching profile:
-`anthropic` for Anthropic's API, `stripe` for Stripe's. A profile is an
-OCaml value, so an API with needs of its own gets a front end of its
-own, a small program that calls the generator as a library. GitHub's and
-Cloudflare's SDKs are built that way.
+For a real API, pass its specification and the matching profile, such
+as `stripe` for Stripe's. A profile is an OCaml value, so an API with
+needs of its own gets a front end of its own, a small program that calls
+the generator as a library. The SDKs for GitHub, Cloudflare and
+Anthropic are built that way.
 
 ## Documentation
 

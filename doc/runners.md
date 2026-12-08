@@ -253,7 +253,9 @@ with some randomness. When the server says how long to wait, with
 `Retry-After`, or with `x-ratelimit-reset` once `x-ratelimit-remaining`
 is 0, the runner waits that long, if it is at most 60 s. If the server
 asks for longer, the request fails at once with `Rate_limited`. Each
-attempt times out after 60 s.
+attempt times out after 60 s, unless the API's `Api` module says
+otherwise: Anthropic's waits 10 minutes, since a message can take that
+long.
 
 A client's `?timeout`, in seconds, and `?retry` apply to all its
 requests, and every runner function takes them too, for one call.
@@ -280,7 +282,8 @@ sets:
   `Retry.graphql_rate_limits`, GraphQL's rate limits in a 200.
 - `stripe` sends an `Idempotency-Key` with each `POST` and `PATCH`, the
   same for all its attempts, and then retries them.
-- `anthropic` retries every method, and 409, as Anthropic's SDKs do.
+- Anthropic's SDK retries every method, and 409, as Anthropic's own
+  SDKs do.
 
 ## Redirects
 

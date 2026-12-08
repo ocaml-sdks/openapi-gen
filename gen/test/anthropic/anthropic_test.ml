@@ -149,6 +149,8 @@ let () =
     (Option.value A.base_url ~default:"-")
     (String.concat ", " (List.map (fun (k, v) -> k ^ ": " ^ v) A.headers));
   let c = A.config_from_env ~getenv:(function "ANTHROPIC_API_KEY" -> Some "k" | _ -> None) () in
+  (* The profile's timeout, for a client that sets none. *)
+  Printf.printf "timeout: %g s, from the environment %g s\n" A.timeout c.timeout;
   match R.with_headers A.headers c.auth with
   | R.Headers h -> Printf.printf "credentials: %s\n" (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) h))
   | R.Token _ -> print_endline "credentials: a token?!"

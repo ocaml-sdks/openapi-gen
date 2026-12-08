@@ -837,6 +837,11 @@ module type API = sig
       {!Openapi_runner.Log.default_redact}, or more, or none. The userinfo
       of a URL is replaced in any case. *)
 
+  val timeout : float
+  (** The timeout of each attempt, in seconds, of the clients that do not
+      set one: usually 60, or more for an API whose answers can take
+      minutes. *)
+
   val retry_rules : Retry.rules
   (** How the API's failures are retried: {!Openapi_runner.Retry.default_rules},
       or rules such as Cloudflare's, which retry 409 and every method;

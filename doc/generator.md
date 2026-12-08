@@ -746,12 +746,11 @@ what changed, for a pull request.
 ## Profiles
 
 A profile is what the generator knows about an API beyond its
-specification. `openapi-gen` has three:
+specification. `openapi-gen` has two:
 
 | Profile | For |
 |---|---|
 | `default` | Any specification |
-| `anthropic` | Anthropic's API: sends `anthropic-version`, reads `ANTHROPIC_API_KEY` into `x-api-key`, generates the events of streamed messages, and retries every method and 409, as Anthropic's SDKs do |
 | `stripe` | Stripe's API: sends an `Idempotency-Key` with each `POST` and `PATCH`, so that they can be retried |
 
 Their effects at run time, retries and pacing, are those of the generated
@@ -898,6 +897,8 @@ that suits a plain specification.
 - `retry_rules` and `pacing`: OCaml expressions, in the scope of
   `Openapi_runner`, for how requests are retried and paced. By default,
   `Retry.default_rules` and `Pacing.none`.
+- `timeout`: the default timeout of each attempt, in seconds, for the
+  clients that do not set one. By default, 60.
 
 **Requests**
 
@@ -962,7 +963,8 @@ include Openapi_runner.API
   `NAME_TOKEN`, and an API key in a header `NAME_API_KEY`.
 - `NAME_BASE_URL` changes the base URL, and `NAME_LOG` turns on logs.
 - It sends the profile's client headers, unless the credentials or the
-  operation set them, and uses the profile's retry rules and pacing.
+  operation set them, and uses the profile's retry rules, pacing and
+  timeout.
 
 ## Shared schemas
 

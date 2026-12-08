@@ -1245,6 +1245,7 @@ module type API = sig
   val log : (Log.event -> unit) option -> (Log.event -> unit) option
   val pacing : Pacing.t
   val log_redact : string list
+  val timeout : float
   val retry_rules : Retry.rules
 
   val config_from_env :
@@ -1278,6 +1279,7 @@ struct
   let retry_rules = Retry.default_rules
   let pacing = Pacing.none
   let log_redact = Log.default_redact
+  let timeout = 60.
 
   let config_from_env ?(getenv = Sys.getenv_opt) ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent () =
     let get = env_get getenv in

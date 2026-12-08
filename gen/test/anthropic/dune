@@ -1,4 +1,4 @@
-; The generator (Profile.anthropic, OpenAPI 3.1) on Anthropic's
+; The generator (gen.ml, with Anthropic's profile; OpenAPI 3.1) on Anthropic's
 ; specification (spec.json.gz, see SOURCE): the messages, models and files
 ; groups are generated, compiled, and used without calling the API.
 (rule
@@ -7,12 +7,12 @@
 (rule
  (targets messages.ml messages.mli models.ml models.mli files.ml files.mli api.ml api.mli)
  (deps spec.json)
- (action
-  (progn
-   (run %{exe:../../main.exe} --group anthropic spec.json messages messages .)
-   (run %{exe:../../main.exe} --group anthropic spec.json models models .)
-   (run %{exe:../../main.exe} --group anthropic spec.json files files .)
-   (run %{exe:../../main.exe} --api anthropic spec.json anthropic_test_api .))))
+ (action (run %{exe:gen.exe} spec.json)))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries openapi_gen yojson))
 
 (library
  (name anthropic_test_api)

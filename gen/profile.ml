@@ -2,8 +2,8 @@
    specification: how its operations are grouped and named, how its
    responses are wrapped, what to add to their documentation, and which
    runtime the generated code calls. [default] is for a plain OpenAPI
-   specification, [anthropic] for Anthropic's, [stripe] for Stripe's
-   (Cloudflare's, Google's and GitHub's are in their SDKs' front ends). *)
+   specification, [stripe] for Stripe's (Cloudflare's, Google's, GitHub's
+   and Anthropic's are in their SDKs' front ends). *)
 
 type json = Yojson.Safe.t
 
@@ -127,6 +127,9 @@ type t = {
       (** The generated [Api]'s pacing ([pacing], an
           [Openapi_runner.Pacing.t]): an OCaml expression, in the scope of
           [Openapi_runner]; default: [Pacing.none]. *)
+  timeout : float option;
+      (** The generated [Api]'s default timeout of each attempt
+          ([timeout]), in seconds; default: 60. *)
   docs : json -> string list;
       (** Paragraphs (odoc) added to an operation's documentation, after its
           request line. *)
@@ -469,6 +472,7 @@ let default =
     credentials = None;
     retry_rules = None;
     pacing = None;
+    timeout = None;
     docs = (fun _ -> []);
     scope = path_scope;
     (* openapi-gen's library mode sets it, see main.ml. *)
@@ -483,25 +487,6 @@ let default =
     merge_patch = content_type_merge_patch;
   }
 
-(* Anthropic's API (its specification is plain): the version header is the
-   client's. *)
-let anthropic =
-  {
-    default with
-    api = "the Anthropic API";
-    spec = "Anthropic's OpenAPI specification";
-    client_headers = [ ("anthropic-version", "2023-06-01") ];
-    env = Some "ANTHROPIC";
-    credentials = Some [ ("ANTHROPIC_API_KEY", Header "x-api-key") ];
-    (* The events of streamed messages (stream: true), which the
-       specification describes but no operation returns. *)
-    extra_schemas =
-      (function "messages" -> [ "MessageStreamEvent" ] | "beta_messages" -> [ "BetaMessageStreamEvent" ] | _ -> []);
-    (* As its official SDKs: 409 retried, and every method. *)
-    retry_rules =
-      Some "{ Retry.default_rules with classify = Retry.classify ~conflict:true; retry_all_methods = true }";
-  }
-
 (* Stripe's API: an Idempotency-Key with each POST, which may then be
    retried (as its SDKs do). *)
 let stripe =
@@ -514,6 +499,5 @@ let stripe =
 
 let of_name = function
   | "default" -> Some default
-  | "anthropic" -> Some anthropic
   | "stripe" -> Some stripe
   | _ -> None

@@ -26,4 +26,5 @@ stream:
   message_delta: stop_reason end_turn
   message_stop: stop
 Api: https://api.anthropic.com; headers: anthropic-version: 2023-06-01
+timeout: 600 s, from the environment 600 s
 credentials: x-api-key=k, anthropic-version=2023-06-01

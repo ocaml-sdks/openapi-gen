@@ -755,10 +755,10 @@ module Make (A : R.API) = struct
       }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers ?credentials auth =
-      of_config ?cache ?headers ?credentials (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth)
+      of_config ?cache ?headers ?credentials (R.Config.make ?base_url ~timeout:(Option.value timeout ~default:A.timeout) ?retry ?log:(A.log log) ?user_agent auth)
 
     let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers () =
-      of_config ?cache ?headers (A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent ())
+      of_config ?cache ?headers (A.config_from_env ?getenv ~timeout:(Option.value timeout ~default:A.timeout) ?retry ?log ?user_agent ())
 
     let config c = c.config
     let with_auth c auth = { c with config = { c.config with auth }; provider = None }

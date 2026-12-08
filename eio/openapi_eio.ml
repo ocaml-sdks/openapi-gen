@@ -1097,10 +1097,10 @@ module Make (A : R.API) = struct
       { conn; config; limiter = make_limiter A.pacing; cache; headers = client_headers headers; provider = credentials }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers ?credentials auth conn =
-      of_config ?cache ?headers ?credentials (R.Config.make ?base_url ?timeout ?retry ?log:(A.log log) ?user_agent auth) conn
+      of_config ?cache ?headers ?credentials (R.Config.make ?base_url ~timeout:(Option.value timeout ~default:A.timeout) ?retry ?log:(A.log log) ?user_agent auth) conn
 
     let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers conn =
-      of_config ?cache ?headers (A.config_from_env ?getenv ?timeout ?retry ?log ?user_agent ()) conn
+      of_config ?cache ?headers (A.config_from_env ?getenv ~timeout:(Option.value timeout ~default:A.timeout) ?retry ?log ?user_agent ()) conn
 
     let config c = c.config
     let with_auth c auth = { c with config = { c.config with auth }; provider = None }
