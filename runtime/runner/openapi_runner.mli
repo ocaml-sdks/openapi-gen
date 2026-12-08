@@ -371,8 +371,8 @@ module Retry : sig
       or else the time until [x-ratelimit-reset], except after a secondary
       limit with requests remaining, where it is at least 60 s.
 
-      The runners classify a 2xx response only when it fails to decode. The
-      [github] profile's [Api] uses these rules, and so does graphql-gen's
+      The runners classify a 2xx response only when it fails to decode.
+      GitHub's SDK uses these rules, and so does graphql-gen's
       [Graphql_select_openapi.classify]. *)
 
   val github_rules : rules

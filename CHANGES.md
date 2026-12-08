@@ -45,7 +45,7 @@ runners do.
   variables, and the client headers, retry rules and pacing that the
   profile gives.
 - **Profiles** say what a specification does not: `default`,
-  `anthropic`, `github` and `stripe`. **Overrides** correct a
+  `anthropic` and `stripe`. **Overrides** correct a
   specification without editing it.
 - The generator is also a library, `Openapi_gen`, for other front ends:
   they can generate a whole library as the command does with a profile

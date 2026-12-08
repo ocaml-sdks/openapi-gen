@@ -252,9 +252,10 @@ being sent twice.
 Each API has **retry rules**, in its `Api` module, which the profile
 sets:
 
-- `github` waits at least a minute after a rate limit that gives no
-  delay, then twice as long, as GitHub asks. It also counts GitHub's 403
-  rate limits, and GraphQL's rate limits in a 200.
+- `Retry.github_rules`, which GitHub's SDK uses, waits at least a
+  minute after a rate limit that gives no delay, then twice as long, as
+  GitHub asks. It also counts GitHub's 403 rate limits, and with
+  `Retry.graphql_rate_limits`, GraphQL's rate limits in a 200.
 - `stripe` sends an `Idempotency-Key` with each `POST` and `PATCH`, the
   same for all its attempts, and then retries them.
 - `anthropic` retries every method, and 409, as Anthropic's SDKs do.
@@ -276,8 +277,8 @@ changes the default.
 
 An API's `Api` module can **pace** requests: cap how many are in flight,
 how many of them change something, and how often such a request starts.
-The `github` profile allows 4 requests at once, and one mutation at a
-time, a second apart, as GitHub asks. Other profiles do not pace.
+GitHub's SDK allows 4 requests at once, and one mutation at a time, a
+second apart, as GitHub asks. openapi-gen's profiles do not pace.
 
 A **mutation** is a request with any method but `GET`, `HEAD` and
 `OPTIONS`, unless its operation says otherwise. A GraphQL query is sent
@@ -431,7 +432,7 @@ GraphQL APIs, such as GitHub's API v4, are not described by OpenAPI.
 requests as operations, so the runners, their retry rules and their
 pacing apply to them too. GraphQL servers report rate limits in a 200
 response: `Openapi_runner.Retry.graphql_rate_limits` recognises them, and
-the `github` profile's rules use it.
+GitHub's SDK uses it.
 
 ## What GitHub asks of clients
 

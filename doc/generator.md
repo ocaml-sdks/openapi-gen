@@ -395,13 +395,13 @@ wasm_of_ocaml. A larger value fails to decode there, and the whole
 response with it. So integers become:
 
 - An `int` when their format does not say otherwise, `int32` included.
-  The `github` profile makes them `int64`s, because GitHub's ids are
-  already beyond 2<sup>30</sup>. `--int64` does the same with any
-  profile, for programs compiled to JavaScript or WebAssembly. A
-  profile's `small_integer` names the parameters and members that stay
-  `int`s all the same: with the `github` profile, page sizes and
-  numbers, and the numbers of issues and pull requests, so that
-  `~per_page:100` and `~issue_number:issue.number` read as they should.
+  A profile can make them `int64`s, as GitHub's SDK does, because
+  GitHub's ids are already beyond 2<sup>30</sup>. `--int64` does the
+  same with any profile, for programs compiled to JavaScript or
+  WebAssembly. A profile's `small_integer` names the parameters and
+  members that stay `int`s all the same: GitHub's SDK keeps `int64`s
+  for ids and Unix times only, so that `~per_page:100` and
+  `~issue_number:issue.number` read as they should.
 - An `int64` for the formats `int64` and `uint64`, and when the
   `maximum` is beyond 2<sup>30</sup>. Decoding accepts a JSON number or a
   decimal string. Beyond 2<sup>53</sup>, a JSON number decodes to the
@@ -690,13 +690,12 @@ must exist, or the generator fails.
 ## Profiles
 
 A profile is what the generator knows about an API beyond its
-specification. `openapi-gen` has four:
+specification. `openapi-gen` has three:
 
 | Profile | For |
 |---|---|
 | `default` | Any specification |
 | `anthropic` | Anthropic's API: sends `anthropic-version`, reads `ANTHROPIC_API_KEY` into `x-api-key`, generates the events of streamed messages, and retries every method and 409, as Anthropic's SDKs do |
-| `github` | GitHub's REST API: integers are `int64`s, sends GitHub's recommended `Accept` and `X-GitHub-Api-Version`, retries and paces requests as GitHub asks, and takes GraphQL's rate limits into account |
 | `stripe` | Stripe's API: sends an `Idempotency-Key` with each `POST` and `PATCH`, so that they can be retried |
 
 Their effects at run time, retries and pacing, are those of the generated

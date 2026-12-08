@@ -2,8 +2,8 @@
    specification: how its operations are grouped and named, how its
    responses are wrapped, what to add to their documentation, and which
    runtime the generated code calls. [default] is for a plain OpenAPI
-   specification, [anthropic] for Anthropic's (Cloudflare's is in
-   cloudflare-gen). *)
+   specification, [anthropic] for Anthropic's, [stripe] for Stripe's
+   (Cloudflare's, Google's and GitHub's are in their SDKs' front ends). *)
 
 type json = Yojson.Safe.t
 
@@ -502,34 +502,6 @@ let anthropic =
       Some "{ Retry.default_rules with classify = Retry.classify ~conflict:true; retry_all_methods = true }";
   }
 
-(* GitHub's REST API (its specification is plain): at least a minute
-   after a secondary rate limit without Retry-After, a few requests at
-   once, mutations one at a time and a second apart, as GitHub asks. *)
-let github =
-  {
-    default with
-    api = "GitHub's REST API";
-    spec = "GitHub's OpenAPI description";
-    (* Its ids are integers without format, beyond 2^30 already. *)
-    integer = `Int64;
-    (* Page sizes and numbers, issue and pull request numbers (as
-       go-github, whose ids only are int64s), and dates. *)
-    small_integer =
-      (fun n ->
-        List.mem n [ "per_page"; "page"; "number"; "year"; "month"; "day"; "run_attempt"; "pr"; "pull_request" ]
-        || String.ends_with ~suffix:"_number" n);
-    (* GitHub's rules (its 403 rate limits, at least a minute after a
-       secondary limit without Retry-After), and GraphQL's rate limits too
-       (a 200 with errors). *)
-    retry_rules =
-      Some "{ Retry.github_rules with classify = Retry.graphql_rate_limits Retry.github_rules.classify }";
-    pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
-    (* As GitHub recommends: its media type and the API version (that of
-       its OpenAPI description, which does not say it: the documentation's
-       default). Credentials and an operation's headers win. *)
-    client_headers = [ ("accept", "application/vnd.github+json"); ("x-github-api-version", "2022-11-28") ];
-  }
-
 (* Stripe's API: an Idempotency-Key with each POST, which may then be
    retried (as its SDKs do). *)
 let stripe =
@@ -543,6 +515,5 @@ let stripe =
 let of_name = function
   | "default" -> Some default
   | "anthropic" -> Some anthropic
-  | "github" -> Some github
   | "stripe" -> Some stripe
   | _ -> None

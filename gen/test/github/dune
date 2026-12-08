@@ -1,5 +1,5 @@
-; The github profile: operations answering other 2xx statuses with other
-; schemas (a union by status: Success, Created, Accepted), the single-2xx case
+; A GitHub-like profile (gen.ml, a front end as GitHub's SDK has):
+; operations answering other 2xx statuses with other schemas (a union by status: Success, Created, Accepted), the single-2xx case
 ; unchanged; the Api's headers (Accept, X-GitHub-Api-Version) and retry
 ; rules (GraphQL's rate limits); checks that answer yes or no (bool), small
 ; integers (per_page, number) beside int64 ids, an operation's own server and
@@ -7,11 +7,12 @@
 (rule
  (targets repos.ml repos.mli api.ml api.mli)
  (deps spec.json)
- (action
-  (progn
-   (with-stdout-to gen.log
-    (run %{exe:../../main.exe} --group github spec.json repos repos .))
-   (run %{exe:../../main.exe} --api github spec.json github_api .))))
+ (action (run %{exe:gen.exe} spec.json)))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries openapi_gen yojson))
 
 (rule
  (alias runtest)

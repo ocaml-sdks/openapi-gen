@@ -1,4 +1,4 @@
-(* The github profile's code: responses by status, and the Api. *)
+(* A GitHub-like profile's code (gen.ml): responses by status, and the Api. *)
 module G = Gen_test_github
 module R = Openapi_runner
 

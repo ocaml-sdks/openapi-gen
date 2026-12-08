@@ -16,9 +16,10 @@ HTTP API, and runs them with Lwt, Eio or Async, natively or in JavaScript.
   groups its operations or wants to be retried.
 
 It generates the bindings of the whole Cloudflare API, 3,687 operations,
-for [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare). It has
-also been tried on Anthropic's, GitHub's and Stripe's specifications: all
-1,288 of GitHub's operations are generated and compile.
+for [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare), and of
+GitHub's REST API, 1,288 operations, for
+[github](https://github.com/ocaml-sdks/github). It has also been tried
+on Anthropic's and Stripe's specifications.
 
 ## Installing
 
@@ -88,18 +89,11 @@ let run () = Lwt_main.run (main ())
 follows the pages of the list. Failed requests are retried when that is
 safe, and `NOTES_LOG=debug` shows every request on stderr.
 
-For a real API, pass its specification and the matching profile. For
-GitHub's,
-[`api.github.com.json`](https://github.com/github/rest-api-description/tree/main/descriptions/api.github.com):
-
-```shell
-openapi-gen github api.github.com.json github github_api
-```
-
-The `github` profile makes integers `int64`s, because GitHub's ids are
-beyond what an `int` holds with js_of_ocaml and wasm_of_ocaml. It also
-sends GitHub's recommended headers, and retries and paces requests as
-GitHub asks. The other profiles are `anthropic` and `stripe`.
+For a real API, pass its specification and the matching profile:
+`anthropic` for Anthropic's API, `stripe` for Stripe's. A profile is an
+OCaml value, so an API with needs of its own gets a front end of its
+own, a small program that calls the generator as a library. GitHub's and
+Cloudflare's SDKs are built that way.
 
 ## Documentation
 

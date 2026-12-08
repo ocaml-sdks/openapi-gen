@@ -9,7 +9,7 @@
    (see Api_emit) and the main module, in one library; with --group, the
    module of one group, with its own copy of the schemas it uses; with
    --api, the Api module of library LIBRARY. PROFILE is default,
-   anthropic, github or stripe; overrides (see Overrides) are corrections
+   anthropic or stripe; overrides (see Overrides) are corrections
    to the specification. With --int64, integers without a format saying
    otherwise are int64s whatever the profile (Profile.integer): for
    js_of_ocaml (32-bit ints) and wasm_of_ocaml (31-bit ones). With
