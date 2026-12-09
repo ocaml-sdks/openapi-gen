@@ -1,0 +1,24 @@
+; Hetzner's lists, with a profile of its own (gen.ml): the items in the
+; page's one array member, whatever its name, and the next page's number
+; in meta.pagination.next_page; a response with two arrays is no page.
+(rule
+ (targets servers.ml servers.mli api.ml api.mli)
+ (deps spec.json)
+ (action (run %{exe:gen.exe} spec.json)))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries openapi_gen yojson))
+
+(library
+ (name hetzner_test_api)
+ (modules servers api)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
+
+(test
+ (name hetzner_test)
+ (modules hetzner_test)
+ (package openapi-gen)
+ (libraries hetzner_test_api openapi-runtime openapi-runtime.runner jsont))

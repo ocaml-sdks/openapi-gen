@@ -500,7 +500,7 @@ let parse_query q =
 
 (* The next page, by what the response says and what the operation
    accepts: a cursor, a page number, or an offset. *)
-let list_page_jsont ~items ~next ?more ?(in_last_item = false) ?url_param item =
+let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false) ?url_param item =
   let dec (j : Jsont.json) =
     let mem_of j k =
       match j with Jsont.Object (ms, _) -> List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms | _ -> None
@@ -514,9 +514,13 @@ let list_page_jsont ~items ~next ?more ?(in_last_item = false) ?url_param item =
     in
     (* [more]: a member of the page. *)
     let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
-    (* The cursor: a member of the page, or of its last item. *)
+    (* The cursor: a member of the page, of an object in it ([next_in]),
+       or of its last item. *)
     let mem k =
-      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
+      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None
+      else
+        let rec down j = function [] -> mem_of j k | m :: rest -> Option.bind (mem_of j m) (fun j -> down j rest) in
+        down j next_in
     in
     (match j with
     | Jsont.Object _ | Jsont.Null _ -> ()

@@ -270,7 +270,14 @@ end
 (** {1 Paginated lists} *)
 
 val list_page_jsont :
-  items:string -> next:string -> ?more:string -> ?in_last_item:bool -> ?url_param:string -> 'a Jsont.t -> 'a page Jsont.t
+  items:string ->
+  next:string ->
+  ?next_in:string list ->
+  ?more:string ->
+  ?in_last_item:bool ->
+  ?url_param:string ->
+  'a Jsont.t ->
+  'a page Jsont.t
 (** [list_page_jsont ~items ~next item] is the codec of a page of a
     paginated list without an envelope. The items are in the member
     [items], and the cursor of the next page is in the member [next], as in
@@ -281,6 +288,10 @@ val list_page_jsont :
     With [in_last_item], [next] is a member of the last item. Stripe's
     lists are [{data, has_more}], and the next page starts after the last
     item's [id].
+
+    With [next_in], [next] is a member of the object that these members
+    lead to. Hetzner's lists are [{servers, meta}], and the next page's
+    number is [meta.pagination.next_page]: [~next_in:["meta"; "pagination"]].
 
     With [url_param], [next] is the URL of the next page, and the cursor
     is the value of its query parameter [url_param]. Stripe's v2 lists are

@@ -37,7 +37,11 @@ runners do.
   records, `M.patch_of`, which never send read-only members.
 - Responses: paginated lists, server-sent events, a union by status
   when an operation answers 2xx statuses with different schemas, and a
-  `bool` for a `GET` that answers 204 for yes and 404 for no.
+  `bool` for a `GET` that answers 204 for yes and 404 for no. A
+  profile's list may take its items from the page's one array member,
+  whatever its name, and the next page's cursor from an object inside
+  the page (`any_items`, `next_in`), as Hetzner's
+  `{servers, meta: {pagination: {next_page}}}`.
 - An enum that is the type of a parameter of several operations is
   named after the parameter (`Direction`), not after the first
   operation (`List_for_org_direction`).

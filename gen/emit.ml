@@ -1241,7 +1241,10 @@ let emit_op env entries mli ml (op : op) =
         | Some (param, member) when List.exists (fun q -> q.loc = Query && q.wire_name = param) op.params ->
             Printf.sprintf "Stdlib.Option.Some (%S, %S)" param member
         | _ -> "Stdlib.Option.None");
-      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s%s%s %s))\n" env.rt env.rt p.items p.next
+      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s%s%s%s %s))\n" env.rt env.rt p.items p.next
+        (match p.next_in with
+        | [] -> ""
+        | l -> Printf.sprintf " ~next_in:[ %s ]" (String.concat "; " (List.map (Printf.sprintf "%S") l)))
         (match p.more with Some m -> Printf.sprintf " ~more:%S" m | None -> "")
         (if p.in_last_item then " ~in_last_item:true" else "")
         (if p.next_url then Printf.sprintf " ~url_param:%S" p.param else "")

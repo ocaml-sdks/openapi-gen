@@ -1,0 +1,11 @@
+servers: GET https://api.example.com/v1/servers?per_page=2
+  1 a, 2 b
+servers: GET https://api.example.com/v1/servers?per_page=2&page=2
+  3 c, 4 d
+servers: GET https://api.example.com/v1/servers?per_page=2&page=3
+  5 e
+servers: no more pages
+images: GET https://api.example.com/v1/images
+  debian-13
+images: no more pages
+metrics: not a page

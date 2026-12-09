@@ -1381,23 +1381,6 @@ let response_of st ~meth ~hint ~query_names ~link s =
               Page_response (role_ty st ~hint:(hint ^ "_item") items)
           | _ -> Result_response (role_ty st ~hint:(hint ^ "_result") r, bool "nullable" rd || bool "nullable" r)))
   | _ -> (
-      (* A paginated list: one of the profile's shapes, from an operation
-         that takes its cursor. *)
-      let page_style (p : Profile.list_pages) =
-        (p.next_url || List.mem p.param query_names)
-        && (match p.more with Some m -> has m | None -> true)
-        &&
-        match List.assoc_opt p.items v.props with
-        | Some items when str "type" (deref st items) = Some "array" ->
-            if p.in_last_item then
-              (* The items have the cursor member. *)
-              match member "items" (deref st items) with
-              | Some i -> List.mem_assoc p.next (flatten st i).props
-              | None -> false
-            else has p.next
-        | _ -> false
-      in
-      let link_param = if link then List.find_opt (fun p -> List.mem p query_names) st.profile.link_pages else None in
       (* An object around the list: its one array member (with maybe a
          total_count). *)
       let array_members =
@@ -1407,14 +1390,45 @@ let response_of st ~meth ~hint ~query_names ~link s =
             match (str "type" p, member "items" p) with Some "array", Some items -> Some (k, items) | _ -> None)
           v.props
       in
+      (* The member that holds a page's items. *)
+      let items_member (p : Profile.list_pages) =
+        if p.any_items then match array_members with [ (k, _) ] -> Some k | _ -> None else Some p.items
+      in
+      (* Whether the response has the member [k], in the objects that
+         [path] leads to. *)
+      let rec holds props path k =
+        match path with
+        | [] -> List.mem_assoc k props
+        | m :: rest -> (
+            match List.assoc_opt m props with Some s -> holds (flatten st s).props rest k | None -> false)
+      in
+      (* A paginated list: one of the profile's shapes, from an operation
+         that takes its cursor. *)
+      let page_style (p : Profile.list_pages) =
+        (p.next_url || List.mem p.param query_names)
+        && (match p.more with Some m -> has m | None -> true)
+        &&
+        match Option.bind (items_member p) (fun k -> List.assoc_opt k v.props) with
+        | Some items when str "type" (deref st items) = Some "array" ->
+            if p.in_last_item then
+              (* The items have the cursor member. *)
+              match member "items" (deref st items) with
+              | Some i -> List.mem_assoc p.next (flatten st i).props
+              | None -> false
+            else if p.next_in = [] then has p.next
+            else holds v.props p.next_in p.next
+        | _ -> false
+      in
+      let link_param = if link then List.find_opt (fun p -> List.mem p query_names) st.profile.link_pages else None in
       match (link_param, str "type" (deref st s), member "items" (deref st s), array_members) with
       | Some param, Some "array", Some items, _ -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param, None)
       | Some param, _, _, [ (k, items) ] -> Link_list (role_ty st ~hint:(hint ^ "_item") items, param, Some k)
       | _ ->
       match List.find_opt page_style st.profile.pages with
       | Some p -> (
-          match member "items" (deref st (List.assoc p.items v.props)) with
-          | Some items -> List_page (role_ty st ~hint:(hint ^ "_item") items, p)
+          let k = Option.get (items_member p) in
+          match member "items" (deref st (List.assoc k v.props)) with
+          | Some items -> List_page (role_ty st ~hint:(hint ^ "_item") items, { p with items = k })
           | None -> Json_response (json_response_ty st ~hint s))
       | None -> Json_response (json_response_ty st ~hint s))
 

@@ -35,6 +35,10 @@ type envelope = {
    true), which a query parameter takes. *)
 type list_pages = {
   items : string;
+  any_items : bool;
+      (** The items are the page's one array member, whatever its name, as
+          in Hetzner's [{servers, meta}] and [{images, meta}]: [items] is
+          then unused. *)
   next : string;
   more : string option;
   param : string;
@@ -48,6 +52,10 @@ type list_pages = {
       (** [next] is the URL of the next page (Stripe's v2 [next_page_url]),
           and the cursor is its query parameter [param]. The operation
           need not declare [param]. *)
+  next_in : string list;
+      (** The members that lead to the object that holds [next], from the
+          page: Hetzner's next page number is in [meta.pagination], so
+          [["meta"; "pagination"]]. *)
 }
 
 (* A scalar type that a profile maps a schema's format to (e.g. [int64]
@@ -462,7 +470,7 @@ let default =
        last_id} with after_id, as in Anthropic's specification. *)
     pages =
       [
-        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false; next_url = false };
+        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false; next_url = false; any_items = false; next_in = [] };
         {
           items = "data";
           next = "last_id";
@@ -471,10 +479,12 @@ let default =
           backward = Some ("before_id", "first_id");
           in_last_item = false;
           next_url = false;
+          any_items = false;
+          next_in = [];
         };
         (* {data, has_more} with starting_after the last item's id, as in
            Stripe's specification. *)
-        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true; next_url = false };
+        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true; next_url = false; any_items = false; next_in = [] };
       ];
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
@@ -516,7 +526,7 @@ let stripe =
     credentials = Some [ ("STRIPE_API_KEY", Bearer) ];
     pages =
       default.pages
-      @ [ { items = "data"; next = "next_page_url"; more = None; param = "page"; backward = None; in_last_item = false; next_url = true } ];
+      @ [ { items = "data"; next = "next_page_url"; more = None; param = "page"; backward = None; in_last_item = false; next_url = true; any_items = false; next_in = [] } ];
     retry_rules =
       Some
         "{ Retry.default_rules with classify = Retry.should_retry_header \"Stripe-Should-Retry\" (Retry.classify ~conflict:true); idempotency_key = Some \"Idempotency-Key\" }";
