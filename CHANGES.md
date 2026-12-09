@@ -180,7 +180,8 @@ runners do.
   Google's. The scopes that the redirect grants are kept
   (`code_scope`). `Failed` names the endpoint too. `Make`'s result has
   a name, `S`, for the interfaces of the SDKs' runners. The client's
-  secret and authorization endpoint have accessors. `start` refuses a
+  secret and authorization endpoint have accessors. The clock of the
+  flows is the client's, given once (`client ?now`), not each call's. `start` refuses a
   parameter given twice and a scope that is empty or has a space.
   PKCE's SHA-256 is in OCaml, so that the library needs
   no C and no choice of digestif's implementation, in JavaScript and

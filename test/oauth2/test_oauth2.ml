@@ -78,10 +78,13 @@ let pp_token (t : O.token) =
 let pp_result pp = function Ok x -> pp x | Error e -> Format.printf "  error: %a@." O.pp_error e
 let section s = Printf.printf "\n%s\n" s
 
-let github =
+(* GitHub's endpoints, with the test's clock, or the system's. *)
+let github_with ?now () =
   O.client ~client_secret:"SECRET" ~authorization_endpoint:"https://github.com/login/oauth/authorize"
-    ~device_authorization_endpoint:"https://github.com/login/device/code"
+    ~device_authorization_endpoint:"https://github.com/login/device/code" ?now
     ~token_endpoint:"https://github.com/login/oauth/access_token" "Iv1.CLIENT"
+
+let github = github_with ~now ()
 
 let device_answer =
   {|{"device_code":"DEVICE","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}|}
@@ -93,7 +96,7 @@ let sleeps = ref []
 let sleep d = sleeps := d :: !sleeps
 
 let device () =
-  match M.device ~now () github with
+  match M.device () github with
   | Ok d -> d
   | Error e -> Format.kasprintf failwith "%a" O.pp_error e
 
@@ -121,27 +124,27 @@ let () =
       (200, token_answer);
     ];
   sleeps := [];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
   Printf.printf "  slept %s\n" (String.concat ", " (List.rev_map (Printf.sprintf "%gs") !sleeps));
 
   section "Device flow: the user said no (a 200):";
   script := [ (200, {|{"error":"access_denied","error_description":"The authorization request was denied."}|}) ];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
 
   section "Device flow: an RFC server's 400:";
   script := [ (400, {|{"error":"expired_token"}|}) ];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
 
   section "Device flow: a server error, not OAuth's:";
   script := [ (502, {|{"message":"Bad gateway"}|}) ];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
 
   section "Device flow: a redirect is an answer, not followed:";
   script := [ (302, "") ];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
   script := [ (302, "") ];
   next_headers := [ ("Location", "https://example.com/login") ];
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
 
   section "Device flow: the codes expire while the user waits:";
   script := [ (200, device_answer) ];
@@ -153,7 +156,7 @@ let () =
     incr n;
     advance (int_of_float s)
   in
-  pp_result pp_token (M.poll ~now ~sleep () github d);
+  pp_result pp_token (M.poll ~sleep () github d);
   Printf.printf "  after %d requests\n" !n;
   verbose := true;
   script := [];
@@ -233,18 +236,18 @@ let () =
   section "Web flow: the exchange, with the verifier and the secret:";
   let code = match O.redirect s ("code=CODE&state=" ^ state) with Some (Ok c) -> c | _ -> assert false in
   script := [ (200, {|{"access_token":"ghu_ACCESS","expires_in":"28800","token_type":"Bearer","id_token":"ID"}|}) ];
-  pp_result pp_token (M.exchange ~now () s code);
+  pp_result pp_token (M.exchange () s code);
   script := [ (200, {|{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}|}) ];
-  pp_result pp_token (M.exchange ~now () s code);
+  pp_result pp_token (M.exchange () s code);
   script := [ (200, {|{"access_token":"x","token_type":"mac"}|}) ];
-  pp_result pp_token (M.exchange ~now () s code);
+  pp_result pp_token (M.exchange () s code);
   script := [ (200, {|{"token_type":"bearer"}|}) ];
-  pp_result pp_token (M.exchange ~now () s code);
+  pp_result pp_token (M.exchange () s code);
   script := [ (200, "access_token=x&token_type=bearer") ];
-  pp_result pp_token (M.exchange ~now () s code);
+  pp_result pp_token (M.exchange () s code);
   (* A token whose expires_in does not decode: the error must not hold it. *)
   script := [ (200, {|{"access_token":"ghu_LEAKED","expires_in":"soon","token_type":"bearer"}|}) ];
-  (match M.exchange ~now () s code with
+  (match M.exchange () s code with
   | Ok _ -> print_endline "  a token"
   | Error e ->
       let body = function
@@ -259,10 +262,11 @@ let () =
       Format.printf "  error: %a@.  the token in the error's body or text: %b@." O.pp_error e
         (contains (body e) "ghu_LEAKED" || contains (Format.asprintf "%a" O.pp_error e) "ghu_LEAKED"));
 
-  section "The system's clock, the default ~now, in each mode:";
+  section "The system's clock, the client's by default, in each mode:";
   script := [ (200, token_answer) ];
   verbose := false;
-  (match M.exchange () s code with
+  let s_system = O.start ~random ~redirect_uri:"http://127.0.0.1:4321/callback" (github_with ()) in
+  (match M.exchange () s_system code with
   | Ok { expires_at = Some e; _ } ->
       Printf.printf "  expires after 2026: %b\n" (Ptime.is_later e ~than:(Option.get (Ptime.of_date (2026, 1, 1))))
   | _ -> print_endline "  no expiry");
@@ -275,16 +279,16 @@ let () =
     | Error e -> failwith e
   in
   script := [ (200, token_answer) ];
-  pp_result pp_token (M.refresh ~now () github t);
+  pp_result pp_token (M.refresh () github t);
   script := [ (200, {|{"access_token":"ya29.NEW","expires_in":3599,"token_type":"Bearer"}|}) ];
-  pp_result pp_token (M.refresh ~now () github t);
+  pp_result pp_token (M.refresh () github t);
   script := [ (200, {|{"error":"bad_refresh_token","error_description":"The refresh token passed is incorrect or expired."}|}) ];
-  pp_result pp_token (M.refresh ~now () github t);
-  pp_result pp_token (M.refresh ~now () github { t with refresh_token = None });
+  pp_result pp_token (M.refresh () github t);
+  pp_result pp_token (M.refresh () github { t with refresh_token = None });
 
   section "Tokens saved and read back:";
   (script := [ (200, token_answer) ];
-   match M.refresh ~now () github t with
+   match M.refresh () github t with
    | Ok t -> (
        let json = match Jsont_bytesrw.encode_string O.token_jsont t with Ok s -> s | Error e -> e in
        Printf.printf "  %s\n" json;
@@ -307,7 +311,7 @@ let () =
       id_token = None;
     }
   in
-  let creds = M.credentials ~now ~on_refresh () github t0 in
+  let creds = M.credentials ~on_refresh () github t0 in
   let show what h = Printf.printf "  %s: %s\n" what (String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) h)) in
   show "fresh" (creds ());
   advance 3400;
@@ -322,20 +326,20 @@ let () =
   (match creds ~rejected:[ ("Authorization", "Bearer ghu_THREE") ] () with
   | h -> show "refused" h
   | exception Openapi_runner.Error e -> Format.printf "  refused: %a@." Openapi_runner.pp_error e);
-  let fixed = M.credentials ~now () github { t0 with refresh_token = None; expires_at = None } in
+  let fixed = M.credentials () github { t0 with refresh_token = None; expires_at = None } in
   show "no refresh token, rejected" (fixed ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
 
   (* The token endpoint's, as gcloud recorded them, and the error object
      of Google's other credential endpoints (iamcredentials, sts). *)
   section "Google's errors: the RFC's with a 401, and its APIs' error object:";
   let google =
-    O.client ~client_secret:"GSECRET" ~authorization_endpoint:"https://accounts.google.com/o/oauth2/v2/auth"
+    O.client ~client_secret:"GSECRET" ~authorization_endpoint:"https://accounts.google.com/o/oauth2/v2/auth" ~now
       ~token_endpoint:"https://oauth2.googleapis.com/token" "1234.apps.googleusercontent.com"
   in
   verbose := false;
   let refused body status =
     script := [ (status, body) ];
-    match M.refresh ~now () google t with
+    match M.refresh () google t with
     | Ok _ -> print_endline "  a token"
     | Error (O.Refused { error; status; endpoint; _ } as e) ->
         Format.printf "  %a@.    error %s, status %s, endpoint %s@." O.pp_error e error (opt string_of_int status)
@@ -375,12 +379,12 @@ let () =
   Printf.printf "  code_scope: %s
 " (opt Fun.id (O.code_scope code));
   script := [ (200, {|{"access_token":"ya29.A","expires_in":3599,"token_type":"Bearer"}|}) ];
-  (match M.exchange ~now () s code with
+  (match M.exchange () s code with
   | Ok tk -> Printf.printf "  a token without scope gets the redirect's: %b
 " (tk.scope = Some granted)
   | Error e -> Format.printf "  %a@." O.pp_error e);
   script := [ (200, {|{"access_token":"ya29.A","expires_in":3599,"token_type":"Bearer","scope":"openid"}|}) ];
-  (match M.exchange ~now () s code with
+  (match M.exchange () s code with
   | Ok tk -> Printf.printf "  a token with a scope keeps it: %s
 " (opt Fun.id tk.scope)
   | Error e -> Format.printf "  %a@." O.pp_error e);
@@ -388,19 +392,19 @@ let () =
   section "Refresh: retried only when asked:";
   let idem () = match !last_idempotent with Some b -> string_of_bool b | None -> "default" in
   script := [ (200, token_answer) ];
-  ignore (M.refresh ~now () github t);
+  ignore (M.refresh () github t);
   Printf.printf "  by default, may be sent again: %s
 " (idem ());
   script := [ (200, token_answer) ];
-  ignore (M.refresh ~now ~retry:true () google t);
+  ignore (M.refresh ~retry:true () google t);
   Printf.printf "  with ~retry:true: %s
 " (idem ());
   script := [ (200, token_answer) ];
-  ignore (M.exchange ~now () s code);
+  ignore (M.exchange () s code);
   Printf.printf "  an exchange: %s
 " (idem ());
   script := [ (200, token_answer) ];
-  let creds = M.credentials ~now ~retry:true () google { t0 with expires_at = Some (now ()) } in
+  let creds = M.credentials ~retry:true () google { t0 with expires_at = Some (now ()) } in
   ignore (creds ());
   Printf.printf "  the provider's, with ~retry:true: %s
 " (idem ());

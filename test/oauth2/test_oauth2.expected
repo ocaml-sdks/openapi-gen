@@ -138,7 +138,7 @@ Web flow: the exchange, with the verifier and the secret:
   error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens) (from https://github.com/login/oauth/access_token)
   the token in the error's body or text: false
 
-The system's clock, the default ~now, in each mode:
+The system's clock, the client's by default, in each mode:
   expires after 2026: true
 
 Refresh: a new refresh token, or the old one kept:

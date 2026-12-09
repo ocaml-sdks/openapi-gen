@@ -43,7 +43,7 @@ let clock = ref 1_800_000_000.
 let now () = Option.get (Ptime.of_float_s !clock)
 
 let app =
-  O.client ~token_endpoint:"https://github.com/login/oauth/access_token" "Iv1.CLIENT"
+  O.client ~now ~token_endpoint:"https://github.com/login/oauth/access_token" "Iv1.CLIENT"
 
 let token n =
   Printf.sprintf {|{"access_token":"ghu_%d","expires_in":28800,"refresh_token":"ghr_%d","token_type":"bearer"}|} n n
@@ -65,7 +65,7 @@ let main () =
     saved := t.access_token :: !saved;
     Lwt.return_unit
   in
-  let provider = M.credentials ~now ~on_refresh () app t0 in
+  let provider = M.credentials ~on_refresh () app t0 in
   let auth h = List.assoc "Authorization" h in
   clock := !clock +. 3400.;
   print_endline "Three requests at once, when the token is due:";

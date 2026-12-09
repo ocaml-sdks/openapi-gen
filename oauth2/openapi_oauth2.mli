@@ -46,6 +46,7 @@ val client :
   ?client_secret:string ->
   ?authorization_endpoint:string ->
   ?device_authorization_endpoint:string ->
+  ?now:(unit -> Ptime.t) ->
   token_endpoint:string ->
   string ->
   client
@@ -56,6 +57,11 @@ val client :
     the device flow needs [device_authorization_endpoint]. Some servers
     need [client_secret] for some grants: GitHub needs it for the web
     flow, and for refreshing a token that the device flow did not give.
+
+    [now] is the clock of the flows of this client, by default the
+    system's: the times of its tokens and devices are computed from it,
+    and a credentials provider reads it to tell when a token is due. A
+    test gives it a clock that it moves itself.
 
     Raises [Invalid_argument] if an endpoint is not an [https] or [http]
     URL, or has a query or a fragment. *)
@@ -275,20 +281,19 @@ module type S = sig
   type http
   (** The runner's client, which sends the requests. *)
 
-  val exchange : ?now:(unit -> Ptime.t) -> http -> session -> code -> (token, error) result io
+  val exchange : http -> session -> code -> (token, error) result io
   (** [exchange http session code] exchanges the code of the session's
       redirect for a token, with the PKCE verifier, and the client secret
-      if the client has one. [now] is the clock, by default the system's.
-      A code works once. The token's [scope] is the response's, or else
+      if the client has one. A code works once. The token's [scope] is the response's, or else
       the redirect's ({!code_scope}). *)
 
-  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> http -> client -> (device, error) result io
+  val device : ?scope:string list -> http -> client -> (device, error) result io
   (** [device http client] asks for a device authorization: show
       {!user_code} and {!verification_uri} to the user, then {!poll}.
       [scope] is the scopes to ask for. *)
 
   val poll :
-    ?now:(unit -> Ptime.t) -> sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
+    sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
   (** [poll ~sleep http client device] asks for the token every few
       seconds until the user has allowed the application. [sleep d] waits
       [d] seconds: [Lwt_unix.sleep], [Eio.Time.sleep clock] or
@@ -299,7 +304,6 @@ module type S = sig
       [Refused {error = "expired_token"; _}] once the codes expire. *)
 
   val refresh :
-    ?now:(unit -> Ptime.t) ->
     ?retry:bool ->
     ?scope:string list ->
     http ->
@@ -324,7 +328,6 @@ module type S = sig
   (** The runner's credentials provider. *)
 
   val credentials :
-    ?now:(unit -> Ptime.t) ->
     ?margin:float ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->

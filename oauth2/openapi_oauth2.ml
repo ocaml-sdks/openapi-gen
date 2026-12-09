@@ -8,6 +8,7 @@ type client = {
   authorization_endpoint : string option;
   device_authorization_endpoint : string option;
   token_endpoint : endpoint;
+  now : unit -> Ptime.t;  (** The clock of the flows of this client. *)
 }
 
 (* An endpoint's origin and path: an operation's base URL and path. *)
@@ -23,7 +24,14 @@ let endpoint what url =
   | None -> { base = url; path = "/" }
   | Some i -> { base = String.sub url 0 i; path = String.sub url i (String.length url - i) }
 
-let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint ~token_endpoint client_id =
+(* The system's time. Not ptime.clock, which has no implementation for
+   wasm_of_ocaml: js_of_ocaml and wasm_of_ocaml both implement
+   Unix.gettimeofday. *)
+let system_now () =
+  match Ptime.of_float_s (Unix.gettimeofday ()) with Some t -> t | None -> Ptime.epoch
+
+let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint ?(now = system_now) ~token_endpoint
+    client_id =
   let check what = Option.iter (fun u -> ignore (endpoint what u)) in
   check "authorization_endpoint" authorization_endpoint;
   check "device_authorization_endpoint" device_authorization_endpoint;
@@ -33,6 +41,7 @@ let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
     authorization_endpoint;
     device_authorization_endpoint;
     token_endpoint = endpoint "token_endpoint" token_endpoint;
+    now;
   }
 
 let client_id c = c.client_id
@@ -563,12 +572,6 @@ let request ?(secret = true) ?(idempotent = false) client endpoint fields =
 
 (* Requests *)
 
-(* The system's time. Not ptime.clock, which has no implementation for
-   wasm_of_ocaml: js_of_ocaml and wasm_of_ocaml both implement
-   Unix.gettimeofday. *)
-let system_now () =
-  match Ptime.of_float_s (Unix.gettimeofday ()) with Some t -> t | None -> Ptime.epoch
-
 module type LOCK = sig
   type 'a io
   type t
@@ -584,12 +587,11 @@ let authorization headers =
 module type S = sig
   type 'a io
   type http
-  val exchange : ?now:(unit -> Ptime.t) -> http -> session -> code -> (token, error) result io
-  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> http -> client -> (device, error) result io
+  val exchange : http -> session -> code -> (token, error) result io
+  val device : ?scope:string list -> http -> client -> (device, error) result io
   val poll :
-    ?now:(unit -> Ptime.t) -> sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
+    sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
   val refresh :
-    ?now:(unit -> Ptime.t) ->
     ?retry:bool ->
     ?scope:string list ->
     http ->
@@ -598,7 +600,6 @@ module type S = sig
     (token, error) result io
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   val credentials :
-    ?now:(unit -> Ptime.t) ->
     ?margin:float ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->
@@ -613,13 +614,13 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
 
   let send http (endpoint, op) = R.Io.map (classify ~endpoint) (R.run http op)
 
-  let token ~now http op =
+  let token (client : client) http op =
     let* r = send http op in
-    R.Io.return (Result.bind r (token_of_answer ~now:(now ())))
+    R.Io.return (Result.bind r (token_of_answer ~now:(client.now ())))
 
-  let exchange ?(now = system_now) http s code =
+  let exchange http s code =
     let* r =
-      token ~now http
+      token s.client http
         (request s.client s.client.token_endpoint
            [
              ("grant_type", "authorization_code");
@@ -632,7 +633,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     R.Io.return
       (Result.map (fun (t : token) -> match t.scope with Some _ -> t | None -> { t with scope = code.scope }) r)
 
-  let device ?(now = system_now) ?(scope = []) http client =
+  let device ?(scope = []) http client =
     check_scope "device" scope;
     match client.device_authorization_endpoint with
     | None -> R.Io.return (Error (Invalid "the client has no device authorization endpoint"))
@@ -654,7 +655,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
                        verification_uri_complete = a.verification_uri_complete;
                        (* RFC 8628 3.2: expires_in is required; 15 minutes,
                           GitHub's, if it is missing. *)
-                       expires_at = add_seconds (now ()) (Option.value a.expires_in ~default:900.);
+                       expires_at = add_seconds (client.now ()) (Option.value a.expires_in ~default:900.);
                        interval = Float.max 1. (Option.value a.interval ~default:5.);
                      }
                | _ -> Error (Invalid "the device authorization response lacks device_code, user_code or verification_uri")))
@@ -662,7 +663,8 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
   let expired =
     refused_error ~description:(Some "The device code expired before it was used.") ~uri:None "expired_token"
 
-  let poll ?(now = system_now) ~sleep http client (d : device) =
+  let poll ~sleep http client (d : device) =
+    let now = client.now in
     let op =
       request client client.token_endpoint
         [ ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"); ("device_code", d.device_code) ]
@@ -682,13 +684,13 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     in
     loop d.interval
 
-  let refresh ?(now = system_now) ?(retry = false) ?(scope = []) http client (t : token) =
+  let refresh ?(retry = false) ?(scope = []) http client (t : token) =
     check_scope "refresh" scope;
     match t.refresh_token with
     | None -> R.Io.return (Error (Invalid "the token has no refresh token"))
     | Some refresh_token ->
         let* r =
-          token ~now http
+          token client http
             (request ~idempotent:retry client client.token_endpoint
                ([ ("grant_type", "refresh_token"); ("refresh_token", refresh_token) ]
                @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
@@ -704,7 +706,8 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
-  let credentials ?(now = system_now) ?(margin = 300.) ?retry ?on_refresh http client t : credentials =
+  let credentials ?(margin = 300.) ?retry ?on_refresh http client t : credentials =
+    let now = client.now in
     let lock = L.create () in
     let current = ref t in
     let fresh (t : token) =
@@ -717,7 +720,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
       && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
     in
     let renew () =
-      let* r = refresh ~now ?retry http client !current in
+      let* r = refresh ?retry http client !current in
       match r with
       | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
       | Ok n -> (
