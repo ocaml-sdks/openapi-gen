@@ -103,6 +103,18 @@ let poll_cases () =
   | Error (R.Error e) -> Printf.printf "%-50s %s\n%!" "poll, a request past the deadline" (Format.asprintf "%a" R.pp_error e)
   | Error e -> Printf.printf "poll, a request past the deadline: %s\n%!" (Printexc.to_string e)
   | Ok n -> Printf.printf "poll, a request past the deadline: done?! %d\n%!" n);
+  let started = Unix.gettimeofday () in
+  let* r =
+    Monitor.try_with ~extract_exn:true (fun () ->
+        Openapi_async.poll ~deadline:0.3 ~min_timeout:0.1 c ready (job "/jobs/async/retried/slow"))
+  in
+  (match r with
+  | Error (R.Error (R.Poll_timeout _)) ->
+      Printf.printf "%-50s Poll_timeout, no retry after it: %b\n%!" "poll, retries and a deadline (2 s, 0.3 s)"
+        (Unix.gettimeofday () -. started < 1.)
+  | Error (R.Error e) -> Printf.printf "%-50s %s\n%!" "poll, retries and a deadline" (Format.asprintf "%a" R.pp_error e)
+  | Error e -> Printf.printf "poll, retries and a deadline: %s\n%!" (Printexc.to_string e)
+  | Ok n -> Printf.printf "poll, retries and a deadline: done?! %d\n%!" n);
   return ()
 
 let pages_cases () =

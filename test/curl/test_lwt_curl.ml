@@ -104,6 +104,23 @@ let poll_cases () =
             Lwt.return ()
         | e -> Lwt.fail e)
   in
+  let* () =
+    let started = Unix.gettimeofday () in
+    Lwt.catch
+      (fun () ->
+        let* n = Openapi_lwt.poll ~deadline:0.3 ~min_timeout:0.1 c ready (job "/jobs/lwt/retried/slow") in
+        Printf.printf "%-50s done?! %d\n%!" "poll, retries and a deadline" n;
+        Lwt.return ())
+      (function
+        | R.Error (R.Poll_timeout _) ->
+            Printf.printf "%-50s Poll_timeout, no retry after it: %b\n%!" "poll, retries and a deadline (2 s, 0.3 s)"
+              (Unix.gettimeofday () -. started < 1.);
+            Lwt.return ()
+        | R.Error e ->
+            Printf.printf "%-50s %s\n%!" "poll, retries and a deadline" (Format.asprintf "%a" R.pp_error e);
+            Lwt.return ()
+        | e -> Lwt.fail e)
+  in
   let started = Unix.gettimeofday () in
   let p = Openapi_lwt.poll ~backoff:{ quick with initial = 10.; max_delay = 10. } c ready (job "/jobs/lwt/cancelled") in
   let* () = Lwt_unix.sleep 0.2 in

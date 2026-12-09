@@ -230,6 +230,10 @@ module type S = sig
             keeps the one the response calls for, such as 60 s after
             GitHub's secondary limits, or else the API's
             ({!Openapi_runner.API.retry_rules}). *)
+    max_elapsed : float option;
+        (** The longest a call may take, retries included, in seconds:
+            no retry starts once it has passed, and each attempt's timeout
+            is cut to the time left. [None], the default, sets no limit. *)
   }
   (** A retry policy: {!Openapi_runner.Retry.t}. *)
 
@@ -490,7 +494,9 @@ module type S = sig
       {!Openapi_runner.constructor-Poll_timeout}. Each request's timeout
       is then cut to the time left, but not below [min_timeout] (1 s by
       default; less for a request that waits itself, such as Compute
-      Engine's [wait]). Without one, it waits as long as the job takes.
+      Engine's [wait]), and no retry starts once the deadline has passed
+      (the retry policy's [max_elapsed]). Without one, it waits
+      as long as the job takes.
       A request that fails, after its retries, makes [poll] fail with its
       error, except that a request that got no response once the deadline
       has passed, such as one whose timeout was cut, makes it fail with

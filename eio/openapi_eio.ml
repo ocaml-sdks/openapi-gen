@@ -59,6 +59,7 @@ type retry = R.Retry.t = {
   max_delay : float;
   max_retry_after : float;
   rate_limit_delay : float option;
+  max_elapsed : float option;
 }
 
 let default_retry = R.Retry.default
@@ -192,9 +193,9 @@ let pace t lim ~mutation f =
    cohttp-eio's request writer, a fiber on [sw]) is a transport error,
    retried unless [committed ()] (once the caller has the response).
    [`Raise] re-raises an exception of the caller's code. *)
-let on_switch ?(committed = fun () -> false) once ~attempt:_ ~response ~received ~redirect request =
+let on_switch ?(committed = fun () -> false) once ~attempt:_ ~time_left ~response ~received ~redirect request =
   let r =
-    try Eio.Switch.run (fun sw -> once ~sw ~response ~received ~redirect request) with
+    try Eio.Switch.run (fun sw -> once ~sw ~time_left ~response ~received ~redirect request) with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | R.Error _ as e -> raise e
     (* I/O and TLS errors (the exchange is already guarded: these come
@@ -593,7 +594,8 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
-    (fun ~sw ~response:_ ~received ~redirect request ->
+    (fun ~sw ~time_left ~response:_ ~received ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
       | Ok (status, headers, body) -> (
@@ -611,7 +613,8 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
     ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth t op =
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
-    (fun ~sw ~response ~received:_ ~redirect request ->
+    (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
       | Ok (status, headers, body) -> (
@@ -668,7 +671,8 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let committed = ref false and release = ref ignore in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ~committed:(fun () -> !committed) ~paced:(fun r -> release := r) ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth
-    ~limiter request (fun ~sw ~response ~received:_ ~redirect request ->
+    ~limiter request (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       match attempt t ~timeout (fun () -> call t ~sw request) with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
       | Ok (resp, body) ->
@@ -846,6 +850,8 @@ module type S = sig
     max_retry_after : float;
 
     rate_limit_delay : float option;
+
+    max_elapsed : float option;
 
   }
 
@@ -1074,6 +1080,7 @@ module Make (A : R.API) = struct
     max_delay : float;
     max_retry_after : float;
     rate_limit_delay : float option;
+    max_elapsed : float option;
   }
 
   let default_retry = default_retry
@@ -1177,8 +1184,9 @@ module Make (A : R.API) = struct
     let started = now () in
     let rec request attempt =
       let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
+      let retry = R.Poll.retry ?deadline ?min_timeout ~started ~now:(now ()) (Client.retry c retry) in
       let v =
-        try run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op
+        try run ~timeout ~retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op
         with R.Error e -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))
       in
       answer v attempt

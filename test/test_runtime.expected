@@ -315,6 +315,14 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     GET https://api.github.com/notifications: 302 in 0.000s
     GET https://api.github.com/notifications: 302, to https://api.github.com/elsewhere
     GET https://api.github.com/elsewhere
+== A call's time budget
+  no budget, 5 retries: attempts 6 (1: no budget, 2: no budget, 3: no budget, 4: no budget, 5: no budget, 6: no budget), then transport error: connection reset
+  a budget of 2.5 s: attempts 2 (1: 2.5 s left, 2: less than 1.5 s left), then transport error: connection reset
+  a budget of 0.5 s: attempts 1 (1: less than 1.5 s left), then transport error: connection reset
+  cut: 60 s, 2.5 s left: 2.5; none left: 0.0; no budget: 60
+  poll, 10 s before the deadline: budget 10 s
+  poll, 0.1 s before the deadline: budget 1 s (min_timeout)
+  poll, no deadline: budget none
 == Credentials provider
   POST, 401, renewed and sent again: done: POST with User-Agent: a; Authorization: Bearer t2; X-Goog-User-Project: p
     provider: asked, rejected Bearer t1

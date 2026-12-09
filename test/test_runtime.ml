@@ -434,6 +434,54 @@ module L = R.Loop (struct
   let fail e = raise e
 end)
 
+(* A call's time budget (Retry.max_elapsed), with a clock of its own:
+   each attempt takes 1 s and fails with a transport error; the delays are
+   0.75 s to 1 s. *)
+let budget () =
+  print_endline "== A call's time budget";
+  let clock = ref 0. in
+  let request = R.to_http ~base_url:"https://api.example.com" ~auth:(R.Headers []) (R.make ~meth:`GET ~path:"/x" ~response:R.Text ()) in
+  let run name retry =
+    clock := 0.;
+    let attempts = ref [] in
+    let once ~attempt ~time_left ~response:_ ~received:_ ~redirect:_ (_ : R.http_request) =
+      attempts := (attempt, time_left) :: !attempts;
+      clock := !clock +. 1.;
+      L.Failed (R.Transport "connection reset", R.Retry.transport)
+    in
+    let result =
+      match
+        L.run ~log:None ~retry ~rules:R.Retry.default_rules ~idempotent:true
+          ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+          ~follow:true ~credentials:[] ~now:(fun () -> !clock) ~sleep:(fun d -> clock := !clock +. d)
+          ~pace:(fun ~mutation:_ f -> f ()) request once
+      with
+      | _ -> "done?!"
+      | exception R.Error e -> Format.asprintf "%a" R.pp_error e
+    in
+    Printf.printf "  %s: attempts %d (%s), then %s\n" name (List.length !attempts)
+      (String.concat ", "
+         (List.rev_map
+            (fun (a, l) ->
+              Printf.sprintf "%d: %s" a (match l with None -> "no budget" | Some l -> if l = 2.5 then "2.5 s left" else if l > 0. && l < 1.5 then "less than 1.5 s left" else Printf.sprintf "%.2f s left?!" l))
+            !attempts))
+      result
+  in
+  let retry = R.Retry.make ~max_retries:5 ~initial_delay:1. ~max_delay:1. () in
+  run "no budget, 5 retries" retry;
+  run "a budget of 2.5 s" { retry with max_elapsed = Some 2.5 };
+  run "a budget of 0.5 s" { retry with max_elapsed = Some 0.5 };
+  Printf.printf "  cut: 60 s, 2.5 s left: %.1f; none left: %.1f; no budget: %.0f\n" (R.Retry.cut 60. (Some 2.5))
+    (R.Retry.cut 60. (Some (-1.))) (R.Retry.cut 60. None);
+  let r = R.Poll.retry ~deadline:40. ~started:100. ~now:130. R.Retry.default in
+  Printf.printf "  poll, 10 s before the deadline: budget %s\n"
+    (match r.max_elapsed with Some b -> Printf.sprintf "%.0f s" b | None -> "none");
+  let r = R.Poll.retry ~deadline:40. ~started:100. ~now:139.9 R.Retry.default in
+  Printf.printf "  poll, 0.1 s before the deadline: budget %s (min_timeout)\n"
+    (match r.max_elapsed with Some b -> Printf.sprintf "%.0f s" b | None -> "none");
+  let r = R.Poll.retry ~started:100. ~now:130. R.Retry.default in
+  Printf.printf "  poll, no deadline: budget %s\n" (match r.max_elapsed with Some b -> Printf.sprintf "%.0f s" b | None -> "none")
+
 let loop () =
   print_endline "== Loop";
   let events = ref [] in
@@ -441,7 +489,7 @@ let loop () =
   let run ?(idempotent = false) ?cache ?on_response name script (request : R.http_request) =
     events := [];
     let script = ref script in
-    let once ~attempt:_ ~response ~received ~redirect (r : R.http_request) =
+    let once ~attempt:_ ~time_left:_ ~response ~received ~redirect (r : R.http_request) =
       match !script with
       | [] -> L.Done "out of script"
       | step :: rest ->
@@ -528,7 +576,7 @@ let credentials () =
     events := [];
     let provider, calls = make_provider ~fail:provider_fails ?fixed ?first () in
     let script = ref script in
-    let once ~attempt:_ ~response ~received ~redirect (r : R.http_request) =
+    let once ~attempt:_ ~time_left:_ ~response ~received ~redirect (r : R.http_request) =
       match !script with
       | [] -> L.Done "out of script"
       | step :: rest ->
@@ -714,7 +762,7 @@ let pacing_by_operation () =
   let case name ?mutation meth script =
     let seen = ref [] in
     let script = ref script in
-    let once ~attempt:_ ~response ~received:_ ~redirect (_ : R.http_request) =
+    let once ~attempt:_ ~time_left:_ ~response ~received:_ ~redirect (_ : R.http_request) =
       match !script with
       | [] -> L.Done "done"
       | `Redirect (status, location) :: rest -> (
@@ -1268,6 +1316,7 @@ let () =
   idempotency ();
   redirects ();
   loop ();
+  budget ();
   credentials ();
   cache ();
   pacing ();

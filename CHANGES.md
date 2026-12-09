@@ -136,6 +136,10 @@ runners do.
   headers, response callbacks and redirect settings. Each takes a client
   first, then the operation. `items` gives the items of a paginated list
   as they are needed: an `Lwt_seq`, a `Seq` with Eio, a pipe with Async.
+- A retry policy can give a call a time budget, `max_elapsed`: no retry
+  starts once it has passed, and each attempt's timeout is cut to the
+  time left. `poll` gives each request the time left before its
+  deadline.
 - `poll` waits for a job, such as a batch of messages: it sends a request
   until a function of its answer says that the job is done, with growing
   delays (`Openapi_runner.Poll`) and an optional deadline, after which it
@@ -143,7 +147,8 @@ runners do.
   once the deadline has passed. It can start from an answer in hand
   (`~first`), such as the job that the request that started it returned,
   and a request's timeout, cut to the time left, has a floor that can be
-  lowered (`~min_timeout`) for requests that wait themselves.
+  lowered (`~min_timeout`) for requests that wait themselves. No retry
+  starts once the deadline has passed.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens

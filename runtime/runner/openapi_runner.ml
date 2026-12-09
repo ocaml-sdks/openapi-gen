@@ -423,13 +423,15 @@ module Retry = struct
     max_delay : float;
     max_retry_after : float;
     rate_limit_delay : float option;
+    max_elapsed : float option;
   }
 
-  let default = { max_retries = 2; initial_delay = 0.5; max_delay = 8.; max_retry_after = 60.; rate_limit_delay = None }
+  let default =
+    { max_retries = 2; initial_delay = 0.5; max_delay = 8.; max_retry_after = 60.; rate_limit_delay = None; max_elapsed = None }
   let none = { default with max_retries = 0 }
 
   let make ?(max_retries = default.max_retries) ?(initial_delay = default.initial_delay) ?(max_delay = default.max_delay)
-      ?(max_retry_after = default.max_retry_after) ?rate_limit_delay () =
+      ?(max_retry_after = default.max_retry_after) ?rate_limit_delay ?max_elapsed () =
     if max_retries < 0 then invalid_arg "Openapi_runner.Retry.make: max_retries < 0";
     if not (initial_delay >= 0.) then invalid_arg "Openapi_runner.Retry.make: initial_delay < 0";
     if not (max_delay >= 0.) then invalid_arg "Openapi_runner.Retry.make: max_delay < 0";
@@ -437,7 +439,10 @@ module Retry = struct
     (match rate_limit_delay with
     | Some d when not (d >= 0.) -> invalid_arg "Openapi_runner.Retry.make: rate_limit_delay < 0"
     | _ -> ());
-    { max_retries; initial_delay; max_delay; max_retry_after; rate_limit_delay }
+    (match max_elapsed with
+    | Some d when not (d >= 0.) -> invalid_arg "Openapi_runner.Retry.make: max_elapsed < 0"
+    | _ -> ());
+    { max_retries; initial_delay; max_delay; max_retry_after; rate_limit_delay; max_elapsed }
 
   let months = [ "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" ]
 
@@ -731,6 +736,9 @@ module Retry = struct
     | `Ok _ -> (unexpected ~status ~reason:"unexpected status" body, Fail))
 
   let timed_out timeout = Transport (Printf.sprintf "timed out after %gs" timeout)
+
+  (* An attempt's timeout, cut to the time left of its call's budget. *)
+  let cut timeout = function None -> timeout | Some left -> Float.min timeout (Float.max 0. left)
 end
 
 (* Redirects: where to, and what is kept. *)
@@ -749,6 +757,13 @@ module Poll = struct
 
   let timeout ?deadline ?(min_timeout = 1.) ~started ~now t =
     match deadline with None -> t | Some d -> Float.min t (Float.max min_timeout (d -. (now -. started)))
+
+  let retry ?deadline ?min_timeout ~started ~now (r : Retry.t) =
+    match deadline with
+    | None -> r
+    | Some _ ->
+        let left = timeout ?deadline ?min_timeout ~started ~now infinity in
+        { r with max_elapsed = Some (match r.max_elapsed with Some m -> Float.min m left | None -> left) }
 
   let failed ?deadline ~started ~now ~path e =
     match (deadline, e) with
@@ -1206,6 +1221,11 @@ struct
        the previous attempt sent, answered by a 401, with that attempt's
        outcome. [renewed]: whether that happened already (once per
        call). *)
+    (* The time left of the call's budget, [retry.max_elapsed], and
+       whether something that starts after [delay] fits in it. *)
+    let call_started = now () in
+    let time_left () = Option.map (fun b -> b -. (now () -. call_started)) retry.Retry.max_elapsed in
+    let fits delay = match time_left () with None -> true | Some left -> delay < left in
     let rec loop ~attempt ~hops ~idempotent ~provide ~rejected ~renewed (request : http_request) =
       let meth = request.meth and url = request.url in
       let redirect ~status ~headers = if follow then Redirect.next ~credentials request ~status ~headers else None in
@@ -1251,7 +1271,7 @@ struct
           report_response ~cached ~status ~headers;
           effective
         in
-        once ~attempt ~response ~received ~redirect sent
+        once ~attempt ~time_left:(time_left ()) ~response ~received ~redirect sent
       in
       (* The retries' count leaves out the attempt after a 401. *)
       let counted = if renewed then attempt - 1 else attempt in
@@ -1263,7 +1283,7 @@ struct
               | Done v -> M.return v
               | Failed (error, _) -> fail ~meth ~url ~attempt:(attempt - 1) error
               | Redirect _ -> fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
-          | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && not renewed ->
+          | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && (not renewed) && fits 0. ->
               (* The credentials were rejected: the provider renews them, and
                  the request, which was not performed, is sent again without
                  a retry delay, whatever its method (the Retry event and
@@ -1281,12 +1301,12 @@ struct
                 loop ~attempt ~hops:(hops + 1) ~idempotent ~provide ~rejected:None ~renewed next)
           | Failed (error, verdict) -> (
               match Retry.decide retry rules ~idempotent ~attempt:counted verdict with
-              | Some delay ->
+              | Some delay when fits delay ->
                   report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
                   on_retry ~attempt ~delay error;
                   M.bind (sleep delay) (fun () ->
                       loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:None ~renewed request)
-              | None -> fail ~meth ~url ~attempt error))
+              | Some _ | None -> fail ~meth ~url ~attempt error))
     in
     loop ~attempt:1 ~hops:0 ~idempotent ~provide:true ~rejected:None ~renewed:false request
 end

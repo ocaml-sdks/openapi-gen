@@ -281,6 +281,12 @@ module Retry : sig
             backoff. [Some d] overrides the delay that the response calls
             for ({!verdict}) and the API's ({!type-rules}); [None] keeps
             them. *)
+    max_elapsed : float option;
+        (** The longest a call may take, retries included, in seconds,
+            from its first attempt: a retry whose delay would end once it
+            has passed is not made, and each attempt's timeout is cut to
+            the time left. [poll] sets it to the time left before its
+            deadline. [None], the default, sets no limit. *)
   }
   (** A retry policy: how many times to retry, and how long to wait. The
       client chooses it, while the API gives its retry rules
@@ -305,6 +311,7 @@ module Retry : sig
     ?max_delay:float ->
     ?max_retry_after:float ->
     ?rate_limit_delay:float ->
+    ?max_elapsed:float ->
     unit ->
     t
   (** [make ()] is {!default} with the values given replaced, as in
@@ -522,6 +529,11 @@ module Retry : sig
   val timed_out : float -> error
   (** [timed_out timeout] is the {!Transport} error of an attempt that
       timed out after [timeout] seconds. *)
+
+  val cut : float -> float option -> float
+  (** [cut timeout time_left] is an attempt's timeout: [timeout], but no
+      more than the time left of its call's budget ({!field-max_elapsed}),
+      if any. *)
 end
 
 (** {1 Waiting for a job}
@@ -554,6 +566,12 @@ module Poll : sig
       request: [t], but no more than the time left before [deadline]
       seconds after [started], nor less than [min_timeout] (1 s by
       default). *)
+
+  val retry : ?deadline:float -> ?min_timeout:float -> started:float -> now:float -> Retry.t -> Retry.t
+  (** [retry ?deadline ~started ~now r] is the retry policy of the next
+      request: [r], whose time budget ({!Retry.field-max_elapsed}) is cut
+      to the time left before the deadline, but not below [min_timeout],
+      as {!timeout}. So no retry starts once the deadline has passed. *)
 
   val failed : ?deadline:float -> started:float -> now:float -> path:string -> error -> error
   (** [failed ?deadline ~started ~now ~path e] is the error of a poll
@@ -1081,6 +1099,7 @@ end) : sig
     pace:(mutation:bool -> (unit -> 'a outcome M.t) -> 'a outcome M.t) ->
     http_request ->
     (attempt:int ->
+    time_left:float option ->
     response:(status:int -> headers:(string * string) list -> unit) ->
     received:(status:int -> headers:(string * string) list -> string -> int * (string * string) list * string) ->
     redirect:(status:int -> headers:(string * string) list -> http_request option) ->

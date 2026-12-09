@@ -13,6 +13,7 @@ type retry = R.Retry.t = {
   max_delay : float;
   max_retry_after : float;
   rate_limit_delay : float option;
+  max_elapsed : float option;
 }
 
 let default_retry = R.Retry.default
@@ -288,7 +289,8 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow ~auth ~limiter request
-    (fun ~attempt:_ ~response:_ ~received ~redirect request ->
+    (fun ~attempt:_ ~time_left ~response:_ ~received ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       (* Decoded (JSON): compressed, decoded by libcurl. *)
       Deferred.map (send ~decode:true ~idempotent ~timeout request) ~f:(function
         | Error e -> L.Failed (e, R.Retry.transport)
@@ -308,7 +310,8 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
   later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
-    (fun ~attempt:_ ~response ~received:_ ~redirect request ->
+    (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       Deferred.map (send ~idempotent ~timeout request) ~f:(function
         | Error e -> L.Failed (e, R.Retry.transport)
         | Ok (status, headers, body) -> (
@@ -352,7 +355,8 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
   later @@ fun () ->
   let request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
-    (fun ~attempt:_ ~response ~received:_ ~redirect request ->
+    (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
+      let timeout = R.Retry.cut timeout time_left in
       let t = start ~idempotent request in
       let* h = with_timeout t timeout (Deferred.map (Ivar.read t.head) ~f:(Result.map_error (fun m -> R.Transport m))) in
       match h with
@@ -508,6 +512,8 @@ module type S = sig
     max_retry_after : float;
 
     rate_limit_delay : float option;
+
+    max_elapsed : float option;
 
   }
 
@@ -735,6 +741,7 @@ module Make (A : R.API) = struct
     max_delay : float;
     max_retry_after : float;
     rate_limit_delay : float option;
+    max_elapsed : float option;
   }
 
   let default_retry = default_retry
@@ -834,9 +841,10 @@ module Make (A : R.API) = struct
     let started = now () in
     let rec request attempt =
       let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
+      let retry = R.Poll.retry ?deadline ?min_timeout ~started ~now:(now ()) (Client.retry c retry) in
       Deferred.bind
         (Monitor.try_with ~extract_exn:true (fun () ->
-             run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op))
+             run ~timeout ~retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op))
         ~f:(function
           | Ok v -> answer v attempt
           | Stdlib.Error (R.Error e) -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))

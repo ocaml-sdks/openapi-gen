@@ -27,4 +27,5 @@ poll, a deadline (0.2 s, delays of 10 s)           Poll_timeout /jobs/lwt/never,
 poll, an answer in hand, done                      0 requests
 poll, an answer in hand, then done-2               done at request 2
 poll, a request past the deadline (2 s, 0.3 s)     Poll_timeout /jobs/lwt/slow
+poll, retries and a deadline (2 s, 0.3 s)          Poll_timeout, no retry after it: true
 poll, cancelled while it sleeps                    Canceled, at once: true
