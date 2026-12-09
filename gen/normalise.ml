@@ -373,6 +373,10 @@ type state = {
   mutable tagged_unions : json list option;
       (** the component schemas that are tagged unions of one case (see
           [single_alternative]), once computed *)
+  names : (string, string list) Hashtbl.t;
+      (** the names an inline definition was given ([define]'s [mname]),
+          the first last: [better_names] picks one *)
+  inner : (string, string list) Hashtbl.t;  (** the definitions made while making one *)
 }
 
 let component st kind name =
@@ -698,19 +702,28 @@ let is_simple st j =
 (* Definitions *)
 
 let define st ~key ~mname (f : string -> def * string option) =
+  let inline = String.starts_with ~prefix:"i:" key in
   match Hashtbl.find_opt st.keys key with
   | Some m when Hashtbl.mem st.in_progress key -> `Cycle m
-  | Some m -> `Ok m
+  | Some m ->
+      (* An inline schema met again, where it would take another name. *)
+      if inline then Hashtbl.replace st.names m (mname :: Option.value ~default:[] (Hashtbl.find_opt st.names m));
+      `Ok m
   | None ->
+      let wanted = mname in
       let mname = uniq st.used mname in
       st.used <- mname :: st.used;
       Hashtbl.add st.keys key mname;
+      if inline then Hashtbl.replace st.names mname [ wanted ];
       Hashtbl.add st.in_progress key ();
       let outer = st.defining in
       st.defining <- mname :: outer;
+      let before = List.length st.order in
       let def, doc = f mname in
       st.defining <- outer;
       Hashtbl.remove st.in_progress key;
+      Hashtbl.replace st.inner mname
+        (List.filteri (fun i _ -> i < List.length st.order - before) (List.map (fun e -> e.mname) st.order));
       st.order <- { mname; def; doc; recursive = [] } :: st.order;
       `Ok mname
 
@@ -2174,26 +2187,69 @@ let shared_enum_names st ops =
       st.order <- List.map (fun e -> { (map_entry f e) with mname = f e.mname }) st.order;
       List.map (map_op f) ops
 
+(* An inline schema that several definitions share is defined once, with
+   the name of the first that the generator meets, which depends on the
+   order of the specification: Anthropic's message tools first met in
+   CountMessageTokensParams, before CreateMessageParams. It takes instead
+   the shortest of the names its uses would give it, the first in
+   alphabetical order among equals (Create_message_params_tools_item;
+   Model_info_lifecycle over Beta_model_info_lifecycle), if no other
+   definition has it, and the definitions made with it whose names start
+   with its own follow (Create_message_params_tools_item_custom). The
+   renaming, to apply to operations too. *)
+let better_names st =
+  let free = Hashtbl.create 64 in
+  let taken n = List.mem n st.used && not (Hashtbl.mem free n) in
+  let renames = ref [] in
+  let rename m n =
+    renames := (m, n) :: !renames;
+    st.used <- n :: st.used;
+    Hashtbl.replace free m ()
+  in
+  List.iter
+    (fun (m, names) ->
+      match List.sort (fun a b -> compare (String.length a, a) (String.length b, b)) (List.sort_uniq compare names) with
+      | best :: _ when List.length names > 1 && best <> m && not (taken best) ->
+          rename m best;
+          let prefix = m ^ "_" in
+          List.iter
+            (fun i ->
+              if String.starts_with ~prefix i then
+                let n = best ^ "_" ^ String.sub i (String.length prefix) (String.length i - String.length prefix) in
+                if not (taken n) then rename i n)
+            (Option.value ~default:[] (Hashtbl.find_opt st.inner m))
+      | _ -> ())
+    (List.sort compare (Hashtbl.fold (fun m names acc -> (m, names) :: acc) st.names []));
+  match !renames with
+  | [] -> Fun.id
+  | renames ->
+      let f m = Option.value (List.assoc_opt m renames) ~default:m in
+      st.used <- List.filter (fun n -> not (List.mem_assoc n renames)) st.used;
+      st.order <- List.map (fun e -> { (map_entry f e) with mname = f e.mname }) st.order;
+      Hashtbl.filter_map_inplace (fun _ m -> Some (f m)) st.keys;
+      f
+
 (* The definitions and operations of a group. [reserved]: module names its
    definitions must not take (those of modules a front end adds to the
    group, such as aliases of schemas defined elsewhere). With an empty
    [prefix], component names lose their area prefix unless [strip_area] is
    false (see [strip_prefix]). *)
 let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec ~group ~prefix () =
-  let st = { spec; prefix; strip_area; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None } in
+  let st = { spec; prefix; strip_area; order = []; used = reserved; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None; names = Hashtbl.create 64; inner = Hashtbl.create 64 } in
   let ops, skipped = operations st ~group in
   List.iter
     (fun name ->
       let r = `Assoc [ ("$ref", `String ("#/components/schemas/" ^ name)) ] in
       ignore (ty_of st ~hint:(module_name (strip_prefix st name)) r))
     (profile.extra_schemas group);
+  let ops = List.map (map_op (better_names st)) ops in
   let ops = shared_enum_names st ops in
   (mark_nulls (entries st) ops, ops, skipped)
 
 (* For other front ends (e.g. cloudflare-gen-workers): a state over a spec holding only
    components, the types of schemas, and the definitions they needed. *)
 let make_state ?(strip_area = true) ~(profile : Profile.t) ~spec ~prefix () =
-  { spec; prefix; strip_area; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None }
+  { spec; prefix; strip_area; order = []; used = []; keys = Hashtbl.create 64; in_progress = Hashtbl.create 8; defining = []; profile; externals = Hashtbl.create 8; tagged_unions = None; names = Hashtbl.create 64; inner = Hashtbl.create 64 }
 
 (* The definitions of component schemas [names] (and of the types they
    define inline), for a front end placing them in modules of their own
@@ -2209,4 +2265,5 @@ let schemas ?strip_area ~(profile : Profile.t) ~spec ~prefix names =
         match ty_of st ~hint:(module_name (strip_prefix st name)) r with Named m -> Some (name, m) | _ -> None)
       names
   in
-  (entries st, modules)
+  let f = better_names st in
+  (entries st, List.map (fun (name, m) -> (name, f m)) modules)

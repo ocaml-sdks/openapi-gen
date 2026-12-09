@@ -1,0 +1,148 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Inline names",
+    "version": "1"
+  },
+  "servers": [
+    {
+      "url": "https://names.example/v1"
+    }
+  ],
+  "paths": {
+    "/widgets": {
+      "get": {
+        "tags": [
+          "widgets"
+        ],
+        "operationId": "widgets/get",
+        "responses": {
+          "200": {
+            "description": "Widgets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "beta": {
+                      "$ref": "#/components/schemas/BetaWidgetSpecification"
+                    },
+                    "plain": {
+                      "$ref": "#/components/schemas/Widget"
+                    },
+                    "taken": {
+                      "$ref": "#/components/schemas/Gadget"
+                    },
+                    "gizmo": {
+                      "$ref": "#/components/schemas/Gizmo"
+                    },
+                    "gizmo_form": {
+                      "$ref": "#/components/schemas/GizmoForm"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BetaWidgetSpecification": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "object",
+            "properties": {
+              "sides": {
+                "type": "integer"
+              },
+              "corner": {
+                "type": "object",
+                "properties": {
+                  "radius": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          },
+          "colour": {
+            "type": "string",
+            "enum": [
+              "red",
+              "blue"
+            ]
+          }
+        }
+      },
+      "Widget": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "object",
+            "properties": {
+              "sides": {
+                "type": "integer"
+              },
+              "corner": {
+                "type": "object",
+                "properties": {
+                  "radius": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          },
+          "colour": {
+            "type": "string",
+            "enum": [
+              "red",
+              "blue"
+            ]
+          }
+        }
+      },
+      "Gadget": {
+        "type": "object",
+        "properties": {
+          "widget_shape": {
+            "type": "string"
+          },
+          "form": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Gizmo": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "GizmoForm": {
+        "type": "object",
+        "properties": {
+          "y": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

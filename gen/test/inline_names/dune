@@ -1,0 +1,22 @@
+; An inline schema that several definitions share takes the shortest of
+; the names its uses would give it (Widget_shape, not
+; Beta_widget_specification_shape, met first), and the definitions made
+; with it follow (Widget_shape_corner); a name that is taken stays
+; unused. The interface is compared with the expected one.
+(rule
+ (targets widgets.ml widgets.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json widgets widgets .))))
+
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action (diff widgets.mli.expected widgets.mli)))
+
+(library
+ (name gen_test_inline_names)
+ (modules widgets)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))

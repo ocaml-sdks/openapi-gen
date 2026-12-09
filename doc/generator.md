@@ -296,7 +296,11 @@ Other unions become:
   modules.
 - A schema defined inline, such as an object in a property, gets a
   module named after where it appears, such as `Note_colour`. Equal
-  schemas defined inline in one group share a module. An enum that is
+  schemas defined inline in one group share a module, which takes the
+  shortest of the names their places would give it, whatever the order
+  of the specification: Anthropic's message tools, defined in both
+  `CreateMessageParams` and `CountMessageTokensParams`, are
+  `Create_message_params_tools_item`. An enum that is
   the type of a parameter of several operations is named after the
   parameter, such as `Direction`, or, when the group has other enums for
   parameters of that name, after the words that the operations' names

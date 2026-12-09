@@ -52,6 +52,9 @@ runners do.
   (`Profile.operation_headers`), before the values of a header parameter
   of the same name, such as the `anthropic-beta` features that
   Anthropic's operations require.
+- Equal schemas defined inline in several places share a module named
+  after the shortest of their places, not after the first that the
+  generator met.
 - A header parameter that takes a list sends one comma-separated header,
   as OpenAPI's `simple` style says, not one header per value.
 - A generated `Api` module: the base URL, credentials from environment
