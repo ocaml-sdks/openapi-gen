@@ -48,6 +48,11 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 - **JSON Lines**: a decoder of one JSON value per line, next to
   `Openapi_runtime.Sse`, and its helper in the runners. It is in the
   Anthropic SDK today (`Anthropic_batch`), for a batch's results.
+- **Bodies in the logs**: a `trace` level (`NAME_LOG=trace`) that also
+  prints the request and response bodies, cut at a few KB, for debugging.
+  Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
+  is an opt-in documented as unsafe for production logs; request headers
+  stay out, as today.
 - **SHA-256 and HMAC in openapi-runtime**: openapi-oauth2's SHA-256, in
   OCaml, exported with HMAC, so that the gcloud SDK (signed URLs) and
   GitHub's webhooks use one implementation, without C.
@@ -70,14 +75,18 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Generator
 
-- **The Stripe profile**: credentials from `STRIPE_API_KEY`, the
-  `Stripe-Version` header, backward pages (`ending_before`, the first
-  item's id), and the `people` and `persons` operations of Accounts,
-  whose names collide (`get_people_2`).
+- **`Library.schema_module` for every generated schema**: it knows only
+  the schemas of operations and of `~extra`, not those they reach, which
+  its documentation promises. The Stripe SDK's front end passes the
+  events' objects as extras to get their modules.
 - **The webhooks of OpenAPI 3.1**: types for the payloads of a
   specification's `webhooks`, and a variant of them. GitHub's front end
-  does it today (`gen/src/webhooks.ml` in its repository); how its events
-  are named and signed stays there.
+  does it today (`gen/src/webhooks.ml` in its repository), and Stripe's
+  for its events (`gen/src/events.ml`, from `x-stripeEvent`, as
+  polymorphic variants, since they are more than OCaml's 246 constructors
+  with arguments): the emitter of a variant chosen by a string, with its
+  decoder, can be shared, while how each API names, finds and signs its
+  events stays in its front end.
 - **A code span that ends with a backslash** gives an odoc warning in
   the documentation that `Markdown_odoc` converts (seen in Google's
   descriptions). The fix may change Cloudflare's generated

@@ -75,6 +75,9 @@ base64:
   integer cursor: next page=2
   last item, has_more false: last page
   last item, has_more true: next limit=2&starting_after=cus_2
+  next page URL: next limit=2&closed=true&page=page_a+b
+  next page URL null: last page
+  next page URL without page: last page
   link: 2 items, next per_page=2&page=3
   two Link headers: next per_page=2&page=3
   link, no next: last page
@@ -188,6 +191,12 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
     HTTP 404: Not Found
   default rules: primary 403 fail, secondary 403 fail, 429 rate limit, delay none, reset -, minimum 60
   wrapper over classify ~conflict:true: primary 403 rate limit, delay 31.000, reset 2025-12-02T10:07:10Z, plain 403 fail, 409 retry none, safe true
+  Stripe-Should-Retry, 500, false: fail
+  Stripe-Should-Retry, 400, true: retry none, safe true
+  Stripe-Should-Retry, 429, true: rate limit, delay 2.000, reset -
+  Stripe-Should-Retry, 409, none: retry none, safe true
+  Stripe-Should-Retry, 503, none: retry none, safe false
+  Stripe-Should-Retry, 400, other value: fail
   GraphQL, primary: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
   GraphQL, secondary: rate limit, delay none, reset -, minimum 60
   GraphQL, secondary, Retry-After: rate limit, delay 5.000, reset -

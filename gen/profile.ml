@@ -44,6 +44,10 @@ type list_pages = {
   in_last_item : bool;
       (** The cursor [next] is a member of the last item (Stripe's id), not
           of the page. *)
+  next_url : bool;
+      (** [next] is the URL of the next page (Stripe's v2 [next_page_url]),
+          and the cursor is its query parameter [param]. The operation
+          need not declare [param]. *)
 }
 
 (* A scalar type that a profile maps a schema's format to (e.g. [int64]
@@ -458,7 +462,7 @@ let default =
        last_id} with after_id, as in Anthropic's specification. *)
     pages =
       [
-        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false };
+        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false; next_url = false };
         {
           items = "data";
           next = "last_id";
@@ -466,10 +470,11 @@ let default =
           param = "after_id";
           backward = Some ("before_id", "first_id");
           in_last_item = false;
+          next_url = false;
         };
         (* {data, has_more} with starting_after the last item's id, as in
            Stripe's specification. *)
-        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true };
+        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true; next_url = false };
       ];
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
@@ -494,14 +499,28 @@ let default =
     merge_patch = content_type_merge_patch;
   }
 
-(* Stripe's API: an Idempotency-Key with each POST, which may then be
-   retried (as its SDKs do). *)
+(* Stripe's API:
+   - the key in STRIPE_API_KEY, as Stripe's tools read it;
+   - v2's lists, {data, next_page_url} with a page token in the URL, after
+     v1's {data, has_more} (in [default]);
+   - an Idempotency-Key with each POST, which may then be retried, and the
+     retries of Stripe's SDKs: as Stripe-Should-Retry says, else a 409 or a
+     5xx (and rate limits, which Stripe's SDKs leave to that header);
+   - 80 s for each attempt, as Stripe's SDKs. *)
 let stripe =
   {
     default with
     api = "the Stripe API";
     spec = "Stripe's OpenAPI specification";
-    retry_rules = Some "{ Retry.default_rules with idempotency_key = Some \"Idempotency-Key\" }";
+    env = Some "STRIPE";
+    credentials = Some [ ("STRIPE_API_KEY", Bearer) ];
+    pages =
+      default.pages
+      @ [ { items = "data"; next = "next_page_url"; more = None; param = "page"; backward = None; in_last_item = false; next_url = true } ];
+    retry_rules =
+      Some
+        "{ Retry.default_rules with classify = Retry.should_retry_header \"Stripe-Should-Retry\" (Retry.classify ~conflict:true); idempotency_key = Some \"Idempotency-Key\" }";
+    timeout = Some 80.;
   }
 
 let of_name = function

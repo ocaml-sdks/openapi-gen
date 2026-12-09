@@ -117,7 +117,9 @@ and enum_value = {
 and part_kind =
   | Text  (** a scalar, as text *)
   | Json_part  (** any other value, as JSON *)
-  | Deep_part  (** in a urlencoded form, an object or array in the deepObject style: name[key]=v *)
+  | Deep_part
+      (** an object or array in the deepObject style: name[key]=v, a pair of a
+          urlencoded form or a text part of a multipart body (Stripe's) *)
   | File  (** bytes, with an optional filename and content type *)
   | Files  (** several files, in parts with the field's name *)
   | Files_by_filename  (** several files, each in a part named by its filename *)
@@ -1266,7 +1268,7 @@ let parts_def st ~mname ~urlencoded ~deep j =
                 match f.ty with
                 | Prim (String | Int | Int64 | Float | Bool | Scalar _) -> Text
                 | t when is_enum_ty st t -> Text
-                | _ -> if urlencoded && List.mem f.json_name deep then Deep_part else Json_part)
+                | _ -> if List.mem f.json_name deep then Deep_part else Json_part)
         in
         (f, kind))
       fields v.props
@@ -1382,7 +1384,7 @@ let response_of st ~meth ~hint ~query_names ~link s =
       (* A paginated list: one of the profile's shapes, from an operation
          that takes its cursor. *)
       let page_style (p : Profile.list_pages) =
-        List.mem p.param query_names
+        (p.next_url || List.mem p.param query_names)
         && (match p.more with Some m -> has m | None -> true)
         &&
         match List.assoc_opt p.items v.props with
@@ -1484,9 +1486,10 @@ let operations st ~group =
                     let body_required =
                       match Option.map (deref st) (member "requestBody" o) with Some rb -> bool "required" rb | None -> false
                     in
-                    (* Fields of a urlencoded form in the deepObject style. *)
-                    let deep =
-                      match List.find_opt (fun (c, _) -> media c = "application/x-www-form-urlencoded") l with
+                    (* Fields of a form (urlencoded or multipart) in the
+                       deepObject style. *)
+                    let deep_of ct =
+                      match List.find_opt (fun (c, _) -> media c = ct) l with
                       | Some (_, c) -> (
                           match member "encoding" c with
                           | Some (`Assoc e) -> List.filter_map (fun (k, v) -> if str "style" v = Some "deepObject" then Some k else None) e
@@ -1528,7 +1531,9 @@ let operations st ~group =
                         | Some (ct, _) -> (Ok (Some (Raw_body ct)), variant)
                         | None -> (
                             match form with
-                            | Some (urlencoded, s) -> (Ok None, Some (`Form (urlencoded, s, body_required, deep)))
+                            | Some (urlencoded, s) ->
+                                let deep = deep_of (if urlencoded then "application/x-www-form-urlencoded" else "multipart/form-data") in
+                                (Ok None, Some (`Form (urlencoded, s, body_required, deep)))
                             | None -> (Error ("request body is " ^ String.concat ", " (List.map fst l)), None))))
                 | Some _ -> (Error "unexpected request body", None)
               in

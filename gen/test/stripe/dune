@@ -1,0 +1,25 @@
+; Stripe's shapes, with the stripe profile: a multipart form whose
+; deepObject members are text parts name[key] (its list too), sent to the
+; operation's own server; a v2 list, whose cursor is the page parameter of
+; the next page's URL, which the operation does not declare.
+(rule
+ (targets files.ml files.mli things.ml things.mli)
+ (deps spec.json)
+ (action
+  (progn
+   (with-stdout-to gen.log
+    (run %{exe:../../main.exe} --group stripe spec.json files files .))
+   (with-stdout-to things.log
+    (run %{exe:../../main.exe} --group stripe spec.json things things .)))))
+
+(library
+ (name gen_test_stripe)
+ (modules files things)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
+
+(test
+ (name stripe_test)
+ (modules stripe_test)
+ (package openapi-gen)
+ (libraries gen_test_stripe openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))

@@ -467,53 +467,6 @@ let base64 = Jsont.map ~kind:"base64" ~dec:base64_decode ~enc:base64_encode Json
 
 let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 
-(* The next page, by what the response says and what the operation
-   accepts: a cursor, a page number, or an offset. *)
-let list_page_jsont ~items ~next ?more ?(in_last_item = false) item =
-  let dec (j : Jsont.json) =
-    let mem_of j k =
-      match j with Jsont.Object (ms, _) -> List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms | _ -> None
-    in
-    let mem = mem_of j in
-    let raw_items = match mem items with Some (Jsont.Array (l, _)) -> l | _ -> [] in
-    let list =
-      match mem items with
-      | None | Some (Jsont.Null _) -> []
-      | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
-    in
-    (* [more]: a member of the page. *)
-    let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
-    (* The cursor: a member of the page, or of its last item. *)
-    let mem k =
-      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
-    in
-    (match j with
-    | Jsont.Object _ | Jsont.Null _ -> ()
-    | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
-    (* A string or integer cursor (a page token or number). *)
-    let cursor =
-      match mem next with
-      | Some (Jsont.String (s, _)) when more && s <> "" -> Some s
-      | Some (Jsont.Number (f, _)) when more && Float.is_integer f -> Some (Printf.sprintf "%.0f" f)
-      | _ -> None
-    in
-    {
-      items = list;
-      info =
-        Some
-          { page = None; per_page = None; count = Some (List.length list); total_count = None; total_pages = None; cursor; raw = j };
-    }
-  in
-  let enc p =
-    match p.info with
-    | Some { raw; _ } -> raw
-    | None -> (
-        match Jsont.Json.encode' (Jsont.list item) p.items with
-        | Ok l -> Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
-        | Error e -> raise (Jsont.Error e))
-  in
-  Jsont.map ~kind:"list page" ~dec ~enc Jsont.json
-
 (* Percent-decoding (and + as a space), for query strings. *)
 let pct_decode s =
   let b = Buffer.create (String.length s) in
@@ -544,6 +497,63 @@ let parse_query q =
         | Some k -> Some (pct_decode (String.sub kv 0 k), pct_decode (String.sub kv (k + 1) (String.length kv - k - 1)))
         | None -> Some (pct_decode kv, ""))
     (String.split_on_char '&' q)
+
+(* The next page, by what the response says and what the operation
+   accepts: a cursor, a page number, or an offset. *)
+let list_page_jsont ~items ~next ?more ?(in_last_item = false) ?url_param item =
+  let dec (j : Jsont.json) =
+    let mem_of j k =
+      match j with Jsont.Object (ms, _) -> List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms | _ -> None
+    in
+    let mem = mem_of j in
+    let raw_items = match mem items with Some (Jsont.Array (l, _)) -> l | _ -> [] in
+    let list =
+      match mem items with
+      | None | Some (Jsont.Null _) -> []
+      | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
+    in
+    (* [more]: a member of the page. *)
+    let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
+    (* The cursor: a member of the page, or of its last item. *)
+    let mem k =
+      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None else mem k
+    in
+    (match j with
+    | Jsont.Object _ | Jsont.Null _ -> ()
+    | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
+    (* A string or integer cursor (a page token or number). *)
+    let cursor =
+      match mem next with
+      | Some (Jsont.String (s, _)) when more && s <> "" -> (
+          match url_param with
+          | None -> Some s
+          | Some param -> (
+              (* The URL of the next page: its parameter [param]. *)
+              match String.index_opt s '?' with
+              | Some i -> (
+                  match List.assoc_opt param (parse_query (String.sub s (i + 1) (String.length s - i - 1))) with
+                  | Some c when c <> "" -> Some c
+                  | _ -> None)
+              | None -> None))
+      | Some (Jsont.Number (f, _)) when more && Float.is_integer f -> Some (Printf.sprintf "%.0f" f)
+      | _ -> None
+    in
+    {
+      items = list;
+      info =
+        Some
+          { page = None; per_page = None; count = Some (List.length list); total_count = None; total_pages = None; cursor; raw = j };
+    }
+  in
+  let enc p =
+    match p.info with
+    | Some { raw; _ } -> raw
+    | None -> (
+        match Jsont.Json.encode' (Jsont.list item) p.items with
+        | Ok l -> Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
+        | Error e -> raise (Jsont.Error e))
+  in
+  Jsont.map ~kind:"list page" ~dec ~enc Jsont.json
 
 let next_page : type a. a page op -> a page -> a page op option =
  fun op p ->

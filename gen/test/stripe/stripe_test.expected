@@ -1,0 +1,8 @@
+POST https://files.example.com/v1/files
+  Content-Disposition: form-data; name="expand[0]" -> links
+  Content-Disposition: form-data; name="file_link_data[create]" -> true
+  Content-Disposition: form-data; name="file_link_data[metadata][k]" -> v
+  Content-Disposition: form-data; name="purpose" -> dispute_evidence
+  Content-Disposition: form-data; name="file"; filename="a.txt" -> hello
+2 items, next: https://api.example.com/v2/things?limit=2&page=p_1
+1 items, next: none

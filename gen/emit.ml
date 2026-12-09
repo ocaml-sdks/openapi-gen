@@ -390,7 +390,8 @@ let part_doc ~urlencoded ((f : field), kind) =
           n
     | (Text | File), true -> Printf.sprintf "Field %s." n
     | Json_part, true -> Printf.sprintf "Field %s, as JSON text." n
-    | Deep_part, _ -> Printf.sprintf "Fields %s[...], in the deepObject style." n
+    | Deep_part, true -> Printf.sprintf "Fields %s[...], in the deepObject style." n
+    | Deep_part, false -> Printf.sprintf "Text parts %s[...], in the deepObject style." n
     | (Files | Files_by_filename), true -> Printf.sprintf "Field %s, repeated." n
   in
   (* Examples of files are curl syntax ("@document.pdf"): leave them out. *)
@@ -428,9 +429,13 @@ let part_code env ~urlencoded ((f : field), kind) =
   | Files_by_filename when not urlencoded -> Printf.sprintf "Stdlib.List.map (%s.by_filename %S) %s" (mp env ()) f.json_name r
   | Files | Files_by_filename -> Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
   | Deep_part ->
-      if not (plain env ~form:true f) then
-        Printf.sprintf "%s.Query.opt_deep %S %s %s" env.rt f.json_name (codec env f.ty) r
-      else Printf.sprintf "%s.Query.deep %S %s %s" env.rt f.json_name (codec env f.ty) r
+      let pairs =
+        if not (plain env ~form:true f) then
+          Printf.sprintf "%s.Query.opt_deep %S %s %s" env.rt f.json_name (codec env f.ty) r
+        else Printf.sprintf "%s.Query.deep %S %s %s" env.rt f.json_name (codec env f.ty) r
+      in
+      (* In a multipart body, a text part for each pair. *)
+      if urlencoded then pairs else Printf.sprintf "Stdlib.List.map (fun (k, v) -> %s.text k v) (%s)" (mp env ()) pairs
   | Text | Json_part | File ->
       if not (match kind with File -> f.required && not f.nullable | _ -> plain env ~form:true f) then Printf.sprintf "(match %s with Some v -> [ %s ] | None -> [])" r (one "v")
       else Printf.sprintf "[ %s ]" (one r)
@@ -1236,9 +1241,10 @@ let emit_op env entries mli ml (op : op) =
         | Some (param, member) when List.exists (fun q -> q.loc = Query && q.wire_name = param) op.params ->
             Printf.sprintf "Stdlib.Option.Some (%S, %S)" param member
         | _ -> "Stdlib.Option.None");
-      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s%s %s))\n" env.rt env.rt p.items p.next
+      Printf.bprintf ml "    ~response:(%s.Json (%s.list_page_jsont ~items:%S ~next:%S%s%s%s %s))\n" env.rt env.rt p.items p.next
         (match p.more with Some m -> Printf.sprintf " ~more:%S" m | None -> "")
         (if p.in_last_item then " ~in_last_item:true" else "")
+        (if p.next_url then Printf.sprintf " ~url_param:%S" p.param else "")
         (codec env t)
   | Link_list (t, param, member) ->
       Printf.bprintf ml

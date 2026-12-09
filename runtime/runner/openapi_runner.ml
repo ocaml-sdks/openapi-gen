@@ -526,6 +526,19 @@ module Retry = struct
         | None -> base ~now ~status ~headers body)
     | _ -> base ~now ~status ~headers body
 
+  let should_retry_header name base ~now ~status ~headers body =
+    let name = String.lowercase_ascii name in
+    let said =
+      match List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers with
+      | Some (_, v) -> ( match String.lowercase_ascii (String.trim v) with "true" -> Some true | "false" -> Some false | _ -> None)
+      | None -> None
+    in
+    match (said, rate_limited ~forbidden:false ~now ~status ~headers body) with
+    | Some false, _ -> Fail
+    | Some true, Some v -> v
+    | Some true, None -> Retry { delay = retry_after ~now headers; safe = true }
+    | None, _ -> base ~now ~status ~headers body
+
   type rules = {
     classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
     rate_limit_delay : float;

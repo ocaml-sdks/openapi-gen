@@ -1,0 +1,73 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Stripe's shapes", "version": "1" },
+  "servers": [ { "url": "https://api.example.com/" } ],
+  "paths": {
+    "/v1/files": {
+      "post": {
+        "operationId": "PostFiles",
+        "servers": [ { "url": "https://files.example.com/" } ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "encoding": {
+                "expand": { "style": "deepObject", "explode": true },
+                "file_link_data": { "style": "deepObject", "explode": true }
+              },
+              "schema": {
+                "type": "object",
+                "required": [ "file", "purpose" ],
+                "properties": {
+                  "expand": { "type": "array", "items": { "type": "string" } },
+                  "file": { "type": "string", "format": "binary" },
+                  "file_link_data": {
+                    "type": "object",
+                    "required": [ "create" ],
+                    "properties": {
+                      "create": { "type": "boolean" },
+                      "metadata": { "type": "object", "additionalProperties": { "type": "string" } }
+                    }
+                  },
+                  "purpose": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The file.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/file" } } } }
+        }
+      }
+    },
+    "/v2/things": {
+      "get": {
+        "operationId": "GetThings",
+        "parameters": [ { "name": "limit", "in": "query", "schema": { "type": "integer" } } ],
+        "responses": {
+          "200": {
+            "description": "A page of things.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [ "data" ],
+                  "properties": {
+                    "data": { "type": "array", "items": { "$ref": "#/components/schemas/file" } },
+                    "next_page_url": { "type": "string", "nullable": true },
+                    "previous_page_url": { "type": "string", "nullable": true }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "file": { "type": "object", "required": [ "id" ], "properties": { "id": { "type": "string" } } }
+    }
+  }
+}

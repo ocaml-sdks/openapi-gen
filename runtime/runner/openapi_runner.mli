@@ -358,6 +358,22 @@ module Retry : sig
       secondary rate limit or abuse detection. For example, [{ rules with
       classify = forbidden_rate_limits rules.classify }]. *)
 
+  val should_retry_header :
+    string ->
+    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict
+  (** [should_retry_header name base] classifies as [base] does, unless the
+      response has a header [name] that says whether to retry, as Stripe's
+      [Stripe-Should-Retry]: [false] is {!Fail} whatever the status, and
+      [true] is [Retry { safe = true }], or a {!Rate_limit} for a rate
+      limit. For example, Stripe's SDKs retry as
+      [should_retry_header "Stripe-Should-Retry" (classify ~conflict:true)]
+      does. *)
+
   val graphql_rate_limit_codes : string list
   (** The error codes by which GraphQL APIs report a rate limit:
       [RATE_LIMITED], GitHub's [type]; [RATELIMITED], Linear's

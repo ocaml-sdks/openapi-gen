@@ -210,6 +210,18 @@ let rate_limits () =
     (verdict rules 403 [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", reset) ] primary)
     (verdict rules 403 [] {|{"message":"Must have admin rights"}|})
     (verdict rules 409 [] "{}");
+  (* Stripe's: Stripe-Should-Retry decides first, then 409 and 5xx. *)
+  let stripe = R.Retry.should_retry_header "Stripe-Should-Retry" (R.Retry.classify ~conflict:true) in
+  List.iter
+    (fun (name, status, headers) -> Printf.printf "  Stripe-Should-Retry, %s: %s\n" name (show_verdict (stripe ~now ~status ~headers "{}")))
+    [
+      ("500, false", 500, [ ("Stripe-Should-Retry", "false") ]);
+      ("400, true", 400, [ ("stripe-should-retry", "true") ]);
+      ("429, true", 429, [ ("stripe-should-retry", "true"); ("retry-after", "2") ]);
+      ("409, none", 409, []);
+      ("503, none", 503, []);
+      ("400, other value", 400, [ ("stripe-should-retry", "maybe") ]);
+    ];
   (* GraphQL's rate limits, in a 200: GitHub's primary (RATE_LIMITED,
      remaining 0), its secondary (the message), and a message about it in
      the data, which is not one. *)
@@ -989,6 +1001,16 @@ let pages () =
   in
   next "last item, has_more false" stripe_op {|{"object":"list","data":[{"id":"cus_1"},{"id":"cus_2"}],"has_more":false}|};
   next "last item, has_more true" stripe_op {|{"object":"list","data":[{"id":"cus_1"},{"id":"cus_2"}],"has_more":true}|};
+  (* Stripe's v2: the next page's URL, whose [page] is the cursor. *)
+  let v2_op =
+    R.make ~meth:`GET ~path:"/v2/core/accounts" ~query:[ ("limit", "2"); ("closed", "true") ]
+      ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
+      ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next_page_url" ~url_param:"page" item))
+      ()
+  in
+  next "next page URL" v2_op {|{"data":[1,2],"next_page_url":"/v2/core/accounts?page=page_a%2Bb&limit=2&closed=true","previous_page_url":null}|};
+  next "next page URL null" v2_op {|{"data":[1,2],"next_page_url":null,"previous_page_url":"/v2/core/accounts?page=p"}|};
+  next "next page URL without page" v2_op {|{"data":[1,2],"next_page_url":"/v2/core/accounts?limit=2"}|};
   let link_op =
     R.make ~meth:`GET ~path:"/repos/o/r/issues" ~query:[ ("per_page", "2") ]
       ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }

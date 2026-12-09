@@ -30,7 +30,9 @@ runners do.
   `expiration : expiration option`, with `Expire_time` and `Ttl`.
 - Request bodies: JSON, with its own `Content-Type` when it cannot be
   `application/json`; raw bytes, with `?content_type` when their type is
-  `application/octet-stream`; forms and multipart forms; merge patches
+  `application/octet-stream`; forms and multipart forms, whose objects
+  are sent in the `deepObject` style when the specification says so, as
+  text parts `name[key]` in a multipart form (Stripe's uploads); merge patches
   (RFC 7396), with a constructor, `M.patch`, and the difference of two
   records, `M.patch_of`, which never send read-only members.
 - Responses: paginated lists, server-sent events, a union by status
@@ -68,7 +70,8 @@ runners do.
   timeout that the profile gives. The runners' clients take their
   timeout from it unless they set one: 60 s by default.
 - **Profiles** say what a specification does not: `default` and
-  `stripe`. **Overrides** correct a
+  `stripe`, which has Stripe's key variable (`STRIPE_API_KEY`), its v2
+  lists, its retries and its timeout. **Overrides** correct a
   specification without editing it.
 - The generator is also a library, `Openapi_gen`, for other front ends:
   they can generate a whole library as the command does with a profile
@@ -84,8 +87,9 @@ runners do.
 ### The runtime: openapi-runtime
 
 - `Openapi_runtime` is what generated code uses: operations, codecs for
-  unions, dates and integers, pages (by cursor, page number or `Link`
-  header), server-sent events and merge patches. Path parameters `.` and
+  unions, dates and integers, pages (by cursor, page number, `Link`
+  header, or the URL of the next page, as Stripe's v2 lists), server-sent
+  events and merge patches. Path parameters `.` and
   `..` are rejected.
 - `Openapi_runner`, library `openapi-runtime.runner`, is what the runners
   share, so that they all behave the same:
@@ -93,6 +97,8 @@ runners do.
     its own error, with when the limit resets and the request ids.
   - **Retries.** Rate limits are retried after `Retry-After` or the reset
     time; GitHub's rules also recognise its 403s and secondary limits,
+    `Retry.should_retry_header` lets a header decide, as Stripe's
+    `Stripe-Should-Retry`,
     and `Retry.graphql_rate_limits` the rate limits that GraphQL servers
     report in a 200.
     Timeouts, 5xx and transport errors are retried when the request is
