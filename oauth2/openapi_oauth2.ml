@@ -36,6 +36,8 @@ let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
   }
 
 let client_id c = c.client_id
+let client_secret c = c.client_secret
+let authorization_endpoint c = c.authorization_endpoint
 
 (* Tokens *)
 
@@ -75,7 +77,7 @@ type error =
       status : int option;
       endpoint : string option;
     }
-  | Failed of Openapi_runner.error
+  | Failed of { error : Openapi_runner.error; endpoint : string }
   | Invalid of string
   | Stopped of string
 
@@ -99,11 +101,11 @@ let pp_error ppf = function
       | None, Some e -> Format.fprintf ppf " (from %s)" (printable e)
       | None, None -> ());
       Option.iter (fun d -> if d <> "" then Format.fprintf ppf ": %s" (printable d)) description
-  | Failed e -> Openapi_runner.pp_error ppf e
+  | Failed { error; endpoint } -> Format.fprintf ppf "%a (from %s)" Openapi_runner.pp_error error (printable endpoint)
   | Invalid m | Stopped m -> Format.fprintf ppf "OAuth: %s" m
 
 let runner_error = function
-  | Failed e -> e
+  | Failed { error; _ } -> error
   | Refused { error; status; _ } as e ->
       Openapi_runner.Status
         {
@@ -238,6 +240,15 @@ let reserved =
     "response_mode";
   ]
 
+(* A scope is a token without spaces (RFC 6749, 3.3): an empty one, or
+   one with spaces, would change the list that the server reads. *)
+let check_scope fn scope =
+  List.iter
+    (fun sc ->
+      if sc = "" || String.exists (fun c -> c = ' ') sc then
+        invalid_arg (Printf.sprintf "Openapi_oauth2.%s: ~scope has %S, not a scope" fn sc))
+    scope
+
 let start ~random ~redirect_uri ?(scope = []) ?(params = []) client =
   let endpoint =
     match client.authorization_endpoint with
@@ -245,6 +256,12 @@ let start ~random ~redirect_uri ?(scope = []) ?(params = []) client =
     | None -> invalid_arg "Openapi_oauth2.start: the client has no authorization endpoint"
   in
   List.iter (fun (k, _) -> if List.mem k reserved then invalid_arg ("Openapi_oauth2.start: ~params sets " ^ k)) params;
+  List.iteri
+    (fun i (k, _) ->
+      if List.exists (fun (k', _) -> k' = k) (List.filteri (fun j _ -> j < i) params) then
+        invalid_arg ("Openapi_oauth2.start: ~params sets " ^ k ^ " twice"))
+    params;
+  check_scope "start" scope;
   let state = base64url (random_bytes ~random 32) in
   let verifier = Pkce.verifier ~random in
   if String.equal state verifier then
@@ -470,11 +487,14 @@ let classify ~endpoint r =
           in
           match (raw.status, List.assoc_opt "location" raw.headers) with
           | (301 | 302 | 303 | 307 | 308), Some location ->
-              Error (Failed (Openapi_runner.Redirected { status = raw.status; location; body }))
+              Error (Failed { error = Openapi_runner.Redirected { status = raw.status; location; body }; endpoint })
           | _ when raw.status >= 300 ->
               Error
                 (Failed
-                   (Openapi_runner.Unexpected { status = raw.status; reason = "a redirect, not an OAuth answer"; body }))
+                   {
+                     error = Openapi_runner.Unexpected { status = raw.status; reason = "a redirect, not an OAuth answer"; body };
+                     endpoint;
+                   })
           | _ ->
               (* A success that does not decode may still hold tokens, such
                  as an access token with an expires_in that is not a
@@ -482,12 +502,16 @@ let classify ~endpoint r =
                  printed or logged. *)
               Error
                 (Failed
-                   (Openapi_runner.Unexpected
-                      {
-                        status = raw.status;
-                        reason = "not an OAuth answer in JSON (its body is left out: it may hold tokens)";
-                        body = "";
-                      }))))
+                   {
+                     error =
+                       Openapi_runner.Unexpected
+                         {
+                           status = raw.status;
+                           reason = "not an OAuth answer in JSON (its body is left out: it may hold tokens)";
+                           body = "";
+                         };
+                     endpoint;
+                   })))
   | Error e -> (
       let rec body = function
         | Openapi_runner.Status { body; _ } | Unexpected { body; _ } -> Some body
@@ -495,8 +519,11 @@ let classify ~endpoint r =
         | Api _ | Redirected _ | Transport _ | Runtime _ -> None
       in
       match Option.bind (body e) decode_answer with
-      | Some a -> ( match refused ~status:(error_status e) ~endpoint a with Some r -> Error r | None -> Error (Failed e))
-      | None -> Error (Failed e))
+      | Some a -> (
+          match refused ~status:(error_status e) ~endpoint a with
+          | Some r -> Error r
+          | None -> Error (Failed { error = e; endpoint }))
+      | None -> Error (Failed { error = e; endpoint }))
 
 let add_seconds now s =
   match Ptime.add_span now (Ptime.Span.of_float_s s |> Option.value ~default:Ptime.Span.zero) with
@@ -553,6 +580,34 @@ end
 let authorization headers =
   List.find_map (fun (k, v) -> if String.lowercase_ascii k = "authorization" then Some v else None) headers
 
+(* Make's result, documented in the interface. *)
+module type S = sig
+  type 'a io
+  type http
+  val exchange : ?now:(unit -> Ptime.t) -> http -> session -> code -> (token, error) result io
+  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> http -> client -> (device, error) result io
+  val poll :
+    ?now:(unit -> Ptime.t) -> sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
+  val refresh :
+    ?now:(unit -> Ptime.t) ->
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    token ->
+    (token, error) result io
+  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
+  val credentials :
+    ?now:(unit -> Ptime.t) ->
+    ?margin:float ->
+    ?retry:bool ->
+    ?on_refresh:(token -> unit io) ->
+    http ->
+    client ->
+    token ->
+    credentials
+end
+
 module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
   let ( let* ) = R.Io.bind
 
@@ -578,6 +633,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
       (Result.map (fun (t : token) -> match t.scope with Some _ -> t | None -> { t with scope = code.scope }) r)
 
   let device ?(now = system_now) ?(scope = []) http client =
+    check_scope "device" scope;
     match client.device_authorization_endpoint with
     | None -> R.Io.return (Error (Invalid "the client has no device authorization endpoint"))
     | Some url ->
@@ -627,6 +683,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     loop d.interval
 
   let refresh ?(now = system_now) ?(retry = false) ?(scope = []) http client (t : token) =
+    check_scope "refresh" scope;
     match t.refresh_token with
     | None -> R.Io.return (Error (Invalid "the token has no refresh token"))
     | Some refresh_token ->

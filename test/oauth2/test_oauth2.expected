@@ -51,19 +51,19 @@ Device flow: a server error, not OAuth's:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 502: Bad gateway
+  error: HTTP 502: Bad gateway (from https://github.com/login/oauth/access_token)
 
 Device flow: a redirect is an answer, not followed:
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 302, unexpected response: a redirect, not an OAuth answer
+  error: HTTP 302, unexpected response: a redirect, not an OAuth answer (from https://github.com/login/oauth/access_token)
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 302, redirect to https://example.com/login not followed
+  error: HTTP 302, redirect to https://example.com/login not followed (from https://github.com/login/oauth/access_token)
 
 Device flow: the codes expire while the user waits:
   > POST https://github.com/login/device/code
@@ -76,6 +76,12 @@ Device flow: the codes expire while the user waits:
 Web flow: the authorization URL:
   https://github.com/login/oauth/authorize?response_type=code&client_id=Iv1.CLIENT&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE&code_challenge=dpSIltH1Qleurm3f_xNkUnBTdqwmVVafNnhuYkt-oNE&code_challenge_method=S256&login=octocat
   Openapi_oauth2.start: ~params sets state
+  Openapi_oauth2.start: ~params sets login twice
+  scope []: accepted
+  scope ["repo"; "user"]: accepted
+  Openapi_oauth2.start: ~scope has "", not a scope
+  Openapi_oauth2.start: ~scope has "repo user", not a scope
+  client_id Iv1.CLIENT, client_secret SECRET, authorization_endpoint https://github.com/login/oauth/authorize
   Openapi_oauth2.start: ~random gave the same bytes twice (not a random source)
   challenge of RFC 7636 appendix B (E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM): E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
   SHA-256 agrees with digestif on messages of 0 to 300 bytes: 301 of 301
@@ -124,12 +130,12 @@ Web flow: the exchange, with the verifier and the secret:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens)
+  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens) (from https://github.com/login/oauth/access_token)
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens)
+  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens) (from https://github.com/login/oauth/access_token)
   the token in the error's body or text: false
 
 The system's clock, the default ~now, in each mode:
@@ -193,8 +199,8 @@ Google's errors: the RFC's with a 401, and its APIs' error object:
   OAuth error UNAUTHENTICATED (HTTP 401 from https://oauth2.googleapis.com/token): Request had invalid authentication credentials.
     error UNAUTHENTICATED, status 401, endpoint https://oauth2.googleapis.com/token
     as a runner's error: HTTP 401, code UNAUTHENTICATED: OAuth error UNAUTHENTICATED (HTTP 401 from https://oauth2.googleapis.com/token): Request had invalid authentication credentials.
-  HTTP 503, code 503: The service is unavailable.
-  HTTP 400: Nothing else.
+  HTTP 503, code 503: The service is unavailable. (from https://oauth2.googleapis.com/token)
+  HTTP 400: Nothing else. (from https://oauth2.googleapis.com/token)
 
 Web flow: a redirect's text, printable and cut:
   OAuth error access?[31mdenied: Line?Feed

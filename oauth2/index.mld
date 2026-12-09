@@ -6,13 +6,13 @@ application. Three parts:
 
 {ul
 {- the device flow (RFC 8628), for programs without a browser:
-   {!Openapi_oauth2.Make.device} and {!Openapi_oauth2.Make.poll};}
+   {!Openapi_oauth2.S.device} and {!Openapi_oauth2.S.poll};}
 {- the web flow with PKCE (RFC 7636): {!Openapi_oauth2.start},
-   {!Openapi_oauth2.redirect} and {!Openapi_oauth2.Make.exchange}, with
+   {!Openapi_oauth2.redirect} and {!Openapi_oauth2.S.exchange}, with
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2-loopback/index.html}openapi-oauth2-loopback}
    to receive the redirect on [127.0.0.1], in native programs;}
 {- a credentials provider that refreshes tokens that expire:
-   {!Openapi_oauth2.Make.val-credentials}.}}
+   {!Openapi_oauth2.S.val-credentials}.}}
 
 The guide
 {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User

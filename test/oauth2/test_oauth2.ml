@@ -169,6 +169,18 @@ let () =
   (match O.start ~random ~redirect_uri:"x" ~params:[ ("state", "x") ] github with
   | _ -> ()
   | exception Invalid_argument m -> Printf.printf "  %s\n" m);
+  (match O.start ~random ~redirect_uri:"x" ~params:[ ("login", "a"); ("login", "b") ] github with
+  | _ -> print_endline "  a parameter twice: accepted"
+  | exception Invalid_argument m -> Printf.printf "  %s\n" m);
+  List.iter
+    (fun scope ->
+      match O.start ~random ~redirect_uri:"x" ~scope github with
+      | _ -> Printf.printf "  scope [%s]: accepted\n" (String.concat "; " (List.map (Printf.sprintf "%S") scope))
+      | exception Invalid_argument m -> Printf.printf "  %s\n" m)
+    [ []; [ "repo"; "user" ]; [ "" ]; [ "repo user" ] ];
+  Printf.printf "  client_id %s, client_secret %s, authorization_endpoint %s\n" (O.client_id github)
+    (opt Fun.id (O.client_secret github))
+    (opt Fun.id (O.authorization_endpoint github));
   (match O.start ~random:(fun n -> String.make n 'x') ~redirect_uri:"x" github with
   | _ -> ()
   | exception Invalid_argument m -> Printf.printf "  %s\n" m);
@@ -236,7 +248,7 @@ let () =
   | Ok _ -> print_endline "  a token"
   | Error e ->
       let body = function
-        | O.Failed (Openapi_runner.Unexpected { body; _ }) -> body
+        | O.Failed { error = Openapi_runner.Unexpected { body; _ }; _ } -> body
         | O.Failed _ | O.Refused _ | O.Invalid _ | O.Stopped _ -> ""
       in
       let contains s sub =

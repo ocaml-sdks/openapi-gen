@@ -8,16 +8,16 @@
     - the {b device flow} (RFC 8628), for programs without a browser: the
       program shows a short code, the user enters it on the server's site,
       and the program asks the server for the token until it is granted
-      ({!Make.device}, {!Make.poll});
+      ({!S.device}, {!S.poll});
     - the {b web flow} (RFC 6749, with PKCE, RFC 7636): the program sends
       the user's browser to the server's authorization page, which sends
       it back with a code that the program exchanges for the token
-      ({!start}, {!redirect}, {!Make.exchange}). [openapi-oauth2-loopback]
+      ({!start}, {!redirect}, {!S.exchange}). [openapi-oauth2-loopback]
       receives the redirect on [127.0.0.1], for programs that run on the
       user's machine;
     - the {b refresh} of tokens that expire: a credentials provider for the
       runners' clients that keeps a token and renews it with its refresh
-      token ({!Make.val-credentials}).
+      token ({!S.val-credentials}).
 
     Requests go through a runner's client, as an API's operations do: a
     {!Make} instance for [Openapi_lwt], [Openapi_eio] or [Openapi_async].
@@ -61,6 +61,14 @@ val client :
     URL, or has a query or a fragment. *)
 
 val client_id : client -> string
+
+val client_secret : client -> string option
+(** The client secret, as {!val-client} got it, for a program that saves
+    the client with its tokens, as Google's [authorized_user] files do. *)
+
+val authorization_endpoint : client -> string option
+(** The authorization endpoint, which a program may allow
+    [Openapi_oauth2_loopback.open_browser] to open, and nothing else. *)
 
 (** {1 Tokens} *)
 
@@ -114,9 +122,11 @@ type error =
           browser there. So this library makes all three printable ASCII
           and cuts them, at 64 characters for [error] and 200 for the
           others, whether they come from the server or from a redirect. *)
-  | Failed of Openapi_runner.error
-      (** The request failed without such an answer: a network error, or
-          a response that is neither a token nor an OAuth error. *)
+  | Failed of { error : Openapi_runner.error; endpoint : string }
+      (** The request to [endpoint] failed without such an answer: a
+          network error, or a response that is neither a token nor an
+          OAuth error. A successful response that does not decode has no
+          body in [error]: it may hold tokens. *)
   | Invalid of string
       (** An answer that this library does not accept: a redirect without
           the session's [state], a token response without a token, a token
@@ -132,12 +142,12 @@ val pp_error : Format.formatter -> error -> unit
     not found.] *)
 
 val runner_error : error -> Openapi_runner.error
-(** [runner_error e] is [e] as a runner's error: [Failed e] is [e], and
+(** [runner_error e] is [e] as a runner's error: [Failed] is its [error], and
     the others are a {!Openapi_runner.constructor-Status} error. For
     {!Refused}, its status is the response's, or 400 when there was no
     response or when it was a 200, and its [code] is the OAuth error code.
     For the others, it is 400. A credentials provider fails with it
-    ({!Make.val-credentials}). *)
+    ({!S.val-credentials}). *)
 
 (** {1 The web flow} *)
 
@@ -169,13 +179,17 @@ val start :
   session
 (** [start ~random ~redirect_uri client] is a new authorization, whose
     redirect comes back to [redirect_uri]. [random] is as
-    {!Pkce.verifier}'s. [scope] is the scopes to ask for; GitHub Apps take
-    none, their permissions are the app's. [params] are other parameters
-    of the authorization URL, such as GitHub's [login] or [prompt].
+    {!Pkce.verifier}'s. [scope] is the scopes to ask for; with none, the
+    default, the URL has no [scope] and the server grants its default
+    ones: GitHub Apps take none, their permissions are the app's.
+    [params] are other parameters of the authorization URL, such as
+    GitHub's [login] or [prompt].
 
     Raises [Invalid_argument] if [client] has no authorization endpoint,
-    if [params] sets a parameter that [start] sets, or if [random] gives
-    the same bytes twice. *)
+    if [params] sets a parameter that [start] sets or sets one twice, if
+    a scope is empty or has a space (two scopes are two strings of the
+    list), or if [random] gives the same bytes twice. [device] and
+    [refresh] check their scopes too. *)
 
 val url : session -> string
 (** The authorization URL, to open in the user's browser:
@@ -192,7 +206,7 @@ type code
 val code_scope : code -> string option
 (** The scopes granted, separated by spaces, if the redirect said, as
     Google's does. They may be fewer than those asked for: a user can
-    refuse some. {!Make.exchange} gives them to the token when its
+    refuse some. {!S.exchange} gives them to the token when its
     response has none. *)
 
 val redirect : session -> string -> (code, error) result option
@@ -253,21 +267,28 @@ module type LOCK = sig
   val with_lock : t -> (unit -> 'a io) -> 'a io
 end
 
-module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) : sig
-  val exchange : ?now:(unit -> Ptime.t) -> R.client -> session -> code -> (token, error) result R.Io.t
+(** The flows' requests, through a runner's client, [http]. *)
+module type S = sig
+  type 'a io
+  (** The runner's promises. *)
+
+  type http
+  (** The runner's client, which sends the requests. *)
+
+  val exchange : ?now:(unit -> Ptime.t) -> http -> session -> code -> (token, error) result io
   (** [exchange http session code] exchanges the code of the session's
       redirect for a token, with the PKCE verifier, and the client secret
       if the client has one. [now] is the clock, by default the system's.
       A code works once. The token's [scope] is the response's, or else
       the redirect's ({!code_scope}). *)
 
-  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> R.client -> client -> (device, error) result R.Io.t
+  val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> http -> client -> (device, error) result io
   (** [device http client] asks for a device authorization: show
       {!user_code} and {!verification_uri} to the user, then {!poll}.
       [scope] is the scopes to ask for. *)
 
   val poll :
-    ?now:(unit -> Ptime.t) -> sleep:(float -> unit R.Io.t) -> R.client -> client -> device -> (token, error) result R.Io.t
+    ?now:(unit -> Ptime.t) -> sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
   (** [poll ~sleep http client device] asks for the token every few
       seconds until the user has allowed the application. [sleep d] waits
       [d] seconds: [Lwt_unix.sleep], [Eio.Time.sleep clock] or
@@ -281,10 +302,10 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
     ?now:(unit -> Ptime.t) ->
     ?retry:bool ->
     ?scope:string list ->
-    R.client ->
+    http ->
     client ->
     token ->
-    (token, error) result R.Io.t
+    (token, error) result io
   (** [refresh http client token] is a new token for [token], obtained
       with its refresh token. A server may give a new refresh token, as
       GitHub does, and the old one then no longer works: save the new
@@ -299,15 +320,15 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
       one that the retry sends no longer works. Google's refresh tokens
       stay the same, so its refresh can be retried. *)
 
-  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
+  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)
 
   val credentials :
     ?now:(unit -> Ptime.t) ->
     ?margin:float ->
     ?retry:bool ->
-    ?on_refresh:(token -> unit R.Io.t) ->
-    R.client ->
+    ?on_refresh:(token -> unit io) ->
+    http ->
     client ->
     token ->
     credentials
@@ -330,4 +351,8 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
       tries again. When [on_refresh] fails, the request fails with its
       exception, and the provider keeps the new token. *)
 end
+
+module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) :
+  S with type 'a io := 'a R.Io.t and type http := R.client
+(** The flows with the runner [R], and the lock of its promises. *)
 

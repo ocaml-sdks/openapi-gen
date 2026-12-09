@@ -59,8 +59,7 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   not prove; the gcloud SDK has them.
 - **What the gcloud SDK's switch may need later**: a credentials provider
   that keeps serving a valid token for a while when a refresh fails and
-  refuses tokens that arrive expired; `open_browser` limited to the
-  authorization endpoint; a word on shared machines, where another local
+  refuses tokens that arrive expired; a word on shared machines, where another local
   user could complete the flow; revocation (RFC 7009); a way to stop
   `poll` under Async; and `Make` over a smaller signature than
   `RUNNER`.

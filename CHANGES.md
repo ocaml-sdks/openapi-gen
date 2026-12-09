@@ -178,11 +178,15 @@ runners do.
   forge, is printable ASCII, cut. A refresh is retried only with
   `~retry:true`, for servers that keep their refresh tokens, such as
   Google's. The scopes that the redirect grants are kept
-  (`code_scope`). PKCE's SHA-256 is in OCaml, so that the library needs
+  (`code_scope`). `Failed` names the endpoint too. `Make`'s result has
+  a name, `S`, for the interfaces of the SDKs' runners. The client's
+  secret and authorization endpoint have accessors. `start` refuses a
+  parameter given twice and a scope that is empty or has a space.
+  PKCE's SHA-256 is in OCaml, so that the library needs
   no C and no choice of digestif's implementation, in JavaScript and
   WebAssembly as natively.
 - `openapi-oauth2-loopback`, a package of its own so that
   `openapi-oauth2` needs no C, receives the web flow's redirect on
-  `127.0.0.1`, opens the browser, and saves tokens to files that only
-  their owner can read. It is adapted from gcloud's consent listener.
+  `127.0.0.1`, opens the browser, at the allowed URLs only if asked,
+  and saves tokens to files that only their owner can read. It is adapted from gcloud's consent listener.
 - [User tokens with OAuth](doc/oauth2.md) shows each flow.

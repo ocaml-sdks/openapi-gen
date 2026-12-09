@@ -875,9 +875,8 @@ let children () =
     (0, 0)
     (try Sys.readdir "/proc" with Sys_error _ -> [||])
 
-(* gcloud 905-1011: open_browser with a fake xdg-open on PATH. Not ported:
-   "a URL outside the allowed endpoint refused" (open_browser has no such
-   option). *)
+(* gcloud 905-1011: open_browser with a fake xdg-open on PATH, and the
+   URLs that ~allowed lets through. *)
 let browser () =
   print_endline "== open_browser (with a fake xdg-open: nothing is opened)";
   let d = tmp_dir () in
@@ -953,6 +952,22 @@ let browser () =
       | Ok () -> Printf.printf "%s: opened! (the command called: %b)\n" what (Sys.file_exists arg)
       | Error m -> Printf.printf "%s: %s (the command called: %b)\n" what m (Sys.file_exists arg))
     [ ("file:", "file:///etc/passwd"); ("http:", "http://example.com/"); ("a space", url ^ "&a=b c"); ("a newline", url ^ "\n") ];
+  (* ~allowed: the authorization endpoint only, compared whole. *)
+  let allowed = [ Option.get (O.authorization_endpoint client) ] in
+  List.iter
+    (fun (what, u) ->
+      (match L.open_browser ~allowed u with
+      | Ok () -> Printf.printf "allowed, %s: opened (the command called: %b)\n" what (Sys.file_exists arg)
+      | Error m -> Printf.printf "allowed, %s: %s (the command called: %b)\n" what m (Sys.file_exists arg));
+      try Sys.remove arg with Sys_error _ -> ())
+    [
+      ("the authorization URL", url);
+      ("with a fragment", "https://example.com/authorize#top");
+      ("another host", "https://example.org/authorize?a=b");
+      ("a host that extends it", "https://example.com.evil.example/authorize?a=b");
+      ("a path that extends it", "https://example.com/authorize/more?a=b");
+      ("another path", "https://example.com/other");
+    ];
   Sys.remove fake;
   (match L.open_browser url with
   | Ok () -> print_endline "no command: opened!"

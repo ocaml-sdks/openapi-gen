@@ -111,13 +111,20 @@ val authorize :
 
 (** {1 Browsers} *)
 
-val open_browser : string -> (unit, string) result
+val open_browser : ?allowed:string list -> string -> (unit, string) result
 (** [open_browser url] opens the [https] URL [url] with [xdg-open], or
     [open] on macOS: the first one in [PATH], with the URL as its only
     argument, without a shell. It waits 2 seconds at most for the
     command, which may run the browser in the foreground. It is an
     [Error] elsewhere, as on Windows, or when the command fails: print the
-    URL instead. *)
+    URL instead.
+
+    With [allowed], it opens only a URL that is one of them once its
+    query and fragment are removed: the same string, not one that starts
+    with it. A program that opens only its authorization page gives
+    [~allowed:[e]], where [e] is the client's
+    {!Openapi_oauth2.authorization_endpoint}, so that a URL from
+    elsewhere is not opened by mistake. *)
 
 (** {1 Saved tokens} *)
 

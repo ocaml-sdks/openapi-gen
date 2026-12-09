@@ -149,6 +149,10 @@ scopes the user granted, which may be fewer than those asked for:
 `Openapi_oauth2.code_scope` gives them, and so does the token's `scope`
 when the token response does not.
 
+`open_browser ~allowed:[endpoint]` opens nothing but the authorization
+page, where `endpoint` is `Openapi_oauth2.authorization_endpoint app`:
+a URL from elsewhere that reaches `show` is then refused, not opened.
+
 A program that receives the redirect itself, such as a web server, uses
 `Openapi_oauth2.start`, `url` and `redirect` instead.
 

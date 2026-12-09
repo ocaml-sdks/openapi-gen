@@ -324,9 +324,19 @@ let in_path prog =
           if d <> "" && executable f then Some f else None)
         (String.split_on_char ':' p)
 
-let open_browser url =
+(* The URL without its query and fragment is one of [allowed]: the same
+   string, not a prefix, so that https://host.example.org does not allow
+   https://host.example.org.evil.com. *)
+let allowed_url allowed url =
+  let cut = match String.index_opt url '?' with Some i -> i | None -> String.length url in
+  let cut = match String.index_opt url '#' with Some i when i < cut -> i | _ -> cut in
+  List.mem (String.sub url 0 cut) allowed
+
+let open_browser ?allowed url =
   if not (String.starts_with ~prefix:"https://" url) then Error "Openapi_oauth2_loopback.open_browser: not an https URL"
   else if String.exists (fun c -> c <= ' ' || c > '~') url then Error "Openapi_oauth2_loopback.open_browser: not a URL"
+  else if match allowed with Some l -> not (allowed_url l url) | None -> false then
+    Error "Openapi_oauth2_loopback.open_browser: not an allowed URL"
   else
     match if Sys.os_type <> "Unix" then None else match in_path "xdg-open" with Some p -> Some p | None -> in_path "open" with
     | None -> Error "no xdg-open or open: open the URL yourself"
