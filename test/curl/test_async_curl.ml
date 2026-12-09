@@ -49,6 +49,42 @@ let no_base_url name f =
     | Ok _ -> "succeeded");
   return ()
 
+(* Pages: [all] and [items] stop at the last page, and fail with Page_cycle
+   when the server comes back to a cursor already sent ([items] gives the
+   error as the pipe's last element). *)
+let pages path =
+  R.make ~meth:`GET ~path
+    ~paging:{ R.default_paging with cursor_param = Some "cursor"; page_param = None; offset_param = None }
+    ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next" Jsont.string))
+    ()
+
+let show name = function
+  | Ok l -> Printf.printf "%-50s %s\n%!" name (String.concat ", " l)
+  | Error (R.Error e) -> Format.printf "%-50s %a@." name R.pp_error e
+  | Error e -> Printf.printf "%-50s %s\n%!" name (Printexc.to_string e)
+
+let pages_cases () =
+  let c = Openapi_async.Client.make ~base_url auth in
+  let all name path =
+    let* r = Monitor.try_with ~extract_exn:true (fun () -> Openapi_async.all c (pages path)) in
+    show name r;
+    return ()
+  in
+  let items name path =
+    let* l = Pipe.to_list (Openapi_async.items c (pages path)) in
+    let rec gather acc = function
+      | [] -> Ok (List.rev acc)
+      | Ok i :: rest -> gather (i :: acc) rest
+      | Error e :: _ -> Error e
+    in
+    show name (gather [] l);
+    return ()
+  in
+  let* () = all "all, A, B, end" "/pages/end" in
+  let* () = all "all, A, B, A" "/pages/cycle" in
+  let* () = items "items, A, B, end" "/pages/end" in
+  items "items, A, B, A" "/pages/cycle"
+
 let main () =
   let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
      let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
@@ -83,6 +119,7 @@ let main () =
      let* () =
        no_base_url "upload" (fun () -> Openapi_async.upload (Openapi_async.Client.make auth) (Pipe.of_list [ "abc" ]) (op `PUT))
      in
-     case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET))
+     let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
+     pages_cases ()
 
 let () = Async_unix.Thread_safe.block_on_async_exn main

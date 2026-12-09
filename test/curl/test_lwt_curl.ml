@@ -32,6 +32,34 @@ let case name f =
   Printf.printf "%-50s %s\n%!" name (Reuse_server.verdict r.body);
   Lwt.return ()
 
+(* Pages: [all] and [items] stop at the last page, and fail with Page_cycle
+   when the server comes back to a cursor already sent. *)
+let pages path =
+  R.make ~meth:`GET ~path
+    ~paging:{ R.default_paging with cursor_param = Some "cursor"; page_param = None; offset_param = None }
+    ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next" Jsont.string))
+    ()
+
+let pages_case name f =
+  Lwt.catch
+    (fun () ->
+      let* l = f () in
+      Printf.printf "%-50s %s\n%!" name (String.concat ", " l);
+      Lwt.return ())
+    (function
+      | R.Error e ->
+          Format.printf "%-50s %a@." name R.pp_error e;
+          Lwt.return ()
+      | e -> Lwt.fail e)
+
+let pages_cases () =
+  let c = Openapi_lwt.Client.make ~base_url auth in
+  let items op = Lwt_seq.to_list (Openapi_lwt.items c op) in
+  let* () = pages_case "all, A, B, end" (fun () -> Openapi_lwt.all c (pages "/pages/end")) in
+  let* () = pages_case "all, A, B, A" (fun () -> Openapi_lwt.all c (pages "/pages/cycle")) in
+  let* () = pages_case "items, A, B, end" (fun () -> items (pages "/pages/end")) in
+  pages_case "items, A, B, A" (fun () -> items (pages "/pages/cycle"))
+
 let () =
   Lwt_main.run
     (let* () = case "GET" (fun () -> Openapi_lwt.exchange (Openapi_lwt.Client.make ~base_url auth) (op `GET)) in
@@ -93,5 +121,8 @@ let () =
           (List.map (fun (k, v) -> k ^ ": " ^ v) (Cloudflare.Client.headers (Cloudflare.Client.with_base_url unreachable None))));
      let* () = check "provider raises: run" (fun () -> Lwt.map ignore (Cloudflare.run client (op `GET))) in
      let* () = check "provider raises: exchange" (fun () -> Lwt.map ignore (Cloudflare.exchange client (op `GET))) in
-     check "provider raises: upload" (fun () ->
-         Lwt.map ignore (Cloudflare.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT))))
+     let* () =
+       check "provider raises: upload" (fun () ->
+           Lwt.map ignore (Cloudflare.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
+     in
+     pages_cases ())

@@ -10,10 +10,10 @@
  (name test_lwt_curl)
  (modules test_lwt_curl)
  (package openapi-lwt-curl)
- (libraries reuse_server openapi-lwt openapi-lwt-curl openapi-runtime openapi-runtime.runner lwt lwt.unix))
+ (libraries reuse_server openapi-lwt openapi-lwt-curl openapi-runtime openapi-runtime.runner jsont lwt lwt.unix))
 
 (test
  (name test_async_curl)
  (modules test_async_curl)
  (package openapi-async)
- (libraries reuse_server openapi-async openapi-runtime openapi-runtime.runner async_kernel async_unix core))
+ (libraries reuse_server openapi-async openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))

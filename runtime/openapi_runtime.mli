@@ -304,8 +304,10 @@ val next_page : 'a page op -> 'a page -> 'a page op option
       pages are full; the next offset, while it is below the response's
       [total].
 
-    The next request never has the cursor, page number or offset of [op]:
-    a server that ignores them would give the same page again and again.
+    The next request may be one already sent, if the server gives back a
+    cursor or page number it was sent, or one of an earlier page:
+    {!Openapi_runner.follow_page}, which the runners' [fold_pages], [all]
+    and [items] use, makes that an error, rather than loop forever.
 
     Raises [Invalid_argument] if [p] says there are more pages but [op]
     cannot select them with its query, as a search paginated in its request

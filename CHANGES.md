@@ -95,6 +95,10 @@ runners do.
   share, so that they all behave the same:
   - **Errors** with the API's error code and parameter. A rate limit is
     its own error, with when the limit resets and the request ids.
+  - **Pages** are followed by `follow_page`, which the runners' loops
+    share: a server that gives back a cursor it was sent, or that of an
+    earlier page, is an error, `Page_cycle`, rather than a loop that
+    never ends.
   - **Retries.** Rate limits are retried after `Retry-After` or the reset
     time; GitHub's rules also recognise its 403s and secondary limits,
     `Retry.should_retry_header` lets a header decide, as Stripe's

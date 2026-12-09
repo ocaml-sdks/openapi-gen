@@ -29,6 +29,7 @@ type error =
       reset : float option;
       headers : (string * string) list;
     }
+  | Page_cycle of { path : string; query : (string * string) list }
 
 (* The headers that say how a client is rate limited, or identify a
    request: x-ratelimit-*, anthropic-ratelimit-*, ratelimit-*,
@@ -126,6 +127,9 @@ let rec pp_error ppf = function
       Format.fprintf ppf "%a (rate limited%s%s)" pp_error error
         (match reset with Some r -> "; resets at " ^ utc r | None -> "")
         (match retry_after with Some d -> Printf.sprintf "; retry after %.0fs" (Float.ceil d) | None -> "")
+  | Page_cycle { path; query } ->
+      Format.fprintf ppf "pages: the request for the next page, %s%s, was already sent" path
+        (if query = [] then "" else "?" ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query))
 
 (* Transports *)
 
@@ -376,6 +380,27 @@ let of_http : type a. ?headers:(string * string) list -> a op -> status:int -> s
         match status_error ~status body with Some e -> Error e | None -> Error (unexpected ~status ~reason body)))
 
 exception Error of error
+
+(* Pages: the queries of the requests sent, sorted, as next_page changes
+   only the query. *)
+module Queries = Set.Make (struct
+  type t = (string * string) list
+
+  let compare = compare
+end)
+
+type pages_sent = Queries.t
+
+let key (op : _ Openapi_runtime.op) = List.sort compare op.query
+let first_page op = Queries.singleton (key op)
+
+let follow_page sent op p =
+  match Openapi_runtime.next_page op p with
+  | None -> None
+  | Some (next : _ Openapi_runtime.op) ->
+      let k = key next in
+      if Queries.mem k sent then raise (Error (Page_cycle { path = next.path; query = next.query }));
+      Some (next, Queries.add k sent)
 
 let () =
   Printexc.register_printer (function

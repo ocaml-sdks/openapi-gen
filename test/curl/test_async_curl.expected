@@ -14,3 +14,7 @@ PUT, streamed body                                 a new connection
 run, no base URL                                   Invalid_argument, in the deferred
 upload, no base URL                                Invalid_argument, in the deferred
 GET                                                a reused connection
+all, A, B, end                                     -, A, B
+all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+items, A, B, end                                   -, A, B
+items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent

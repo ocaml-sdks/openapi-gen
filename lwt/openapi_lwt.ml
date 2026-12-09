@@ -137,14 +137,14 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
 
 let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
     ~rules ~log ~agent ?user_agent ~auth f acc op =
-  let rec loop acc op =
+  let rec loop sent acc op =
     Lwt.bind
       (run_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
          ~rules ~log ~agent ?user_agent ~auth op) (fun page ->
         Lwt.bind (f acc page) (fun acc ->
-            match R.next_page op page with Some op -> loop acc op | None -> Lwt.return acc))
+            match R.follow_page sent op page with Some (op, sent) -> loop sent acc op | None -> Lwt.return acc))
   in
-  loop acc op
+  loop (R.first_page op) acc op
 
 let all_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules
     ~log ~agent ?user_agent ~auth op =
@@ -801,12 +801,12 @@ module Make (A : R.API) = struct
 
   (* A page is requested when the sequence reaches it. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =
-    let rec from op () =
+    let rec from sent op () =
       Lwt.bind (run ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op) (fun (p : _ R.page) ->
-          let rest = match R.next_page op p with Some op -> from op | None -> Lwt_seq.empty in
+          let rest = match R.follow_page sent op p with Some (op, sent) -> from sent op | None -> Lwt_seq.empty in
           Lwt_seq.append (Lwt_seq.of_list p.items) rest ())
     in
-    from op
+    from (R.first_page op) op
 
   let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
     download_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)

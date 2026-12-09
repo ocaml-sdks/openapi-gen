@@ -1,5 +1,25 @@
 (* A local HTTP/1.1 server, keeping connections alive: each response's body
-   is the number of the connection it came on (1, 2, ...). *)
+   is the number of the connection it came on (1, 2, ...). Under /pages/,
+   it answers pages instead (see [page]). *)
+
+(* A page of /pages/end or /pages/cycle, for the cursor of the request's
+   query: the next cursor is A, then B, then none (end) or A again
+   (cycle). *)
+let page target =
+  let path, cursor =
+    match String.index_opt target '?' with
+    | None -> (target, "")
+    | Some i ->
+        let q = String.sub target (i + 1) (String.length target - i - 1) in
+        let c =
+          List.find_map
+            (fun kv -> match String.split_on_char '=' kv with [ "cursor"; v ] -> Some v | _ -> None)
+            (String.split_on_char '&' q)
+        in
+        (String.sub target 0 i, Option.value c ~default:"")
+  in
+  let next = match (cursor, path) with "", _ -> "\"A\"" | "A", _ -> "\"B\"" | _, "/pages/cycle" -> "\"A\"" | _ -> "null" in
+  Printf.sprintf {|{"data":["%s"],"next":%s}|} (if cursor = "" then "-" else cursor) next
 
 let serve n fd =
   let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
@@ -25,11 +45,15 @@ let serve n fd =
   in
   try
     while true do
-      let _request_line = input_line ic in
+      let request_line = input_line ic in
       (match headers (Some 0) with Some len -> ignore (really_input_string ic len) | None -> chunked ());
-      let body = string_of_int n in
-      Printf.fprintf oc "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s" (String.length body)
-        body;
+      let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
+      let content_type, body =
+        if String.starts_with ~prefix:"/pages/" target then ("application/json", page target)
+        else ("text/plain", string_of_int n)
+      in
+      Printf.fprintf oc "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s" content_type
+        (String.length body) body;
       flush oc
     done
   with End_of_file | Sys_error _ | Failure _ -> ( try Unix.close fd with Unix.Unix_error _ -> ())

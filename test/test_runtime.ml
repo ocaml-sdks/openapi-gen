@@ -1105,6 +1105,34 @@ let pages () =
         | Some op' -> "next " ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) op'.query)
         | None -> "last page"))
     [ []; [ ("page", "2") ] ];
+  (* A loop over pages (follow_page), given the next cursor of each page in
+     turn: it stops at the last page, or with Page_cycle when it comes back
+     to a request already sent. *)
+  let cursor_op =
+    R.make ~meth:`GET ~path:"/things" ~query:[ ("limit", "1") ]
+      ~paging:{ R.default_paging with cursor_param = Some "cursor"; page_param = None; offset_param = None }
+      ~response:(R.Json (R.list_page_jsont ~items:"data" ~next:"next" item))
+      ()
+  in
+  let walk name nexts =
+    let rec loop sent op nexts acc =
+      let next, rest = match nexts with n :: r -> (n, r) | [] -> (None, []) in
+      let body = match next with Some c -> Printf.sprintf {|{"data":[1],"next":%S}|} c | None -> {|{"data":[1],"next":null}|} in
+      let acc = Option.value (List.assoc_opt "cursor" op.R.query) ~default:"-" :: acc in
+      match R.of_http op ~status:200 body with
+      | Error e -> Format.asprintf "%a" R.pp_error e
+      | Ok p -> (
+          match R.follow_page sent op p with
+          | None -> "last page"
+          | Some (op, sent) -> loop sent op rest acc
+          | exception R.Error e -> Format.asprintf "%s; %a" (String.concat ", " (List.rev acc)) R.pp_error e)
+    in
+    let r = loop (R.first_page cursor_op) cursor_op nexts [] in
+    Printf.printf "  follow_page, %s: %s\n" name (if r = "last page" then "last page" else r)
+  in
+  walk "A, B, end" [ Some "A"; Some "B"; None ];
+  walk "A, A" [ Some "A"; Some "A" ];
+  walk "A, B, A" [ Some "A"; Some "B"; Some "A" ];
   (* Empty 2xx bodies: null for an optional response, an empty page. *)
   let opt_op = R.make ~meth:`PUT ~path:"/x" ~response:(R.Json (Jsont.option Jsont.int)) () in
   (match R.of_http opt_op ~status:204 "" with

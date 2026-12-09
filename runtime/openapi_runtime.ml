@@ -561,7 +561,7 @@ let next_page : type a. a page op -> a page -> a page op option =
   | Link_page _, Some { cursor = Some q; _ } ->
       (* The query of the Link header's next URL. *)
       let query = parse_query q in
-      if query = [] || query = op.query then None else Some { op with query }
+      if query = [] then None else Some { op with query }
   | Link_page _, _ -> None
   | _ ->
   match p.info with
@@ -579,14 +579,14 @@ let next_page : type a. a page op -> a page -> a page op option =
         | _ -> None
       in
       match (info.cursor, first) with
-      | Some _, Some first when List.assoc_opt param op.query <> Some first ->
+      | Some _, Some first ->
           Some { op with query = set_query param first op.query }
       | _ -> None)
   | Some info -> (
       let n_items = List.length p.items in
       let next_cursor =
         match (op.paging.cursor_param, info.cursor) with
-        | Some param, Some c when List.assoc_opt param op.query <> Some c -> Some (param, c)
+        | Some param, Some c -> Some (param, c)
         | _ -> None
       in
       (* A page number: more pages by the totals, or (no totals) a full
@@ -610,10 +610,7 @@ let next_page : type a. a page op -> a page -> a page op option =
       | Some (param, c), _, _ -> Some { op with query = set_query param c op.query }
       | None, { page_param = Some param; _ }, Some true ->
           let n = Option.value info.page ~default:1 in
-          let next = string_of_int (n + 1) in
-          (* Asked already: the server ignores the page number. *)
-          if List.assoc_opt param op.query = Some next then None
-          else Some { op with query = set_query param next op.query }
+          Some { op with query = set_query param (string_of_int (n + 1)) op.query }
       | None, { offset_param = Some param; _ }, _ -> (
           let offset = Option.value (Option.bind (List.assoc_opt param op.query) int_of_string_opt) ~default:0 in
           let next = offset + n_items in

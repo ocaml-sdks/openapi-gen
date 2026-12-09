@@ -18,3 +18,7 @@ headers of the copy: X-Client: 1
 provider raises: run                               a failed promise: Failure("no token")
 provider raises: exchange                          a failed promise: Failure("no token")
 provider raises: upload                            a failed promise: Failure("no token")
+all, A, B, end                                     -, A, B
+all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+items, A, B, end                                   -, A, B
+items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent

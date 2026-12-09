@@ -319,15 +319,15 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
 
 let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
     ~rules ~log ~agent ?user_agent ~auth f acc op =
-  let rec loop acc op =
+  let rec loop sent acc op =
     let* page =
       run_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules ~log ~agent ?user_agent
         ~auth op
     in
     let* acc = f acc page in
-    match R.next_page op page with Some op -> loop acc op | None -> return acc
+    match R.follow_page sent op page with Some (op, sent) -> loop sent acc op | None -> return acc
   in
-  loop acc op
+  loop (R.first_page op) acc op
 
 let all_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules
     ~log ~agent ?user_agent ~auth op =
@@ -815,7 +815,7 @@ module Make (A : R.API) = struct
      page is requested once the last item of a page has been read. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =
     let r, w = Pipe.create () in
-    let rec page op =
+    let rec page sent op =
       Deferred.bind
         (Monitor.try_with ~extract_exn:true (fun () -> run ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op))
         ~f:(function
@@ -825,16 +825,18 @@ module Make (A : R.API) = struct
               let rec write = function
                 | _ when Pipe.is_closed w -> return ()
                 | [] -> (
-                    match R.next_page op p with
-                    | Some op -> page op
+                    match R.follow_page sent op p with
+                    | Some (op, sent) -> page sent op
                     | None ->
                         Pipe.close w;
-                        return ())
+                        return ()
+                    | exception (R.Error _ as e) ->
+                        Deferred.map (Pipe.write_if_open w (Stdlib.Error e)) ~f:(fun () -> Pipe.close w))
                 | i :: l -> Deferred.bind (Pipe.write w (Ok i)) ~f:(fun () -> write l)
               in
               write p.items)
     in
-    don't_wait_for (page op);
+    don't_wait_for (page (R.first_page op) op);
     r
 
   type bound = {

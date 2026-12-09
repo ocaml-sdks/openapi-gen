@@ -42,9 +42,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   its result is. Anthropic's message batches are polled by hand today,
   and the gcloud SDK has its own loop for Google's long-running
   operations.
-- **A page token sent twice**: `all` and `items` never stop when a server
-  sends back a cursor it already sent. They should stop with an
-  error of their own, as the gcloud SDK's pages do.
 - **JSON Lines**: a decoder of one JSON value per line, next to
   `Openapi_runtime.Sse`, and its helper in the runners. It is in the
   Anthropic SDK today (`Anthropic_batch`), for a batch's results.

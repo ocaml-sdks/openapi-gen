@@ -480,7 +480,7 @@ let refused ~status ~endpoint (a : answer) =
 let rec error_status = function
   | Openapi_runner.Status { status; _ } | Unexpected { status; _ } | Redirected { status; _ } -> Some status
   | Rate_limited { error; _ } -> error_status error
-  | Api _ | Transport _ | Runtime _ -> None
+  | Api _ | Transport _ | Runtime _ | Page_cycle _ -> None
 
 (* The answer of a 2xx response, or the OAuth error of another one: the
    RFC's 400 and 401 come as a runner's error with the body. *)
@@ -526,7 +526,7 @@ let classify ~endpoint r =
       let rec body = function
         | Openapi_runner.Status { body; _ } | Unexpected { body; _ } -> Some body
         | Rate_limited { error; _ } -> body error
-        | Api _ | Redirected _ | Transport _ | Runtime _ -> None
+        | Api _ | Redirected _ | Transport _ | Runtime _ | Page_cycle _ -> None
       in
       match Option.bind (body e) decode_answer with
       | Some a -> (

@@ -98,6 +98,12 @@ type error =
           (see {!Retry.val-classify}). A runner reports it once retries are
           spent, or at once when the wait is longer than the retry policy
           accepts, its [max_retry_after]. *)
+  | Page_cycle of { path : string; query : (string * string) list }
+      (** Following pages came back to a request already sent: the server
+          gave back a cursor, page number or offset it was sent, or that of
+          an earlier page. [path] and [query] are that request's. The
+          runners' [fold_pages], [all] and [items] report it rather than
+          loop forever ({!follow_page}). *)
 
 val rate_limit_headers : (string * string) list -> (string * string) list
 (** [rate_limit_headers headers] keeps the headers that say how the client
@@ -193,6 +199,27 @@ exception Error of error
 (** How the runners report failures. The error says what went wrong: an API
     error, a response that could not be decoded, a network error or a
     timeout, a rate limit, or a failure that the platform reports. *)
+
+(** {1 Following pages} *)
+
+type pages_sent
+(** The requests that a loop over pages has sent. *)
+
+val first_page : 'a Openapi_runtime.page Openapi_runtime.op -> pages_sent
+(** [first_page op]: [op] is the only request sent. *)
+
+val follow_page :
+  pages_sent ->
+  'a Openapi_runtime.page Openapi_runtime.op ->
+  'a Openapi_runtime.page ->
+  ('a Openapi_runtime.page Openapi_runtime.op * pages_sent) option
+(** [follow_page sent op p]: the request for the page after [p]
+    ({!Openapi_runtime.next_page}), where [op] returned [p], and the
+    requests sent with it; or [None] after the last page. Raises
+    {!exception-Error} ({!constructor-Page_cycle}) if that request was sent
+    already, by its query, rather than loop forever: the server gave back
+    the cursor it was sent ([A], [A]) or that of an earlier page ([A],
+    [B], [A]). *)
 
 (** {1 Retries} *)
 

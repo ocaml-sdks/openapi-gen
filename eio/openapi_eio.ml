@@ -623,15 +623,15 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
 
 let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter
     ~rules ~log ~agent ?user_agent ~auth t f acc op =
-  let rec loop acc op =
+  let rec loop sent acc op =
     let page =
       run_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules ~log ~agent ?user_agent
         ~auth t op
     in
     let acc = f acc page in
-    match R.next_page op page with Some op -> loop acc op | None -> acc
+    match R.follow_page sent op page with Some (op, sent) -> loop sent acc op | None -> acc
   in
-  loop acc op
+  loop (R.first_page op) acc op
 
 let all_with_log ?provider ?base_url ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry ~limiter ~rules
     ~log ~agent ?user_agent ~auth t op =
@@ -1155,12 +1155,12 @@ module Make (A : R.API) = struct
 
   (* A page is requested when the sequence reaches it. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =
-    let rec from op () =
+    let rec from sent op () =
       let (p : _ R.page) = run ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op in
-      let rest = match R.next_page op p with Some op -> from op | None -> Seq.empty in
+      let rest = match R.follow_page sent op p with Some (op, sent) -> from sent op | None -> Seq.empty in
       Seq.append (List.to_seq p.items) rest ()
     in
-    from op
+    from (R.first_page op) op
 
   type bound = {
     client : Client.t;
