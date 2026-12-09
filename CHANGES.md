@@ -205,7 +205,8 @@ runners do.
   and WebAssembly as natively.
 - `Openapi_oauth2.Id_token` reads the claims of an ID token (who the user
   is: `sub`, `email`, ...) without checking its signature, and checks its
-  issuer, audience, expiry and nonce: enough for a token received from
+  issuer (one of a list: Google writes its own two ways), audience,
+  expiry and nonce: enough for a token received from
   the token endpoint itself, as OpenID Connect allows, and its
   documentation says why nothing else.
 - `Make.jwt_bearer`: a token for a JWT that the program signed with its

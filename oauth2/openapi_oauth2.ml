@@ -274,8 +274,9 @@ module Id_token = struct
                   })
         | _ -> fail "its claims are not a JSON object")
 
-  let check ?nonce ~issuer ~client_id ~now c =
-    if c.iss <> issuer then Error (Printf.sprintf "ID token: issued by %s, not %s" c.iss issuer)
+  let check ?nonce ~issuers ~client_id ~now c =
+    if not (List.mem c.iss issuers) then
+      Error (Printf.sprintf "ID token: issued by %s, not %s" c.iss (String.concat " nor " issuers))
     else if not (List.mem client_id c.aud) then Error "ID token: not for this client (aud)"
     else if List.length c.aud > 1 && c.azp <> Some client_id then Error "ID token: several audiences, and azp is not this client"
     else if not (Ptime.is_later c.exp ~than:now) then Error "ID token: expired (exp)"

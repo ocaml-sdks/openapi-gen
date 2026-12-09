@@ -167,11 +167,13 @@ module Id_token : sig
       signature}, and fails if it has no [iss], [sub] or [exp]. *)
 
   val check :
-    ?nonce:string -> issuer:string -> client_id:string -> now:Ptime.t -> claims -> (unit, string) result
-  (** [check ~issuer ~client_id ~now c] checks what can be checked without
-      the signature: the issuer, that the token is for [client_id] (and was
-      given to it, [azp], when it is for several clients), that it has not
-      expired at [now] ({!val-now}), and, if given, the [nonce].
+    ?nonce:string -> issuers:string list -> client_id:string -> now:Ptime.t -> claims -> (unit, string) result
+  (** [check ~issuers ~client_id ~now c] checks what can be checked without
+      the signature: that the issuer is one of [issuers] (Google's are
+      [https://accounts.google.com] and [accounts.google.com]), that the
+      token is for [client_id] (and was given to it, [azp], when it is for
+      several clients), that it has not expired at [now] ({!val-now}),
+      and, if given, the [nonce].
 
       This is enough only for an ID token that the program received itself
       from the issuer's token endpoint, over TLS, in exchange for its

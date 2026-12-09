@@ -446,7 +446,7 @@ let () =
       (match O.Id_token.claims t with
       | Error m -> m
       | Ok c -> (
-          match O.Id_token.check ?nonce ~issuer:google ~client_id ~now c with
+          match O.Id_token.check ?nonce ~issuers:[ google; "accounts.google.com" ] ~client_id ~now c with
           | Error m -> m
           | Ok () ->
               let hd = match c.json with Jsont.Object (m, _) -> Jsont.Json.find_mem "hd" m | _ -> None in
@@ -459,6 +459,7 @@ let () =
   show "several audiences, no azp" (token ~aud:{|["client-1","client-2"]|} ());
   show "another client's" (token ~aud:{|"client-2"|} ());
   show "another issuer's" (token ~iss:"https://evil.example" ());
+  show "Google's other way of writing it" (token ~iss:"accounts.google.com" ());
   show "expired" (token ~exp:1_700_000_000 ());
   show ~nonce:"n-1" "the nonce of the request" (token ~extra:{|,"nonce":"n-1"|} ());
   show ~nonce:"n-1" "another nonce" (token ~extra:{|,"nonce":"n-2"|} ());

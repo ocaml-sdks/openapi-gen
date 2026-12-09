@@ -241,7 +241,8 @@ ID tokens:
   several audiences, given to this client: ok, 1234, a@example.com, verified true, hd example.com
   several audiences, no azp: ID token: several audiences, and azp is not this client
   another client's: ID token: not for this client (aud)
-  another issuer's: ID token: issued by https://evil.example, not https://accounts.google.com
+  another issuer's: ID token: issued by https://evil.example, not https://accounts.google.com nor accounts.google.com
+  Google's other way of writing it: ok, 1234, a@example.com, verified true, hd example.com
   expired: ID token: expired (exp)
   the nonce of the request: ok, 1234, a@example.com, verified true, hd example.com
   another nonce: ID token: not the nonce of this request
