@@ -124,7 +124,13 @@ Web flow: the exchange, with the verifier and the secret:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 200, unexpected response: not an OAuth answer in JSON
+  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens)
+  > POST https://github.com/login/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
+  error: HTTP 200, unexpected response: not an OAuth answer in JSON (its body is left out: it may hold tokens)
+  the token in the error's body or text: false
 
 The system's clock, the default ~now, in each mode:
   expires after 2026: true

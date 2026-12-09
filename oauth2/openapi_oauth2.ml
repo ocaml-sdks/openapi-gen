@@ -471,15 +471,22 @@ let classify ~endpoint r =
           match (raw.status, List.assoc_opt "location" raw.headers) with
           | (301 | 302 | 303 | 307 | 308), Some location ->
               Error (Failed (Openapi_runner.Redirected { status = raw.status; location; body }))
+          | _ when raw.status >= 300 ->
+              Error
+                (Failed
+                   (Openapi_runner.Unexpected { status = raw.status; reason = "a redirect, not an OAuth answer"; body }))
           | _ ->
+              (* A success that does not decode may still hold tokens, such
+                 as an access token with an expires_in that is not a
+                 number: its body is left out of the error, which may be
+                 printed or logged. *)
               Error
                 (Failed
                    (Openapi_runner.Unexpected
                       {
                         status = raw.status;
-                        reason =
-                          (if raw.status >= 300 then "a redirect, not an OAuth answer" else "not an OAuth answer in JSON");
-                        body;
+                        reason = "not an OAuth answer in JSON (its body is left out: it may hold tokens)";
+                        body = "";
                       }))))
   | Error e -> (
       let rec body = function

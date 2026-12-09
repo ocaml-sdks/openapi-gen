@@ -230,6 +230,22 @@ let () =
   pp_result pp_token (M.exchange ~now () s code);
   script := [ (200, "access_token=x&token_type=bearer") ];
   pp_result pp_token (M.exchange ~now () s code);
+  (* A token whose expires_in does not decode: the error must not hold it. *)
+  script := [ (200, {|{"access_token":"ghu_LEAKED","expires_in":"soon","token_type":"bearer"}|}) ];
+  (match M.exchange ~now () s code with
+  | Ok _ -> print_endline "  a token"
+  | Error e ->
+      let body = function
+        | O.Failed (Openapi_runner.Unexpected { body; _ }) -> body
+        | O.Failed _ | O.Refused _ | O.Invalid _ | O.Stopped _ -> ""
+      in
+      let contains s sub =
+        let n = String.length sub in
+        let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+        go 0
+      in
+      Format.printf "  error: %a@.  the token in the error's body or text: %b@." O.pp_error e
+        (contains (body e) "ghu_LEAKED" || contains (Format.asprintf "%a" O.pp_error e) "ghu_LEAKED"));
 
   section "The system's clock, the default ~now, in each mode:";
   script := [ (200, token_answer) ];
