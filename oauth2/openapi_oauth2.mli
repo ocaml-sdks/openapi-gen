@@ -63,8 +63,10 @@ val client :
     and a credentials provider reads it to tell when a token is due. A
     test gives it a clock that it moves itself.
 
-    Raises [Invalid_argument] if an endpoint is not an [https] or [http]
-    URL, or has a query or a fragment. *)
+    Raises [Invalid_argument] if an endpoint is not an [https] URL, or an
+    [http] one to this machine ([127.0.0.1], [localhost] or [[::1]], as a
+    test server is), or has a query or a fragment: plain HTTP to another
+    host would carry the client secret and the tokens in clear. *)
 
 val client_id : client -> string
 

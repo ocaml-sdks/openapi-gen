@@ -108,7 +108,18 @@ let () =
       match O.client ~token_endpoint:url "id" with
       | _ -> Printf.printf "  %s: ok\n" url
       | exception Invalid_argument m -> Printf.printf "  %s: %s\n" url m)
-    [ "https://example.com/token"; "https://example.com"; "ftp://example.com/token"; "https://example.com/t?x=1" ];
+    [
+      "https://example.com/token";
+      "https://example.com";
+      "ftp://example.com/token";
+      "https://example.com/t?x=1";
+      "http://example.com/token";
+      "http://127.0.0.1:8080/token";
+      "http://localhost/token";
+      "http://[::1]:8080/token";
+      "http://127.0.0.1.example.com/token";
+      "http://127.0.0.1:80@example.com/token";
+    ];
 
   section "Device flow: the code, with the client secret:";
   script := [ (200, device_answer) ];

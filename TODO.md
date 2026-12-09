@@ -54,9 +54,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   user could complete the flow; revocation (RFC 7009); a way to stop
   `poll` under Async; and `Make` over a smaller signature than
   `RUNNER`.
-- **`github-app` on `openapi-jwt`** and `Openapi_oauth2.Jwt`: it still
-  has its own RS256 signing. (The gcloud SDK moved to them, but keeps its
-  own token exchange.)
 - **The JWT-bearer grant's retries**: `jwt_bearer` and `jwt_credentials`
   retry by default, sending the same JWT again. Google accepts it again
   until it expires. A server that refuses a `jti` it has seen (RFC 7523

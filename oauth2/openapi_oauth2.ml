@@ -20,6 +20,25 @@ let endpoint what url =
     else fail "not an https or http URL"
   in
   if String.contains url '?' || String.contains url '#' then fail "a URL with a query or a fragment";
+  (* Plain HTTP would carry the client secret and the tokens in clear:
+     only to this machine, as a test server is. *)
+  (if rest = 7 then
+     let authority =
+       match String.index_from_opt url rest '/' with Some i -> String.sub url rest (i - rest) | None -> String.sub url rest (String.length url - rest)
+     in
+     (* The host follows the user information, if any. *)
+     let authority =
+       match String.rindex_opt authority '@' with
+       | Some i -> String.sub authority (i + 1) (String.length authority - i - 1)
+       | None -> authority
+     in
+     let host =
+       match String.index_opt authority ']' with
+       | Some i when String.starts_with ~prefix:"[" authority -> String.sub authority 0 (i + 1)
+       | _ -> ( match String.index_opt authority ':' with Some i -> String.sub authority 0 i | None -> authority)
+     in
+     if not (List.mem (String.lowercase_ascii host) [ "127.0.0.1"; "localhost"; "[::1]" ]) then
+       fail "an http URL to another host than this machine (127.0.0.1, localhost or [::1]): https is needed");
   match String.index_from_opt url rest '/' with
   | None -> { base = url; path = "/" }
   | Some i -> { base = String.sub url 0 i; path = String.sub url i (String.length url - i) }

@@ -215,7 +215,9 @@ runners do.
   duration that is not finite, or negative, counts as missing. The scopes that the redirect grants are kept
   (`code_scope`). `Failed` names the endpoint too. `Make`'s result has
   a name, `S`, for the interfaces of the SDKs' runners. The client's
-  secret and authorization endpoint have accessors. The clock of the
+  secret and authorization endpoint have accessors. An endpoint in
+  plain `http` must be on this machine, as a test server is, so that
+  the secret and the tokens never travel in clear. The clock of the
   flows is the client's, given once (`client ?now`), not each call's. `start` refuses a
   parameter given twice and a scope that is empty or has a space.
   PKCE's SHA-256 is openapi-runtime's, in OCaml, so that the library

@@ -4,6 +4,12 @@ Clients:
   https://example.com: ok
   ftp://example.com/token: Openapi_oauth2.client: token_endpoint: not an https or http URL
   https://example.com/t?x=1: Openapi_oauth2.client: token_endpoint: a URL with a query or a fragment
+  http://example.com/token: Openapi_oauth2.client: token_endpoint: an http URL to another host than this machine (127.0.0.1, localhost or [::1]): https is needed
+  http://127.0.0.1:8080/token: ok
+  http://localhost/token: ok
+  http://[::1]:8080/token: ok
+  http://127.0.0.1.example.com/token: Openapi_oauth2.client: token_endpoint: an http URL to another host than this machine (127.0.0.1, localhost or [::1]): https is needed
+  http://127.0.0.1:80@example.com/token: Openapi_oauth2.client: token_endpoint: an http URL to another host than this machine (127.0.0.1, localhost or [::1]): https is needed
 
 Device flow: the code, with the client secret:
   > POST https://github.com/login/device/code
