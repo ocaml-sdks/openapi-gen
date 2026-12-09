@@ -23,6 +23,9 @@ let next_headers : (string * string) list ref = ref []
 (* Whether to print the requests. *)
 let verbose = ref true
 
+(* Whether the last request may be sent again ([Openapi_runtime.idempotent]). *)
+let last_idempotent = ref None
+
 module Runner = struct
   module Io = Io
 
@@ -35,6 +38,7 @@ module Runner = struct
     in
     let r = Openapi_runner.to_http ~base_url ~auth:(Openapi_runner.Headers []) op in
     let headers = List.filter (fun (k, _) -> k <> "User-Agent") r.headers in
+    last_idempotent := op.Openapi_runtime.idempotent;
     if !verbose then (
     Printf.printf "  > %s %s\n" r.meth r.url;
     List.iter (fun (k, v) -> Printf.printf "    %s: %s\n" k v) headers;
@@ -275,4 +279,82 @@ let () =
   | h -> show "refused" h
   | exception Openapi_runner.Error e -> Format.printf "  refused: %a@." Openapi_runner.pp_error e);
   let fixed = M.credentials ~now () github { t0 with refresh_token = None; expires_at = None } in
-  show "no refresh token, rejected" (fixed ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ())
+  show "no refresh token, rejected" (fixed ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
+
+  section "Google's errors: the RFC's with a 401, and its APIs' error object:";
+  let google =
+    O.client ~client_secret:"GSECRET" ~authorization_endpoint:"https://accounts.google.com/o/oauth2/v2/auth"
+      ~token_endpoint:"https://oauth2.googleapis.com/token" "1234.apps.googleusercontent.com"
+  in
+  verbose := false;
+  let refused body status =
+    script := [ (status, body) ];
+    match M.refresh ~now () google t with
+    | Ok _ -> print_endline "  a token"
+    | Error (O.Refused { error; status; endpoint; _ } as e) ->
+        Format.printf "  %a@.    error %s, status %s, endpoint %s@." O.pp_error e error (opt string_of_int status)
+          (opt Fun.id endpoint);
+        Format.printf "    as a runner's error: %a@." Openapi_runner.pp_error (O.runner_error e)
+    | Error e -> Format.printf "  %a@." O.pp_error e
+  in
+  refused {|{"error":"invalid_client","error_description":"Unauthorized"}|} 401;
+  refused {|{"error":{"code":400,"message":"Invalid JSON payload received.","status":"INVALID_ARGUMENT"}}|} 400;
+  refused {|{"error":{"code":503,"message":"The service is unavailable."}}|} 503;
+  refused {|{"error":{"message":"Nothing else."}}|} 400;
+  verbose := true;
+
+  section "Web flow: a redirect's text, printable and cut:";
+  List.iter
+    (fun q ->
+      match O.redirect s (q ^ "&state=" ^ state) with
+      | Some (Error (O.Refused { error; description; uri; _ } as e)) ->
+          Format.printf "  %a@.    error %d characters, description %s, uri %s@." O.pp_error e (String.length error)
+            (opt (fun d -> string_of_int (String.length d) ^ " characters") description)
+            (opt Fun.id uri)
+      | _ -> print_endline "  not an error")
+    [
+      "error=access%1B%5B31mdenied&error_description=Line%0AFeed&error_uri=https%3A%2F%2Fexample.com%2F%07";
+      "error=" ^ String.make 100 'e' ^ "&error_description=" ^ String.make 300 'd';
+    ];
+
+  section "Web flow: the scopes that the redirect grants:";
+  verbose := false;
+  let granted = "openid https://www.googleapis.com/auth/cloud-platform" in
+  let code =
+    match O.redirect s ("code=CODE&scope=openid+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&state=" ^ state) with
+    | Some (Ok c) -> c
+    | _ -> assert false
+  in
+  Printf.printf "  code_scope: %s
+" (opt Fun.id (O.code_scope code));
+  script := [ (200, {|{"access_token":"ya29.A","expires_in":3599,"token_type":"Bearer"}|}) ];
+  (match M.exchange ~now () s code with
+  | Ok tk -> Printf.printf "  a token without scope gets the redirect's: %b
+" (tk.scope = Some granted)
+  | Error e -> Format.printf "  %a@." O.pp_error e);
+  script := [ (200, {|{"access_token":"ya29.A","expires_in":3599,"token_type":"Bearer","scope":"openid"}|}) ];
+  (match M.exchange ~now () s code with
+  | Ok tk -> Printf.printf "  a token with a scope keeps it: %s
+" (opt Fun.id tk.scope)
+  | Error e -> Format.printf "  %a@." O.pp_error e);
+
+  section "Refresh: retried only when asked:";
+  let idem () = match !last_idempotent with Some b -> string_of_bool b | None -> "default" in
+  script := [ (200, token_answer) ];
+  ignore (M.refresh ~now () github t);
+  Printf.printf "  by default, may be sent again: %s
+" (idem ());
+  script := [ (200, token_answer) ];
+  ignore (M.refresh ~now ~retry:true () google t);
+  Printf.printf "  with ~retry:true: %s
+" (idem ());
+  script := [ (200, token_answer) ];
+  ignore (M.exchange ~now () s code);
+  Printf.printf "  an exchange: %s
+" (idem ());
+  script := [ (200, token_answer) ];
+  let creds = M.credentials ~now ~retry:true () google { t0 with expires_at = Some (now ()) } in
+  ignore (creds ());
+  Printf.printf "  the provider's, with ~retry:true: %s
+" (idem ());
+  verbose := true

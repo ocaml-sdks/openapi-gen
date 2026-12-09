@@ -27,8 +27,10 @@
     secret would go to the API's host. A client made for the purpose does:
     [Client.make (Openapi_runner.Headers [])].
 
-    A server may answer an error with a 400 status, as the RFC says, or
-    with a 200, as GitHub does: both give {!Refused}.
+    A server may answer an error with a 400 or 401 status, as the RFC
+    says, or with a 200, as GitHub does: all give {!Refused}. So does the
+    error object of Google's APIs, [{"error": {"status": ..., "message":
+    ...}}].
 
     PKCE needs SHA-256, from [digestif]. A program compiled to JavaScript
     or WebAssembly links [digestif.ocaml], [digestif]'s implementation
@@ -92,13 +94,27 @@ val token_jsont : token Jsont.t
 (** {1 Errors} *)
 
 type error =
-  | Refused of { error : string; description : string option; uri : string option }
+  | Refused of {
+      error : string;
+      description : string option;
+      uri : string option;
+      status : int option;
+      endpoint : string option;
+    }
       (** The server refused, with an OAuth error code (RFC 6749, 5.2):
           [invalid_grant], [access_denied], [expired_token],
           [incorrect_client_credentials] (GitHub, for a refresh token used
-          twice)... [description] and [uri] are the
-          server's [error_description] and [error_uri]. A redirect with an
-          [error] parameter gives it too. *)
+          twice)... [description] and [uri] are the server's
+          [error_description] and [error_uri]. With Google's error object,
+          [error] is its [status], such as [INVALID_ARGUMENT], and
+          [description] its [message]. [status] is the response's HTTP
+          status and [endpoint] the URL of the request.
+
+          A redirect with an [error] parameter gives it too, without
+          [status] or [endpoint]: its text comes from whoever sent the
+          browser there. So this library makes all three printable ASCII
+          and cuts them, at 64 characters for [error] and 200 for the
+          others, whether they come from the server or from a redirect. *)
   | Failed of Openapi_runner.error
       (** The request failed without such an answer: a network error, or
           a response that is neither a token nor an OAuth error. *)
@@ -112,14 +128,16 @@ type error =
           ([Openapi_oauth2_loopback.wait]). *)
 
 val pp_error : Format.formatter -> error -> unit
-(** Prints an error for people. It prints the server's description
-    reduced to printable ASCII. *)
+(** Prints an error for people, such as [OAuth error invalid_client (HTTP
+    401 from https://oauth2.googleapis.com/token): Unauthorized]. *)
 
 val runner_error : error -> Openapi_runner.error
 (** [runner_error e] is [e] as a runner's error: [Failed e] is [e], and
-    the others are a {!Openapi_runner.constructor-Status} error with status
-    400 whose [code] is the OAuth error code. A credentials provider fails
-    with it ({!Make.val-credentials}). *)
+    the others are a {!Openapi_runner.constructor-Status} error. For
+    {!Refused}, its status is the response's, or 400 when there was no
+    response or when it was a 200, and its [code] is the OAuth error code.
+    For the others, it is 400. A credentials provider fails with it
+    ({!Make.val-credentials}). *)
 
 (** {1 The web flow} *)
 
@@ -170,6 +188,12 @@ val session_client : session -> client
 type code
 (** An authorization code, received by the redirect. It has no printer:
     it is a secret until it is exchanged. *)
+
+val code_scope : code -> string option
+(** The scopes granted, separated by spaces, if the redirect said, as
+    Google's does. They may be fewer than those asked for: a user can
+    refuse some. {!Make.exchange} gives them to the token when its
+    response has none. *)
 
 val redirect : session -> string -> (code, error) result option
 (** [redirect session query] reads the query of a request to the redirect
@@ -234,7 +258,8 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
   (** [exchange http session code] exchanges the code of the session's
       redirect for a token, with the PKCE verifier, and the client secret
       if the client has one. [now] is the clock, by default the system's.
-      A code works once. *)
+      A code works once. The token's [scope] is the response's, or else
+      the redirect's ({!code_scope}). *)
 
   val device : ?now:(unit -> Ptime.t) -> ?scope:string list -> R.client -> client -> (device, error) result R.Io.t
   (** [device http client] asks for a device authorization: show
@@ -252,13 +277,27 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
       not allow the application, [expired_token]), or with
       [Refused {error = "expired_token"; _}] once the codes expire. *)
 
-  val refresh : ?now:(unit -> Ptime.t) -> ?scope:string list -> R.client -> client -> token -> (token, error) result R.Io.t
+  val refresh :
+    ?now:(unit -> Ptime.t) ->
+    ?retry:bool ->
+    ?scope:string list ->
+    R.client ->
+    client ->
+    token ->
+    (token, error) result R.Io.t
   (** [refresh http client token] is a new token for [token], obtained
       with its refresh token. A server may give a new refresh token, as
       GitHub does, and the old one then no longer works: save the new
       token before anything else. Without a new refresh token, the new
       token keeps the old one. An error is {!Invalid} if [token] has no
-      refresh token. *)
+      refresh token.
+
+      With [~retry:true], the runner retries the request after a network
+      error or a 5xx, as it retries the requests that can be sent twice.
+      It is [false] by default, because a server that gives a new refresh
+      token may have given it already: the response was lost, and the old
+      one that the retry sends no longer works. Google's refresh tokens
+      stay the same, so its refresh can be retried. *)
 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
   (** The runner's credentials provider. *)
@@ -266,6 +305,7 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
   val credentials :
     ?now:(unit -> Ptime.t) ->
     ?margin:float ->
+    ?retry:bool ->
     ?on_refresh:(token -> unit R.Io.t) ->
     R.client ->
     client ->
@@ -274,7 +314,7 @@ module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) 
   (** [credentials http client token] gives the access token of [token]
       as a bearer token, and refreshes it with [http] {!refresh} until
       [margin] seconds (5 minutes by default) before it expires, or when
-      the server rejects it. It refreshes one at a time: requests that
+      the server rejects it, with [retry] as {!refresh}'s. It refreshes one at a time: requests that
       need the token meanwhile wait for it. [on_refresh t] is called with
       each new token before the requests that wait get it, to save it:
       the refresh token that it replaces no longer works.

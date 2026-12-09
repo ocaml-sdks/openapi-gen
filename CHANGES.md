@@ -171,8 +171,13 @@ runners do.
   (RFC 7636), and `Make.credentials`, a credentials provider that
   refreshes tokens that expire, one refresh at a time, and hands each
   new token to the program to save. A server's error is `Refused`
-  whether it comes with a 400, as the RFC says, or with a 200, as
-  GitHub's does.
+  whether it comes with a 400 or 401, as the RFC says, with a 200, as
+  GitHub's does, or as the error object of Google's APIs. It carries the
+  status and the endpoint's URL, and its text, which a redirect can
+  forge, is printable ASCII, cut. A refresh is retried only with
+  `~retry:true`, for servers that keep their refresh tokens, such as
+  Google's. The scopes that the redirect grants are kept
+  (`code_scope`).
 - `openapi-oauth2.loopback` receives the web flow's redirect on
   `127.0.0.1`, opens the browser, and saves tokens to files that only
   their owner can read. It is adapted from gcloud's consent listener.

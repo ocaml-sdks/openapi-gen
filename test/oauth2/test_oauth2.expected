@@ -37,14 +37,14 @@ Device flow: the user said no (a 200):
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: OAuth error access_denied: The authorization request was denied.
+  error: OAuth error access_denied (HTTP 200 from https://github.com/login/oauth/access_token): The authorization request was denied.
 
 Device flow: an RFC server's 400:
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: OAuth error expired_token
+  error: OAuth error expired_token (HTTP 400 from https://github.com/login/oauth/access_token)
 
 Device flow: a server error, not OAuth's:
   > POST https://github.com/login/oauth/access_token
@@ -107,7 +107,7 @@ Web flow: the exchange, with the verifier and the secret:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=authorization_code&code=CODE&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&code_verifier=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: OAuth error bad_verification_code: The code passed is incorrect or expired.
+  error: OAuth error bad_verification_code (HTTP 200 from https://github.com/login/oauth/access_token): The code passed is incorrect or expired.
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
@@ -142,7 +142,7 @@ Refresh: a new refresh token, or the old one kept:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: OAuth error bad_refresh_token: The refresh token passed is incorrect or expired.
+  error: OAuth error bad_refresh_token (HTTP 200 from https://github.com/login/oauth/access_token): The refresh token passed is incorrect or expired.
   error: OAuth: the token has no refresh token
 
 Tokens saved and read back:
@@ -172,5 +172,32 @@ The credentials provider:
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=refresh_token&refresh_token=ghr_THREE&client_id=Iv1.CLIENT&client_secret=SECRET
-  refused: HTTP 400, code bad_refresh_token: OAuth error bad_refresh_token: The refresh token passed is incorrect or expired.
+  refused: HTTP 400, code bad_refresh_token: OAuth error bad_refresh_token (HTTP 200 from https://github.com/login/oauth/access_token): The refresh token passed is incorrect or expired.
   no refresh token, rejected: Authorization: Bearer ghu_ONE
+
+Google's errors: the RFC's with a 401, and its APIs' error object:
+  OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): Unauthorized
+    error invalid_client, status 401, endpoint https://oauth2.googleapis.com/token
+    as a runner's error: HTTP 401, code invalid_client: OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): Unauthorized
+  OAuth error INVALID_ARGUMENT (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JSON payload received.
+    error INVALID_ARGUMENT, status 400, endpoint https://oauth2.googleapis.com/token
+    as a runner's error: HTTP 400, code INVALID_ARGUMENT: OAuth error INVALID_ARGUMENT (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JSON payload received.
+  HTTP 503, code 503: The service is unavailable.
+  HTTP 400: Nothing else.
+
+Web flow: a redirect's text, printable and cut:
+  OAuth error access?[31mdenied: Line?Feed
+    error 17 characters, description 9 characters, uri https://example.com/?
+  OAuth error eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee...: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd...
+    error 67 characters, description 203 characters, uri -
+
+Web flow: the scopes that the redirect grants:
+  code_scope: openid https://www.googleapis.com/auth/cloud-platform
+  a token without scope gets the redirect's: true
+  a token with a scope keeps it: openid
+
+Refresh: retried only when asked:
+  by default, may be sent again: false
+  with ~retry:true: true
+  an exchange: false
+  the provider's, with ~retry:true: true

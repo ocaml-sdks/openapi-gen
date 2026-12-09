@@ -68,32 +68,48 @@ let token_jsont =
 (* Errors *)
 
 type error =
-  | Refused of { error : string; description : string option; uri : string option }
+  | Refused of {
+      error : string;
+      description : string option;
+      uri : string option;
+      status : int option;
+      endpoint : string option;
+    }
   | Failed of Openapi_runner.error
   | Invalid of string
   | Stopped of string
 
+(* Printable ASCII. *)
+let printable s = String.map (fun c -> if c >= ' ' && c <= '~' then c else '?') s
+
 (* Text of the server's, or of a redirect's query: printable ASCII, cut. *)
-let sanitize ?(max = 200) s =
-  let s = if String.length s > max then String.sub s 0 max ^ "..." else s in
-  String.map (fun c -> if c >= ' ' && c <= '~' then c else '?') s
+let sanitize ?(max = 200) s = printable (if String.length s > max then String.sub s 0 max ^ "..." else s)
+
+(* Every [Refused] of this library: its text sanitized. *)
+let refused_error ?status ?endpoint ~description ~uri error =
+  let opt = Option.map (fun s -> sanitize s) in
+  Refused { error = sanitize ~max:64 error; description = opt description; uri = opt uri; status; endpoint }
 
 let pp_error ppf = function
-  | Refused { error; description; uri = _ } -> (
-      match description with
-      | Some d when d <> "" -> Format.fprintf ppf "OAuth error %s: %s" (sanitize ~max:64 error) (sanitize d)
-      | _ -> Format.fprintf ppf "OAuth error %s" (sanitize ~max:64 error))
+  | Refused { error; description; status; endpoint; uri = _ } ->
+      Format.fprintf ppf "OAuth error %s" (printable error);
+      (match (status, endpoint) with
+      | Some s, Some e -> Format.fprintf ppf " (HTTP %d from %s)" s (printable e)
+      | Some s, None -> Format.fprintf ppf " (HTTP %d)" s
+      | None, Some e -> Format.fprintf ppf " (from %s)" (printable e)
+      | None, None -> ());
+      Option.iter (fun d -> if d <> "" then Format.fprintf ppf ": %s" (printable d)) description
   | Failed e -> Openapi_runner.pp_error ppf e
   | Invalid m | Stopped m -> Format.fprintf ppf "OAuth: %s" m
 
 let runner_error = function
   | Failed e -> e
-  | Refused { error; description; uri } ->
+  | Refused { error; status; _ } as e ->
       Openapi_runner.Status
         {
-          status = 400;
+          status = (match status with Some s when s >= 400 -> s | _ -> 400);
           kind = None;
-          message = Format.asprintf "%a" pp_error (Refused { error; description; uri });
+          message = Format.asprintf "%a" pp_error e;
           code = Some error;
           param = None;
           details = [];
@@ -180,7 +196,9 @@ let url s = s.url
 let redirect_uri s = s.redirect_uri
 let session_client s = s.client
 
-type code = string
+type code = { code : string; scope : string option }
+
+let code_scope c = c.scope
 
 let pct_decode s =
   let n = String.length s in
@@ -236,8 +254,12 @@ let redirect s query =
       invalid "the redirect's state is not this session's (a redirect of another authorization)"
   | Ok (Some _), _, Ok (Some error) ->
       let opt k = match one k with Ok (Some v) when v <> "" -> Some v | _ -> None in
-      Some (Error (Refused { error; description = opt "error_description"; uri = opt "error_uri" }))
-  | Ok (Some _), Ok (Some code), Ok None when code <> "" -> Some (Ok code)
+      Some (Error (refused_error ~description:(opt "error_description") ~uri:(opt "error_uri") error))
+  | Ok (Some _), Ok (Some code), Ok None when code <> "" ->
+      (* Google's redirect gives the scopes granted, which may be fewer
+         than those asked for. *)
+      let scope = match one "scope" with Ok (Some v) when v <> "" -> Some v | _ -> None in
+      Some (Ok { code; scope })
   | Ok (Some _), _, Ok None -> invalid "the redirect has no code"
 
 (* The device flow *)
@@ -289,6 +311,22 @@ type answer = {
   interval : float option;
 }
 
+(* An answer's [error]: the RFC's code, or the object of Google's APIs,
+   [{"code": 400, "message": "...", "status": "INVALID_ARGUMENT"}], as
+   its status and its message. An object without a status is no OAuth
+   error: the response stays a failure, with its body. *)
+let error_member =
+  let obj =
+    Jsont.Object.map ~kind:"error object" (fun status message ->
+        match status with Some s when s <> "" -> (Some s, message) | _ -> (None, None))
+    |> Jsont.Object.opt_mem "status" Jsont.string
+    |> Jsont.Object.opt_mem "message" Jsont.string
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+  in
+  Jsont.any ~kind:"OAuth error"
+    ~dec_string:(Jsont.map ~dec:(fun e -> (Some e, None)) Jsont.string)
+    ~dec_object:obj ()
+
 let answer_jsont =
   let str name = Jsont.Object.opt_mem name Jsont.string in
   Jsont.Object.map ~kind:"OAuth answer"
@@ -311,8 +349,9 @@ let answer_jsont =
       interval
     ->
       {
-        error;
-        error_description;
+        error = Option.bind error fst;
+        error_description =
+          (match error_description with Some _ -> error_description | None -> Option.bind error snd);
         error_uri;
         access_token;
         token_type;
@@ -327,7 +366,7 @@ let answer_jsont =
         verification_uri_complete;
         interval;
       })
-  |> str "error" |> str "error_description" |> str "error_uri" |> str "access_token" |> str "token_type"
+ |> Jsont.Object.opt_mem "error" error_member |> str "error_description" |> str "error_uri" |> str "access_token" |> str "token_type"
   |> Jsont.Object.opt_mem "expires_in" seconds
   |> str "refresh_token"
   |> Jsont.Object.opt_mem "refresh_token_expires_in" seconds
@@ -341,17 +380,23 @@ let answer_jsont =
 let decode_answer body =
   match Openapi_runtime.decode_json answer_jsont body with Ok a -> Some a | Error _ -> None
 
-let refused (a : answer) =
+let refused ~status ~endpoint (a : answer) =
   match a.error with
-  | Some error -> Some (Refused { error; description = a.error_description; uri = a.error_uri })
+  | Some error -> Some (refused_error ?status ~endpoint ~description:a.error_description ~uri:a.error_uri error)
   | None -> None
+
+let rec error_status = function
+  | Openapi_runner.Status { status; _ } | Unexpected { status; _ } | Redirected { status; _ } -> Some status
+  | Rate_limited { error; _ } -> error_status error
+  | Api _ | Transport _ | Runtime _ -> None
 
 (* The answer of a 2xx response, or the OAuth error of another one: the
    RFC's 400 and 401 come as a runner's error with the body. *)
-let classify = function
+let classify ~endpoint r =
+  match r with
   | Ok (raw : Openapi_runtime.raw) -> (
       match decode_answer raw.body with
-      | Some a -> ( match refused a with Some e -> Error e | None -> Ok a)
+      | Some a -> ( match refused ~status:(Some raw.status) ~endpoint a with Some e -> Error e | None -> Ok a)
       | None -> (
           let body =
             if String.length raw.body > Openapi_runner.max_error_body then
@@ -378,7 +423,7 @@ let classify = function
         | Api _ | Redirected _ | Transport _ | Runtime _ -> None
       in
       match Option.bind (body e) decode_answer with
-      | Some a -> ( match refused a with Some r -> Error r | None -> Error (Failed e))
+      | Some a -> ( match refused ~status:(error_status e) ~endpoint a with Some r -> Error r | None -> Error (Failed e))
       | None -> Error (Failed e))
 
 let add_seconds now s =
@@ -406,14 +451,16 @@ let token_of_answer ~now (a : answer) =
             id_token = a.id_token;
           })
 
-let request ?(secret = true) client endpoint fields =
+(* An operation, and its endpoint's URL for errors. *)
+let request ?(secret = true) ?(idempotent = false) client endpoint fields =
   let fields =
     fields @ [ ("client_id", client.client_id) ]
     @ match client.client_secret with Some s when secret -> [ ("client_secret", s) ] | _ -> []
   in
-  Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
-    ~headers:[ ("Accept", "application/json") ]
-    ~body:(Form_body fields) ~idempotent:false ~response:Raw ()
+  ( endpoint.base ^ endpoint.path,
+    Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
+      ~headers:[ ("Accept", "application/json") ]
+      ~body:(Form_body fields) ~idempotent ~response:Raw () )
 
 (* Requests *)
 
@@ -437,21 +484,26 @@ let authorization headers =
 module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
   let ( let* ) = R.Io.bind
 
-  let send http op = R.Io.map classify (R.run http op)
+  let send http (endpoint, op) = R.Io.map (classify ~endpoint) (R.run http op)
 
   let token ~now http op =
     let* r = send http op in
     R.Io.return (Result.bind r (token_of_answer ~now:(now ())))
 
   let exchange ?(now = system_now) http s code =
-    token ~now http
-      (request s.client s.client.token_endpoint
-         [
-           ("grant_type", "authorization_code");
-           ("code", code);
-           ("redirect_uri", s.redirect_uri);
-           ("code_verifier", s.verifier);
-         ])
+    let* r =
+      token ~now http
+        (request s.client s.client.token_endpoint
+           [
+             ("grant_type", "authorization_code");
+             ("code", code.code);
+             ("redirect_uri", s.redirect_uri);
+             ("code_verifier", s.verifier);
+           ])
+    in
+    (* The scopes granted: the token response's, or else the redirect's. *)
+    R.Io.return
+      (Result.map (fun (t : token) -> match t.scope with Some _ -> t | None -> { t with scope = code.scope }) r)
 
   let device ?(now = system_now) ?(scope = []) http client =
     match client.device_authorization_endpoint with
@@ -480,8 +532,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
                | _ -> Error (Invalid "the device authorization response lacks device_code, user_code or verification_uri")))
 
   let expired =
-    Refused
-      { error = "expired_token"; description = Some "The device code expired before it was used."; uri = None }
+    refused_error ~description:(Some "The device code expired before it was used.") ~uri:None "expired_token"
 
   let poll ?(now = system_now) ~sleep http client (d : device) =
     let op =
@@ -503,13 +554,13 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     in
     loop d.interval
 
-  let refresh ?(now = system_now) ?(scope = []) http client (t : token) =
+  let refresh ?(now = system_now) ?(retry = false) ?(scope = []) http client (t : token) =
     match t.refresh_token with
     | None -> R.Io.return (Error (Invalid "the token has no refresh token"))
     | Some refresh_token ->
         let* r =
           token ~now http
-            (request client client.token_endpoint
+            (request ~idempotent:retry client client.token_endpoint
                ([ ("grant_type", "refresh_token"); ("refresh_token", refresh_token) ]
                @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
         in
@@ -524,7 +575,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
-  let credentials ?(now = system_now) ?(margin = 300.) ?on_refresh http client t : credentials =
+  let credentials ?(now = system_now) ?(margin = 300.) ?retry ?on_refresh http client t : credentials =
     let lock = L.create () in
     let current = ref t in
     let fresh (t : token) =
@@ -537,7 +588,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
       && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
     in
     let renew () =
-      let* r = refresh ~now http client !current in
+      let* r = refresh ~now ?retry http client !current in
       match r with
       | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
       | Ok n -> (

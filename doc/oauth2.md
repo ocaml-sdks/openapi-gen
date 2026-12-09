@@ -88,8 +88,11 @@ let sign_in () =
 The result is a token, or an error. `Refused` carries the server's error
 code: `access_denied` when the user did not allow the application, and
 `expired_token` when the code expired first, after 15 minutes on most
-servers. Some servers give the error with a 400 status, as the standard
-says, and others with a 200, as GitHub does: `Refused` stands for both.
+servers. Some servers give the error with a 400 or 401 status, as the
+standard says, and others with a 200, as GitHub does: `Refused` stands
+for all of them, with the status and the endpoint's URL, which
+`Openapi_oauth2.pp_error` prints. So does the error object of Google's
+APIs, whose `status`, such as `INVALID_ARGUMENT`, is then the error code.
 
 ## The web flow on the user's machine
 
@@ -138,6 +141,13 @@ without it. The listener ignores requests for another path, with another
 `Host` than `127.0.0.1:PORT`, or without the redirect's parameters, and
 stops after 5 minutes.
 
+The redirect's `error` and `error_description` come from whoever sent
+the browser to the listener, so they are reduced to printable ASCII and
+cut before they reach the program. Google's redirect also says which
+scopes the user granted, which may be fewer than those asked for:
+`Openapi_oauth2.code_scope` gives them, and so does the token's `scope`
+when the token response does not.
+
 A program that receives the redirect itself, such as a web server, uses
 `Openapi_oauth2.start`, `url` and `redirect` instead.
 
@@ -168,7 +178,11 @@ that only its owner can read, and `load` reads it back when the program
 starts again.
 
 When the refresh fails, the request that needed the token fails with
-the server's error, and the next request tries again. A token without a
+the server's error, and the next request tries again. A refresh is not
+retried after a network error or a 5xx, since the server may have
+replaced the refresh token before the response was lost. A server that
+keeps its refresh tokens, as Google's does, can have it retried:
+`Oauth.credentials ~retry:true`. A token without a
 refresh token is used as it is until the server rejects it.
 
 ## Eio and Async
