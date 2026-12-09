@@ -383,7 +383,7 @@ module type S = sig
 
   val device : ?scope:string list -> http -> client -> (device, error) result io
   (** [device http client] asks for a device authorization: show
-      {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri} to the user, then {!poll}.
+      {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri} to the user, then {!val-poll}.
       [scope] is the scopes to ask for. The request carries the client
       secret, if the client has one, as RFC 8628 asks of confidential
       clients. *)
@@ -454,9 +454,9 @@ module type S = sig
     token ->
     credentials
   (** [credentials http client token] gives the access token of [token]
-      as a bearer token, and refreshes it with [http] {!refresh} until
+      as a bearer token, and refreshes it with [http] {!val-refresh} until
       [margin] seconds (5 minutes by default) before it expires, or when
-      the server rejects it, with [retry] as {!refresh}'s. It refreshes
+      the server rejects it, with [retry] as {!val-refresh}'s. It refreshes
       one at a time: requests that need the token meanwhile wait for it. [on_refresh t] is called with
       each new token before the requests that wait get it, to save it:
       the refresh token that it replaces no longer works.
@@ -481,7 +481,7 @@ module type S = sig
     assertion:(Ptime.t -> (string, string) result io) ->
     credentials
   (** [jwt_credentials http client ~assertion] gives tokens of the
-      JWT-bearer grant ({!jwt_bearer}) as bearer tokens, for a program that
+      JWT-bearer grant ({!val-jwt_bearer}) as bearer tokens, for a program that
       acts for itself, such as a Google service account. It gets the first
       token when a request first needs one, and a new one [margin] seconds
       (5 minutes by default) before the token expires, or when the server
@@ -491,7 +491,7 @@ module type S = sig
       [now] being the time of [client]'s clock, from which its [iat] and
       [exp] claims are computed. It may call a key service: it runs under
       the provider's lock, which an exception does not leave locked. With
-      [retry], as {!jwt_bearer}'s ([true] by default), the runner sends the
+      [retry], as {!val-jwt_bearer}'s ([true] by default), the runner sends the
       same JWT again after a network error or a 5xx; the next token, not
       the next try, has a new JWT.
 

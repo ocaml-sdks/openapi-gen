@@ -365,7 +365,7 @@ module type S = sig
           API.
         - [timeout] is the timeout of each attempt, in seconds, by default
           the API's ({!Openapi_runner.API.val-timeout}), usually 60.
-        - [retry] is the retry policy, by default {!default_retry}.
+        - [retry] is the retry policy, by default {!val-default_retry}.
         - [log] receives {!Openapi_runner.Log.event}s. By default, the
           API's logger is used ({!Openapi_runner.API.log}), which an
           environment variable turns on.
@@ -383,7 +383,7 @@ module type S = sig
         [?headers] replace them. A [Content-Type] or [User-Agent] in
         [headers] is ignored. [from_env] and [of_config] take them too.
 
-        With [credentials], a credentials provider ({!credentials}), the
+        With [credentials], a credentials provider ({!type-credentials}), the
         client asks it for headers before each attempt. They come on top of
         [auth], which can be [Openapi_runner.Headers []]. [of_config] takes
         it too.
@@ -432,7 +432,7 @@ module type S = sig
 
     val with_credentials : t -> credentials -> t
     (** [with_credentials c f] is the client [c] with the credentials
-        provider [f] ({!credentials}) instead of its own. It shares the
+        provider [f] ({!type-credentials}) instead of its own. It shares the
         pacing and the cache of [c], and has its settings, credentials and
         headers. *)
 
