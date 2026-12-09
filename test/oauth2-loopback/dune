@@ -32,5 +32,5 @@
    (with-stdout-to
     test_loopback_fds.output
     (system
-     "n=$(ulimit -Sn); if [ \"$n\" = unlimited ] || [ \"$n\" -ge 2048 ] || ulimit -Sn 2048 2>/dev/null; then exec %{dep:test_loopback_fds.exe}; else echo \"test_loopback_fds: SKIPPED: the soft limit of descriptors ($n) cannot be raised to 2048\" >&2; cat %{dep:test_loopback_fds.expected}; fi"))
+     "n=$(ulimit -Sn); if [ \"$n\" = unlimited ] || [ \"$n\" -ge 2048 ] || ulimit -Sn 2048 2>/dev/null; then exec ./%{dep:test_loopback_fds.exe}; else echo \"test_loopback_fds: SKIPPED: the soft limit of descriptors ($n) cannot be raised to 2048\" >&2; cat %{dep:test_loopback_fds.expected}; fi"))
    (diff test_loopback_fds.expected test_loopback_fds.output))))
