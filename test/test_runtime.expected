@@ -331,6 +331,8 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   no response, past the deadline: polling /jobs/1: not done after 5.0 s; requests: 5 s (budget 5 s), 2 s (budget 2 s)
   no response, no deadline: transport error: timed out; requests: 60 s (budget none), 60 s (budget none)
   a 404, past the deadline: HTTP 404, unexpected response: Not Found; requests: 5 s (budget 5 s), 2 s (budget 2 s)
+  an SDK's own timeout, past the deadline: the SDK's own timeout; requests: 5 s (budget 5 s), 2 s (budget 2 s)
+  the same, with the SDK's no_response: polling /jobs/1: not done after 5.0 s; requests: 5 s (budget 5 s), 2 s (budget 2 s)
 == Credentials provider
   POST, 401, renewed and sent again: done: POST with User-Agent: a; Authorization: Bearer t2; X-Goog-User-Project: p
     provider: asked, rejected Bearer t1

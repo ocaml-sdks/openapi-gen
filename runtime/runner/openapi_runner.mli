@@ -600,6 +600,7 @@ module Poll : sig
       ?min_timeout:float ->
       ?backoff:backoff ->
       ?first:'a ->
+      ?no_response:(exn -> bool) ->
       path:string ->
       send:(timeout:(float -> float) -> retry:(Retry.t -> Retry.t) -> 'a Io.t) ->
       ('a -> 'b option) ->
@@ -611,9 +612,12 @@ module Poll : sig
         ({!val-timeout}, {!val-retry}); [ready] of its answer says whether
         the job is done. [sleep] and [now] are the runner's, in seconds;
         [path] names the job in {!constructor-Poll_timeout}. A failure of
-        [send] with {!exception-Error} becomes [Poll_timeout] when no
-        response came and the deadline has passed ({!failed}); others go
-        through. *)
+        [send] becomes [Poll_timeout] when the deadline has passed and
+        [no_response] says that no response came, as for the timeout that
+        [timeout] cut to the time left; others go through. By default,
+        [no_response] recognises {!exception-Error} with
+        {!constructor-Transport} ({!val-failed}); an SDK whose [send]
+        raises exceptions of its own gives its own. *)
   end
 
   val next :

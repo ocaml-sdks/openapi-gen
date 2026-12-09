@@ -787,7 +787,11 @@ module Poll = struct
     val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
   end) =
   struct
-    let poll ~sleep ~now ?deadline ?min_timeout ?(backoff = default_backoff) ?first ~path ~send ready =
+    (* openapi-gen's failures without a response. *)
+    let transport = function Error (Transport _) -> true | _ -> false
+
+    let poll ~sleep ~now ?deadline ?min_timeout ?(backoff = default_backoff) ?first ?(no_response = transport) ~path
+        ~send ready =
       let started = now () in
       let rec request attempt =
         let at = now () in
@@ -796,8 +800,11 @@ module Poll = struct
         Io.bind
           (Io.catch
              (fun () -> send ~timeout ~retry)
-             (function
-               | Error e -> Io.fail (Error (failed ?deadline ~started ~now:(now ()) ~path e)) | e -> Io.fail e))
+             (fun e ->
+               let waited = now () -. started in
+               match deadline with
+               | Some d when waited >= d && no_response e -> Io.fail (Error (Poll_timeout { path; waited }))
+               | _ -> Io.fail e))
           (fun v -> answer v attempt)
       and answer v attempt =
         match ready v with

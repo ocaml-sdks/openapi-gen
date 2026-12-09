@@ -447,10 +447,13 @@ module P = R.Poll.Make (struct
   let catch f h = try f () with e -> h e
 end)
 
+(* An SDK's own failure without a response. *)
+exception Sdk_timeout
+
 let poll_loop () =
   print_endline "== Poll.Make";
   let clock = ref 0. in
-  let run ?deadline ?first ?(done_at = max_int) ?fail name =
+  let run ?deadline ?first ?(done_at = max_int) ?fail ?raise_ ?no_response name =
     clock := 0.;
     let n = ref 0 and seen = ref [] in
     let send ~timeout ~retry =
@@ -460,23 +463,27 @@ let poll_loop () =
         Printf.sprintf "%.0f s (budget %s)" (timeout 60.)
           (match r.R.Retry.max_elapsed with Some b -> Printf.sprintf "%.0f s" b | None -> "none")
         :: !seen;
-      match fail with
-      | Some e when !n >= 2 ->
+      match (fail, raise_) with
+      | Some e, _ when !n >= 2 ->
           (* A failure after the request's whole timeout. *)
           clock := !clock +. timeout 60.;
           raise (R.Error e)
+      | None, Some e when !n >= 2 ->
+          clock := !clock +. timeout 60.;
+          raise e
       | _ ->
           clock := !clock +. 1.;
           (!n, !n >= done_at)
     in
     let result =
       match
-        P.poll ~sleep:(fun d -> clock := !clock +. d) ~now:(fun () -> !clock) ?deadline ?first
+        P.poll ~sleep:(fun d -> clock := !clock +. d) ~now:(fun () -> !clock) ?deadline ?first ?no_response
           ~backoff:{ R.Poll.initial = 2.; multiplier = 1.; max_delay = 2. } ~path:"/jobs/1" ~send
           (fun (n, d) -> if d then Some n else None)
       with
       | n -> Printf.sprintf "done at request %d" n
       | exception R.Error e -> Format.asprintf "%a" R.pp_error e
+      | exception Sdk_timeout -> "the SDK's own timeout"
     in
     Printf.printf "  %s: %s; requests: %s\n" name result (String.concat ", " (List.rev !seen))
   in
@@ -486,7 +493,11 @@ let poll_loop () =
   run ~deadline:5. "a deadline of 5 s";
   run ~deadline:5. ~fail:(R.Transport "timed out") "no response, past the deadline";
   run ~fail:(R.Transport "timed out") "no response, no deadline";
-  run ~deadline:5. ~fail:(R.Unexpected { status = 404; reason = "Not Found"; body = "" }) "a 404, past the deadline"
+  run ~deadline:5. ~fail:(R.Unexpected { status = 404; reason = "Not Found"; body = "" }) "a 404, past the deadline";
+  run ~deadline:5. ~raise_:Sdk_timeout "an SDK's own timeout, past the deadline";
+  run ~deadline:5. ~raise_:Sdk_timeout
+    ~no_response:(function Sdk_timeout -> true | _ -> false)
+    "the same, with the SDK's no_response"
 
 (* A call's time budget (Retry.max_elapsed), with a clock of its own:
    each attempt takes 1 s and fails with a transport error; the delays are
