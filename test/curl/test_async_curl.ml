@@ -89,6 +89,8 @@ let poll_cases () =
         (waited >= 0.2 && waited < 5.)
   | Error e -> Printf.printf "poll, a deadline: %s\n%!" (Printexc.to_string e)
   | Ok n -> Printf.printf "poll, a deadline: done?! %d\n%!" n);
+  let* n = (Openapi_async.bound c).poll ~backoff:quick ready (job "/jobs/async/bound/done-2") in
+  Printf.printf "%-50s done at request %d\n%!" "poll of a bound client, done-2" n;
   let* n = Openapi_async.poll ~first:(0, true) c ready (job "/jobs/async/unused") in
   Printf.printf "%-50s %d requests\n%!" "poll, an answer in hand, done" n;
   let* n = Openapi_async.poll ~backoff:quick ~first:(0, false) c ready (job "/jobs/async/first/done-2") in

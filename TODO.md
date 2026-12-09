@@ -37,9 +37,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   - HTTP/3 as an option, where libcurl has it.
 
   Pacing already caps how many requests are in flight, as GitHub needs.
-- **`poll` in `bound`, `CALLS` and `PAGES`**: the runners' new `poll` is
-  in their `S` only, not in the record of functions bound to a client nor
-  in the module types that the gcloud SDK shares.
 - **JSON Lines**: a decoder of one JSON value per line, next to
   `Openapi_runtime.Sse`, and its helper in the runners. It is in the
   Anthropic SDK today (`Anthropic_batch`), for a batch's results.

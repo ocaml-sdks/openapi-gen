@@ -151,7 +151,7 @@ runners do.
   starts once the deadline has passed. The loop is
   `Openapi_runner.Poll.Make`, for any monad, which takes a function that
   sends one request: an SDK that sends its requests itself polls with
-  it.
+  it. `poll` is part of `CALLS`, and of bound clients.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
