@@ -108,6 +108,48 @@ val token_jsont : token Jsont.t
 (** A JSON codec of tokens, to save them: an object with the fields of
     {!token}, times in RFC 3339. *)
 
+(** {1 ID tokens}
+
+    With the [openid] scope, servers such as Google's give an ID token with
+    the access token ({!token}'s [id_token]): a JWT whose claims say who
+    the user is. *)
+
+module Id_token : sig
+  type claims = {
+    iss : string;  (** The issuer, such as [https://accounts.google.com]. *)
+    sub : string;  (** The user's identifier at the issuer, never reused. *)
+    aud : string list;  (** The clients it is for: their ids. *)
+    azp : string option;  (** The client it was given to, when there are several audiences. *)
+    exp : Ptime.t;  (** When it expires. *)
+    iat : Ptime.t option;  (** When it was issued. *)
+    nonce : string option;  (** The [nonce] of the authorization request, if it had one. *)
+    email : string option;  (** With the [email] scope. *)
+    email_verified : bool option;  (** Whether the issuer checked [email]. *)
+    name : string option;  (** With the [profile] scope. *)
+    json : Jsont.json;  (** All the claims, such as Google's [hd]. *)
+  }
+
+  val claims : string -> (claims, string) result
+  (** [claims jwt] reads the claims of an ID token, {e without checking its
+      signature}, and fails if it has no [iss], [sub] or [exp]. *)
+
+  val check :
+    ?nonce:string -> issuer:string -> client_id:string -> now:Ptime.t -> claims -> (unit, string) result
+  (** [check ~issuer ~client_id ~now c] checks what can be checked without
+      the signature: the issuer, that the token is for [client_id] (and was
+      given to it, [azp], when it is for several clients), that it has not
+      expired at [now] ({!val-now}), and, if given, the [nonce].
+
+      This is enough only for an ID token that the program received itself
+      from the issuer's token endpoint, over TLS, in exchange for its
+      authorization code: OpenID Connect allows that in place of checking
+      the signature (Core 1.0, 3.1.3.7, item 6). Never trust in this way
+      an ID token that comes from anywhere else, such as one that a browser
+      or another program sends to your server: anyone can write one, and
+      only checking its signature with the issuer's public keys tells a
+      real one apart. *)
+end
+
 (** {1 Errors} *)
 
 type error =

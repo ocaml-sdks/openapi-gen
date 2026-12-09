@@ -199,9 +199,14 @@ runners do.
   secret and authorization endpoint have accessors. The clock of the
   flows is the client's, given once (`client ?now`), not each call's. `start` refuses a
   parameter given twice and a scope that is empty or has a space.
-  PKCE's SHA-256 is in OCaml, so that the library needs
-  no C and no choice of digestif's implementation, in JavaScript and
-  WebAssembly as natively.
+  PKCE's SHA-256 is openapi-runtime's, in OCaml, so that the library
+  needs no C and no choice of digestif's implementation, in JavaScript
+  and WebAssembly as natively.
+- `Openapi_oauth2.Id_token` reads the claims of an ID token (who the user
+  is: `sub`, `email`, ...) without checking its signature, and checks its
+  issuer, audience, expiry and nonce: enough for a token received from
+  the token endpoint itself, as OpenID Connect allows, and its
+  documentation says why nothing else.
 - `openapi-oauth2-loopback`, a package of its own so that
   `openapi-oauth2` needs no C, receives the web flow's redirect on
   `127.0.0.1`, opens the browser, at the allowed URLs only if asked,

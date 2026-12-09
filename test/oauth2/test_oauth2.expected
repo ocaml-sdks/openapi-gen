@@ -218,3 +218,16 @@ Refresh: retried only when asked:
   with ~retry:true: true
   an exchange: false
   the provider's, with ~retry:true: true
+ID tokens:
+  Google's: ok, 1234, a@example.com, verified true, hd example.com
+  several audiences, given to this client: ok, 1234, a@example.com, verified true, hd example.com
+  several audiences, no azp: ID token: several audiences, and azp is not this client
+  another client's: ID token: not for this client (aud)
+  another issuer's: ID token: issued by https://evil.example, not https://accounts.google.com
+  expired: ID token: expired (exp)
+  the nonce of the request: ok, 1234, a@example.com, verified true, hd example.com
+  another nonce: ID token: not the nonce of this request
+  no subject: ID token: no subject (sub)
+  not a JWT: ID token: not a JWT (three parts separated by dots)
+  claims not in base64url: ID token: its claims are not in base64url
+  claims not an object: ID token: its claims are not a JSON object

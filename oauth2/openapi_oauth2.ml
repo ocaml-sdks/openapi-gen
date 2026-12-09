@@ -165,6 +165,85 @@ let random_bytes ~random n =
     invalid_arg (Printf.sprintf "Openapi_oauth2: ~random gave %d bytes, not %d" (String.length s) n);
   s
 
+module Id_token = struct
+  type claims = {
+    iss : string;
+    sub : string;
+    aud : string list;
+    azp : string option;
+    exp : Ptime.t;
+    iat : Ptime.t option;
+    nonce : string option;
+    email : string option;
+    email_verified : bool option;
+    name : string option;
+    json : Jsont.json;
+  }
+
+  (* base64url without padding, to bytes. *)
+  let base64url_decode s =
+    let s = String.map (function '-' -> '+' | '_' -> '/' | c -> c) s in
+    let s = s ^ String.make ((4 - (String.length s mod 4)) mod 4) '=' in
+    Jsont.Json.decode Openapi_runtime.base64 (Jsont.Json.string s)
+
+  let claims jwt =
+    let ( let* ) = Result.bind in
+    let fail m = Error ("ID token: " ^ m) in
+    match String.split_on_char '.' jwt with
+    | [ _; payload; _ ] -> (
+        let* bytes = Result.map_error (fun _ -> "ID token: its claims are not in base64url") (base64url_decode payload) in
+        match Openapi_runtime.decode_json Jsont.json bytes with
+        | Error _ -> fail "its claims are not JSON"
+        | Ok (Jsont.Object (mems, _) as json) -> (
+            let find n = Option.map snd (Jsont.Json.find_mem n mems) in
+            let str n = match find n with Some (Jsont.String (s, _)) -> Some s | _ -> None in
+            let time n = match find n with Some (Jsont.Number (f, _)) -> Ptime.of_float_s f | _ -> None in
+            let aud =
+              match find "aud" with
+              | Some (Jsont.String (s, _)) -> [ s ]
+              | Some (Jsont.Array (l, _)) -> List.filter_map (function Jsont.String (s, _) -> Some s | _ -> None) l
+              | _ -> []
+            in
+            let email_verified =
+              (* A boolean, or with some providers the string "true". *)
+              match find "email_verified" with
+              | Some (Jsont.Bool (b, _)) -> Some b
+              | Some (Jsont.String (s, _)) -> Some (String.lowercase_ascii s = "true")
+              | _ -> None
+            in
+            match (str "iss", str "sub", time "exp") with
+            | None, _, _ -> fail "no issuer (iss)"
+            | _, None, _ -> fail "no subject (sub)"
+            | _, _, None -> fail "no expiry (exp)"
+            | Some iss, Some sub, Some exp ->
+                Ok
+                  {
+                    iss;
+                    sub;
+                    aud;
+                    azp = str "azp";
+                    exp;
+                    iat = time "iat";
+                    nonce = str "nonce";
+                    email = str "email";
+                    email_verified;
+                    name = str "name";
+                    json;
+                  })
+        | Ok _ -> fail "its claims are not a JSON object")
+    | _ -> fail "not a JWT (three parts separated by dots)"
+
+  let check ?nonce ~issuer ~client_id ~now c =
+    if c.iss <> issuer then Error (Printf.sprintf "ID token: issued by %s, not %s" c.iss issuer)
+    else if not (List.mem client_id c.aud) then Error "ID token: not for this client (aud)"
+    else if List.length c.aud > 1 && c.azp <> Some client_id then Error "ID token: several audiences, and azp is not this client"
+    else if not (Ptime.is_later c.exp ~than:now) then Error "ID token: expired (exp)"
+    else
+      match nonce with
+      | Some n when c.nonce <> Some n -> Error "ID token: not the nonce of this request"
+      | _ -> Ok ()
+end
+
 module Pkce = struct
   let verifier ~random = base64url (random_bytes ~random 32)
   let challenge v = base64url (Openapi_runtime.Sha256.digest v)

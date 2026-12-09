@@ -409,3 +409,47 @@ let () =
   Printf.printf "  the provider's, with ~retry:true: %s
 " (idem ());
   verbose := true
+
+(* ID tokens: their claims, read without the signature, and what check
+   checks. *)
+let () =
+  print_endline "ID tokens:";
+  let b64url s =
+    String.concat ""
+      (List.map
+         (function '+' -> "-" | '/' -> "_" | '=' -> "" | c -> String.make 1 c)
+         (List.of_seq (String.to_seq (Openapi_runtime.base64_encode s))))
+  in
+  let jwt payload = b64url {|{"alg":"RS256"}|} ^ "." ^ b64url payload ^ ".c2lnbmF0dXJl" in
+  let now = Option.get (Ptime.of_float_s 1_700_000_000.) in
+  let google = "https://accounts.google.com" and client_id = "client-1" in
+  let token ?(iss = google) ?(aud = {|"client-1"|}) ?(exp = 1_700_003_600) ?(extra = "") () =
+    jwt
+      (Printf.sprintf {|{"iss":%S,"aud":%s,"sub":"1234","exp":%d,"iat":1699996400,"email":"a@example.com","email_verified":"true","hd":"example.com"%s}|}
+         iss aud exp extra)
+  in
+  let show ?nonce name t =
+    Printf.printf "  %s: %s\n" name
+      (match O.Id_token.claims t with
+      | Error m -> m
+      | Ok c -> (
+          match O.Id_token.check ?nonce ~issuer:google ~client_id ~now c with
+          | Error m -> m
+          | Ok () ->
+              let hd = match c.json with Jsont.Object (m, _) -> Jsont.Json.find_mem "hd" m | _ -> None in
+              Printf.sprintf "ok, %s, %s, verified %s, hd %s" c.sub (Option.value c.email ~default:"-")
+                (match c.email_verified with Some b -> string_of_bool b | None -> "-")
+                (match hd with Some (_, Jsont.String (s, _)) -> s | _ -> "-")))
+  in
+  show "Google's" (token ());
+  show "several audiences, given to this client" (token ~aud:{|["client-1","client-2"]|} ~extra:{|,"azp":"client-1"|} ());
+  show "several audiences, no azp" (token ~aud:{|["client-1","client-2"]|} ());
+  show "another client's" (token ~aud:{|"client-2"|} ());
+  show "another issuer's" (token ~iss:"https://evil.example" ());
+  show "expired" (token ~exp:1_700_000_000 ());
+  show ~nonce:"n-1" "the nonce of the request" (token ~extra:{|,"nonce":"n-1"|} ());
+  show ~nonce:"n-1" "another nonce" (token ~extra:{|,"nonce":"n-2"|} ());
+  show "no subject" (jwt {|{"iss":"https://accounts.google.com","aud":"client-1","exp":1700003600}|});
+  show "not a JWT" "abc";
+  show "claims not in base64url" "a.b*c.d";
+  show "claims not an object" (jwt "[1]")
