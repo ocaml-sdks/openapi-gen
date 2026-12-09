@@ -5,11 +5,11 @@ Clients:
   ftp://example.com/token: Openapi_oauth2.client: token_endpoint: not an https or http URL
   https://example.com/t?x=1: Openapi_oauth2.client: token_endpoint: a URL with a query or a fragment
 
-Device flow: the code, without the client secret:
+Device flow: the code, with the client secret:
   > POST https://github.com/login/device/code
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
-    client_id=Iv1.CLIENT
+    client_id=Iv1.CLIENT&client_secret=SECRET
   user code WDJB-MJHT at https://github.com/login/device, expires 2027-01-15T08:15:00Z
 
 Device flow: pending, slow_down, pending, then the token (GitHub's 200s):
@@ -76,7 +76,7 @@ Device flow: the codes expire while the user waits:
   > POST https://github.com/login/device/code
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
-    client_id=Iv1.CLIENT
+    client_id=Iv1.CLIENT&client_secret=SECRET
   error: OAuth error expired_token: The device code expired before it was used.
   after 180 requests
 

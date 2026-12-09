@@ -334,25 +334,35 @@ val device_expires_at : device -> Ptime.t
           type t = Lwt_mutex.t
           let create = Lwt_mutex.create
           let with_lock = Lwt_mutex.with_lock
+          let protect f = Lwt.no_cancel (f ())
         end]}
     - Eio:
       {[module Lock = struct
           type t = Eio.Mutex.t
           let create = Eio.Mutex.create
           let with_lock = Eio.Mutex.use_ro
+          let protect = Eio.Cancel.protect
         end]}
     - Async:
       {[module Lock = struct
           type t = unit Async.Throttle.Sequencer.t
           let create () = Async.Throttle.Sequencer.create ~continue_on_error:true ()
           let with_lock = Async.Throttle.enqueue
-        end]} *)
+          let protect f = f ()
+        end]}
+
+    [protect f] runs [f] so that cancelling its caller does not stop it:
+    a refresh goes on, and its token is saved, when the request that
+    started it is cancelled, since the server may have replaced the
+    refresh token already. With Lwt, the cancelled request waits for it;
+    a [Lwt.pick] that cancels it returns at once. Async cannot cancel. *)
 module type LOCK = sig
   type 'a io
   type t
 
   val create : unit -> t
   val with_lock : t -> (unit -> 'a io) -> 'a io
+  val protect : (unit -> 'a io) -> 'a io
 end
 
 (** The flows' requests, through a runner's client, [http]. *)
@@ -372,7 +382,9 @@ module type S = sig
   val device : ?scope:string list -> http -> client -> (device, error) result io
   (** [device http client] asks for a device authorization: show
       {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri} to the user, then {!poll}.
-      [scope] is the scopes to ask for. *)
+      [scope] is the scopes to ask for. The request carries the client
+      secret, if the client has one, as RFC 8628 asks of confidential
+      clients. *)
 
   val poll :
     sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io

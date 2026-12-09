@@ -57,6 +57,7 @@ module Lock = struct
 
   let create () = ()
   let with_lock () f = f ()
+  let protect f = f ()
 end
 
 module M = O.Make (Runner) (Lock)
@@ -109,7 +110,7 @@ let () =
       | exception Invalid_argument m -> Printf.printf "  %s: %s\n" url m)
     [ "https://example.com/token"; "https://example.com"; "ftp://example.com/token"; "https://example.com/t?x=1" ];
 
-  section "Device flow: the code, without the client secret:";
+  section "Device flow: the code, with the client secret:";
   script := [ (200, device_answer) ];
   let d = device () in
   Printf.printf "  user code %s at %s, expires %s\n" (O.user_code d) (O.verification_uri d)

@@ -11,3 +11,7 @@ Three requests rejected with the same token, at once:
 The refresh fails, then the next request tries again:
   failed: HTTP 400, code invalid_grant: OAuth error invalid_grant (HTTP 400 from https://github.com/login/oauth/access_token): The refresh token is invalid.
   Bearer ghu_3
+The request that started a refresh is cancelled while the token request is in flight:
+  token request cancelled: false
+  saved: ghu_4
+  the next request: Bearer ghu_4, refreshes: 1

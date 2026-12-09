@@ -42,7 +42,9 @@ let app =
 The requests to the server go through a runner's client, as an API's
 operations do. `Openapi_oauth2.Make` takes the runner and a lock, which
 makes requests that need a new token wait for one renewal instead of
-starting their own:
+starting their own, and keeps a renewal going when the request that
+started it is cancelled, since the server may already have replaced the
+refresh token:
 
 ```ocaml
 module Lock = struct
@@ -50,6 +52,7 @@ module Lock = struct
 
   let create = Lwt_mutex.create
   let with_lock = Lwt_mutex.with_lock
+  let protect f = Lwt.no_cancel (f ())
 end
 
 module Oauth = Openapi_oauth2.Make (Openapi_lwt.Runner) (Lock)

@@ -35,6 +35,7 @@ module Lock = struct
 
   let create = Lwt_mutex.create
   let with_lock = Lwt_mutex.with_lock
+  let protect f = Lwt.no_cancel (f ())
 end
 
 module M = O.Make (Runner) (Lock)
@@ -103,6 +104,23 @@ let main () =
   answer := (200, token 3);
   let* h = provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] () in
   Printf.printf "  %s\n" (auth h);
+  print_endline "The request that started a refresh is cancelled while the token request is in flight:";
+  refreshes := 0;
+  saved := [];
+  (* A token request that a cancellation reaches, as a real one does. *)
+  let wait, go = Lwt.task () in
+  gate := wait;
+  answer := (200, token 4);
+  let p = provider ~rejected:[ ("Authorization", "Bearer ghu_3") ] () in
+  let* () = Lwt.pause () in
+  Lwt.cancel p;
+  Printf.printf "  token request cancelled: %b\n" (Lwt.state wait = Lwt.Fail Lwt.Canceled);
+  Lwt.wakeup go ();
+  gate := Lwt.return_unit;
+  let* () = Lwt.pause () in
+  Printf.printf "  saved: %s\n" (String.concat ", " (List.rev !saved));
+  let* h = provider () in
+  Printf.printf "  the next request: %s, refreshes: %d\n" (auth h) !refreshes;
   Lwt.return_unit
 
 let () = Lwt_main.run (main ())

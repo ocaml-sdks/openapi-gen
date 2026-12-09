@@ -638,12 +638,12 @@ let token_of_answer ~now (a : answer) =
           })
 
 (* An operation, and its endpoint's URL for errors. *)
-let request ?(client_auth = true) ?(secret = true) ?(idempotent = false) client endpoint fields =
+let request ?(client_auth = true) ?(idempotent = false) client endpoint fields =
   let fields =
     if not client_auth then fields
     else
       fields @ [ ("client_id", client.client_id) ]
-      @ match client.client_secret with Some s when secret -> [ ("client_secret", s) ] | _ -> []
+      @ match client.client_secret with Some s -> [ ("client_secret", s) ] | _ -> []
   in
   ( endpoint.base ^ endpoint.path,
     Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
@@ -658,6 +658,7 @@ module type LOCK = sig
 
   val create : unit -> t
   val with_lock : t -> (unit -> 'a io) -> 'a io
+  val protect : (unit -> 'a io) -> 'a io
 end
 
 let authorization headers =
@@ -735,7 +736,7 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     | Some url ->
         let* r =
           send http
-            (request ~secret:false client (endpoint "device_authorization_endpoint" url)
+            (request client (endpoint "device_authorization_endpoint" url)
                (match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
         in
         R.Io.return
@@ -859,7 +860,10 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
       else
         one_at_a_time lock (fun () ->
             let t = !current in
-            if usable rejected t then R.Io.return (headers t) else renew ())
+            (* The refresh, and the saving of its token, go on if the
+               request that started it is cancelled: the server may have
+               replaced the refresh token already. *)
+            if usable rejected t then R.Io.return (headers t) else L.protect renew)
 
   let jwt_credentials ?(margin = 300.) ?retry ?scope http client ~assertion : credentials =
     let lock = L.create () in

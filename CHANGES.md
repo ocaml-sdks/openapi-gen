@@ -196,11 +196,14 @@ runners do.
 ### User tokens: openapi-oauth2
 
 - Access tokens that act for a user, with OAuth 2.0, for the clients of
-  every runner: the device flow (RFC 8628), which polls on, at half the
-  pace, after a network error or a 5xx, the web flow with PKCE
+  every runner: the device flow (RFC 8628), which sends the client
+  secret if there is one, and polls on, at half the pace, after a
+  network error or a 5xx, the web flow with PKCE
   (RFC 7636), and `Make.credentials`, a credentials provider that
   refreshes tokens that expire, one refresh at a time, and hands each
-  new token to the program to save. A server's error is `Refused`
+  new token to the program to save. A refresh goes on when the request
+  that started it is cancelled (the lock's `protect`), so that a new
+  refresh token is not lost. A server's error is `Refused`
   whether it comes with a 400 or 401, as the RFC says, with a 200, as
   GitHub's does, or as the error object of Google's IAM Credentials
   and STS. It carries the

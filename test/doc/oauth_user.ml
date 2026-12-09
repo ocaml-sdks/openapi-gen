@@ -3,6 +3,7 @@ module Lock = struct
 
   let create () = ()
   let with_lock () f = f ()
+  let protect f = f ()
 end
 
 module Runner = struct
