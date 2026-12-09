@@ -3,6 +3,7 @@ the same with the key in PKCS#8: true
 the public key verifies it: true
 without kid, header: {"alg":"RS256","typ":"JWT"}
 an EC key: not an RSA key
+a 1024-bit RSA key: an RSA key of fewer than 2048 bits, too small for RS256
 not PEM: refused
 the example signs: true
 claims not an object: the claims are not a JSON object

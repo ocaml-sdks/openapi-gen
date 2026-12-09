@@ -127,6 +127,33 @@ let () =
   pp_result pp_token (M.poll ~sleep () github d);
   Printf.printf "  slept %s\n" (String.concat ", " (List.rev_map (Printf.sprintf "%gs") !sleeps));
 
+  section "Device flow: a null description, a 502 and a network-less 503, then the token, at half the pace:";
+  script :=
+    [
+      (200, {|{"error":"authorization_pending","error_description":null}|});
+      (502, "Bad Gateway");
+      (503, "");
+      (200, token_answer);
+    ];
+  sleeps := [];
+  verbose := false;
+  pp_result pp_token (M.poll ~sleep () github d);
+  verbose := true;
+  Printf.printf "  slept %s\n" (String.concat ", " (List.rev_map (Printf.sprintf "%gs") !sleeps));
+
+  section "Device flow: an interval that is no number of seconds, the default 5 s:";
+  script :=
+    [
+      (200, {|{"device_code":"DEVICE","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":"nan"}|});
+      (200, token_answer);
+    ];
+  verbose := false;
+  let d' = device () in
+  sleeps := [];
+  ignore (M.poll ~sleep () github d');
+  verbose := true;
+  Printf.printf "  slept %s\n" (String.concat ", " (List.rev_map (Printf.sprintf "%gs") !sleeps));
+
   section "Device flow: the user said no (a 200):";
   script := [ (200, {|{"error":"access_denied","error_description":"The authorization request was denied."}|}) ];
   pp_result pp_token (M.poll ~sleep () github d);
@@ -135,8 +162,8 @@ let () =
   script := [ (400, {|{"error":"expired_token"}|}) ];
   pp_result pp_token (M.poll ~sleep () github d);
 
-  section "Device flow: a server error, not OAuth's:";
-  script := [ (502, {|{"message":"Bad gateway"}|}) ];
+  section "Device flow: an error that is not OAuth's, nor transient:";
+  script := [ (403, {|{"message":"Forbidden"}|}) ];
   pp_result pp_token (M.poll ~sleep () github d);
 
   section "Device flow: a redirect is an answer, not followed:";
@@ -285,6 +312,25 @@ let () =
   script := [ (200, {|{"error":"bad_refresh_token","error_description":"The refresh token passed is incorrect or expired."}|}) ];
   pp_result pp_token (M.refresh () github t);
   pp_result pp_token (M.refresh () github { t with refresh_token = None });
+
+  section "Refresh: null members, scopes as an array, durations that make no sense:";
+  verbose := false;
+  script :=
+    [ (200, {|{"access_token":"ghu_NEW","token_type":"bearer","refresh_token":"ghr_NEW","scope":null,"id_token":null,"expires_in":null}|}) ];
+  pp_result pp_token (M.refresh () github t);
+  script := [ (200, {|{"access_token":"ghu_NEW","token_type":"bearer","scope":["repo","user"]}|}) ];
+  pp_result pp_token (M.refresh () github t);
+  List.iter
+    (fun e ->
+      script := [ (200, Printf.sprintf {|{"access_token":"ghu_NEW","token_type":"bearer","expires_in":%s}|} e) ];
+      Printf.printf "  expires_in %s:" e;
+      pp_result pp_token (M.refresh () github t))
+    [ {|"nan"|}; {|"inf"|}; "-60"; "1e300" ];
+
+  section "Refresh: the scopes kept when the answer has none:";
+  script := [ (200, {|{"access_token":"ghu_NEW","expires_in":28800,"token_type":"bearer"}|}) ];
+  pp_result pp_token (M.refresh () github { t with scope = Some "repo" });
+  verbose := true;
 
   section "The JWT-bearer grant: no client_id nor secret, retried by default:";
   let service =
@@ -502,6 +548,9 @@ let () =
   show "Google's" (token ());
   show "several audiences, given to this client" (token ~aud:{|["client-1","client-2"]|} ~extra:{|,"azp":"client-1"|} ());
   show "several audiences, no azp" (token ~aud:{|["client-1","client-2"]|} ());
+  show "one audience, given to another client" (token ~extra:{|,"azp":"client-2"|} ());
+  show "an issuer with control characters"
+    (jwt {|{"iss":"https://evil.example/\u001b[31m\nok","aud":"client-1","sub":"1234","exp":1700003600}|});
   show "another client's" (token ~aud:{|"client-2"|} ());
   show "another issuer's" (token ~iss:"https://evil.example" ());
   show "Google's other way of writing it" (token ~iss:"accounts.google.com" ());

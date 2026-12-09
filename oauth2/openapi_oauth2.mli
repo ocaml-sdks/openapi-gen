@@ -171,8 +171,8 @@ module Id_token : sig
   (** [check ~issuers ~client_id ~now c] checks what can be checked without
       the signature: that the issuer is one of [issuers] (Google's are
       [https://accounts.google.com] and [accounts.google.com]), that the
-      token is for [client_id] (and was given to it, [azp], when it is for
-      several clients), that it has not expired at [now] ({!val-now}),
+      token is for [client_id], and was given to it ([azp]) when it says
+      to whom, as it must when it is for several clients, that it has not expired at [now] ({!val-now}),
       and, if given, the [nonce].
 
       This is enough only for an ID token that the program received itself
@@ -298,11 +298,12 @@ val code_scope : code -> string option
 
 val redirect : session -> string -> (code, error) result option
 (** [redirect session query] reads the query of a request to the redirect
-    URI, without its [?]. It is [None] when the query has no [state],
-    [code] or [error]: not a redirect. Otherwise it is [Ok] with the code
-    when [state] is the session's, compared in constant time, and else an
-    error: {!Refused} for an [error] parameter, {!Invalid} for a missing
-    or wrong [state], a missing [code], or a parameter given twice. *)
+    URI, without its [?]. It is [None] when the query has no [state], or
+    not the session's, compared in constant time, or several: not this
+    session's redirect, which any web page that the user visits could
+    send. Otherwise it is [Ok] with the code, or an error: {!Refused} for
+    an [error] parameter, {!Invalid} for a missing [code], or for [code]
+    or [error] given twice. *)
 
 (** {1 The device flow} *)
 
@@ -379,8 +380,10 @@ module type S = sig
       seconds until the user has allowed the application. [sleep d] waits
       [d] seconds: [Lwt_unix.sleep], [Eio.Time.sleep clock] or
       [fun d -> Async.after (Time_float.Span.of_sec d)]. It waits as the
-      server says, and 5 seconds more each time it says [slow_down]. It
-      stops when the server refuses ([access_denied] when the user did
+      server says, 5 seconds more each time it says [slow_down], and
+      twice as long after a network error, a 408, a 429 or a 5xx, which
+      the runner does not retry for this request. It stops when the
+      server refuses ([access_denied] when the user did
       not allow the application, [expired_token]), or with
       [Refused {error = "expired_token"; _}] once the codes expire. *)
 
@@ -395,7 +398,7 @@ module type S = sig
       with its refresh token. A server may give a new refresh token, as
       GitHub does, and the old one then no longer works: save the new
       token before anything else. Without a new refresh token, the new
-      token keeps the old one. An error is {!Openapi_oauth2.constructor-Invalid} if [token] has no
+      token keeps the old one, and without scopes, the old ones. An error is {!Openapi_oauth2.constructor-Invalid} if [token] has no
       refresh token.
 
       With [~retry:true], the runner retries the request after a network

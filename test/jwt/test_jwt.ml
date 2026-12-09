@@ -53,6 +53,7 @@ let () =
     (decode (List.hd (String.split_on_char '.' (get (Openapi_oauth2.Jwt.encode (Openapi_jwt.signer k1) claims)))));
   let show name = function Ok _ -> Printf.printf "%s: ok?!\n" name | Error m -> Printf.printf "%s: %s\n" name m in
   show "an EC key" (Openapi_jwt.key_of_pem (read "test_key_ec.pem"));
+  show "a 1024-bit RSA key" (Openapi_jwt.key_of_pem (read "test_key_1024.pem"));
   (* x509's own message, which may change between versions. *)
   print_endline (match Openapi_jwt.key_of_pem "nothing" with Ok _ -> "not PEM: ok?!" | Error _ -> "not PEM: refused");
   Printf.printf "the example signs: %b\n" (Result.is_ok (sign (read "test_key_pkcs8.pem")));

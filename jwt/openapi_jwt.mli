@@ -19,7 +19,8 @@ type key
 val key_of_pem : string -> (key, string) result
 (** [key_of_pem pem] reads an RSA private key in PEM: PKCS#8 ([BEGIN
     PRIVATE KEY], as Google's service-account files have) or PKCS#1
-    ([BEGIN RSA PRIVATE KEY], as GitHub gives an App's). *)
+    ([BEGIN RSA PRIVATE KEY], as GitHub gives an App's), of 2048 bits at
+    least, as RS256 requires (RFC 7518, 3.3). *)
 
 val signer : key -> string -> (string, string) result
 (** [signer key] signs with RS256 and [key]: an

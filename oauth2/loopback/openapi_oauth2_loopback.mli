@@ -74,8 +74,10 @@ val wait :
     that repeats nothing of the request, and closes the connection. It
     ignores the requests for another path, with another [Host] than
     [127.0.0.1:PORT] (a web page that reaches the port through DNS
-    rebinding), with another method than [GET], or without [state],
-    [code] or [error] (a web page's [<img src="http://127.0.0.1:PORT/">]).
+    rebinding), with another method than [GET], or without the session's
+    [state] ({!Openapi_oauth2.redirect}): a web page's
+    [<img src="http://127.0.0.1:PORT/callback?state=x">] cannot end the
+    sign-in.
     It gives up with {!Openapi_oauth2.Stopped} after [timeout] seconds
     (300 by default), or after [max_requests] requests (64 by default)
     without the redirect.

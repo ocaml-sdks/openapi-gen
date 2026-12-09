@@ -139,8 +139,8 @@ so that a page that sends the browser to the listener with another
 authorization's code is refused. It also has a random PKCE verifier,
 which the exchange sends: a code that someone else intercepts is useless
 without it. The listener ignores requests for another path, with another
-`Host` than `127.0.0.1:PORT`, or without the redirect's parameters, and
-stops after 5 minutes.
+`Host` than `127.0.0.1:PORT`, or without the authorization's `state`, so
+that a web page cannot end the sign-in, and stops after 5 minutes.
 
 The redirect's `error` and `error_description` come from whoever sent
 the browser to the listener, so they are reduced to printable ASCII and

@@ -32,6 +32,13 @@ Device flow: pending, slow_down, pending, then the token (GitHub's 200s):
   token ghu_ACCESS (bearer), expires 2027-01-15T16:00:00Z, refresh ghr_REFRESH (expires 2027-07-18T08:00:00Z), scope "", id_token -
   slept 5s, 5s, 10s, 10s
 
+Device flow: a null description, a 502 and a network-less 503, then the token, at half the pace:
+  token ghu_ACCESS (bearer), expires 2027-01-15T16:00:00Z, refresh ghr_REFRESH (expires 2027-07-18T08:00:00Z), scope "", id_token -
+  slept 5s, 5s, 10s, 20s
+
+Device flow: an interval that is no number of seconds, the default 5 s:
+  slept 5s
+
 Device flow: the user said no (a 200):
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
@@ -46,12 +53,12 @@ Device flow: an RFC server's 400:
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
   error: OAuth error expired_token (HTTP 400 from https://github.com/login/oauth/access_token)
 
-Device flow: a server error, not OAuth's:
+Device flow: an error that is not OAuth's, nor transient:
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded
     Accept: application/json
     grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE&client_id=Iv1.CLIENT&client_secret=SECRET
-  error: HTTP 502: Bad gateway (from https://github.com/login/oauth/access_token)
+  error: HTTP 403: Forbidden (from https://github.com/login/oauth/access_token)
 
 Device flow: a redirect is an answer, not followed:
   > POST https://github.com/login/oauth/access_token
@@ -93,9 +100,9 @@ Web flow: redirects:
   ?foo=bar:
     not a redirect
   ?code=CODE:
-    OAuth: the redirect has no state
+    not a redirect
   ?code=CODE&state=ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ:
-    OAuth: the redirect's state is not this session's (a redirect of another authorization)
+    not a redirect
   ?code=CODE&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
     a code
   ?code=CODE&code=CODE2&state=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE:
@@ -158,6 +165,17 @@ Refresh: a new refresh token, or the old one kept:
     grant_type=refresh_token&refresh_token=ghr_OLD&client_id=Iv1.CLIENT&client_secret=SECRET
   error: OAuth error bad_refresh_token (HTTP 200 from https://github.com/login/oauth/access_token): The refresh token passed is incorrect or expired.
   error: OAuth: the token has no refresh token
+
+Refresh: null members, scopes as an array, durations that make no sense:
+  token ghu_NEW (bearer), expires -, refresh ghr_NEW (expires -), scope -, id_token -
+  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope "repo user", id_token -
+  expires_in "nan":  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
+  expires_in "inf":  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
+  expires_in -60:  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
+  expires_in 1e300:  token ghu_NEW (bearer), expires 9999-12-31T23:59:59.999999999Z, refresh ghr_OLD (expires -), scope -, id_token -
+
+Refresh: the scopes kept when the answer has none:
+  token ghu_NEW (bearer), expires 2027-01-15T16:15:00Z, refresh ghr_OLD (expires -), scope "repo", id_token -
 
 The JWT-bearer grant: no client_id nor secret, retried by default:
   > POST https://oauth2.googleapis.com/token
@@ -266,6 +284,8 @@ ID tokens:
   Google's: ok, 1234, a@example.com, verified true, hd example.com
   several audiences, given to this client: ok, 1234, a@example.com, verified true, hd example.com
   several audiences, no azp: ID token: several audiences, and azp is not this client
+  one audience, given to another client: ID token: given to another client (azp)
+  an issuer with control characters: ID token: issued by https://evil.example/?[31m?ok, not https://accounts.google.com nor accounts.google.com
   another client's: ID token: not for this client (aud)
   another issuer's: ID token: issued by https://evil.example, not https://accounts.google.com nor accounts.google.com
   Google's other way of writing it: ok, 1234, a@example.com, verified true, hd example.com

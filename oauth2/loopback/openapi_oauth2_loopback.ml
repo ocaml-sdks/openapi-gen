@@ -90,6 +90,9 @@ type listener = { fd : Unix.file_descr; port : int; state : state Atomic.t }
 let listen ?(port = 0) () =
   let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   match
+    (* A fixed port can be listened on again at once, while the
+       connections of the last flow, which the listener closed, wait. *)
+    Unix.setsockopt fd Unix.SO_REUSEADDR true;
     Unix.bind fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
     Unix.listen fd 8;
     Unix.set_nonblock fd;
@@ -387,7 +390,9 @@ let save_string path data =
           ~finally:(fun () -> close_fd fd)
           (fun () ->
             (* Exactly 0600, whatever the umask. *)
-            (try Unix.fchmod fd 0o600 with Unix.Unix_error (Unix.ENOSYS, _, _) -> ());
+            (* Windows has no fchmod: there, the file's permissions
+               are its directory's. *)
+            (try Unix.fchmod fd 0o600 with Unix.Unix_error (Unix.ENOSYS, _, _) | Invalid_argument _ -> ());
             let rec write off =
               if off < String.length data then write (off + Unix.write_substring fd data off (String.length data - off))
             in

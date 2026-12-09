@@ -1,10 +1,10 @@
 ; openapi-jwt with Openapi_oauth2.Jwt: RS256 JWTs with a throwaway test key (test_key_*.pem, made
 ; with openssl for these tests only), in PKCS#1 and PKCS#8, and an EC key
-; that is refused. PKCS#1 v1.5 signatures are deterministic: the expected
+; and a 1024-bit RSA key that are refused. PKCS#1 v1.5 signatures are deterministic: the expected
 ; JWT's signature is openssl's (openssl dgst -sha256 -sign) of the same
 ; input.
 (test
  (name test_jwt)
  (package openapi-jwt)
- (deps test_key_pkcs1.pem test_key_pkcs8.pem test_key_ec.pem)
+ (deps test_key_pkcs1.pem test_key_pkcs8.pem test_key_ec.pem test_key_1024.pem)
  (libraries openapi-jwt openapi-oauth2 openapi-runtime jsont ptime mirage-crypto-pk x509))

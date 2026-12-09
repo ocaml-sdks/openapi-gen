@@ -196,7 +196,8 @@ runners do.
 ### User tokens: openapi-oauth2
 
 - Access tokens that act for a user, with OAuth 2.0, for the clients of
-  every runner: the device flow (RFC 8628), the web flow with PKCE
+  every runner: the device flow (RFC 8628), which polls on, at half the
+  pace, after a network error or a 5xx, the web flow with PKCE
   (RFC 7636), and `Make.credentials`, a credentials provider that
   refreshes tokens that expire, one refresh at a time, and hands each
   new token to the program to save. A server's error is `Refused`
@@ -206,7 +207,9 @@ runners do.
   status and the endpoint's URL, and its text, which a redirect can
   forge, is printable ASCII, cut. A refresh is retried only with
   `~retry:true`, for servers that keep their refresh tokens, such as
-  Google's. The scopes that the redirect grants are kept
+  Google's, and keeps the token's scopes when the answer gives none. An
+  answer may write a member as `null`, and its scopes as an array; a
+  duration that is not finite, or negative, counts as missing. The scopes that the redirect grants are kept
   (`code_scope`). `Failed` names the endpoint too. `Make`'s result has
   a name, `S`, for the interfaces of the SDKs' runners. The client's
   secret and authorization endpoint have accessors. The clock of the
@@ -218,7 +221,7 @@ runners do.
 - `Openapi_oauth2.Id_token` reads the claims of an ID token (who the user
   is: `sub`, `email`, ...) without checking its signature, and checks its
   issuer (one of a list: Google writes its own two ways), audience,
-  expiry and nonce: enough for a token received from
+  authorized party (`azp`), expiry and nonce: enough for a token received from
   the token endpoint itself, as OpenID Connect allows, and its
   documentation says why nothing else.
 - `Make.jwt_bearer`: a token for a JWT that the program signed with its
@@ -231,11 +234,15 @@ runners do.
   `openapi-jwt`), and reads a JWT's claims or expiry without checking its
   signature. In JavaScript and WebAssembly too.
 - `openapi-jwt`, a package of its own so that `openapi-oauth2` needs no
-  C, signs with RS256: RSA keys in PEM (PKCS#8 or PKCS#1), and the RSA
+  C, signs with RS256: RSA keys in PEM (PKCS#8 or PKCS#1) of 2048 bits
+  at least, as RFC 7518 requires, and the RSA
   computation masked with the system's entropy, without setting up
   mirage-crypto's default generator. Its signatures match OpenSSL's.
 - `openapi-oauth2-loopback`, a package of its own so that
   `openapi-oauth2` needs no C, receives the web flow's redirect on
   `127.0.0.1`, opens the browser, at the allowed URLs only if asked,
-  and saves tokens to files that only their owner can read. It is adapted from gcloud's consent listener.
+  and saves tokens to files that only their owner can read. It ignores
+  requests without the authorization's `state`, so that a web page
+  cannot end the sign-in, and a fixed port can be listened on again as
+  soon as a sign-in ends. It is adapted from gcloud's consent listener.
 - [User tokens with OAuth](doc/oauth2.md) shows each flow.

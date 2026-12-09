@@ -6,8 +6,10 @@ The redirect, after requests to ignore:
   too large: HTTP/1.1 431 Request Header Fields Too Large
   the redirect: HTTP/1.1 200 OK
   wait: a code
-A redirect with another state:
-  wait: OAuth: the redirect's state is not this session's (a redirect of another authorization)
+Requests with another state, or none, then the redirect:
+  wait: a code
+The same fixed port, twice in a row:
+  listened on again: true
 The user said no:
   wait: OAuth error access_denied
 Closed from another thread:
@@ -30,20 +32,20 @@ localhost: ignored, HTTP/1.1 400 Bad Request
 no host: ignored, HTTP/1.1 400 Bad Request
 POST: ignored, HTTP/1.1 405 Method Not Allowed
 not HTTP: ignored, HTTP/1.1 405 Method Not Allowed
-no state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
-another state: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
-the state cut short: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
-the state twice: failed: OAuth: the redirect has several state parameters, HTTP/1.1 400 Bad Request
+no state: ignored, HTTP/1.1 404 Not Found
+another state: ignored, HTTP/1.1 404 Not Found
+the state cut short: ignored, HTTP/1.1 404 Not Found
+the state twice: ignored, HTTP/1.1 404 Not Found
 the code twice: failed: OAuth: the redirect has several code parameters, HTTP/1.1 400 Bad Request
 no code: failed: OAuth: the redirect has no code, HTTP/1.1 400 Bad Request
 empty code: failed: OAuth: the redirect has no code, HTTP/1.1 400 Bad Request
 access denied: failed: OAuth error access_denied, HTTP/1.1 400 Bad Request
 an error with a description: failed: OAuth error invalid_scope: Some scope???[31m<script>, HTTP/1.1 400 Bad Request
-an error, another state: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
-an error without state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
+an error, another state: ignored, HTTP/1.1 404 Not Found
+an error without state: ignored, HTTP/1.1 404 Not Found
 a bare GET /: ignored, HTTP/1.1 404 Not Found
 GET / with other parameters: ignored, HTTP/1.1 404 Not Found
-a code without state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
+a code without state: ignored, HTTP/1.1 404 Not Found
 == the listener
   favicon: HTTP/1.1 404 Not Found
   another host: HTTP/1.1 400 Bad Request

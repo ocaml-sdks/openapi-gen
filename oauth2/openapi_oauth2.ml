@@ -276,9 +276,10 @@ module Id_token = struct
 
   let check ?nonce ~issuers ~client_id ~now c =
     if not (List.mem c.iss issuers) then
-      Error (Printf.sprintf "ID token: issued by %s, not %s" c.iss (String.concat " nor " issuers))
+      Error (Printf.sprintf "ID token: issued by %s, not %s" (sanitize c.iss) (String.concat " nor " issuers))
     else if not (List.mem client_id c.aud) then Error "ID token: not for this client (aud)"
     else if List.length c.aud > 1 && c.azp <> Some client_id then Error "ID token: several audiences, and azp is not this client"
+    else if c.azp <> None && c.azp <> Some client_id then Error "ID token: given to another client (azp)"
     else if not (Ptime.is_later c.exp ~than:now) then Error "ID token: expired (exp)"
     else
       match nonce with
@@ -394,12 +395,12 @@ let redirect s query =
     match List.filter (fun (n, _) -> n = k) params with [] -> Ok None | [ (_, v) ] -> Ok (Some v) | _ -> Error k
   in
   let invalid m = Some (Error (Invalid m)) in
+  (* Without this session's state, a request is not its redirect: anyone
+     can send one, and it must not end the wait for the real one. *)
   match (one "state", one "code", one "error") with
-  | Error k, _, _ | _, Error k, _ | _, _, Error k -> invalid ("the redirect has several " ^ k ^ " parameters")
-  | Ok None, Ok None, Ok None -> None
-  | Ok None, _, _ -> invalid "the redirect has no state"
-  | Ok (Some st), _, _ when not (constant_time_equal st s.state) ->
-      invalid "the redirect's state is not this session's (a redirect of another authorization)"
+  | (Error _ | Ok None), _, _ -> None
+  | Ok (Some st), _, _ when not (constant_time_equal st s.state) -> None
+  | _, Error k, _ | _, _, Error k -> invalid ("the redirect has several " ^ k ^ " parameters")
   | Ok (Some _), _, Ok (Some error) ->
       let opt k = match one k with Ok (Some v) when v <> "" -> Some v | _ -> None in
       Some (Error (refused_error ~description:(opt "error_description") ~uri:(opt "error_uri") error))
@@ -475,8 +476,22 @@ let error_member =
     ~dec_string:(Jsont.map ~dec:(fun e -> (Some e, None)) Jsont.string)
     ~dec_object:obj ()
 
+(* [scope]: a string, or an array of strings, as some servers send. *)
+let scope_jsont =
+  Jsont.any ~kind:"scope" ~dec_string:Jsont.string
+    ~dec_array:(Jsont.map ~dec:(String.concat " ") (Jsont.list Jsont.string))
+    ()
+
+(* A member that may be absent or null: [None] either way. A server that
+   writes ["refresh_token": null] must not make its answer unreadable,
+   which would lose a new refresh token. *)
+let nullable name c = Jsont.Object.mem name (Jsont.option c) ~dec_absent:None
+
+(* A duration that makes sense: finite and not negative. *)
+let duration d = Option.bind d (fun s -> if Float.is_finite s && s >= 0. then Some s else None)
+
 let answer_jsont =
-  let str name = Jsont.Object.opt_mem name Jsont.string in
+  let str name = nullable name Jsont.string in
   Jsont.Object.map ~kind:"OAuth answer"
     (fun
       error
@@ -503,26 +518,26 @@ let answer_jsont =
         error_uri;
         access_token;
         token_type;
-        expires_in;
+        expires_in = duration expires_in;
         refresh_token;
-        refresh_token_expires_in;
+        refresh_token_expires_in = duration refresh_token_expires_in;
         scope;
         id_token;
         device_code;
         user_code;
         verification_uri = (match verification_uri with Some _ -> verification_uri | None -> verification_url);
         verification_uri_complete;
-        interval;
+        interval = duration interval;
       })
- |> Jsont.Object.opt_mem "error" error_member |> str "error_description" |> str "error_uri" |> str "access_token" |> str "token_type"
-  |> Jsont.Object.opt_mem "expires_in" seconds
+ |> nullable "error" error_member |> str "error_description" |> str "error_uri" |> str "access_token" |> str "token_type"
+  |> nullable "expires_in" seconds
   |> str "refresh_token"
-  |> Jsont.Object.opt_mem "refresh_token_expires_in" seconds
-  |> str "scope" |> str "id_token" |> str "device_code" |> str "user_code" |> str "verification_uri"
+  |> nullable "refresh_token_expires_in" seconds
+  |> nullable "scope" scope_jsont |> str "id_token" |> str "device_code" |> str "user_code" |> str "verification_uri"
   (* Google's device endpoint says verification_url. *)
   |> str "verification_url"
   |> str "verification_uri_complete"
-  |> Jsont.Object.opt_mem "interval" seconds
+  |> nullable "interval" seconds
   |> Jsont.Object.skip_unknown |> Jsont.Object.finish
 
 let decode_answer body =
@@ -537,6 +552,12 @@ let rec error_status = function
   | Openapi_runner.Status { status; _ } | Unexpected { status; _ } | Redirected { status; _ } -> Some status
   | Rate_limited { error; _ } -> error_status error
   | Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ -> None
+
+(* A failure that may not happen again: no response, a 408, a 429 or a
+   5xx. *)
+let transient = function
+  | Openapi_runner.Transport _ -> true
+  | e -> ( match error_status e with Some s -> s = 408 || s = 429 || s >= 500 | None -> false)
 
 (* The answer of a 2xx response, or the OAuth error of another one: the
    RFC's 400 and 401 come as a runner's error with the body. *)
@@ -591,10 +612,10 @@ let classify ~endpoint r =
           | None -> Error (Failed { error = e; endpoint }))
       | None -> Error (Failed { error = e; endpoint }))
 
+(* [now] plus [s] seconds, finite and not negative: past the end of time,
+   the end of time. *)
 let add_seconds now s =
-  match Ptime.add_span now (Ptime.Span.of_float_s s |> Option.value ~default:Ptime.Span.zero) with
-  | Some t -> t
-  | None -> now
+  match Option.bind (Ptime.Span.of_float_s s) (Ptime.add_span now) with Some t -> t | None -> Ptime.max
 
 let token_of_answer ~now (a : answer) =
   match a.access_token with
@@ -753,6 +774,11 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
         | Error (Refused { error = "slow_down"; _ }) ->
             (* RFC 8628 3.5: 5 seconds more, for this and later requests. *)
             loop (interval +. 5.)
+        | Error (Failed { error; _ }) when transient error ->
+            (* A network error or a 5xx, which the runner does not retry
+               for a POST: polling again is harmless, at half the pace
+               (RFC 8628 3.5). *)
+            loop (interval *. 2.)
         | Error _ as e -> R.Io.return e
         | Ok a -> R.Io.return (token_of_answer ~now:(now ()) a)
     in
@@ -779,7 +805,9 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
         R.Io.return
           (Result.map
              (fun (n : token) ->
-               (* Without a new refresh token, the old one stays. *)
+               (* Without a new refresh token, the old one stays; without
+                  scopes, the old ones (RFC 6749 5.1). *)
+               let n = match n.scope with Some _ -> n | None -> { n with scope = t.scope } in
                match n.refresh_token with
                | Some _ -> n
                | None -> { n with refresh_token = t.refresh_token; refresh_token_expires_at = t.refresh_token_expires_at })

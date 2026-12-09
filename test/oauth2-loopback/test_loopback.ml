@@ -69,14 +69,38 @@ let () =
   Printf.printf "  wait: %s\n" (result r);
   L.close l;
 
-  print_endline "A redirect with another state:";
+  print_endline "Requests with another state, or none, then the redirect:";
   let l = L.listen () in
   let port = L.port l in
   let session = O.start ~random:L.random ~redirect_uri:(L.redirect_uri l) client in
-  let t = Thread.create (fun () -> ignore (send port (get port "/?code=CODE&state=OTHER"))) () in
+  let state = state_of session in
+  let t =
+    Thread.create
+      (fun () ->
+        List.iter
+          (fun q -> ignore (send port (get port q)))
+          [ "/?code=CODE&state=OTHER"; "/?error=access_denied&state=OTHER"; "/?code=CODE"; "/?code=CODE&state=" ^ state ])
+      ()
+  in
   Printf.printf "  wait: %s\n" (result (L.wait ~timeout:10. l session));
   Thread.join t;
   L.close l;
+
+  (* A fixed port, listened on again at once after a flow. *)
+  print_endline "The same fixed port, twice in a row:";
+  let l = L.listen () in
+  let port = L.port l in
+  let session = O.start ~random:L.random ~redirect_uri:(L.redirect_uri l) client in
+  let state = state_of session in
+  let t = Thread.create (fun () -> ignore (send port (get port ("/?code=CODE&state=" ^ state)))) () in
+  ignore (L.wait ~timeout:10. l session);
+  Thread.join t;
+  L.close l;
+  (match L.listen ~port () with
+  | l ->
+      print_endline "  listened on again: true";
+      L.close l
+  | exception Unix.Unix_error (e, _, _) -> Printf.printf "  listened on again: %s\n" (Unix.error_message e));
 
   print_endline "The user said no:";
   let l = L.listen () in
