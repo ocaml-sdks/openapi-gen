@@ -1,0 +1,11 @@
+eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0.eyJpc3MiOiJhcHAiLCJpYXQiOjE3MDAwMDAwMDB9.O7SOMfs8arHYOP-vUdJBOJeEZXTCbZHLBlOiwYAiqfKu45a-bpij7Dcn_CQrsfZNIaLFixX8pFAkWw94Gu-_CzbKiPUd7PnIAtYBXZYENp3YFWOkD4luweOHceiAAzswUxmUVIjxh_Qa0kUiY7ACM09zfdp2b8N_qyZAICjr6-dGSlRWKyFS-3UQZm2cNSGXg5iFO9EXH_MN9Radivkkt_lSFudmyNQPd8X1Es-4rJ2_G8JwNOu6DmnPj8IpsxeM7H10LPUQX3ytBJDcRTy-AdrPLEVrsMk0ZO-m-efzxEMiY9Aow3fLrEHP6U5FOj_8BaFFKhZeQReTsS_N8yqvHQ
+the same with the key in PKCS#8: true
+the public key verifies it: true
+without kid, header: {"alg":"RS256","typ":"JWT"}
+an EC key: not an RSA key
+not PEM: refused
+the example signs: true
+claims not an object: the claims are not a JSON object
+expiry: no expiry (exp)
+expiry of a token with only exp: 2023-11-14T23:13:20-00:00
+a signer that fails: the key service is down

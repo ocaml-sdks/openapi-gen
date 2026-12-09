@@ -2,7 +2,7 @@
 
 Gets access tokens that act for a user, with OAuth 2.0, for the clients
 of every runner: the user signs in on the server's site and allows the
-application. Three parts:
+application. Its parts:
 
 {ul
 {- the device flow (RFC 8628), for programs without a browser:
@@ -12,7 +12,14 @@ application. Three parts:
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2-loopback/index.html}openapi-oauth2-loopback}
    to receive the redirect on [127.0.0.1], in native programs;}
 {- a credentials provider that refreshes tokens that expire:
-   {!Openapi_oauth2.S.val-credentials}.}}
+   {!Openapi_oauth2.S.val-credentials};}
+{- the claims of the ID token that comes with a token, who the user is:
+   {!Openapi_oauth2.Id_token};}
+{- for a program that acts for itself rather than for a user, the
+   JWT-bearer grant (RFC 7523), a token for a JWT signed with its own key:
+   {!Openapi_oauth2.S.jwt_bearer}; {!Openapi_oauth2.Jwt} writes the JWT,
+   and {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
+   signs it with a private key, natively.}}
 
 The guide
 {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User

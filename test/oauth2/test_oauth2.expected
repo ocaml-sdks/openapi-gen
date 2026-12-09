@@ -159,6 +159,24 @@ Refresh: a new refresh token, or the old one kept:
   error: OAuth error bad_refresh_token (HTTP 200 from https://github.com/login/oauth/access_token): The refresh token passed is incorrect or expired.
   error: OAuth: the token has no refresh token
 
+The JWT-bearer grant: no client_id nor secret, retried by default:
+  > POST https://oauth2.googleapis.com/token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=h.c.s&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform
+  token ya29.SA (Bearer), expires 2027-01-15T09:14:59Z, refresh - (expires -), scope -, id_token -
+  may be sent again: true
+  > POST https://oauth2.googleapis.com/token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=h.c.s
+  with ~retry:false: false
+  > POST https://oauth2.googleapis.com/token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=h.c.s
+  error: OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JWT Signature.
+
 Tokens saved and read back:
   > POST https://github.com/login/oauth/access_token
     Content-Type: application/x-www-form-urlencoded

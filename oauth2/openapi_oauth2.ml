@@ -165,6 +165,56 @@ let random_bytes ~random n =
     invalid_arg (Printf.sprintf "Openapi_oauth2: ~random gave %d bytes, not %d" (String.length s) n);
   s
 
+module Jwt = struct
+  type signer = string -> (string, string) result
+
+  let base64url s =
+    let e = Openapi_runtime.base64_encode s in
+    let b = Buffer.create (String.length e) in
+    String.iter (function '+' -> Buffer.add_char b '-' | '/' -> Buffer.add_char b '_' | '=' -> () | c -> Buffer.add_char b c) e;
+    Buffer.contents b
+
+  let base64url_decode s =
+    let s = String.map (function '-' -> '+' | '_' -> '/' | c -> c) s in
+    let s = s ^ String.make ((4 - (String.length s mod 4)) mod 4) '=' in
+    Result.map_error (fun _ -> "not base64url") (Jsont.Json.decode Openapi_runtime.base64 (Jsont.Json.string s))
+
+  let json j =
+    match Jsont_bytesrw.encode_string Jsont.json j with Ok s -> s | Error e -> invalid_arg ("Openapi_oauth2.Jwt: " ^ e)
+
+  let encode ?(alg = "RS256") ?kid signer claims =
+    match claims with
+    | Jsont.Object _ -> (
+        let mem n v = Jsont.Json.mem (Jsont.Json.name n) (Jsont.Json.string v) in
+        let header =
+          Jsont.Json.object' ([ mem "alg" alg; mem "typ" "JWT" ] @ match kid with Some k -> [ mem "kid" k ] | None -> [])
+        in
+        let input = base64url (json header) ^ "." ^ base64url (json claims) in
+        match signer input with Ok s -> Ok (input ^ "." ^ base64url s) | Error m -> Error m)
+    | _ -> Error "the claims are not a JSON object"
+
+  let claims jwt =
+    match String.split_on_char '.' jwt with
+    | [ _; payload; _ ] -> (
+        match base64url_decode payload with
+        | Error _ -> Error "its claims are not in base64url"
+        | Ok bytes -> (
+            match Openapi_runtime.decode_json Jsont.json bytes with
+            | Error _ -> Error "its claims are not JSON"
+            | Ok (Jsont.Object _ as json) -> Ok json
+            | Ok _ -> Error "its claims are not a JSON object"))
+    | _ -> Error "not a JWT (three parts separated by dots)"
+
+  let expiry jwt =
+    Result.bind (claims jwt) (function
+      | Jsont.Object (mems, _) -> (
+          match Jsont.Json.find_mem "exp" mems with
+          | Some (_, Jsont.Number (f, _)) -> (
+              match Ptime.of_float_s f with Some t -> Ok t | None -> Error "its expiry (exp) is not a time")
+          | _ -> Error "no expiry (exp)")
+      | _ -> Error "its claims are not a JSON object")
+end
+
 module Id_token = struct
   type claims = {
     iss : string;
@@ -180,21 +230,13 @@ module Id_token = struct
     json : Jsont.json;
   }
 
-  (* base64url without padding, to bytes. *)
-  let base64url_decode s =
-    let s = String.map (function '-' -> '+' | '_' -> '/' | c -> c) s in
-    let s = s ^ String.make ((4 - (String.length s mod 4)) mod 4) '=' in
-    Jsont.Json.decode Openapi_runtime.base64 (Jsont.Json.string s)
-
   let claims jwt =
-    let ( let* ) = Result.bind in
     let fail m = Error ("ID token: " ^ m) in
-    match String.split_on_char '.' jwt with
-    | [ _; payload; _ ] -> (
-        let* bytes = Result.map_error (fun _ -> "ID token: its claims are not in base64url") (base64url_decode payload) in
-        match Openapi_runtime.decode_json Jsont.json bytes with
-        | Error _ -> fail "its claims are not JSON"
-        | Ok (Jsont.Object (mems, _) as json) -> (
+    match Jwt.claims jwt with
+    | Error m -> fail m
+    | Ok json -> (
+        match json with
+        | Jsont.Object (mems, _) -> (
             let find n = Option.map snd (Jsont.Json.find_mem n mems) in
             let str n = match find n with Some (Jsont.String (s, _)) -> Some s | _ -> None in
             let time n = match find n with Some (Jsont.Number (f, _)) -> Ptime.of_float_s f | _ -> None in
@@ -230,8 +272,7 @@ module Id_token = struct
                     name = str "name";
                     json;
                   })
-        | Ok _ -> fail "its claims are not a JSON object")
-    | _ -> fail "not a JWT (three parts separated by dots)"
+        | _ -> fail "its claims are not a JSON object")
 
   let check ?nonce ~issuer ~client_id ~now c =
     if c.iss <> issuer then Error (Printf.sprintf "ID token: issued by %s, not %s" c.iss issuer)
@@ -575,10 +616,12 @@ let token_of_answer ~now (a : answer) =
           })
 
 (* An operation, and its endpoint's URL for errors. *)
-let request ?(secret = true) ?(idempotent = false) client endpoint fields =
+let request ?(client_auth = true) ?(secret = true) ?(idempotent = false) client endpoint fields =
   let fields =
-    fields @ [ ("client_id", client.client_id) ]
-    @ match client.client_secret with Some s when secret -> [ ("client_secret", s) ] | _ -> []
+    if not client_auth then fields
+    else
+      fields @ [ ("client_id", client.client_id) ]
+      @ match client.client_secret with Some s when secret -> [ ("client_secret", s) ] | _ -> []
   in
   ( endpoint.base ^ endpoint.path,
     Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
@@ -612,6 +655,13 @@ module type S = sig
     http ->
     client ->
     token ->
+    (token, error) result io
+  val jwt_bearer :
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    assertion:string ->
     (token, error) result io
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   val credentials :
@@ -698,6 +748,13 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
         | Ok a -> R.Io.return (token_of_answer ~now:(now ()) a)
     in
     loop d.interval
+
+  let jwt_bearer ?(retry = true) ?(scope = []) http client ~assertion =
+    check_scope "jwt_bearer" scope;
+    token client http
+      (request ~client_auth:false ~idempotent:retry client client.token_endpoint
+         ([ ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"); ("assertion", assertion) ]
+         @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
 
   let refresh ?(retry = false) ?(scope = []) http client (t : token) =
     check_scope "refresh" scope;

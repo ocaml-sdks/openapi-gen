@@ -286,6 +286,19 @@ let () =
   pp_result pp_token (M.refresh () github t);
   pp_result pp_token (M.refresh () github { t with refresh_token = None });
 
+  section "The JWT-bearer grant: no client_id nor secret, retried by default:";
+  let service =
+    O.client ~client_secret:"UNSENT" ~now ~token_endpoint:"https://oauth2.googleapis.com/token" "unsent-client-id"
+  in
+  script := [ (200, {|{"access_token":"ya29.SA","expires_in":3599,"token_type":"Bearer"}|}) ];
+  pp_result pp_token (M.jwt_bearer ~scope:[ "https://www.googleapis.com/auth/cloud-platform" ] () service ~assertion:"h.c.s");
+  Printf.printf "  may be sent again: %s\n" (match !last_idempotent with Some b -> string_of_bool b | None -> "-");
+  script := [ (200, {|{"access_token":"ya29.SA","expires_in":3599,"token_type":"Bearer"}|}) ];
+  ignore (M.jwt_bearer ~retry:false () service ~assertion:"h.c.s");
+  Printf.printf "  with ~retry:false: %s\n" (match !last_idempotent with Some b -> string_of_bool b | None -> "-");
+  script := [ (400, {|{"error":"invalid_grant","error_description":"Invalid JWT Signature."}|}) ];
+  pp_result pp_token (M.jwt_bearer () service ~assertion:"h.c.s");
+
   section "Tokens saved and read back:";
   (script := [ (200, token_answer) ];
    match M.refresh () github t with

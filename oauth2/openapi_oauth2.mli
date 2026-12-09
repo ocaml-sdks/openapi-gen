@@ -108,6 +108,39 @@ val token_jsont : token Jsont.t
 (** A JSON codec of tokens, to save them: an object with the fields of
     {!token}, times in RFC 3339. *)
 
+(** {1 JWTs}
+
+    JSON Web Tokens (RFC 7519): a header and claims in JSON, signed. *)
+
+module Jwt : sig
+  type signer = string -> (string, string) result
+  (** A function that signs bytes, giving the signature's bytes, or an
+      error. [openapi-jwt] makes one for RS256 from a private key, natively;
+      another may call a key service, such as Google's IAM [signBlob]. *)
+
+  val encode : ?alg:string -> ?kid:string -> signer -> Jsont.json -> (string, string) result
+  (** [encode signer claims] is a JWT: the header
+      [{"alg":"RS256","typ":"JWT"}], with ["kid"] if given (the id of the
+      key, which Google's service-account files give as
+      [private_key_id]), then [claims], signed by [signer]. [alg] must
+      name the algorithm that [signer] uses. Fails if [claims] is not an
+      object, or with [signer]'s error. *)
+
+  val claims : string -> (Jsont.json, string) result
+  (** [claims jwt] is the claims of [jwt], a JSON object, {e without
+      checking its signature}: for a token that the program received
+      itself from its issuer, to read when it expires, for one. *)
+
+  val expiry : string -> (Ptime.t, string) result
+  (** [expiry jwt] is when [jwt] expires, its claim [exp], read as
+      {!claims} reads them. *)
+
+  val base64url : string -> string
+  (** Bytes in base64url without padding, as JWTs write their parts. *)
+
+  val base64url_decode : string -> (string, string) result
+end
+
 (** {1 ID tokens}
 
     With the [openid] scope, servers such as Google's give an ID token with
@@ -369,6 +402,26 @@ module type S = sig
       token may have given it already: the response was lost, and the old
       one that the retry sends no longer works. Google's refresh tokens
       stay the same, so its refresh can be retried. *)
+
+  val jwt_bearer :
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    assertion:string ->
+    (token, error) result io
+  (** [jwt_bearer http client ~assertion] is a token for [assertion], a JWT
+      that the program signed with its private key: the JWT-bearer grant
+      (RFC 7523), as Google's service accounts use it. [openapi-jwt]
+      signs one with RS256. The JWT is the program's credential: the
+      request sends no [client_id] nor secret, so [client]'s id is not
+      used, only its token endpoint and clock.
+
+      The request is retried by default after a network error or a 5xx:
+      Google accepts the same JWT again until it expires. RFC 7523 lets a
+      server refuse a JWT whose [jti] it has seen, and such a server would
+      answer a retry with [invalid_grant] if the first answer was lost:
+      give it [~retry:false], or sign a new JWT for each request. *)
 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)

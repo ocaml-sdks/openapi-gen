@@ -57,10 +57,10 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   user could complete the flow; revocation (RFC 7009); a way to stop
   `poll` under Async; and `Make` over a smaller signature than
   `RUNNER`.
-- **JWTs signed with RS256** and the JWT-bearer grant (RFC 7523), in a
-  package of their own, so that `openapi-oauth2` stays without C: GitHub
-  Apps and Google's service accounts sign them, and `github-app` and the
-  gcloud SDK each have a copy.
+- **`github-app` and the gcloud SDK on `openapi-jwt`**: each still has
+  its own RS256 signing. A credentials provider for the JWT-bearer grant,
+  which signs a new JWT when the token is due, would serve the gcloud
+  SDK's service accounts.
 
 ## Generator
 

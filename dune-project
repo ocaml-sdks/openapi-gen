@@ -64,7 +64,7 @@
  (synopsis "OAuth 2.0 user access tokens for the clients of openapi-lwt, openapi-eio and openapi-async")
  (description "The client's part of OAuth 2.0, for any runner: the device flow (RFC 8628), the web flow with PKCE (RFC 7636), and a credentials provider that refreshes expiring tokens. Without C, it works in JavaScript and WebAssembly too. openapi-oauth2-loopback receives the web flow's redirect on 127.0.0.1, for native programs.")
  (tags (openapi oauth oauth2 http))
- (depends (ocaml (>= 4.14)) dune (openapi-runtime (= :version)) (jsont (>= 0.4.0)) (ptime (>= 1.2.0)) (bytesrw (and (>= 0.1.0) :with-test)) (digestif (and (>= 1.3.0) :with-test)) (lwt (and (>= 5.7.0) :with-test))))
+ (depends (ocaml (>= 4.14)) dune (openapi-runtime (= :version)) (jsont (>= 0.4.0)) (ptime (>= 1.2.0)) (bytesrw (>= 0.1.0)) (digestif (and (>= 1.3.0) :with-test)) (lwt (and (>= 5.7.0) :with-test))))
 
 (package
  (name openapi-oauth2-loopback)
@@ -72,6 +72,13 @@
  (description "Receives the redirect of openapi-oauth2's web flow on 127.0.0.1 (RFC 8252), with a blocking listener that runs in a thread of its own under any runner; opens the user's browser; and saves tokens to files that only their owner can read. Native only.")
  (tags (openapi oauth oauth2 http))
  (depends (ocaml (>= 4.14)) dune (openapi-oauth2 (= :version)) (openapi-runtime (= :version)) (jsont (>= 0.4.0)) (bytesrw (>= 0.1.0)) (mirage-crypto-rng (>= 2.0.1)) (ptime (and (>= 1.2.0) :with-test))))
+
+(package
+ (name openapi-jwt)
+ (synopsis "RS256 signatures for the JSON Web Tokens of openapi-oauth2, from an RSA private key")
+ (description "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256), the RSA computation masked with the system's entropy: the signer of openapi-oauth2's JWTs, for its JWT-bearer grant and for GitHub Apps. Native only: mirage-crypto and x509.")
+ (tags (openapi jwt oauth2))
+ (depends (ocaml (>= 4.14)) dune (x509 (>= 1.0.0)) (mirage-crypto-pk (>= 2.0.1)) (mirage-crypto-rng (>= 2.0.1)) (openapi-oauth2 (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test))))
 
 (package
  (name openapi-gen)

@@ -1,0 +1,11 @@
+; RS256 signatures for JWTs, natively: RSA from mirage-crypto-pk, keys
+; read by x509, the masking of RSA from the system's entropy. A package of
+; its own, so that openapi-oauth2, which writes the JWTs, needs no C.
+(library
+ (name openapi_jwt)
+ (public_name openapi-jwt)
+ (libraries x509 mirage-crypto-pk mirage-crypto-rng mirage-crypto-rng.unix))
+
+(documentation
+ (package openapi-jwt)
+ (mld_files index))
