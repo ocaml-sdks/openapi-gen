@@ -133,6 +133,18 @@ val load : string -> (Openapi_oauth2.token, string) result
 (** [load path] reads a token that {!save} wrote. The file must be a
     regular file of 64 KiB at most. *)
 
+val save_string : string -> string -> (unit, string) result
+(** [save_string path data] writes [data] as {!save} writes a token: to a
+    new file readable and writable by its owner only, renamed over
+    [path]. For credentials in another format, such as the
+    [authorized_user] files of Google's tools. Errors name the path,
+    never the data. *)
+
+val load_string : string -> (string, string) result
+(** [load_string path] reads the file [path] as {!load} does: a regular
+    file of 64 KiB at most, opened without blocking, so that a FIFO is
+    refused rather than waited on. *)
+
 (**/**)
 
 type outcome = Ignored | Redirect of (Openapi_oauth2.code, Openapi_oauth2.error) result

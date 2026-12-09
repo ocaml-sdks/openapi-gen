@@ -360,42 +360,44 @@ let open_browser url =
 
 let hex s = String.concat "" (List.init (String.length s) (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
 
+let save_string path data =
+  let dir = Filename.dirname path and base = Filename.basename path in
+  let rec create n =
+    let tmp = Filename.concat dir (Printf.sprintf ".%s.%s.tmp" base (hex (random 6))) in
+    match Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ] 0o600 with
+    | fd -> Ok (tmp, fd)
+    | exception Unix.Unix_error (Unix.EEXIST, _, _) when n < 10 -> create (n + 1)
+    | exception Unix.Unix_error (e, _, _) -> Error (Printf.sprintf "%s: %s" dir (Unix.error_message e))
+  in
+  match create 0 with
+  | Error _ as e -> e
+  | Ok (tmp, fd) -> (
+      match
+        Fun.protect
+          ~finally:(fun () -> close_fd fd)
+          (fun () ->
+            (* Exactly 0600, whatever the umask. *)
+            (try Unix.fchmod fd 0o600 with Unix.Unix_error (Unix.ENOSYS, _, _) -> ());
+            let rec write off =
+              if off < String.length data then write (off + Unix.write_substring fd data off (String.length data - off))
+            in
+            write 0;
+            try Unix.fsync fd with Unix.Unix_error (Unix.EINVAL, _, _) -> ());
+        Unix.rename tmp path
+      with
+      | () -> Ok ()
+      | exception Unix.Unix_error (e, _, _) ->
+          (try Unix.unlink tmp with Unix.Unix_error _ -> ());
+          Error (Printf.sprintf "%s: %s" path (Unix.error_message e)))
+
 let save path token =
   match Jsont_bytesrw.encode_string O.token_jsont token with
   | Error _ -> Error (path ^ ": the token cannot be written in JSON")
-  | Ok data -> (
-      let dir = Filename.dirname path and base = Filename.basename path in
-      let rec create n =
-        let tmp = Filename.concat dir (Printf.sprintf ".%s.%s.tmp" base (hex (random 6))) in
-        match Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ] 0o600 with
-        | fd -> Ok (tmp, fd)
-        | exception Unix.Unix_error (Unix.EEXIST, _, _) when n < 10 -> create (n + 1)
-        | exception Unix.Unix_error (e, _, _) -> Error (Printf.sprintf "%s: %s" dir (Unix.error_message e))
-      in
-      match create 0 with
-      | Error _ as e -> e
-      | Ok (tmp, fd) -> (
-          match
-            Fun.protect
-              ~finally:(fun () -> close_fd fd)
-              (fun () ->
-                (* Exactly 0600, whatever the umask. *)
-                (try Unix.fchmod fd 0o600 with Unix.Unix_error (Unix.ENOSYS, _, _) -> ());
-                let rec write off =
-                  if off < String.length data then write (off + Unix.write_substring fd data off (String.length data - off))
-                in
-                write 0;
-                try Unix.fsync fd with Unix.Unix_error (Unix.EINVAL, _, _) -> ());
-            Unix.rename tmp path
-          with
-          | () -> Ok ()
-          | exception Unix.Unix_error (e, _, _) ->
-              (try Unix.unlink tmp with Unix.Unix_error _ -> ());
-              Error (Printf.sprintf "%s: %s" path (Unix.error_message e))))
+  | Ok data -> save_string path data
 
 let max_file = 65536
 
-let read_small path =
+let load_string path =
   let err m = Error (path ^ ": " ^ m) in
   match Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 with
   | exception Unix.Unix_error (e, _, _) -> err (Unix.error_message e)
@@ -425,7 +427,7 @@ let read_small path =
           | _ -> err "not a regular file")
 
 let load path =
-  match read_small path with
+  match load_string path with
   | Error _ as e -> e
   | Ok s -> (
       (* Not the decoder's message, which may quote the file. *)
