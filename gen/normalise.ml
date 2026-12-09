@@ -733,12 +733,13 @@ let define st ~key ~mname (f : string -> def * string option) =
       Hashtbl.add st.in_progress key ();
       let outer = st.defining in
       st.defining <- mname :: outer;
-      let before = List.length st.order in
+      let before = st.order in
       let def, doc = f mname in
       st.defining <- outer;
       Hashtbl.remove st.in_progress key;
-      Hashtbl.replace st.inner mname
-        (List.filteri (fun i _ -> i < List.length st.order - before) (List.map (fun e -> e.mname) st.order));
+      (* The definitions made meanwhile, prepended to [before]. *)
+      let rec made = function l when l == before -> [] | e :: l -> e.mname :: made l | [] -> [] in
+      Hashtbl.replace st.inner mname (made st.order);
       st.order <- { mname; def; doc; recursive = [] } :: st.order;
       `Ok mname
 
@@ -2284,8 +2285,12 @@ let better_names st =
   match !renames with
   | [] -> Fun.id
   | renames ->
-      let f m = Option.value (List.assoc_opt m renames) ~default:m in
-      st.used <- List.filter (fun n -> not (List.mem_assoc n renames)) st.used;
+      (* A definition renamed twice, as one made with another and then
+         under its own name, takes the last: [renames] has it first. *)
+      let table = Hashtbl.create (List.length renames) in
+      List.iter (fun (m, n) -> Hashtbl.replace table m n) (List.rev renames);
+      let f m = Option.value (Hashtbl.find_opt table m) ~default:m in
+      st.used <- List.filter (fun n -> not (Hashtbl.mem table n)) st.used;
       st.order <- List.map (fun e -> { (map_entry f e) with mname = f e.mname }) st.order;
       Hashtbl.filter_map_inplace (fun _ m -> Some (f m)) st.keys;
       f
