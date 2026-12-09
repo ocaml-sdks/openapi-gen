@@ -297,6 +297,8 @@ let () =
   let fixed = M.credentials ~now () github { t0 with refresh_token = None; expires_at = None } in
   show "no refresh token, rejected" (fixed ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
 
+  (* The token endpoint's, as gcloud recorded them, and the error object
+     of Google's other credential endpoints (iamcredentials, sts). *)
   section "Google's errors: the RFC's with a 401, and its APIs' error object:";
   let google =
     O.client ~client_secret:"GSECRET" ~authorization_endpoint:"https://accounts.google.com/o/oauth2/v2/auth"
@@ -313,8 +315,9 @@ let () =
         Format.printf "    as a runner's error: %a@." Openapi_runner.pp_error (O.runner_error e)
     | Error e -> Format.printf "  %a@." O.pp_error e
   in
-  refused {|{"error":"invalid_client","error_description":"Unauthorized"}|} 401;
-  refused {|{"error":{"code":400,"message":"Invalid JSON payload received.","status":"INVALID_ARGUMENT"}}|} 400;
+  refused {|{"error":"invalid_client","error_description":"The OAuth client was not found."}|} 401;
+  refused {|{"error":"invalid_grant","error_description":"Invalid grant: account not found"}|} 400;
+  refused {|{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}|} 401;
   refused {|{"error":{"code":503,"message":"The service is unavailable."}}|} 503;
   refused {|{"error":{"message":"Nothing else."}}|} 400;
   verbose := true;

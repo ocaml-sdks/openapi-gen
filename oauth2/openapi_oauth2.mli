@@ -29,8 +29,8 @@
 
     A server may answer an error with a 400 or 401 status, as the RFC
     says, or with a 200, as GitHub does: all give {!Refused}. So does the
-    error object of Google's APIs, [{"error": {"status": ..., "message":
-    ...}}].
+    error object of Google's other credential endpoints (IAM Credentials,
+    STS), [{"error": {"code": ..., "status": ..., "message": ...}}].
 
     The library has no C code, so programs compiled to JavaScript or
     WebAssembly use it as it is. *)
@@ -128,7 +128,8 @@ type error =
 
 val pp_error : Format.formatter -> error -> unit
 (** Prints an error for people, such as [OAuth error invalid_client (HTTP
-    401 from https://oauth2.googleapis.com/token): Unauthorized]. *)
+    401 from https://oauth2.googleapis.com/token): The OAuth client was
+    not found.] *)
 
 val runner_error : error -> Openapi_runner.error
 (** [runner_error e] is [e] as a runner's error: [Failed e] is [e], and

@@ -178,12 +178,15 @@ The credentials provider:
   no refresh token, rejected: Authorization: Bearer ghu_ONE
 
 Google's errors: the RFC's with a 401, and its APIs' error object:
-  OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): Unauthorized
+  OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): The OAuth client was not found.
     error invalid_client, status 401, endpoint https://oauth2.googleapis.com/token
-    as a runner's error: HTTP 401, code invalid_client: OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): Unauthorized
-  OAuth error INVALID_ARGUMENT (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JSON payload received.
-    error INVALID_ARGUMENT, status 400, endpoint https://oauth2.googleapis.com/token
-    as a runner's error: HTTP 400, code INVALID_ARGUMENT: OAuth error INVALID_ARGUMENT (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JSON payload received.
+    as a runner's error: HTTP 401, code invalid_client: OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): The OAuth client was not found.
+  OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Invalid grant: account not found
+    error invalid_grant, status 400, endpoint https://oauth2.googleapis.com/token
+    as a runner's error: HTTP 400, code invalid_grant: OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Invalid grant: account not found
+  OAuth error UNAUTHENTICATED (HTTP 401 from https://oauth2.googleapis.com/token): Request had invalid authentication credentials.
+    error UNAUTHENTICATED, status 401, endpoint https://oauth2.googleapis.com/token
+    as a runner's error: HTTP 401, code UNAUTHENTICATED: OAuth error UNAUTHENTICATED (HTTP 401 from https://oauth2.googleapis.com/token): Request had invalid authentication credentials.
   HTTP 503, code 503: The service is unavailable.
   HTTP 400: Nothing else.
 

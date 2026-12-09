@@ -91,8 +91,9 @@ code: `access_denied` when the user did not allow the application, and
 servers. Some servers give the error with a 400 or 401 status, as the
 standard says, and others with a 200, as GitHub does: `Refused` stands
 for all of them, with the status and the endpoint's URL, which
-`Openapi_oauth2.pp_error` prints. So does the error object of Google's
-APIs, whose `status`, such as `INVALID_ARGUMENT`, is then the error code.
+`Openapi_oauth2.pp_error` prints. So does the error object that
+Google's other credential endpoints send (IAM Credentials, STS), whose
+`status`, such as `UNAUTHENTICATED`, is then the error code.
 
 ## The web flow on the user's machine
 
