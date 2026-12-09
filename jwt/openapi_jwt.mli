@@ -1,7 +1,7 @@
 (** RS256 signatures for JSON Web Tokens: RSASSA-PKCS1-v1_5 with SHA-256
     (RFC 7518, 3.3), from an RSA private key. A program signs a JWT with
     its key to prove who it is: a GitHub App to GitHub, a Google service
-    account to Google's token endpoint. {!Openapi_oauth2.Jwt.encode} writes
+    account to Google's token endpoint. [Openapi_oauth2.Jwt.encode] writes
     the JWT, and openapi-oauth2's [jwt_bearer] exchanges it for a token.
 
     {[
@@ -23,7 +23,7 @@ val key_of_pem : string -> (key, string) result
 
 val signer : key -> string -> (string, string) result
 (** [signer key] signs with RS256 and [key]: an
-    {!Openapi_oauth2.Jwt.signer}. The computation is masked with random
+    [Openapi_oauth2.Jwt.signer]. The computation is masked with random
     numbers, against attacks that time it; they come from the system's
     entropy ([getrandom], [getentropy] or [BCryptGenRandom]) each time, not
     from mirage-crypto's default generator, which this library neither
