@@ -673,6 +673,14 @@ module type S = sig
     client ->
     token ->
     credentials
+  val jwt_credentials :
+    ?margin:float ->
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    assertion:(Ptime.t -> (string, string) result io) ->
+    credentials
 end
 
 module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
@@ -779,19 +787,28 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
+  (* Whether [t] can be sent: it does not expire within [margin] seconds,
+     and it is not the token that the server rejected. *)
+  let usable ~margin client rejected (t : token) =
+    (match t.expires_at with
+    | Some e -> Ptime.Span.to_float_s (Ptime.diff e (client.now ())) > margin
+    | None -> true)
+    && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
+
+  (* One renewal at a time: the requests that wait find the token that the
+     first one got, as [f] checks again. A failure leaves the lock as a
+     result, and is raised once it is released: Eio's mutexes and Async's
+     sequencers stop working when an exception crosses them. *)
+  let one_at_a_time lock f =
+    let* r =
+      L.with_lock lock (fun () -> R.Io.catch (fun () -> R.Io.map (fun h -> Ok h) (f ())) (fun e -> R.Io.return (Error e)))
+    in
+    match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
+
   let credentials ?(margin = 300.) ?retry ?on_refresh http client t : credentials =
-    let now = client.now in
     let lock = L.create () in
     let current = ref t in
-    let fresh (t : token) =
-      match t.expires_at with
-      | Some e -> Ptime.Span.to_float_s (Ptime.diff e (now ())) > margin
-      | None -> true
-    in
-    let usable rejected t =
-      fresh t
-      && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
-    in
+    let usable = usable ~margin client in
     let renew () =
       let* r = refresh ?retry http client !current in
       match r with
@@ -812,17 +829,28 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
            and the request fails with its 401. *)
         R.Io.return (match rejected with Some sent -> sent | None -> headers t)
       else
-        (* One renewal at a time: the requests that wait find the token
-           that the first one got. A failure leaves the lock as a result,
-           and is raised once it is released: Eio's mutexes and Async's
-           sequencers stop working when an exception crosses them. *)
-        let* r =
-          L.with_lock lock (fun () ->
-              R.Io.catch
-                (fun () ->
-                  let t = !current in
-                  if usable rejected t then R.Io.return (Ok (headers t)) else R.Io.map (fun h -> Ok h) (renew ()))
-                (fun e -> R.Io.return (Error e)))
-        in
-        match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
+        one_at_a_time lock (fun () ->
+            let t = !current in
+            if usable rejected t then R.Io.return (headers t) else renew ())
+
+  let jwt_credentials ?(margin = 300.) ?retry ?scope http client ~assertion : credentials =
+    let lock = L.create () in
+    let current = ref None in
+    let ready rejected = match !current with Some t when usable ~margin client rejected t -> Some (headers t) | _ -> None in
+    let renew () =
+      let* a = assertion (client.now ()) in
+      match a with
+      | Error m -> R.Io.fail (Openapi_runner.Error (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
+      | Ok assertion -> (
+          let* r = jwt_bearer ?retry ?scope http client ~assertion in
+          match r with
+          | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
+          | Ok t ->
+              current := Some t;
+              R.Io.return (headers t))
+    in
+    fun ?rejected () ->
+      match ready rejected with
+      | Some h -> R.Io.return h
+      | None -> one_at_a_time lock (fun () -> match ready rejected with Some h -> R.Io.return h | None -> renew ())
 end

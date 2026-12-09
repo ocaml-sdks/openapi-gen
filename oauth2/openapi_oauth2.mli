@@ -454,6 +454,57 @@ module type S = sig
       and so does the request that wanted the token. The next request
       tries again. When [on_refresh] fails, the request fails with its
       exception, and the provider keeps the new token. *)
+
+  val jwt_credentials :
+    ?margin:float ->
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    assertion:(Ptime.t -> (string, string) result io) ->
+    credentials
+  (** [jwt_credentials http client ~assertion] gives tokens of the
+      JWT-bearer grant ({!jwt_bearer}) as bearer tokens, for a program that
+      acts for itself, such as a Google service account. It gets the first
+      token when a request first needs one, and a new one [margin] seconds
+      (5 minutes by default) before the token expires, or when the server
+      rejects it. One at a time, as {!val-credentials}.
+
+      Each new token comes from a new JWT: [assertion now] makes it, signed,
+      [now] being the time of [client]'s clock, from which its [iat] and
+      [exp] claims are computed. It may call a key service: it runs under
+      the provider's lock, which an exception does not leave locked. With
+      [retry], as {!jwt_bearer}'s ([true] by default), the runner sends the
+      same JWT again after a network error or a 5xx; the next token, not
+      the next try, has a new JWT.
+
+      [http] is a client apart, as {!val-credentials} needs. When the
+      signing fails, the request that wanted the token fails with
+      {!Openapi_runner.Error} ([Runtime]); when the grant fails, with the
+      {!Openapi_oauth2.runner_error} of its error. The next request tries
+      again. A server whose tokens last less than [margin] seconds would
+      get a new JWT for each request: give a smaller [margin].
+
+      A Google service account's JWT, signed with openapi-jwt and the key
+      of its file, given as
+      [~assertion:(fun now -> Lwt.return (assertion ~email key now))]:
+
+      {[
+        (* The test of openapi-jwt (test/jwt) compiles this example. *)
+        let assertion ~email key now =
+          let now = Float.round (Ptime.to_float_s now) in
+          let s name v = Jsont.Json.mem (Jsont.Json.name name) (Jsont.Json.string v) in
+          let n name v = Jsont.Json.mem (Jsont.Json.name name) (Jsont.Json.number v) in
+          Openapi_oauth2.Jwt.encode (Openapi_jwt.signer key)
+            (Jsont.Json.object'
+               [
+                 s "iss" email;
+                 s "aud" "https://oauth2.googleapis.com/token";
+                 s "scope" "https://www.googleapis.com/auth/cloud-platform";
+                 n "iat" now;
+                 n "exp" (now +. 3600.);
+               ])
+      ]} *)
 end
 
 module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) :

@@ -18,7 +18,9 @@ depends: [
   "mirage-crypto-pk" {>= "2.0.1"}
   "mirage-crypto-rng" {>= "2.0.1"}
   "openapi-oauth2" {= version & with-test}
+  "openapi-runtime" {= version & with-test}
   "jsont" {>= "0.4.0" & with-test}
+  "ptime" {>= "1.2.0" & with-test}
   "odoc" {with-doc}
 ]
 build: [

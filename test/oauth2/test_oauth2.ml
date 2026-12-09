@@ -342,6 +342,51 @@ let () =
   let fixed = M.credentials () github { t0 with refresh_token = None; expires_at = None } in
   show "no refresh token, rejected" (fixed ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
 
+  section "The JWT-bearer credentials provider: a new JWT for each new token:";
+  verbose := false;
+  let signed = ref 0 and signing = ref (Ok ()) in
+  let assertion now =
+    match !signing with
+    | Error m -> Error m
+    | Ok () ->
+        incr signed;
+        Printf.printf "    JWT %d signed, iat %s\n" !signed (time now);
+        O.Jwt.encode (fun _ -> Ok "sig")
+          (Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name "iat") (Jsont.Json.number (Ptime.to_float_s now)) ])
+  in
+  let service = O.client ~now ~token_endpoint:"https://oauth2.googleapis.com/token" "unsent-client-id" in
+  let creds = M.jwt_credentials () service ~assertion in
+  let answer tok = script := [ (200, Printf.sprintf {|{"access_token":%S,"expires_in":3599,"token_type":"Bearer"}|} tok) ] in
+  let try_ what f =
+    let before = List.length !script in
+    (match f () with
+    | h -> show what h
+    | exception Openapi_runner.Error e -> Format.printf "  %s: %a@." what Openapi_runner.pp_error e);
+    Printf.printf "    requests: %d\n" (before - List.length !script);
+    script := []
+  in
+  answer "ya29.ONE";
+  try_ "first use" (fun () -> creds ());
+  try_ "again" (fun () -> creds ());
+  advance 3300;
+  answer "ya29.TWO";
+  try_ "five minutes before it expires" (fun () -> creds ());
+  try_ "an old token rejected" (fun () -> creds ~rejected:[ ("Authorization", "Bearer ya29.ONE") ] ());
+  answer "ya29.THREE";
+  try_ "the current token rejected" (fun () -> creds ~rejected:[ ("Authorization", "Bearer ya29.TWO") ] ());
+  signing := Error "the key service is down";
+  answer "ya29.UNUSED";
+  try_ "the signing fails" (fun () -> creds ~rejected:[ ("Authorization", "Bearer ya29.THREE") ] ());
+  signing := Ok ();
+  script := [ (400, {|{"error":"invalid_grant","error_description":"Invalid JWT Signature."}|}) ];
+  try_ "the grant is refused" (fun () -> creds ~rejected:[ ("Authorization", "Bearer ya29.THREE") ] ());
+  answer "ya29.FOUR";
+  try_ "the next request tries again" (fun () -> creds ~rejected:[ ("Authorization", "Bearer ya29.THREE") ] ());
+  let first = M.jwt_credentials () service ~assertion in
+  answer "ya29.FIVE";
+  try_ "no token yet, a token rejected" (fun () -> first ~rejected:[ ("Authorization", "Bearer ya29.FOUR") ] ());
+  verbose := true;
+
   (* The token endpoint's, as gcloud recorded them, and the error object
      of Google's other credential endpoints (iamcredentials, sts). *)
   section "Google's errors: the RFC's with a 401, and its APIs' error object:";

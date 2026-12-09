@@ -17,7 +17,8 @@ application. Its parts:
    {!Openapi_oauth2.Id_token};}
 {- for a program that acts for itself rather than for a user, the
    JWT-bearer grant (RFC 7523), a token for a JWT signed with its own key:
-   {!Openapi_oauth2.S.jwt_bearer}; {!Openapi_oauth2.Jwt} writes the JWT,
+   {!Openapi_oauth2.S.jwt_bearer}, and its credentials provider,
+   {!Openapi_oauth2.S.jwt_credentials}; {!Openapi_oauth2.Jwt} writes the JWT,
    and {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
    signs it with a private key, natively.}}
 

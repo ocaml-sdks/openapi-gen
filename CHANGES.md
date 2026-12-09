@@ -212,6 +212,9 @@ runners do.
 - `Make.jwt_bearer`: a token for a JWT that the program signed with its
   own key (RFC 7523), as Google's service accounts get theirs. The
   request carries no client id nor secret, and is retried by default.
+  `Make.jwt_credentials`, its credentials provider, gets a token when a
+  request first needs one and a new one when it is due, each time with
+  a new JWT that a function of the program's signs.
 - `Jwt` writes JWTs signed by any function (a key service, or
   `openapi-jwt`), and reads a JWT's claims or expiry without checking its
   signature. In JavaScript and WebAssembly too.

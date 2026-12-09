@@ -207,6 +207,32 @@ The credentials provider:
   refused: HTTP 400, code bad_refresh_token: OAuth error bad_refresh_token (HTTP 200 from https://github.com/login/oauth/access_token): The refresh token passed is incorrect or expired.
   no refresh token, rejected: Authorization: Bearer ghu_ONE
 
+The JWT-bearer credentials provider: a new JWT for each new token:
+    JWT 1 signed, iat 2027-01-15T09:11:40Z
+  first use: Authorization: Bearer ya29.ONE
+    requests: 1
+  again: Authorization: Bearer ya29.ONE
+    requests: 0
+    JWT 2 signed, iat 2027-01-15T10:06:40Z
+  five minutes before it expires: Authorization: Bearer ya29.TWO
+    requests: 1
+  an old token rejected: Authorization: Bearer ya29.TWO
+    requests: 0
+    JWT 3 signed, iat 2027-01-15T10:06:40Z
+  the current token rejected: Authorization: Bearer ya29.THREE
+    requests: 1
+  the signing fails: OAuth: signing the JWT: the key service is down
+    requests: 0
+    JWT 4 signed, iat 2027-01-15T10:06:40Z
+  the grant is refused: HTTP 400, code invalid_grant: OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Invalid JWT Signature.
+    requests: 1
+    JWT 5 signed, iat 2027-01-15T10:06:40Z
+  the next request tries again: Authorization: Bearer ya29.FOUR
+    requests: 1
+    JWT 6 signed, iat 2027-01-15T10:06:40Z
+  no token yet, a token rejected: Authorization: Bearer ya29.FIVE
+    requests: 1
+
 Google's errors: the RFC's with a 401, and its APIs' error object:
   OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): The OAuth client was not found.
     error invalid_client, status 401, endpoint https://oauth2.googleapis.com/token

@@ -57,10 +57,22 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   user could complete the flow; revocation (RFC 7009); a way to stop
   `poll` under Async; and `Make` over a smaller signature than
   `RUNNER`.
-- **`github-app` and the gcloud SDK on `openapi-jwt`**: each still has
-  its own RS256 signing. A credentials provider for the JWT-bearer grant,
-  which signs a new JWT when the token is due, would serve the gcloud
-  SDK's service accounts.
+- **`github-app` on `openapi-jwt`** and `Openapi_oauth2.Jwt`: it still
+  has its own RS256 signing. (The gcloud SDK moved to them, but keeps its
+  own token exchange.)
+- **The JWT-bearer grant's retries**: `jwt_bearer` and `jwt_credentials`
+  retry by default, sending the same JWT again. Google accepts it again
+  until it expires. A server that refuses a `jti` it has seen (RFC 7523
+  allows it) answers such a retry with `invalid_grant`, but the call
+  would have failed without the retry anyway, so retrying is never
+  worse; unlike `refresh`, where a retry with a rotated refresh token can
+  make a server revoke the whole grant. Signing a new JWT for each try
+  would need the retries in the provider rather than in the runner.
+- **The JWT-bearer grant's client**: `jwt_bearer` and `jwt_credentials`
+  take a `client` but use only its token endpoint and clock; its id,
+  which `client` requires, is never sent, since the JWT is the
+  credential. A signature without it, `?now ~token_endpoint`, would be
+  cleaner, for both functions together.
 
 ## Generator
 

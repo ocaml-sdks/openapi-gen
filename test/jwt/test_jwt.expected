@@ -8,4 +8,5 @@ the example signs: true
 claims not an object: the claims are not a JSON object
 expiry: no expiry (exp)
 expiry of a token with only exp: 2023-11-14T23:13:20-00:00
+a service account's JWT, claims: {"iss":"sa@project.iam.gserviceaccount.com","aud":"https://oauth2.googleapis.com/token","scope":"https://www.googleapis.com/auth/cloud-platform","iat":1700000000,"exp":1700003600}
 a signer that fails: the key service is down
