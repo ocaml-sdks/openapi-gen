@@ -824,29 +824,21 @@ module Make (A : R.API) = struct
       ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?cache:c.cache ?on_retry ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
 
+  module P = R.Poll.Make (struct
+    type 'a t = 'a Lwt.t
+
+    let return = Lwt.return
+    let bind = Lwt.bind
+    let fail = Lwt.fail
+    let catch = Lwt.catch
+  end)
+
   let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
-      ?min_timeout ?(backoff = R.Poll.default_backoff) ?first (c : Client.t) ready op =
-    let started = Openapi_http.now () in
-    let rec request attempt =
-      let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(Openapi_http.now ()) (Client.timeout c t) in
-      let retry = R.Poll.retry ?deadline ?min_timeout ~started ~now:(Openapi_http.now ()) (Client.retry c retry) in
-      let* v =
-        Lwt.catch
-          (fun () -> run ~timeout ~retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op)
-          (function
-            | R.Error e -> Lwt.fail (R.Error (R.Poll.failed ?deadline ~started ~now:(Openapi_http.now ()) ~path:op.R.path e))
-            | e -> Lwt.fail e)
-      in
-      answer v attempt
-    and answer v attempt =
-      match ready v with
-      | Some r -> Lwt.return r
-      | None -> (
-          match R.Poll.next ?deadline backoff ~started ~now:(Openapi_http.now ()) ~attempt with
-          | `Sleep d -> Lwt.bind (Openapi_http.sleep d) (fun () -> request (attempt + 1))
-          | `Timeout waited -> Lwt.fail (R.Error (R.Poll_timeout { path = op.R.path; waited })))
-    in
-    match first with Some v -> answer v 1 | None -> request 1
+      ?min_timeout ?backoff ?first (c : Client.t) ready op =
+    P.poll ~sleep:Openapi_http.sleep ~now:Openapi_http.now ?deadline ?min_timeout ?backoff ?first ~path:op.R.path ready
+      ~send:(fun ~timeout ~retry:cut ->
+        run ~timeout:(timeout (Client.timeout c t)) ~retry:(cut (Client.retry c retry)) ?idempotent ?follow_redirects
+          ?headers ?on_response ?on_retry ?credentials c op)
 
   (* A page is requested when the sequence reaches it. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =

@@ -434,6 +434,60 @@ module L = R.Loop (struct
   let fail e = raise e
 end)
 
+(* Poll.Make, the runners' poll, over the identity monad (as Eio's) and
+   a clock of its own: each request takes 1 s; the job is done at the
+   request [done_at]; [fail] makes the second request and those after it
+   fail, after their whole timeout. *)
+module P = R.Poll.Make (struct
+  type 'a t = 'a
+
+  let return x = x
+  let bind x f = f x
+  let fail e = raise e
+  let catch f h = try f () with e -> h e
+end)
+
+let poll_loop () =
+  print_endline "== Poll.Make";
+  let clock = ref 0. in
+  let run ?deadline ?first ?(done_at = max_int) ?fail name =
+    clock := 0.;
+    let n = ref 0 and seen = ref [] in
+    let send ~timeout ~retry =
+      incr n;
+      let r = retry R.Retry.default in
+      seen :=
+        Printf.sprintf "%.0f s (budget %s)" (timeout 60.)
+          (match r.R.Retry.max_elapsed with Some b -> Printf.sprintf "%.0f s" b | None -> "none")
+        :: !seen;
+      match fail with
+      | Some e when !n >= 2 ->
+          (* A failure after the request's whole timeout. *)
+          clock := !clock +. timeout 60.;
+          raise (R.Error e)
+      | _ ->
+          clock := !clock +. 1.;
+          (!n, !n >= done_at)
+    in
+    let result =
+      match
+        P.poll ~sleep:(fun d -> clock := !clock +. d) ~now:(fun () -> !clock) ?deadline ?first
+          ~backoff:{ R.Poll.initial = 2.; multiplier = 1.; max_delay = 2. } ~path:"/jobs/1" ~send
+          (fun (n, d) -> if d then Some n else None)
+      with
+      | n -> Printf.sprintf "done at request %d" n
+      | exception R.Error e -> Format.asprintf "%a" R.pp_error e
+    in
+    Printf.printf "  %s: %s; requests: %s\n" name result (String.concat ", " (List.rev !seen))
+  in
+  run ~done_at:3 "done at the third request";
+  run ~first:(0, true) "an answer in hand, done";
+  run ~first:(0, false) ~done_at:1 "an answer in hand, not done";
+  run ~deadline:5. "a deadline of 5 s";
+  run ~deadline:5. ~fail:(R.Transport "timed out") "no response, past the deadline";
+  run ~fail:(R.Transport "timed out") "no response, no deadline";
+  run ~deadline:5. ~fail:(R.Unexpected { status = 404; reason = "Not Found"; body = "" }) "a 404, past the deadline"
+
 (* A call's time budget (Retry.max_elapsed), with a clock of its own:
    each attempt takes 1 s and fails with a transport error; the delays are
    0.75 s to 1 s. *)
@@ -1317,6 +1371,7 @@ let () =
   redirects ();
   loop ();
   budget ();
+  poll_loop ();
   credentials ();
   cache ();
   pacing ();

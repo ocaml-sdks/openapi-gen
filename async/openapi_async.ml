@@ -836,28 +836,22 @@ module Make (A : R.API) = struct
       ~limiter:c.limiter
       ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) chunks (Client.client_op c op)
 
+  module P = R.Poll.Make (struct
+    type 'a t = 'a Deferred.t
+
+    let return = return
+    let bind x f = Deferred.bind x ~f
+    let fail e = raise e
+
+    let catch f h =
+      Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Stdlib.Error e -> h e)
+  end)
+
   let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
-      ?min_timeout ?(backoff = R.Poll.default_backoff) ?first (c : Client.t) ready op =
-    let started = now () in
-    let rec request attempt =
-      let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
-      let retry = R.Poll.retry ?deadline ?min_timeout ~started ~now:(now ()) (Client.retry c retry) in
-      Deferred.bind
-        (Monitor.try_with ~extract_exn:true (fun () ->
-             run ~timeout ~retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op))
-        ~f:(function
-          | Ok v -> answer v attempt
-          | Stdlib.Error (R.Error e) -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))
-          | Stdlib.Error e -> raise e)
-    and answer v attempt =
-      match ready v with
-      | Some r -> return r
-      | None -> (
-          match R.Poll.next ?deadline backoff ~started ~now:(now ()) ~attempt with
-          | `Sleep d -> Deferred.bind (sleep d) ~f:(fun () -> request (attempt + 1))
-          | `Timeout waited -> raise (R.Error (R.Poll_timeout { path = op.R.path; waited })))
-    in
-    match first with Some v -> answer v 1 | None -> request 1
+      ?min_timeout ?backoff ?first (c : Client.t) ready op =
+    P.poll ~sleep ~now ?deadline ?min_timeout ?backoff ?first ~path:op.R.path ready ~send:(fun ~timeout ~retry:cut ->
+        run ~timeout:(timeout (Client.timeout c t)) ~retry:(cut (Client.retry c retry)) ?idempotent ?follow_redirects
+          ?headers ?on_response ?on_retry ?credentials c op)
 
   (* Each item is written once the one before has been read, so the next
      page is requested once the last item of a page has been read. *)

@@ -1178,29 +1178,21 @@ module Make (A : R.API) = struct
       ~limiter:c.limiter
       ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) c.conn source (Client.client_op c op)
 
+  module P = R.Poll.Make (struct
+    type 'a t = 'a
+
+    let return x = x
+    let bind x f = f x
+    let fail e = raise e
+    let catch f h = try f () with e -> h e
+  end)
+
   let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
-      ?min_timeout ?(backoff = R.Poll.default_backoff) ?first (c : Client.t) ready op =
-    let now () = Eio.Time.now c.conn.clock in
-    let started = now () in
-    let rec request attempt =
-      let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
-      let retry = R.Poll.retry ?deadline ?min_timeout ~started ~now:(now ()) (Client.retry c retry) in
-      let v =
-        try run ~timeout ~retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op
-        with R.Error e -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))
-      in
-      answer v attempt
-    and answer v attempt =
-      match ready v with
-      | Some r -> r
-      | None -> (
-          match R.Poll.next ?deadline backoff ~started ~now:(now ()) ~attempt with
-          | `Sleep d ->
-              Eio.Time.sleep c.conn.clock d;
-              request (attempt + 1)
-          | `Timeout waited -> raise (R.Error (R.Poll_timeout { path = op.R.path; waited })))
-    in
-    match first with Some v -> answer v 1 | None -> request 1
+      ?min_timeout ?backoff ?first (c : Client.t) ready op =
+    P.poll ~sleep:(Eio.Time.sleep c.conn.clock) ~now:(fun () -> Eio.Time.now c.conn.clock) ?deadline ?min_timeout ?backoff ?first
+      ~path:op.R.path ready ~send:(fun ~timeout ~retry:cut ->
+        run ~timeout:(timeout (Client.timeout c t)) ~retry:(cut (Client.retry c retry)) ?idempotent ?follow_redirects
+          ?headers ?on_response ?on_retry ?credentials c op)
 
   (* A page is requested when the sequence reaches it. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =

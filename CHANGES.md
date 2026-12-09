@@ -148,7 +148,10 @@ runners do.
   (`~first`), such as the job that the request that started it returned,
   and a request's timeout, cut to the time left, has a floor that can be
   lowered (`~min_timeout`) for requests that wait themselves. No retry
-  starts once the deadline has passed.
+  starts once the deadline has passed. The loop is
+  `Openapi_runner.Poll.Make`, for any monad, which takes a function that
+  sends one request: an SDK that sends its requests itself polls with
+  it.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens

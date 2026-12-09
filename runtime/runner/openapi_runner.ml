@@ -770,12 +770,45 @@ module Poll = struct
     | Some d, Transport _ when now -. started >= d -> Poll_timeout { path; waited = now -. started }
     | _ -> e
 
+
   let next ?deadline b ~started ~now ~attempt =
     let waited = now -. started in
     match deadline with
     | Some d when waited >= d -> `Timeout waited
     | Some d -> `Sleep (Float.min (delay b ~attempt) (d -. waited))
     | None -> `Sleep (delay b ~attempt)
+
+  module Make (Io : sig
+    type 'a t
+
+    val return : 'a -> 'a t
+    val bind : 'a t -> ('a -> 'b t) -> 'b t
+    val fail : exn -> 'a t
+    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  end) =
+  struct
+    let poll ~sleep ~now ?deadline ?min_timeout ?(backoff = default_backoff) ?first ~path ~send ready =
+      let started = now () in
+      let rec request attempt =
+        let at = now () in
+        let timeout t = timeout ?deadline ?min_timeout ~started ~now:at t in
+        let retry r = retry ?deadline ?min_timeout ~started ~now:at r in
+        Io.bind
+          (Io.catch
+             (fun () -> send ~timeout ~retry)
+             (function
+               | Error e -> Io.fail (Error (failed ?deadline ~started ~now:(now ()) ~path e)) | e -> Io.fail e))
+          (fun v -> answer v attempt)
+      and answer v attempt =
+        match ready v with
+        | Some r -> Io.return r
+        | None -> (
+            match next ?deadline backoff ~started ~now:(now ()) ~attempt with
+            | `Sleep d -> Io.bind (sleep d) (fun () -> request (attempt + 1))
+            | `Timeout waited -> Io.fail (Error (Poll_timeout { path; waited })))
+      in
+      match first with Some v -> answer v 1 | None -> request 1
+  end
 end
 
 module Redirect = struct

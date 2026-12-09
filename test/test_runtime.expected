@@ -323,6 +323,14 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   poll, 10 s before the deadline: budget 10 s
   poll, 0.1 s before the deadline: budget 1 s (min_timeout)
   poll, no deadline: budget none
+== Poll.Make
+  done at the third request: done at request 3; requests: 60 s (budget none), 60 s (budget none), 60 s (budget none)
+  an answer in hand, done: done at request 0; requests: 
+  an answer in hand, not done: done at request 1; requests: 60 s (budget none)
+  a deadline of 5 s: polling /jobs/1: not done after 6.0 s; requests: 5 s (budget 5 s), 2 s (budget 2 s), 1 s (budget 1 s)
+  no response, past the deadline: polling /jobs/1: not done after 5.0 s; requests: 5 s (budget 5 s), 2 s (budget 2 s)
+  no response, no deadline: transport error: timed out; requests: 60 s (budget none), 60 s (budget none)
+  a 404, past the deadline: HTTP 404, unexpected response: Not Found; requests: 5 s (budget 5 s), 2 s (budget 2 s)
 == Credentials provider
   POST, 401, renewed and sent again: done: POST with User-Agent: a; Authorization: Bearer t2; X-Goog-User-Project: p
     provider: asked, rejected Bearer t1

@@ -581,6 +581,41 @@ module Poll : sig
       otherwise. A response that came, such as a 404, stays an error of
       its own. *)
 
+  (** The runners' [poll], once for any monad: the runners' [poll] is
+      this loop, and so can be an SDK's that sends its requests itself.
+      [Io] is the monad, whose [catch] must catch failures of [fail] (with
+      Async, through a monitor). *)
+  module Make (Io : sig
+    type 'a t
+
+    val return : 'a -> 'a t
+    val bind : 'a t -> ('a -> 'b t) -> 'b t
+    val fail : exn -> 'a t
+    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  end) : sig
+    val poll :
+      sleep:(float -> unit Io.t) ->
+      now:(unit -> float) ->
+      ?deadline:float ->
+      ?min_timeout:float ->
+      ?backoff:backoff ->
+      ?first:'a ->
+      path:string ->
+      send:(timeout:(float -> float) -> retry:(Retry.t -> Retry.t) -> 'a Io.t) ->
+      ('a -> 'b option) ->
+      'b Io.t
+    (** [poll ~sleep ~now ~path ~send ready] waits for a job as the
+        runners' [poll] do: [send ~timeout ~retry] sends one request,
+        with its timeout and retry policy passed through [timeout] and
+        [retry], which cut them to the time left before [deadline]
+        ({!val-timeout}, {!val-retry}); [ready] of its answer says whether
+        the job is done. [sleep] and [now] are the runner's, in seconds;
+        [path] names the job in {!constructor-Poll_timeout}. A failure of
+        [send] with {!exception-Error} becomes [Poll_timeout] when no
+        response came and the deadline has passed ({!failed}); others go
+        through. *)
+  end
+
   val next :
     ?deadline:float -> backoff -> started:float -> now:float -> attempt:int -> [ `Sleep of float | `Timeout of float ]
   (** After request number [attempt], whose answer said that the job is not
