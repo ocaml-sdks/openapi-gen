@@ -9,7 +9,7 @@ let write file s =
 
 [@@@part "note"]
 
-let note = Notes_api.Note.make ~title:"Shopping" ~body:None ~colour:Yellow ()
+let note = { (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with body = Some None }
 let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 
 [@@@part "patch"]

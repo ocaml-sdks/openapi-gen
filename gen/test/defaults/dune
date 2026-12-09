@@ -1,0 +1,30 @@
+; Required members that need no argument of make: constants (const, an
+; enum of one value), set by make; members with a default (a string,
+; numbers, a boolean, an enum's value, an object), optional arguments of
+; make that decode from absence and are always sent; an object's default
+; that does not decode, required in JSON; a default in a recursive type.
+; A read-only constant is left to the server, as other read-only
+; members. And an optional nullable member, given to make as a value.
+(rule
+ (targets blocks.ml blocks.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json blocks blocks .))))
+
+(library
+ (name gen_test_defaults)
+ (modules blocks)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime))
+
+(test
+ (name defaults_test)
+ (modules defaults_test)
+ (package openapi-gen)
+ (libraries gen_test_defaults openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))
+
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action (diff blocks.mli.expected blocks.mli)))

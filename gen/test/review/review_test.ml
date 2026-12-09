@@ -16,7 +16,7 @@ let () =
   in
   get {|{"name":"Rex"}|};
   get "null";
-  let owner = P.Owner_record.make ~count:0 ~pct:(P.Pct_name.make ~x:1 ()) ~pet:None () in
+  let owner = { (P.Owner_record.make ~count:0 ~pct:(P.Pct_name.make ~x:1 ()) ()) with pet = Some None } in
   Printf.printf "owner: %s\n" (Result.get_ok (Jsont_bytesrw.encode_string P.Owner_record.jsont owner));
   (match R.decode_json P.Owner_record.jsont {|{"count":null,"pets":[null,{"name":"Fido"}]}|} with
   | Ok o ->

@@ -309,6 +309,13 @@ let decode_json codec s =
   | Ok v -> Ok v
   | Error e -> Error (json_error e)
 
+let default_value codec json = Result.to_option (decode_json codec json)
+
+let default_exn codec json =
+  match decode_json codec json with
+  | Ok v -> v
+  | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.default_exn: the default %s does not decode: %s" json e)
+
 let nullable t =
   Jsont.map ~kind:"nullable" ~dec:Option.some ~enc:(function Some v -> v | None -> None) (Jsont.option t)
 

@@ -163,7 +163,7 @@ module Note : sig
     title : string; (** Its title.
 
 Example: [Shopping]. *)
-    body : string option option; (** [Some None] is [null] (e.g. to clear it), [None] leaves it out. *)
+    body : string option option; (** [Some None] is [null] (e.g. to clear it), [None] leaves it out. [make] takes the value itself; to send [null], update the record: [{ (make ...) with body = Some None }]. *)
     tags : (string list) option;
     colour : Note_colour.t option;
     created_at : Ptime.t option;
@@ -175,7 +175,7 @@ Example: [Shopping]. *)
   val make :
     ?id:string ->
     title:string ->
-    ?body:string option ->
+    ?body:string ->
     ?tags:string list ->
     ?colour:Note_colour.t ->
     ?created_at:Ptime.t ->
@@ -199,7 +199,8 @@ The specification says more about each one, and the types follow:
   zero value, so their fields are options even when they are required.
 - `body` may be `null`, and `Note` is sent in requests. In such a type,
   an optional field that may be `null` is an `option option`, so that a
-  request can send `null` to clear the value.
+  request can send `null` to clear the value. `make` takes the value
+  itself, `?body:string`, since a new value is what most requests send.
 - `colour` is an enum. Its module, `Note_colour`, has a constructor for
   each value, and `Other of string` for values added to the API after
   the bindings were generated.
@@ -209,7 +210,7 @@ The specification says more about each one, and the types follow:
 
 <!-- $MDX file=json_examples.ml,part=note -->
 ```ocaml
-let note = Notes_api.Note.make ~title:"Shopping" ~body:None ~colour:Yellow ()
+let note = { (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with body = Some None }
 let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 ```
 
@@ -218,8 +219,17 @@ let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 {"title":"Shopping","body":null,"colour":"yellow"}
 ```
 
-The empty `id` is left out. `~body:None` sends `null`; leaving out
-`~body` would leave out the member.
+The empty `id` is left out. To send `null`, the example updates the
+record that `make` gives with `body = Some None`; without it, the member
+would be left out.
+
+Two kinds of required members need no argument:
+
+- A member with only one possible value, a `const` or an `enum` of one
+  value, such as Anthropic's `"type": "text"`, is set by `make`.
+- A member with a `default`, such as a usage counter that defaults to
+  `0`, is an optional argument of `make` with that default, and decodes
+  to it when absent. It is always sent.
 
 **Decoding is lenient**, as in Cloudflare's official Go SDK, so that a
 response that strays from the specification still decodes:

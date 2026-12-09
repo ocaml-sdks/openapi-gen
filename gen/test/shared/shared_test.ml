@@ -53,5 +53,5 @@ let () =
   in
   show (S.Pets.list ~status:Pending ());
   (* Sent by group pets: a null tag is kept. *)
-  show (S.Pets.create ~body:(S.Pet.make ~name:"Rex" ~tag:None ()) ());
+  show (S.Pets.create ~body:{ (S.Pet.make ~name:"Rex" ()) with tag = Some None } ());
   show (S.Owners.upload_photo ~id:1 ~body:(S.Owners.Upload_photo_body.make ~photo:(R.Multipart.file "jpeg") ~status:Available ()) ())

@@ -1,0 +1,14 @@
+make, with the defaults (origin's does not decode):
+  Invalid_argument
+make, with origin:
+  type block, kind plain, size 4, scale 1.5, label untitled, visible true, mode slow, caller direct, origin code c1, note absent
+  {"type":"block","kind":"plain","size":4,"scale":1.5,"label":"untitled","visible":true,"mode":"slow","caller":{"type":"direct"},"origin":{"type":"code","id":"c1"},"cache":null}
+make, with values, and null through a record update:
+  type block, kind plain, size 8, scale 1.5, label untitled, visible true, mode fast, caller code c1, origin code c1, note n
+  {"type":"block","kind":"plain","size":8,"scale":1.5,"label":"untitled","visible":true,"mode":"fast","caller":{"type":"code","id":"c1"},"origin":{"type":"code","id":"c1"},"cache":null,"note":null}
+decoding, the members with a default absent:
+  type block, kind plain, size 4, scale 1.5, label untitled, visible true, mode slow, caller direct, origin direct, note absent
+decoding, origin absent (its default does not decode):
+  error
+a recursive type:
+  root: caller direct; leaf: caller code x

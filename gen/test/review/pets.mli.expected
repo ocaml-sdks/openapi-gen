@@ -45,7 +45,7 @@ module Owner_record : sig
   type t = {
     pet : Pet.t option option; (** Their pet.
 
-[Some None] is [null] (e.g. to clear it), [None] leaves it out. *)
+[Some None] is [null] (e.g. to clear it), [None] leaves it out. [make] takes the value itself; to send [null], update the record: [{ (make ...) with pet = Some None }]. *)
     plain : Pet.t option; (** A pet described here. *)
     pets : ((Pet.t option) list) option;
     pct : Pct_name.t option;
@@ -55,7 +55,7 @@ module Owner_record : sig
   (** JSON codec. *)
 
   val make :
-    ?pet:Pet.t option ->
+    ?pet:Pet.t ->
     ?plain:Pet.t ->
     ?pets:(Pet.t option) list ->
     ?pct:Pct_name.t ->

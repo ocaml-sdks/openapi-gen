@@ -52,6 +52,12 @@ runners do.
   (`Profile.operation_headers`), before the values of a header parameter
   of the same name, such as the `anthropic-beta` features that
   Anthropic's operations require.
+- `make` sets a required member that has only one possible value (a
+  `const`, or an `enum` of one value), and takes a required member with
+  a `default` as an optional argument, which decodes from its absence
+  too. An optional member that may be `null` is given to `make` as its
+  value (`?note:string`); `null` is sent through a record update,
+  `{ (make ...) with note = Some None }`.
 - Equal schemas defined inline in several places share a module named
   after the shortest of their places, not after the first that the
   generator met.

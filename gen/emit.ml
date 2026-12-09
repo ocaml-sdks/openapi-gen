@@ -59,7 +59,20 @@ let field_docs (f : field) =
   join_paragraphs
     (Option.to_list (md f.doc)
     @ Option.to_list (example_doc f.example)
-    @ (if f.keeps_null then [ "[Some None] is [null] (e.g. to clear it), [None] leaves it out." ] else [])
+    @ (if f.keeps_null then
+         [
+           Printf.sprintf
+             "[Some None] is [null] (e.g. to clear it), [None] leaves it out. [make] takes the value itself; to send \
+              [null], update the record: [{ (make ...) with %s = Some None }]."
+             f.name;
+         ]
+       else [])
+    @ (match f.constant with
+      | Some v -> [ "Always " ^ Markdown_odoc.code_span (Yojson.Safe.to_string (`String v)) ^ ": [make] sets it." ]
+      | None -> [])
+    @ (match f.default with
+      | Some d -> [ "Default: " ^ Markdown_odoc.code_span (Yojson.Safe.to_string d.json) ^ "." ]
+      | None -> [])
     @ if f.deprecated then [ "{b Deprecated.}" ] else [])
 
 (* ---------------------------------------------------------------------- *)
@@ -132,6 +145,19 @@ let absent_value env (f : field) =
       Some (String.sub t 0 (String.length t - 2) ^ "." ^ c)
   | Some (First_value _), _ | None, _ -> None
 
+(* A required member's default ([field.default]), as code: [None] for an
+   object or array in a group of mutually recursive definitions, whose
+   codecs are not ready when the group's are built. *)
+let default_code env ~recursive (f : field) =
+  match f.default with
+  | Some { value = Literal c; _ } -> Some c
+  | Some { value = Constructor c; _ } ->
+      let t = ty_s env f.ty in
+      Some (String.sub t 0 (String.length t - 2) ^ "." ^ c)
+  | Some { value = Decoded; json } when not recursive ->
+      Some (Printf.sprintf "(%s.default_exn %s %S)" env.rt (codec env f.ty) (Yojson.Safe.to_string json))
+  | Some { value = Decoded; _ } | None -> None
+
 (* A member of plain type, not an option: one whose absence stands for a
    value ([absent_value]), or one required and not nullable; if a scalar
    without zero value, only in a form body ([form]), which is never
@@ -155,7 +181,7 @@ let null_codec =
    ~dec_string:(Jsont.map ~dec:(fun _ -> Stdlib.Option.Some ()) Jsont.string) \
    ~enc:(fun _ -> Jsont.null (Stdlib.Option.Some ())) ())"
 
-let rec field_mem env (f : field) =
+let rec field_mem env ?(recursive = false) (f : field) =
   match f.alternative with
   | Some a ->
       (* An alternative: decoded as an option, sent if it is the group's. *)
@@ -169,9 +195,9 @@ let rec field_mem env (f : field) =
         f.json_name
         (if a.null then null_codec else option_codec env f.ty)
         a.label project
-  | None -> field_mem_plain env f
+  | None -> field_mem_plain env ~recursive f
 
-and field_mem_plain env (f : field) =
+and field_mem_plain env ~recursive (f : field) =
   match absent_value env f with
   | Some z ->
       (* Absent and the value it stands for are the same: not sent. *)
@@ -180,6 +206,28 @@ and field_mem_plain env (f : field) =
         \         ~enc:(fun (r : t) -> r.%s)\n"
         f.json_name env.rt z (codec env f.ty) z z f.name
   | None ->
+  match (default_code env ~recursive f, f.default) with
+  | Some _, Some { value = Decoded; json } when plain env f && not f.read_only ->
+      let j = Yojson.Safe.to_string json in
+      (* An object's default, decoded once: if it does not decode, absence
+         is an error, as for a member without default. *)
+      Printf.sprintf
+        "    |> (match %s.default_value %s %S with\n\
+        \        | Stdlib.Option.Some d -> Jsont.Object.mem %S %s ~dec_absent:d ~enc:(fun (r : t) -> r.%s)\n\
+        \        | Stdlib.Option.None -> Jsont.Object.mem %S %s ~enc:(fun (r : t) -> r.%s))\n"
+        env.rt (codec env f.ty) j f.json_name (codec env f.ty) f.name f.json_name (codec env f.ty) f.name
+  | Some d, _ when plain env f && not f.read_only -> (
+      (* Absent, the default; always sent. *)
+      match zero env f.ty with
+      | Some _ ->
+          Printf.sprintf
+            "    |> Jsont.Object.mem %S (%s.lenient %s %s) ~dec_absent:%s\n\
+            \         ~enc:(fun (r : t) -> r.%s)\n"
+            f.json_name env.rt d (codec env f.ty) d f.name
+      | None ->
+          Printf.sprintf "    |> Jsont.Object.mem %S %s ~dec_absent:%s ~enc:(fun (r : t) -> r.%s)\n" f.json_name
+            (codec env f.ty) d f.name)
+  | _ ->
   if plain env f then
     match zero env f.ty with
     | Some z ->
@@ -426,18 +474,26 @@ let parts_intro ~urlencoded =
 (* [make]: a record from labelled arguments, optional ones for the members
    that may be absent (and for required ones the server sets, [readOnly],
    which default to their zero value). *)
-type make_arg = Required of string | Optional of string | Defaulted of string * string
+type make_arg =
+  | Required of string
+  | Optional of string
+  | Defaulted of string * string
+  | Some_value of string  (** optional, the field an [option option]: [Some v] is [Some (Some v)] *)
+  | Fixed of string  (** a constant: no argument, the field set to this value *)
 
 let make_args env (e : entry) =
+  let recursive = e.recursive <> [] in
   let field ?form (f : field) =
-    match absent_value env f with
-    | Some z -> (f.name, Defaulted (ty_s env f.ty, z))
-    | None ->
+    match (absent_value env f, f.constant, default_code env ~recursive f) with
+    | Some z, _, _ -> (f.name, Defaulted (ty_s env f.ty, z))
+    | None, Some v, _ when plain env ?form f && not f.read_only -> (f.name, Fixed (Printf.sprintf "%S" v))
+    | None, _, Some d when plain env ?form f && not f.read_only -> (f.name, Defaulted (ty_s env f.ty, d))
+    | None, _, _ ->
     if plain env ?form f then
       match (f.read_only, zero env f.ty) with
       | true, Some z -> (f.name, Defaulted (ty_s env f.ty, z))
       | _ -> (f.name, Required (ty_s env f.ty))
-    else if f.keeps_null then (f.name, Optional (ty_atom env f.ty ^ " option"))
+    else if f.keeps_null then (f.name, Some_value (ty_s env f.ty))
     else (f.name, Optional (ty_s env f.ty))
   in
   match e.def with
@@ -470,7 +526,8 @@ let make_mli env (e : entry) =
               (fun (n, a) ->
                 match a with
                 | Required t -> Printf.sprintf "    %s:%s ->\n" n t
-                | Optional t | Defaulted (t, _) -> Printf.sprintf "    ?%s:%s ->\n" n t)
+                | Optional t | Defaulted (t, _) | Some_value t -> Printf.sprintf "    ?%s:%s ->\n" n t
+                | Fixed _ -> "")
               args))
 
 let make_ml env (e : entry) =
@@ -479,14 +536,22 @@ let make_ml env (e : entry) =
   | Some args ->
       Printf.sprintf "\n  let make %s () = { %s }\n"
         (String.concat " "
+           (List.filter_map
+              (fun (n, a) ->
+                match a with
+                | Required _ -> Some ("~" ^ n)
+                | Optional _ | Some_value _ -> Some ("?" ^ n)
+                | Defaulted (_, z) -> Some (Printf.sprintf "?(%s = %s)" n z)
+                | Fixed _ -> None)
+              args))
+        (String.concat "; "
            (List.map
               (fun (n, a) ->
                 match a with
-                | Required _ -> "~" ^ n
-                | Optional _ -> "?" ^ n
-                | Defaulted (_, z) -> Printf.sprintf "?(%s = %s)" n z)
+                | Some_value _ -> Printf.sprintf "%s = Stdlib.Option.map Stdlib.Option.some %s" n n
+                | Fixed v -> Printf.sprintf "%s = %s" n v
+                | Required _ | Optional _ | Defaulted _ -> n)
               args))
-        (String.concat "; " (List.map fst args))
 
 (* Merge patches (RFC 7396): the items of a record's module that
    [env.patches] selects (see [Normalise.patches]), after its [make]: the
@@ -628,7 +693,27 @@ let recursive (e : entry) =
   | Untagged cases -> List.exists (fun c -> self c.uty) cases
   | Enum _ | Opaque _ | Parts _ | Alias _ -> false
 
+(* The constants and defaults that an entry's code uses, so that its docs
+   say what it does: none for a member the server sets ([readOnly]), which
+   requests leave out while it holds its zero value, and no object's
+   default in a group of mutually recursive definitions, whose codecs are
+   not ready when the group's are built. *)
+let settle (e : entry) =
+  let field (f : field) =
+    if f.read_only then { f with constant = None; default = None }
+    else
+      match f.default with
+      | Some { value = Decoded; _ } when e.recursive <> [] -> { f with default = None }
+      | _ -> f
+  in
+  match e.def with
+  | Record fs -> { e with def = Record (List.map field fs) }
+  | Union u -> { e with def = Union { u with common = List.map field u.common } }
+  | Parts p -> { e with def = Parts { p with parts = List.map (fun (f, k) -> (field f, k)) p.parts } }
+  | Enum _ | Opaque _ | Untagged _ | Alias _ -> e
+
 let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) =
+  let e = settle e in
   (* The codec of a recursive type is [jsont = Lazy.force self], [self]
      being the codec built lazily, which can refer to itself. *)
   let ml = Buffer.create 4096 in
@@ -656,7 +741,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
       record_type_ml env ml fields "";
       Buffer.add_string mli jsont_doc;
       Printf.bprintf ml "  let jsont =\n    Jsont.Object.map ~kind:%S %s\n" e.mname (constructor_fun fields []);
-      List.iter (fun f -> Buffer.add_string ml (field_mem env f)) fields;
+      List.iter (fun f -> Buffer.add_string ml (field_mem env ~recursive:(e.recursive <> []) f)) fields;
       Buffer.add_string ml "    |> Jsont.Object.skip_unknown |> Jsont.Object.finish\n"
   | Enum values ->
       let decl = String.concat "" (List.map (fun v -> "    | " ^ v.value_constr ^ "\n") values) in
@@ -813,7 +898,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry) 
         \    in\n"
         env.rt;
       Printf.bprintf ml "    Jsont.Object.map ~kind:%S %s\n" e.mname (constructor_fun common [ tag_field ]);
-      List.iter (fun f -> Buffer.add_string ml (field_mem env f)) common;
+      List.iter (fun f -> Buffer.add_string ml (field_mem env ~recursive:(e.recursive <> []) f)) common;
       Printf.bprintf ml
         "    |> Jsont.Object.case_mem %S (%s.Tagged.opt_tag_jsont tagged ~known) ~tag_compare ~enc:(fun (r : t) -> r.%s)\n\
         \         ~enc_case:(function\n%s           | Other j -> Jsont.Object.Case.value case_other (%s.Tagged.encode_other tagged j))\n\

@@ -426,6 +426,18 @@ val nullable : 'a Jsont.t -> 'a option option Jsont.t
     [Some None] is [null], and [None] leaves the member out, with
     [~dec_absent:None] and [~enc_omit:Option.is_none]. *)
 
+val default_value : 'a Jsont.t -> string -> 'a option
+(** [default_value codec json] is the specification's default of a
+    required member, the JSON text [json] decoded with [codec], or [None]
+    if it does not decode. Generated code uses it for members whose
+    default is an object, such as Anthropic's [caller]
+    ([{"type": "direct"}]): absent, they decode to it. *)
+
+val default_exn : 'a Jsont.t -> string -> 'a
+(** [default_exn codec json] is {!default_value}'s value, the default of
+    an argument of [make]. It raises [Invalid_argument] if [json] does not
+    decode, an error of the specification. *)
+
 (** {1 Merge patches}
 
     A {b JSON merge patch} (RFC 7396) lists only the members to change. A

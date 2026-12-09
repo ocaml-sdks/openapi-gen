@@ -1,0 +1,219 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Defaults",
+    "version": "1"
+  },
+  "servers": [
+    {
+      "url": "https://defaults.example/v1"
+    }
+  ],
+  "paths": {
+    "/blocks": {
+      "post": {
+        "tags": [
+          "blocks"
+        ],
+        "operationId": "blocks/create",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Block"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The block",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Block"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trees": {
+      "get": {
+        "tags": [
+          "blocks"
+        ],
+        "operationId": "blocks/tree",
+        "responses": {
+          "200": {
+            "description": "A tree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tree"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Caller": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "direct"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "code"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          }
+        ]
+      },
+      "Block": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "block",
+            "default": "block"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plain"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "default": 4
+          },
+          "scale": {
+            "type": "number",
+            "default": 1.5
+          },
+          "label": {
+            "type": "string",
+            "default": "untitled"
+          },
+          "visible": {
+            "type": "boolean",
+            "default": true
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "slow"
+            ],
+            "default": "slow"
+          },
+          "caller": {
+            "$ref": "#/components/schemas/Caller",
+            "default": {
+              "type": "direct"
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Caller",
+            "default": {
+              "type": 5
+            }
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "const": "optional constant"
+          },
+          "id": {
+            "type": "string",
+            "const": "block-1",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "type",
+          "kind",
+          "size",
+          "scale",
+          "label",
+          "visible",
+          "mode",
+          "caller",
+          "origin",
+          "cache",
+          "id"
+        ]
+      },
+      "Tree": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tree"
+            }
+          },
+          "caller": {
+            "$ref": "#/components/schemas/Caller",
+            "default": {
+              "type": "direct"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "caller"
+        ]
+      }
+    }
+  }
+}

@@ -33,6 +33,15 @@ type absent =
   | Zero  (** the zero value of a scalar, list or map type ([""], [0], [false], [[]], an empty map) *)
   | First_value of string  (** an enum's first value (proto3's zero), by its constructor *)
 
+(* The value of a required member with a [default], which decodes from
+   its absence and is the default of its argument of [make]. *)
+type default = { value : default_value; json : json  (** as the specification gives it *) }
+
+and default_value =
+  | Literal of string  (** a string, number or boolean, as code *)
+  | Constructor of string  (** an enum's value, by its constructor *)
+  | Decoded  (** [json], decoded with the member's codec: an object or array *)
+
 type field = {
   json_name : string;
   name : string;
@@ -51,6 +60,12 @@ type field = {
       (** [x-zero-default]: absent (or [null]) is this value. The member is
           then plain, left out of the JSON while it holds that value, and
           defaults to it in [make]. *)
+  constant : string option;
+      (** a required string member with only one value ([const], or an
+          [enum] of one value): [make] sets it *)
+  default : default option;
+      (** a required member, not nullable and not a constant, with a
+          [default] *)
   alternative : alternative option;
       (** [x-oneof]: the member is one alternative of a group of members of
           which at most one is present (protobuf's [oneof]): the record has
@@ -873,6 +888,11 @@ and fields_of st ~parent ~required props =
             keeps_null = false;
             sent = false;
             absent = (if bool "x-zero-default" s then absent_value st ty target else None);
+            constant = (if List.mem k required then constant_of ty schemas else None);
+            default =
+              (if List.mem k required && not (List.exists (bool "nullable") schemas) && constant_of ty schemas = None
+               then default_of st ty target schemas
+               else None);
             alternative =
               (match str "x-oneof" s with
               | Some g -> Some { group = g; label = ""; type_name = ""; constr = ""; null = bool "x-oneof-null" s }
@@ -929,6 +949,45 @@ and oneof_groups fields =
       | Some _ -> { f with alternative = None }
       | None -> f)
     fields
+
+(* The value of a string member that has only one ([const], or an [enum]
+   of one value). *)
+and constant_of ty schemas =
+  match ty with
+  | Prim String ->
+      List.find_map
+        (fun s ->
+          match (member "const" s, member "enum" s) with
+          | Some (`String v), _ | _, Some (`List [ `String v ]) -> Some v
+          | _ -> None)
+        schemas
+  | _ -> None
+
+(* A member's [default], as [make] and the decoder take it, if its type
+   has a literal for it ([null] has none: a nullable member is an option,
+   absent when not given). *)
+and default_of st ty target schemas =
+  let json = List.find_map (member "default") schemas in
+  let value =
+    match (ty, json) with
+    | _, (None | Some `Null) -> None
+    | Prim String, Some (`String v) -> Some (Literal (Printf.sprintf "%S" v))
+    | Prim Int, Some (`Int n) -> Some (Literal (if n < 0 then Printf.sprintf "(%d)" n else string_of_int n))
+    | Prim Int64, Some (`Int n) -> Some (Literal (Printf.sprintf "(%dL)" n))
+    | Prim Float, Some (`Int n) -> Some (Literal (Printf.sprintf "(%d.)" n))
+    | Prim Float, Some (`Float f) -> Some (Literal ("(" ^ Float.to_string f ^ ")"))
+    | Prim Bool, Some (`Bool b) -> Some (Literal (string_of_bool b))
+    | List _, Some (`List []) -> Some (Literal "[]")
+    | Named _, Some (`String v) -> (
+        let f = flatten st target in
+        match (f.prim_type, f.enum) with
+        | Some "string", (_ :: _ :: _ as values) when f.union = None && f.props = [] ->
+            Option.map (fun c -> Constructor c) (List.assoc_opt v (enum_constrs values))
+        | _ -> None)
+    | (Named _ | List _ | Map _), Some (`Assoc _ | `List _) -> Some Decoded
+    | _ -> None
+  in
+  match (value, json) with Some value, Some json -> Some { value; json } | _ -> None
 
 (* What an absent member of type [ty] (schema [target]) stands for: its
    zero value, or an enum's first value; [None] for types without one
@@ -1229,6 +1288,8 @@ let parts_def st ~mname ~urlencoded ~deep j =
             keeps_null = false;
             sent = false;
             absent = None;
+            constant = None;
+            default = None;
             alternative = None;
           }
     | _ -> None

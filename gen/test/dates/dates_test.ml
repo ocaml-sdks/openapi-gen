@@ -45,8 +45,12 @@ let () =
   print_endline
     (Result.get_ok
        (Jsont_bytesrw.encode_string E.Event.jsont
-          (E.Event.make ~id:"g" ~created:(t "2026-12-02T10:15:40.120+01:00") ~day:(2026, 12, 2) ~modified:None
-             ~reminders:[ t "2026-12-03T08:00:00Z" ] ())));
+          {
+            (E.Event.make ~id:"g" ~created:(t "2026-12-02T10:15:40.120+01:00") ~day:(2026, 12, 2)
+               ~reminders:[ t "2026-12-03T08:00:00Z" ] ())
+            with
+            modified = Some None;
+          }));
   print_endline "requests:";
   let show_req op =
     let r = R.to_http ~base_url:"https://dates.example/v1" ~auth:(R.Headers []) op in
