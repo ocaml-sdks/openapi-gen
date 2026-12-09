@@ -197,5 +197,4 @@ in `In_thread.run`. The interface of `Openapi_oauth2` shows each lock.
 
 `openapi-oauth2` works in programs compiled with js_of_ocaml or
 wasm_of_ocaml, but `openapi-oauth2.loopback` does not. Such a program
-gives `Openapi_oauth2.start` random bytes from `crypto.getRandomValues`,
-and links `digestif.ocaml`, the implementation of SHA-256 without C.
+gives `Openapi_oauth2.start` random bytes from `crypto.getRandomValues`.

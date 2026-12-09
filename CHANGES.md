@@ -177,7 +177,9 @@ runners do.
   forge, is printable ASCII, cut. A refresh is retried only with
   `~retry:true`, for servers that keep their refresh tokens, such as
   Google's. The scopes that the redirect grants are kept
-  (`code_scope`).
+  (`code_scope`). PKCE's SHA-256 is in OCaml, so that the library needs
+  no C and no choice of digestif's implementation, in JavaScript and
+  WebAssembly as natively.
 - `openapi-oauth2.loopback` receives the web flow's redirect on
   `127.0.0.1`, opens the browser, and saves tokens to files that only
   their owner can read. It is adapted from gcloud's consent listener.

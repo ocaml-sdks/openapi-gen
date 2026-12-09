@@ -32,9 +32,8 @@
     error object of Google's APIs, [{"error": {"status": ..., "message":
     ...}}].
 
-    PKCE needs SHA-256, from [digestif]. A program compiled to JavaScript
-    or WebAssembly links [digestif.ocaml], [digestif]'s implementation
-    without C. *)
+    The library has no C code, so programs compiled to JavaScript or
+    WebAssembly use it as it is. *)
 
 (** {1 Clients} *)
 

@@ -1,8 +1,8 @@
 ; Openapi_oauth2 with a scripted runner (test_oauth2.ml): natively, and
 ; under node with js_of_ocaml when it is installed, with the same expected
 ; output. wasm_of_ocaml gives the same output too: add wasm to the modes,
-; and run node on test_oauth2.bc.wasm.js. digestif.ocaml is digestif's
-; implementation without C, which JavaScript and WebAssembly need.
+; and run node on test_oauth2.bc.wasm.js. digestif.ocaml checks PKCE's
+; SHA-256, which openapi-oauth2 has in OCaml.
 (executable
  (name test_oauth2)
  (modes exe js)

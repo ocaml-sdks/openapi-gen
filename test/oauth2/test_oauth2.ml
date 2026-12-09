@@ -174,6 +174,22 @@ let () =
   | exception Invalid_argument m -> Printf.printf "  %s\n" m);
   Printf.printf "  challenge of RFC 7636 appendix B (E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM): %s\n"
     (O.Pkce.challenge "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+  (* The challenge's SHA-256, written in OCaml, against digestif's, on
+     messages of every length around the 64-byte blocks, with every byte. *)
+  let base64url s =
+    String.concat ""
+      (List.filter_map
+         (function '+' -> Some "-" | '/' -> Some "_" | '=' -> None | c -> Some (String.make 1 c))
+         (List.of_seq (String.to_seq (Openapi_runtime.base64_encode s))))
+  in
+  let agree = ref 0 in
+  for n = 0 to 300 do
+    let v = String.init n (fun i -> Char.chr (((i * 7) + n) land 255)) in
+    if O.Pkce.challenge v = base64url Digestif.SHA256.(to_raw_string (digest_string v)) then incr agree
+  done;
+  Printf.printf "  SHA-256 agrees with digestif on messages of 0 to 300 bytes: %d of 301\n" !agree;
+  Printf.printf "  SHA-256 of a million a's (zcduXJkU-5KBocfihNc-Z_GAmkiklyAOBG05zMcRLNA): %s\n"
+    (O.Pkce.challenge (String.make 1_000_000 'a'));
 
   section "Web flow: redirects:";
   let state =

@@ -4,7 +4,7 @@
 (library
  (name openapi_oauth2)
  (public_name openapi-oauth2)
- (libraries openapi-runtime openapi-runtime.runner jsont digestif ptime unix))
+ (libraries openapi-runtime openapi-runtime.runner jsont ptime unix))
 
 (documentation
  (package openapi-oauth2)
