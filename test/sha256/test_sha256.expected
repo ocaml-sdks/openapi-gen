@@ -1,0 +1,19 @@
+sha256:
+  the empty string: ok
+  abc: ok
+  55 a: ok
+  56 a: ok
+  64 a: ok
+  100000 a: ok
+  all bytes: ok
+  hmac, RFC 4231 case 1: ok
+  hmac, RFC 4231 case 2: ok
+  hmac, RFC 4231 case 3: ok
+  hmac, RFC 4231 case 6, a key of 131 bytes: ok
+  hmac, a key of 64 bytes: ok
+  hmac, an empty key: ok
+  equal "abc" "abc": true
+  equal "abc" "abd": false
+  equal "abc" "xbc": false
+  equal "abc" "ab": false
+  equal "" "": true

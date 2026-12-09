@@ -1,0 +1,25 @@
+; SHA-256 and HMAC-SHA256 (Openapi_runtime.Sha256): natively, and under
+; node with js_of_ocaml (32-bit ints) when both are installed, with the
+; same expected output. With wasm_of_ocaml (31-bit ints), add wasm to the
+; modes: test_sha256.bc.wasm.js gives the same output too.
+(executable
+ (name test_sha256)
+ (modes exe js)
+ (libraries openapi_runtime))
+
+(rule
+ (alias runtest)
+ (package openapi-runtime)
+ (action
+  (progn
+   (with-stdout-to test_sha256.exe.output (run %{exe:test_sha256.exe}))
+   (diff test_sha256.expected test_sha256.exe.output))))
+
+(rule
+ (alias runtest)
+ (package openapi-runtime)
+ (enabled_if (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (action
+  (progn
+   (with-stdout-to test_sha256.js.output (run node %{dep:test_sha256.bc.js}))
+   (diff test_sha256.expected test_sha256.js.output))))

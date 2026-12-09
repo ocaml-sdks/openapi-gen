@@ -89,7 +89,9 @@ runners do.
 - `Openapi_runtime` is what generated code uses: operations, codecs for
   unions, dates and integers, pages (by cursor, page number, `Link`
   header, or the URL of the next page, as Stripe's v2 lists), server-sent
-  events and merge patches. Path parameters `.` and
+  events and merge patches, and SHA-256 and HMAC-SHA256 in OCaml, which
+  work the same in JavaScript and WebAssembly, for webhooks' signatures
+  (`Openapi_runtime.Sha256`). Path parameters `.` and
   `..` are rejected.
 - `Openapi_runner`, library `openapi-runtime.runner`, is what the runners
   share, so that they all behave the same:

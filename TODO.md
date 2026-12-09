@@ -50,9 +50,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
   is an opt-in documented as unsafe for production logs; request headers
   stay out, as today.
-- **SHA-256 and HMAC in openapi-runtime**: openapi-oauth2's SHA-256, in
-  OCaml, exported with HMAC, so that the gcloud SDK (signed URLs) and
-  GitHub's webhooks use one implementation, without C.
 
 ## openapi-oauth2
 

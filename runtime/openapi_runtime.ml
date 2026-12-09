@@ -691,6 +691,7 @@ let optional = Dates.optional
 let int64 = Integers.int64
 
 module Uint32 = Integers.Uint32
+module Sha256 = Sha256
 
 let unix_time = Integers.unix_time
 let unix_time_of_string = Integers.unix_time_of_string

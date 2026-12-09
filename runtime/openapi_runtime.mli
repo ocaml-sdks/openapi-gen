@@ -640,6 +640,30 @@ val unix_time_of_string : string -> (Ptime.t, string) result
 val unix_time_to_string : Ptime.t -> string
 (** A Unix time in decimal seconds, for parameters. *)
 
+(** {1 Hashes and signatures} *)
+
+(** SHA-256 and HMAC-SHA256, in OCaml, so that they work the same natively
+    and in JavaScript or WebAssembly: to check the signature of a webhook,
+    or to sign a URL. *)
+module Sha256 : sig
+  val digest : string -> string
+  (** [digest s] is the SHA-256 of [s] (FIPS 180-4): 32 bytes. *)
+
+  val hmac : key:string -> string -> string
+  (** [hmac ~key s] is the HMAC-SHA256 of [s] with [key] (RFC 2104): 32
+      bytes. *)
+
+  val to_hex : string -> string
+  (** [to_hex d] is [d] in lowercase hexadecimal, as signatures are often
+      written: [to_hex (hmac ~key s)]. *)
+
+  val equal : string -> string -> bool
+  (** [equal a b] compares [a] and [b] in a time that depends only on their
+      lengths, not on where they first differ: compare a signature that a
+      request carries with the expected one with [equal], so that the time
+      taken does not tell an attacker how much of a forged one is right. *)
+end
+
 (** {1 Server-sent events} *)
 
 (** Streamed responses of type [text/event-stream], cut into events. Read
