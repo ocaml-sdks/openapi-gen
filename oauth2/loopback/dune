@@ -4,5 +4,9 @@
 ; from gcloud's consent listener.
 (library
  (name openapi_oauth2_loopback)
- (public_name openapi-oauth2.loopback)
- (libraries openapi_oauth2 openapi-runtime jsont jsont.bytesrw unix threads.posix mirage-crypto-rng.unix))
+ (public_name openapi-oauth2-loopback)
+ (libraries openapi-oauth2 openapi-runtime jsont jsont.bytesrw unix threads.posix mirage-crypto-rng.unix))
+
+(documentation
+ (package openapi-oauth2-loopback)
+ (mld_files index))

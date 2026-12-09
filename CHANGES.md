@@ -181,7 +181,8 @@ runners do.
   (`code_scope`). PKCE's SHA-256 is in OCaml, so that the library needs
   no C and no choice of digestif's implementation, in JavaScript and
   WebAssembly as natively.
-- `openapi-oauth2.loopback` receives the web flow's redirect on
+- `openapi-oauth2-loopback`, a package of its own so that
+  `openapi-oauth2` needs no C, receives the web flow's redirect on
   `127.0.0.1`, opens the browser, and saves tokens to files that only
   their owner can read. It is adapted from gcloud's consent listener.
 - [User tokens with OAuth](doc/oauth2.md) shows each flow.

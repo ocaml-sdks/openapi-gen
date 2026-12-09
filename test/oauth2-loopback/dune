@@ -4,11 +4,11 @@
 (executable
  (name test_loopback)
  (modules test_loopback)
- (libraries openapi-oauth2 openapi-oauth2.loopback unix threads.posix ptime))
+ (libraries openapi-oauth2 openapi-oauth2-loopback unix threads.posix ptime))
 
 (rule
  (alias runtest)
- (package openapi-oauth2)
+ (package openapi-oauth2-loopback)
  (action
   (progn
    (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
@@ -22,11 +22,11 @@
 (executable
  (name test_loopback_fds)
  (modules test_loopback_fds)
- (libraries openapi-oauth2 openapi-oauth2.loopback unix threads.posix))
+ (libraries openapi-oauth2 openapi-oauth2-loopback unix threads.posix))
 
 (rule
  (alias runtest)
- (package openapi-oauth2)
+ (package openapi-oauth2-loopback)
  (action
   (progn
    (with-stdout-to

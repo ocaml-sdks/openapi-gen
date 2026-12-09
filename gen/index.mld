@@ -35,7 +35,9 @@ v}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-eio/index.html}openapi-eio}: the runner for Eio.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-async/index.html}openapi-async}: the runner for Async.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2/index.html}openapi-oauth2}: user access tokens
-   with OAuth 2.0, for every runner.}}
+   with OAuth 2.0, for every runner, and
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2-loopback/index.html}openapi-oauth2-loopback}, which
+   receives the web flow's redirect on [127.0.0.1] in native programs.}}
 
 {1 The generator as a library}
 

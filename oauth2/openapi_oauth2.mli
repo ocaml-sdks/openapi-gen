@@ -12,7 +12,7 @@
     - the {b web flow} (RFC 6749, with PKCE, RFC 7636): the program sends
       the user's browser to the server's authorization page, which sends
       it back with a code that the program exchanges for the token
-      ({!start}, {!redirect}, {!Make.exchange}). [openapi-oauth2.loopback]
+      ({!start}, {!redirect}, {!Make.exchange}). [openapi-oauth2-loopback]
       receives the redirect on [127.0.0.1], for programs that run on the
       user's machine;
     - the {b refresh} of tokens that expire: a credentials provider for the

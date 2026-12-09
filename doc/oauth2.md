@@ -15,7 +15,7 @@ There are two ways to ask the user:
   authorization page. The server sends the browser back to the program
   with a code, which the program exchanges for the token. A program that
   runs on the user's machine receives the browser on `127.0.0.1`, with
-  `openapi-oauth2.loopback`.
+  the package `openapi-oauth2-loopback`.
 
 Tokens that expire come with a **refresh token**, which gets a new
 access token without asking the user again. A credentials provider keeps
@@ -197,5 +197,5 @@ in `In_thread.run`. The interface of `Openapi_oauth2` shows each lock.
 ## In JavaScript
 
 `openapi-oauth2` works in programs compiled with js_of_ocaml or
-wasm_of_ocaml, but `openapi-oauth2.loopback` does not. Such a program
+wasm_of_ocaml, but `openapi-oauth2-loopback` does not. Such a program
 gives `Openapi_oauth2.start` random bytes from `crypto.getRandomValues`.
