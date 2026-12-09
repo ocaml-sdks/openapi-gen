@@ -104,6 +104,10 @@ type error =
           an earlier page. [path] and [query] are that request's. The
           runners' [fold_pages], [all] and [items] report it rather than
           loop forever ({!follow_page}). *)
+  | Poll_timeout of { path : string; waited : float }
+      (** A runner's [poll] sent the request to [path] until its deadline,
+          and the answer never said that the job was done: [waited] is how
+          long it waited, in seconds. *)
 
 val rate_limit_headers : (string * string) list -> (string * string) list
 (** [rate_limit_headers headers] keeps the headers that say how the client
@@ -509,6 +513,44 @@ module Retry : sig
   val timed_out : float -> error
   (** [timed_out timeout] is the {!Transport} error of an attempt that
       timed out after [timeout] seconds. *)
+end
+
+(** {1 Waiting for a job}
+
+    The arithmetic of the runners' [poll], which sends a request again and
+    again until its answer says that a job is done, such as a batch of
+    messages or a long-running operation. *)
+
+module Poll : sig
+  type backoff = {
+    initial : float;  (** Seconds before the second request. *)
+    multiplier : float;  (** The delay is multiplied by this at each request. *)
+    max_delay : float;  (** The longest delay between two requests. *)
+  }
+  (** The delays between the requests. *)
+
+  val default_backoff : backoff
+  (** 1 s, times 1.5 at each request, up to 20 s. *)
+
+  val no_delay : backoff
+  (** No delay: for a request that itself waits until the job is done or
+      some time has passed, such as Google Compute Engine's [wait]. *)
+
+  val delay : backoff -> attempt:int -> float
+  (** The delay after request number [attempt] (from 1): exponential, with
+      jitter (75% to 100% of it). *)
+
+  val timeout : ?deadline:float -> started:float -> now:float -> float -> float
+  (** [timeout ?deadline ~started ~now t] is the timeout of the next
+      request: [t], but no more than the time left before [deadline]
+      seconds after [started], nor less than 1 s. *)
+
+  val next :
+    ?deadline:float -> backoff -> started:float -> now:float -> attempt:int -> [ `Sleep of float | `Timeout of float ]
+  (** After request number [attempt], whose answer said that the job is not
+      done: [`Sleep d] to send it again after [d] seconds (no later than
+      the deadline, so that the last request is made at the deadline), or
+      [`Timeout waited] once the deadline has passed. *)
 end
 
 (** {1 Redirects} *)

@@ -63,6 +63,34 @@ let show name = function
   | Error (R.Error e) -> Format.printf "%-50s %a@." name R.pp_error e
   | Error e -> Printf.printf "%-50s %s\n%!" name (Printexc.to_string e)
 
+(* Polling: done at the third request; a deadline. *)
+let job path =
+  R.make ~meth:`GET ~path
+    ~response:
+      (R.Json
+         Jsont.Object.(
+           map (fun n d -> (n, d)) |> mem "requests" Jsont.int ~enc:fst |> mem "done" Jsont.bool ~enc:snd |> finish))
+    ()
+
+let quick = { R.Poll.initial = 0.01; multiplier = 1.; max_delay = 0.01 }
+let ready (n, d) = if d then Some n else None
+
+let poll_cases () =
+  let c = Openapi_async.Client.make ~base_url auth in
+  let* n = Openapi_async.poll ~backoff:quick c ready (job "/jobs/async/done-3") in
+  Printf.printf "%-50s done at request %d\n%!" "poll, done at the third request" n;
+  let* r =
+    Monitor.try_with ~extract_exn:true (fun () ->
+        Openapi_async.poll ~deadline:0.2 ~backoff:{ quick with initial = 10.; max_delay = 10. } c ready (job "/jobs/async/never"))
+  in
+  (match r with
+  | Error (R.Error (R.Poll_timeout { path; waited })) ->
+      Printf.printf "%-50s Poll_timeout %s, after the deadline: %b\n%!" "poll, a deadline (0.2 s, delays of 10 s)" path
+        (waited >= 0.2 && waited < 5.)
+  | Error e -> Printf.printf "poll, a deadline: %s\n%!" (Printexc.to_string e)
+  | Ok n -> Printf.printf "poll, a deadline: done?! %d\n%!" n);
+  return ()
+
 let pages_cases () =
   let c = Openapi_async.Client.make ~base_url auth in
   let all name path =
@@ -120,6 +148,7 @@ let main () =
        no_base_url "upload" (fun () -> Openapi_async.upload (Openapi_async.Client.make auth) (Pipe.of_list [ "abc" ]) (op `PUT))
      in
      let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
-     pages_cases ()
+     let* () = pages_cases () in
+     poll_cases ()
 
 let () = Async_unix.Thread_safe.block_on_async_exn main

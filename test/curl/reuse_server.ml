@@ -21,6 +21,23 @@ let page target =
   let next = match (cursor, path) with "", _ -> "\"A\"" | "A", _ -> "\"B\"" | _, "/pages/cycle" -> "\"A\"" | _ -> "null" in
   Printf.sprintf {|{"data":["%s"],"next":%s}|} (if cursor = "" then "-" else cursor) next
 
+(* A job under /jobs/: /jobs/done-N is done from its N-th request on,
+   /jobs/never never. Each answer says how many requests it has had. *)
+let jobs = Hashtbl.create 8
+let jobs_lock = Mutex.create ()
+
+let job target =
+  Mutex.lock jobs_lock;
+  let n = 1 + Option.value (Hashtbl.find_opt jobs target) ~default:0 in
+  Hashtbl.replace jobs target n;
+  Mutex.unlock jobs_lock;
+  let done_ =
+    match String.split_on_char '-' (Filename.basename target) with
+    | [ "done"; k ] -> n >= int_of_string k
+    | _ -> false
+  in
+  Printf.sprintf {|{"requests":%d,"done":%b}|} n done_
+
 let serve n fd =
   let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
   (* The body's length, or [None] if chunked. *)
@@ -50,6 +67,7 @@ let serve n fd =
       let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
       let content_type, body =
         if String.starts_with ~prefix:"/pages/" target then ("application/json", page target)
+        else if String.starts_with ~prefix:"/jobs/" target then ("application/json", job target)
         else ("text/plain", string_of_int n)
       in
       Printf.fprintf oc "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s" content_type

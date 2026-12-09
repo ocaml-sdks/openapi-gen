@@ -52,6 +52,48 @@ let pages_case name f =
           Lwt.return ()
       | e -> Lwt.fail e)
 
+(* Polling: done at the third request; a deadline; cancelled while it
+   sleeps. *)
+let job path =
+  R.make ~meth:`GET ~path
+    ~response:
+      (R.Json
+         Jsont.Object.(
+           map (fun n d -> (n, d)) |> mem "requests" Jsont.int ~enc:fst |> mem "done" Jsont.bool ~enc:snd |> finish))
+    ()
+
+let quick = { R.Poll.initial = 0.01; multiplier = 1.; max_delay = 0.01 }
+let ready (n, d) = if d then Some n else None
+
+let poll_cases () =
+  let c = Openapi_lwt.Client.make ~base_url auth in
+  let* n = Openapi_lwt.poll ~backoff:quick c ready (job "/jobs/lwt/done-3") in
+  Printf.printf "%-50s done at request %d\n%!" "poll, done at the third request" n;
+  let* () =
+    Lwt.catch
+      (fun () ->
+        let* n = Openapi_lwt.poll ~deadline:0.2 ~backoff:{ quick with initial = 10.; max_delay = 10. } c ready (job "/jobs/lwt/never") in
+        Printf.printf "%-50s done?! %d\n%!" "poll, a deadline" n;
+        Lwt.return ())
+      (function
+        | R.Error (R.Poll_timeout { path; waited }) ->
+            Printf.printf "%-50s Poll_timeout %s, after the deadline: %b\n%!" "poll, a deadline (0.2 s, delays of 10 s)" path
+              (waited >= 0.2 && waited < 5.);
+            Lwt.return ()
+        | e -> Lwt.fail e)
+  in
+  let started = Unix.gettimeofday () in
+  let p = Openapi_lwt.poll ~backoff:{ quick with initial = 10.; max_delay = 10. } c ready (job "/jobs/lwt/cancelled") in
+  let* () = Lwt_unix.sleep 0.2 in
+  Lwt.cancel p;
+  Lwt.catch
+    (fun () -> Lwt.map (fun _ -> print_endline "poll, cancelled: done?!") p)
+    (function
+      | Lwt.Canceled ->
+          Printf.printf "%-50s Canceled, at once: %b\n%!" "poll, cancelled while it sleeps" (Unix.gettimeofday () -. started < 5.);
+          Lwt.return ()
+      | e -> Lwt.fail e)
+
 let pages_cases () =
   let c = Openapi_lwt.Client.make ~base_url auth in
   let items op = Lwt_seq.to_list (Openapi_lwt.items c op) in
@@ -125,4 +167,5 @@ let () =
        check "provider raises: upload" (fun () ->
            Lwt.map ignore (Cloudflare.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
      in
-     pages_cases ())
+     let* () = pages_cases () in
+     poll_cases ())

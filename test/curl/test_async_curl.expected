@@ -18,3 +18,5 @@ all, A, B, end                                     -, A, B
 all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
 items, A, B, end                                   -, A, B
 items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+poll, done at the third request                    done at request 3
+poll, a deadline (0.2 s, delays of 10 s)           Poll_timeout /jobs/async/never, after the deadline: true

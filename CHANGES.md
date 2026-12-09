@@ -135,6 +135,10 @@ runners do.
   headers, response callbacks and redirect settings. Each takes a client
   first, then the operation. `items` gives the items of a paginated list
   as they are needed: an `Lwt_seq`, a `Seq` with Eio, a pipe with Async.
+- `poll` waits for a job, such as a batch of messages: it sends a request
+  until a function of its answer says that the job is done, with growing
+  delays (`Openapi_runner.Poll`) and an optional deadline, after which it
+  fails with `Poll_timeout`.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens

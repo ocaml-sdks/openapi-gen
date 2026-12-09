@@ -1267,3 +1267,31 @@ let () =
   log ();
   redact ();
   exists ()
+
+(* Poll's arithmetic: delays within 75% and 100% of the exponential one,
+   capped; no delay; the deadline; each request's timeout. *)
+let () =
+  print_endline "poll:";
+  let b = R.Poll.default_backoff in
+  List.iter
+    (fun attempt ->
+      let full = Float.min 20. (1.5 ** float_of_int (attempt - 1)) in
+      let ok = List.for_all (fun _ -> let d = R.Poll.delay b ~attempt in d >= 0.75 *. full && d <= full) (List.init 100 Fun.id) in
+      Printf.printf "  delay after request %d: within 75%%-100%% of %.2f s: %b\n" attempt full ok)
+    [ 1; 2; 5; 20 ];
+  Printf.printf "  no_delay: %.1f\n" (R.Poll.delay R.Poll.no_delay ~attempt:3);
+  let next ?deadline now =
+    match R.Poll.next ?deadline R.Poll.no_delay ~started:100. ~now ~attempt:1 with
+    | `Sleep d -> Printf.sprintf "sleep %.1f" d
+    | `Timeout w -> Printf.sprintf "timeout after %.1f s" w
+  in
+  let slow = { R.Poll.initial = 10.; multiplier = 1.; max_delay = 10. } in
+  Printf.printf "  no deadline: %s; deadline 30 s, at 10 s: %s; at 30 s: %s\n" (next 110.) (next ~deadline:30. 110.)
+    (next ~deadline:30. 130.);
+  (match R.Poll.next ~deadline:30. slow ~started:100. ~now:125. ~attempt:1 with
+  | `Sleep d -> Printf.printf "  a 10 s delay, 5 s before the deadline: sleep %.1f\n" d
+  | `Timeout _ -> print_endline "  a 10 s delay, 5 s before the deadline: timeout?!");
+  Printf.printf "  timeout of a request (60 s): no deadline %.0f; 30 s left %.0f; 0.2 s left %.0f\n"
+    (R.Poll.timeout ~started:100. ~now:100. 60.)
+    (R.Poll.timeout ~deadline:40. ~started:100. ~now:110. 60.)
+    (R.Poll.timeout ~deadline:40. ~started:100. ~now:139.8 60.)

@@ -454,6 +454,39 @@ module type S = sig
   include PAGES with type client := Client.t and type ('r, 'i) page := 'i Openapi_runtime.page
   (** @inline *)
 
+  (** {1 Waiting for a job} *)
+
+  val poll :
+    ?timeout:float ->
+    ?retry:retry ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    ?deadline:float ->
+    ?backoff:Openapi_runner.Poll.backoff ->
+    Client.t ->
+    ('a -> 'b option) ->
+    'a Openapi_runtime.op ->
+    'b
+  (** [poll client ready op] waits for a job to be done, such as a batch of
+      messages: it sends [op], which asks how the job is going, until
+      [ready] of its answer is [Some r], and gives [r]. It sends [op] at
+      once, then after [backoff]'s delays (by default
+      {!Openapi_runner.Poll.default_backoff}: 1 s, then 1.5 times longer
+      each time, up to 20 s).
+
+      With a [deadline], in seconds, the last request is made then, and if
+      its answer is not ready, [poll] fails with
+      {!Openapi_runner.constructor-Poll_timeout}. Each request's timeout
+      is then cut to the time left (but at least 1 s). Without one, it waits
+      as long as the job takes. A request that fails, after its retries,
+      makes [poll] fail with its error. Cancelling the fiber stops the waiting, not the job.
+
+      The other arguments are as for {!val-run}, for each request. *)
+
   (** {1 Streaming}
 
       For large bodies: [download] and [upload] do not hold the whole body

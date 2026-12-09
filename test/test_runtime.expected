@@ -512,3 +512,12 @@ exists:
   200: true
   404: false
   401: HTTP 401: Requires authentication
+poll:
+  delay after request 1: within 75%-100% of 1.00 s: true
+  delay after request 2: within 75%-100% of 1.50 s: true
+  delay after request 5: within 75%-100% of 5.06 s: true
+  delay after request 20: within 75%-100% of 20.00 s: true
+  no_delay: 0.0
+  no deadline: sleep 0.0; deadline 30 s, at 10 s: sleep 0.0; at 30 s: timeout after 30.0 s
+  a 10 s delay, 5 s before the deadline: sleep 5.0
+  timeout of a request (60 s): no deadline 60; 30 s left 30; 0.2 s left 1

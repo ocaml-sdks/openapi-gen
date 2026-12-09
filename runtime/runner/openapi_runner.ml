@@ -30,6 +30,7 @@ type error =
       headers : (string * string) list;
     }
   | Page_cycle of { path : string; query : (string * string) list }
+  | Poll_timeout of { path : string; waited : float }
 
 (* The headers that say how a client is rate limited, or identify a
    request: x-ratelimit-*, anthropic-ratelimit-*, ratelimit-*,
@@ -130,6 +131,7 @@ let rec pp_error ppf = function
   | Page_cycle { path; query } ->
       Format.fprintf ppf "pages: the request for the next page, %s%s, was already sent" path
         (if query = [] then "" else "?" ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query))
+  | Poll_timeout { path; waited } -> Format.fprintf ppf "polling %s: not done after %.1f s" path waited
 
 (* Transports *)
 
@@ -725,6 +727,30 @@ module Retry = struct
 end
 
 (* Redirects: where to, and what is kept. *)
+module Poll = struct
+  type backoff = { initial : float; multiplier : float; max_delay : float }
+
+  let default_backoff = { initial = 1.; multiplier = 1.5; max_delay = 20. }
+  let no_delay = { initial = 0.; multiplier = 1.; max_delay = 0. }
+
+  (* Exponential, with jitter: between 75% and 100% of the delay. *)
+  let delay b ~attempt =
+    if b.initial <= 0. || b.max_delay <= 0. then 0.
+    else
+      let d = Float.min b.max_delay (b.initial *. (b.multiplier ** float_of_int (max 0 (attempt - 1)))) in
+      d *. (1. -. Random.State.float (rng ()) 0.25)
+
+  let timeout ?deadline ~started ~now t =
+    match deadline with None -> t | Some d -> Float.min t (Float.max 1. (d -. (now -. started)))
+
+  let next ?deadline b ~started ~now ~attempt =
+    let waited = now -. started in
+    match deadline with
+    | Some d when waited >= d -> `Timeout waited
+    | Some d -> `Sleep (Float.min (delay b ~attempt) (d -. waited))
+    | None -> `Sleep (delay b ~attempt)
+end
+
 module Redirect = struct
   let max = 5
 
