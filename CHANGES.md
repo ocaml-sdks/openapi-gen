@@ -107,7 +107,7 @@ runners do.
     value that repeated, rather than a loop that never ends. A loop of an
     SDK's own checks its requests with `page_sent`.
   - **Retries.** Rate limits are retried after `Retry-After` or the reset
-    time, from `x-ratelimit-reset` or, as Hetzner sends it,
+    time, from `x-ratelimit-reset` or, as the IETF draft names it,
     `RateLimit-Reset`; GitHub's rules also recognise its 403s and
     secondary limits, `Retry.should_retry_header` lets a header decide,
     as Stripe's `Stripe-Should-Retry`, `Retry.retry_error_codes` retries

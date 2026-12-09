@@ -382,10 +382,13 @@ module Retry : sig
         second after [x-ratelimit-reset] when [x-ratelimit-remaining] is 0,
         or is missing from a 429. [x-ratelimit-reset] is in seconds since
         the epoch, or in seconds from now for values before 2001. Without
-        them, [RateLimit-Reset] and [RateLimit-Remaining] count the same,
-        as Hetzner sends them. Without a
-        delay, a message about a secondary rate limit sets [minimum] to
-        60 s, as GitHub asks, whatever the API's [rate_limit_delay].
+        them, [RateLimit-Reset] and [RateLimit-Remaining], as the IETF
+        draft names them, count the same. This reads the reset as the time
+        when requests can be sent again; Hetzner's is the time when all of
+        them are back, after up to an hour, while one comes back each
+        second, so its SDK does not read these headers. Without a delay,
+        a message about a secondary rate limit sets [minimum] to 60 s, as
+        GitHub asks, whatever the API's [rate_limit_delay].
       - A 408 or a 5xx is [Retry { safe = false }], with the delay of
         [Retry-After].
       - A 409 is [Retry { safe = true }] with [~conflict:true]. The default

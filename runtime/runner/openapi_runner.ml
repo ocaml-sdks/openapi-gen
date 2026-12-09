@@ -514,12 +514,12 @@ module Retry = struct
     contains "secondary rate limit" || contains "abuse detection"
 
   (* A rate limit's header: x-ratelimit-NAME (GitHub's), or else
-     RateLimit-NAME (Hetzner's, and the IETF draft's). *)
+     RateLimit-NAME (the IETF draft's). *)
   let limit_header headers name =
     match header headers ("x-ratelimit-" ^ name) with Some v -> Some v | None -> header headers ("ratelimit-" ^ name)
 
-  (* x-ratelimit-reset: epoch seconds (GitHub's, Hetzner's); small values
-     (before 2001) are seconds from now, as some APIs send. *)
+  (* x-ratelimit-reset: epoch seconds (GitHub's); small values (before
+     2001) are seconds from now, as the IETF draft's RateLimit-Reset. *)
   let reset_time ~now headers =
     Option.bind (Option.bind (limit_header headers "reset") number) (fun r ->
         if r < 1e9 then Some (now +. r) else Some r)

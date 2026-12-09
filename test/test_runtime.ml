@@ -222,11 +222,12 @@ let rate_limits () =
       ("503, none", 503, []);
       ("400, other value", 400, [ ("stripe-should-retry", "maybe") ]);
     ];
-  (* Hetzner's: RateLimit-Remaining and RateLimit-Reset, without x-; a
-     409 retried for the code conflict only. *)
+  (* RateLimit-Remaining and RateLimit-Reset, without x- (the IETF
+     draft's), and Hetzner's errors: a 409 retried for the code conflict
+     only. *)
   let hetzner = R.Retry.retry_error_codes [ "conflict" ] (R.Retry.classify ~conflict:false) in
   List.iter
-    (fun (name, status, headers, body) -> Printf.printf "  Hetzner, %s: %s\n" name (show_verdict (hetzner ~now ~status ~headers body)))
+    (fun (name, status, headers, body) -> Printf.printf "  Error codes, %s: %s\n" name (show_verdict (hetzner ~now ~status ~headers body)))
     [
       ("429, RateLimit-Reset", 429, [ ("RateLimit-Remaining", "0"); ("RateLimit-Reset", reset) ],
         {|{"error":{"code":"rate_limit_exceeded","message":"limit reached"}}|});
