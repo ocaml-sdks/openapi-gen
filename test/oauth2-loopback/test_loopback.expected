@@ -20,3 +20,107 @@ A token saved and read back:
   the same back: true
   token.json: not a saved token
   .: not a regular file
+== requests to the listener
+the redirect: code (scope openid), HTTP/1.1 200 OK
+percent-encoded code: code, HTTP/1.1 200 OK
+favicon: ignored, HTTP/1.1 404 Not Found
+another path with the state: ignored, HTTP/1.1 404 Not Found
+another host: ignored, HTTP/1.1 400 Bad Request
+localhost: ignored, HTTP/1.1 400 Bad Request
+no host: ignored, HTTP/1.1 400 Bad Request
+POST: ignored, HTTP/1.1 405 Method Not Allowed
+not HTTP: ignored, HTTP/1.1 405 Method Not Allowed
+no state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
+another state: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
+the state cut short: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
+the state twice: failed: OAuth: the redirect has several state parameters, HTTP/1.1 400 Bad Request
+the code twice: failed: OAuth: the redirect has several code parameters, HTTP/1.1 400 Bad Request
+no code: failed: OAuth: the redirect has no code, HTTP/1.1 400 Bad Request
+empty code: failed: OAuth: the redirect has no code, HTTP/1.1 400 Bad Request
+access denied: failed: OAuth error access_denied, HTTP/1.1 400 Bad Request
+an error with a description: failed: OAuth error invalid_scope: Some scope???[31m<script>, HTTP/1.1 400 Bad Request
+an error, another state: failed: OAuth: the redirect's state is not this session's (a redirect of another authorization), HTTP/1.1 400 Bad Request
+an error without state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
+a bare GET /: ignored, HTTP/1.1 404 Not Found
+GET / with other parameters: ignored, HTTP/1.1 404 Not Found
+a code without state: failed: OAuth: the redirect has no state, HTTP/1.1 400 Bad Request
+== the listener
+  favicon: HTTP/1.1 404 Not Found
+  another host: HTTP/1.1 400 Bad Request
+  9000-byte header: HTTP/1.1 431 Request Header Fields Too Large
+  the redirect: HTTP/1.1 200 OK
+  idle connection: closed
+wait: a code
+the redirect, its page read after the wait returned: HTTP/1.1 200 OK; wait: a code
+error redirect: OAuth error access_denied
+nothing: OAuth: no redirect reached the listener within 0.3s (within 2 s: true)
+idle only: OAuth: no redirect reached the listener within 0.6s; the connection: closed
+3 requests elsewhere, at most 3: OAuth: 3 requests reached the listener, none the redirect
+another port: Openapi_oauth2_loopback.wait: the session's redirect URI is not the listener's
+== peers resetting their connection
+a request then a reset: OAuth: no redirect reached the listener within 1s
+  no descriptor left open: true
+the redirect then a reset: a code
+  no descriptor left open: true
+== SIGPIPE
+such a browser, on a socket of the test's: request read: true, the write: Broken pipe, SIGPIPE raised: true
+SIGPIPE at its default action: a reset before the answer, then the redirect: a code
+  ignored for the process meanwhile: false; still the default action: true; SIGPIPE pending: false
+SIGPIPE handled by the program: a reset before the answer, then the redirect: a code
+  ignored for the process meanwhile: false; the handler: called 0 times, still installed: true; SIGPIPE pending: false
+== cancelling a wait
+closed from another thread after 0.2 s: OAuth: the listener was closed (within 1 s: true); the port: refused
+  no descriptor left open: true
+wait on a closed listener: OAuth: the listener was closed
+a second wait: raised Invalid_argument("Openapi_oauth2_loopback.wait: already waiting")
+  the first, once closed: OAuth: the listener was closed
+authorize, closed during show: OAuth: the listener was closed (show called: true)
+authorize, closed before: OAuth: the listener was closed (show called: false)
+authorize, closed from another thread: OAuth: the listener was closed (within 1 s: true); the port: refused
+== authorize
+redirect URI: http://127.0.0.1:PORT/callback
+a code, for the session of that redirect URI: true; its scope: openid
+the port afterwards: refused
+show raising: show failed
+the port afterwards: refused
+the caller's listener: the redirect URI's port is its own: true
+  authorize: a code; the port afterwards: refused
+== the credential file
+save over a 0644 file: mode 600
+load back: the same: true
+save over a link: a link still: false, its target untouched: true, mode 600
+save in a missing directory: PATH/no/such/dir: No such file or directory
+save_string over a 0644 file: mode 600
+load_string back: the same: true
+save_string in a missing directory: PATH/no/such/dir: No such file or directory
+files left: data link.json other token.json
+load, a directory: error: PATH: not a regular file (within 0.5 s: true)
+load_string, a directory: error: PATH: not a regular file (within 0.5 s: true)
+load, a missing file: error: PATH: No such file or directory (within 0.5 s: true)
+load_string, a missing file: error: PATH: No such file or directory (within 0.5 s: true)
+load, a FIFO: error: PATH: not a regular file (within 0.5 s: true)
+load_string, a FIFO: error: PATH: not a regular file (within 0.5 s: true)
+load, 100 kB: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load_string, 100 kB: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load, 64 KiB exactly: error: PATH: not a saved token (within 0.5 s: true)
+load_string, 64 KiB exactly: loaded (within 0.5 s: true)
+load, 64 KiB and a byte: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load_string, 64 KiB and a byte: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load, unreadable: error: PATH: Permission denied (within 0.5 s: true)
+load_string, unreadable: error: PATH: Permission denied (within 0.5 s: true)
+load, a JSON object that is not a token: error: PATH: not a saved token (within 0.5 s: true)
+load_string, a JSON object that is not a token: loaded (within 0.5 s: true)
+load, not JSON: error: PATH: not a saved token (within 0.5 s: true)
+load_string, not JSON: loaded (within 0.5 s: true)
+== open_browser (with a fake xdg-open: nothing is opened)
+returning at once: Ok (within 3 s: true; the URL as its only argument: true)
+failing: exited with 3 (within 3 s: true; the URL as its only argument: true)
+running on: Ok (within 3 s: true; the URL as its only argument: true)
+the command, once exited, reaped: true (children running 0, zombies 0)
+xdg-open a directory earlier in PATH: Ok (within 3 s: true; the URL as its only argument: true)
+xdg-open not executable earlier in PATH: Ok (within 3 s: true; the URL as its only argument: true)
+file:: Openapi_oauth2_loopback.open_browser: not an https URL (the command called: false)
+http:: Openapi_oauth2_loopback.open_browser: not an https URL (the command called: false)
+a space: Openapi_oauth2_loopback.open_browser: not a URL (the command called: false)
+a newline: Openapi_oauth2_loopback.open_browser: not a URL (the command called: false)
+no command: no xdg-open or open: open the URL yourself

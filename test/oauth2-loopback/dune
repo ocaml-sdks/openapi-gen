@@ -1,6 +1,9 @@
-; Openapi_oauth2_loopback over real sockets on 127.0.0.1.
+; Openapi_oauth2_loopback over real sockets on 127.0.0.1, and the
+; protections ported from gcloud's consent listener tests. Bounded: the
+; listener's deadlines, socket timeouts on the browser's side.
 (executable
  (name test_loopback)
+ (modules test_loopback)
  (libraries openapi-oauth2 openapi-oauth2.loopback unix threads.posix ptime))
 
 (rule
@@ -10,3 +13,24 @@
   (progn
    (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
    (diff test_loopback.expected test_loopback.output))))
+
+; The listener above descriptor 1024 (select's FD_SETSIZE): 1100
+; descriptors open, under a soft limit of at least 2048 (raised here when
+; the hard limit allows; skipped otherwise, with a message on stderr and
+; the expected output, so that the diff passes).
+
+(executable
+ (name test_loopback_fds)
+ (modules test_loopback_fds)
+ (libraries openapi-oauth2 openapi-oauth2.loopback unix threads.posix))
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2)
+ (action
+  (progn
+   (with-stdout-to
+    test_loopback_fds.output
+    (system
+     "n=$(ulimit -Sn); if [ \"$n\" = unlimited ] || [ \"$n\" -ge 2048 ] || ulimit -Sn 2048 2>/dev/null; then exec %{dep:test_loopback_fds.exe}; else echo \"test_loopback_fds: SKIPPED: the soft limit of descriptors ($n) cannot be raised to 2048\" >&2; cat %{dep:test_loopback_fds.expected}; fi"))
+   (diff test_loopback_fds.expected test_loopback_fds.output))))

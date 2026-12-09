@@ -1,0 +1,5 @@
+the next descriptor is above 1024: true
+  favicon: HTTP/1.1 404 Not Found
+  the redirect: HTTP/1.1 200 OK
+wait: a code
+nothing: OAuth: no redirect reached the listener within 0.3s (within 2 s: true)
