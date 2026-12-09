@@ -68,6 +68,10 @@ val client :
 
 val client_id : client -> string
 
+val now : client -> Ptime.t
+(** [now c] is the current time of the client's clock ({!val-client}'s
+    [now]). *)
+
 val client_secret : client -> string option
 (** The client secret, as {!val-client} got it, for a program that saves
     the client with its tokens, as Google's [authorized_user] files do. *)
@@ -285,11 +289,11 @@ module type S = sig
   (** [exchange http session code] exchanges the code of the session's
       redirect for a token, with the PKCE verifier, and the client secret
       if the client has one. A code works once. The token's [scope] is the response's, or else
-      the redirect's ({!code_scope}). *)
+      the redirect's ({!Openapi_oauth2.code_scope}). *)
 
   val device : ?scope:string list -> http -> client -> (device, error) result io
   (** [device http client] asks for a device authorization: show
-      {!user_code} and {!verification_uri} to the user, then {!poll}.
+      {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri} to the user, then {!poll}.
       [scope] is the scopes to ask for. *)
 
   val poll :
@@ -314,7 +318,7 @@ module type S = sig
       with its refresh token. A server may give a new refresh token, as
       GitHub does, and the old one then no longer works: save the new
       token before anything else. Without a new refresh token, the new
-      token keeps the old one. An error is {!Invalid} if [token] has no
+      token keeps the old one. An error is {!Openapi_oauth2.constructor-Invalid} if [token] has no
       refresh token.
 
       With [~retry:true], the runner retries the request after a network
@@ -338,8 +342,8 @@ module type S = sig
   (** [credentials http client token] gives the access token of [token]
       as a bearer token, and refreshes it with [http] {!refresh} until
       [margin] seconds (5 minutes by default) before it expires, or when
-      the server rejects it, with [retry] as {!refresh}'s. It refreshes one at a time: requests that
-      need the token meanwhile wait for it. [on_refresh t] is called with
+      the server rejects it, with [retry] as {!refresh}'s. It refreshes
+      one at a time: requests that need the token meanwhile wait for it. [on_refresh t] is called with
       each new token before the requests that wait get it, to save it:
       the refresh token that it replaces no longer works.
 
@@ -349,7 +353,7 @@ module type S = sig
 
       A token without a refresh token is never refreshed: when the server
       rejects it, the request fails with the 401. When the refresh fails,
-      the provider fails with {!Openapi_runner.Error} ({!runner_error}),
+      the provider fails with {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}),
       and so does the request that wanted the token. The next request
       tries again. When [on_refresh] fails, the request fails with its
       exception, and the provider keeps the new token. *)

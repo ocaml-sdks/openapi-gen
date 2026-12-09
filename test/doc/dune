@@ -7,8 +7,8 @@
 (library
  (name front_end)
  (wrapped false)
- (modules front_end both other)
- (libraries openapi_runtime openapi_runner))
+ (modules front_end both other oauth_user)
+ (libraries openapi_runtime openapi_runner openapi-oauth2))
 
 (env
  (_

@@ -45,6 +45,7 @@ let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
   }
 
 let client_id c = c.client_id
+let now c = c.now ()
 let client_secret c = c.client_secret
 let authorization_endpoint c = c.authorization_endpoint
 
