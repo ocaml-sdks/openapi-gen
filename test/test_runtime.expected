@@ -90,8 +90,10 @@ base64:
   page 1 of 5, for []: next page=2
   page 1 of 5, for [page=2]: next page=2
   follow_page, A, B, end: last page
-  follow_page, A, A: -, A; pages: the request for the next page, /things?limit=1&cursor=A, was already sent
-  follow_page, A, B, A: -, A, B; pages: the request for the next page, /things?limit=1&cursor=A, was already sent
+  follow_page, A, A: -, A; pages: the request for the next page, /things?limit=1&cursor=A, was already sent (cursor: cursor=A)
+  follow_page, A, B, A: -, A, B; pages: the request for the next page, /things?limit=1&cursor=A, was already sent (cursor: cursor=A)
+  page_sent, the same query reordered: pages: the request for the next page, /x?b=2&a=1, was already sent
+  page_sent, another query: accepted
   204, empty: None
   204, empty list: 0 items
   302: 302 https://codeload.example/z

@@ -1125,6 +1125,9 @@ let pages () =
           match R.follow_page sent op p with
           | None -> "last page"
           | Some (op, sent) -> loop sent op rest acc
+          | exception (R.Error (R.Page_cycle { cursor; _ } as e)) ->
+              Format.asprintf "%s; %a (cursor: %s)" (String.concat ", " (List.rev acc)) R.pp_error e
+                (match cursor with Some (k, v) -> k ^ "=" ^ v | None -> "-")
           | exception R.Error e -> Format.asprintf "%s; %a" (String.concat ", " (List.rev acc)) R.pp_error e)
     in
     let r = loop (R.first_page cursor_op) cursor_op nexts [] in
@@ -1133,6 +1136,13 @@ let pages () =
   walk "A, B, end" [ Some "A"; Some "B"; None ];
   walk "A, A" [ Some "A"; Some "A" ];
   walk "A, B, A" [ Some "A"; Some "B"; Some "A" ];
+  (* page_sent, for a loop of one's own: the query in any order. *)
+  let sent = R.first_page (R.make ~meth:`GET ~path:"/x" ~query:[ ("a", "1"); ("b", "2") ] ~response:R.Text ()) in
+  (match R.page_sent sent (R.make ~meth:`GET ~path:"/x" ~query:[ ("b", "2"); ("a", "1") ] ~response:R.Text ()) with
+  | _ -> print_endline "  page_sent, the same query reordered: accepted?!"
+  | exception R.Error e -> Format.printf "  page_sent, the same query reordered: %a@." R.pp_error e);
+  ignore (R.page_sent sent (R.make ~meth:`GET ~path:"/x" ~query:[ ("a", "2") ] ~response:R.Text ()));
+  print_endline "  page_sent, another query: accepted";
   (* Empty 2xx bodies: null for an optional response, an empty page. *)
   let opt_op = R.make ~meth:`PUT ~path:"/x" ~response:(R.Json (Jsont.option Jsont.int)) () in
   (match R.of_http opt_op ~status:204 "" with

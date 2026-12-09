@@ -98,12 +98,15 @@ type error =
           (see {!Retry.val-classify}). A runner reports it once retries are
           spent, or at once when the wait is longer than the retry policy
           accepts, its [max_retry_after]. *)
-  | Page_cycle of { path : string; query : (string * string) list }
+  | Page_cycle of { path : string; query : (string * string) list; cursor : (string * string) option }
       (** Following pages came back to a request already sent: the server
           gave back a cursor, page number or offset it was sent, or that of
-          an earlier page. [path] and [query] are that request's. The
-          runners' [fold_pages], [all] and [items] report it rather than
-          loop forever ({!follow_page}). *)
+          an earlier page. [path] and [query] are that request's, and
+          [cursor] the parameter of its query that selects the page, with
+          its value, when the operation says which ([paging]; not for a
+          list paged by its [Link] header). The runners' [fold_pages],
+          [all] and [items] report it rather than loop forever
+          ({!follow_page}). *)
   | Poll_timeout of { path : string; waited : float }
       (** A runner's [poll] sent the request to [path] until its deadline,
           and the answer never said that the job was done: [waited] is how
@@ -209,8 +212,14 @@ exception Error of error
 type pages_sent
 (** The requests that a loop over pages has sent. *)
 
-val first_page : 'a Openapi_runtime.page Openapi_runtime.op -> pages_sent
+val first_page : _ Openapi_runtime.op -> pages_sent
 (** [first_page op]: [op] is the only request sent. *)
+
+val page_sent : pages_sent -> _ Openapi_runtime.op -> pages_sent
+(** [page_sent sent op]: the requests sent, [op] included, for a loop over
+    pages that makes its requests itself. Raises {!exception-Error}
+    ({!constructor-Page_cycle}) if a request with [op]'s query, in any
+    order, was sent already. *)
 
 val follow_page :
   pages_sent ->

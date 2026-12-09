@@ -99,8 +99,9 @@ runners do.
     its own error, with when the limit resets and the request ids.
   - **Pages** are followed by `follow_page`, which the runners' loops
     share: a server that gives back a cursor it was sent, or that of an
-    earlier page, is an error, `Page_cycle`, rather than a loop that
-    never ends.
+    earlier page, is an error, `Page_cycle`, with the parameter and the
+    value that repeated, rather than a loop that never ends. A loop of an
+    SDK's own checks its requests with `page_sent`.
   - **Retries.** Rate limits are retried after `Retry-After` or the reset
     time; GitHub's rules also recognise its 403s and secondary limits,
     `Retry.should_retry_header` lets a header decide, as Stripe's

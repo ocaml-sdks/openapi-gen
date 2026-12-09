@@ -29,7 +29,7 @@ type error =
       reset : float option;
       headers : (string * string) list;
     }
-  | Page_cycle of { path : string; query : (string * string) list }
+  | Page_cycle of { path : string; query : (string * string) list; cursor : (string * string) option }
   | Poll_timeout of { path : string; waited : float }
 
 (* The headers that say how a client is rate limited, or identify a
@@ -128,7 +128,7 @@ let rec pp_error ppf = function
       Format.fprintf ppf "%a (rate limited%s%s)" pp_error error
         (match reset with Some r -> "; resets at " ^ utc r | None -> "")
         (match retry_after with Some d -> Printf.sprintf "; retry after %.0fs" (Float.ceil d) | None -> "")
-  | Page_cycle { path; query } ->
+  | Page_cycle { path; query; _ } ->
       Format.fprintf ppf "pages: the request for the next page, %s%s, was already sent" path
         (if query = [] then "" else "?" ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query))
   | Poll_timeout { path; waited } -> Format.fprintf ppf "polling %s: not done after %.1f s" path waited
@@ -396,13 +396,20 @@ type pages_sent = Queries.t
 let key (op : _ Openapi_runtime.op) = List.sort compare op.query
 let first_page op = Queries.singleton (key op)
 
+(* The parameter of the query that selects the page, and its value. *)
+let cursor (op : _ Openapi_runtime.op) =
+  let p = op.paging in
+  List.find_map
+    (fun param -> Option.bind param (fun name -> Option.map (fun v -> (name, v)) (List.assoc_opt name op.query)))
+    [ p.cursor_param; p.page_param; p.offset_param; Option.map fst p.backward ]
+
+let page_sent sent (op : _ Openapi_runtime.op) =
+  let k = key op in
+  if Queries.mem k sent then raise (Error (Page_cycle { path = op.path; query = op.query; cursor = cursor op }));
+  Queries.add k sent
+
 let follow_page sent op p =
-  match Openapi_runtime.next_page op p with
-  | None -> None
-  | Some (next : _ Openapi_runtime.op) ->
-      let k = key next in
-      if Queries.mem k sent then raise (Error (Page_cycle { path = next.path; query = next.query }));
-      Some (next, Queries.add k sent)
+  match Openapi_runtime.next_page op p with None -> None | Some next -> Some (next, page_sent sent next)
 
 let () =
   Printexc.register_printer (function
