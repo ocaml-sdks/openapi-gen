@@ -202,6 +202,11 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   Stripe-Should-Retry, 409, none: retry none, safe true
   Stripe-Should-Retry, 503, none: retry none, safe false
   Stripe-Should-Retry, 400, other value: fail
+  Hetzner, 429, RateLimit-Reset: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
+  Hetzner, 409 conflict: retry none, safe true
+  Hetzner, 409 uniqueness_error: fail
+  Hetzner, 423 locked: fail
+  Hetzner, 503: retry none, safe false
   GraphQL, primary: rate limit, delay 31.000, reset 2025-12-02T10:07:10Z
   GraphQL, secondary: rate limit, delay none, reset -, minimum 60
   GraphQL, secondary, Retry-After: rate limit, delay 5.000, reset -

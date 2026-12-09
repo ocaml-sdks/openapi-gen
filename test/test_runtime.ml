@@ -222,6 +222,19 @@ let rate_limits () =
       ("503, none", 503, []);
       ("400, other value", 400, [ ("stripe-should-retry", "maybe") ]);
     ];
+  (* Hetzner's: RateLimit-Remaining and RateLimit-Reset, without x-; a
+     409 retried for the code conflict only. *)
+  let hetzner = R.Retry.retry_error_codes [ "conflict" ] (R.Retry.classify ~conflict:false) in
+  List.iter
+    (fun (name, status, headers, body) -> Printf.printf "  Hetzner, %s: %s\n" name (show_verdict (hetzner ~now ~status ~headers body)))
+    [
+      ("429, RateLimit-Reset", 429, [ ("RateLimit-Remaining", "0"); ("RateLimit-Reset", reset) ],
+        {|{"error":{"code":"rate_limit_exceeded","message":"limit reached"}}|});
+      ("409 conflict", 409, [], {|{"error":{"code":"conflict","message":"The resource has changed","details":{}}}|});
+      ("409 uniqueness_error", 409, [], {|{"error":{"code":"uniqueness_error","message":"already exists"}}|});
+      ("423 locked", 423, [], {|{"error":{"code":"locked","message":"an action is running"}}|});
+      ("503", 503, [], {|{"error":{"code":"unavailable","message":"later"}}|});
+    ];
   (* GraphQL's rate limits, in a 200: GitHub's primary (RATE_LIMITED,
      remaining 0), its secondary (the message), and a message about it in
      the data, which is not one. *)

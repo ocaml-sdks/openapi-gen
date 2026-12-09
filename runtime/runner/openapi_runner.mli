@@ -381,7 +381,9 @@ module Retry : sig
         is the server's: [Retry-After] or [retry-after-ms], or else a
         second after [x-ratelimit-reset] when [x-ratelimit-remaining] is 0,
         or is missing from a 429. [x-ratelimit-reset] is in seconds since
-        the epoch, or in seconds from now for values before 2001. Without a
+        the epoch, or in seconds from now for values before 2001. Without
+        them, [RateLimit-Reset] and [RateLimit-Remaining] count the same,
+        as Hetzner sends them. Without a
         delay, a message about a secondary rate limit sets [minimum] to
         60 s, as GitHub asks, whatever the API's [rate_limit_delay].
       - A 408 or a 5xx is [Retry { safe = false }], with the delay of
@@ -404,6 +406,23 @@ module Retry : sig
       a [Retry-After] or [retry-after-ms] header, or a message about a
       secondary rate limit or abuse detection. For example, [{ rules with
       classify = forbidden_rate_limits rules.classify }]. *)
+
+  val retry_error_codes :
+    string list ->
+    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict
+  (** [retry_error_codes codes base] classifies as [base] does, but
+      retries a 4xx that [base] fails when the error's code (the [code] of
+      [{"error": {"code": C, ...}}]) is one of [codes], as a request that
+      was not performed, whatever its method, after the server's
+      [Retry-After] if any. Hetzner answers a change made meanwhile with
+      [409 {"error": {"code": "conflict", ...}}], and asks to retry it,
+      but a 409 [uniqueness_error] would fail again:
+      [retry_error_codes ["conflict"] (classify ~conflict:false)]. *)
 
   val should_retry_header :
     string ->

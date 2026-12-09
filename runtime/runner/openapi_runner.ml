@@ -513,10 +513,15 @@ module Retry = struct
     in
     contains "secondary rate limit" || contains "abuse detection"
 
-  (* x-ratelimit-reset: epoch seconds (GitHub's); small values (before
-     2001) are seconds from now, as some APIs send. *)
+  (* A rate limit's header: x-ratelimit-NAME (GitHub's), or else
+     RateLimit-NAME (Hetzner's, and the IETF draft's). *)
+  let limit_header headers name =
+    match header headers ("x-ratelimit-" ^ name) with Some v -> Some v | None -> header headers ("ratelimit-" ^ name)
+
+  (* x-ratelimit-reset: epoch seconds (GitHub's, Hetzner's); small values
+     (before 2001) are seconds from now, as some APIs send. *)
   let reset_time ~now headers =
-    Option.bind (Option.bind (header headers "x-ratelimit-reset") number) (fun r ->
+    Option.bind (Option.bind (limit_header headers "reset") number) (fun r ->
         if r < 1e9 then Some (now +. r) else Some r)
 
   (* A second after the reset: the reset is in whole seconds, and clocks
@@ -530,14 +535,14 @@ module Retry = struct
      Rate_limit verdict. *)
   let rate_limited ~forbidden ~now ~status ~headers body =
     let exhausted =
-      match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false
+      match Option.bind (limit_header headers "remaining") number with Some r -> r <= 0. | None -> false
     in
     let server_delay = retry_after ~now headers in
     let secondary = secondary_limit body in
     if status = 429 || (forbidden && status = 403 && (exhausted || server_delay <> None || secondary)) then
       (* The reset, when the limit is reached: a 429 says so without
          x-ratelimit-remaining. *)
-      let reached = exhausted || (status = 429 && header headers "x-ratelimit-remaining" = None) in
+      let reached = exhausted || (status = 429 && limit_header headers "remaining" = None) in
       let reset = if reached then reset_time ~now headers else None in
       let delay =
         match (server_delay, reset) with
@@ -577,6 +582,14 @@ module Retry = struct
     | Some true, Some v -> v
     | Some true, None -> Retry { delay = retry_after ~now headers; safe = true }
     | None, _ -> base ~now ~status ~headers body
+
+  let retry_error_codes codes base ~now ~status ~headers body =
+    match base ~now ~status ~headers body with
+    | Fail when status >= 400 && status < 500 -> (
+        match status_error ~status body with
+        | Some (Status { code = Some c; _ }) when List.mem c codes -> Retry { delay = retry_after ~now headers; safe = true }
+        | _ -> Fail)
+    | v -> v
 
   type rules = {
     classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
@@ -618,7 +631,7 @@ module Retry = struct
 
   let graphql_rate_limits ?(codes = graphql_rate_limit_codes) base ~now ~status ~headers body =
     let errors = if status >= 200 && status < 300 then graphql_errors body else [] in
-    let exhausted = match Option.bind (header headers "x-ratelimit-remaining") number with Some r -> r <= 0. | None -> false in
+    let exhausted = match Option.bind (limit_header headers "remaining") number with Some r -> r <= 0. | None -> false in
     let coded = List.exists (function Some c, _ -> List.mem c codes | None, _ -> false) errors in
     (* GitHub's secondary limits, by their message, as with a 403. *)
     let secondary = List.exists (fun (_, m) -> secondary_limit m) errors in
