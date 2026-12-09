@@ -928,7 +928,9 @@ module type S = sig
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?min_timeout:float ->
     ?backoff:Openapi_runner.Poll.backoff ->
+    ?first:'a ->
     Client.t ->
     ('a -> 'b option) ->
     'a Openapi_runtime.op ->
@@ -1170,22 +1172,27 @@ module Make (A : R.API) = struct
       ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) c.conn source (Client.client_op c op)
 
   let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
-      ?(backoff = R.Poll.default_backoff) (c : Client.t) ready op =
+      ?min_timeout ?(backoff = R.Poll.default_backoff) ?first (c : Client.t) ready op =
     let now () = Eio.Time.now c.conn.clock in
     let started = now () in
-    let rec loop attempt =
-      let timeout = R.Poll.timeout ?deadline ~started ~now:(now ()) (Client.timeout c t) in
-      let v = run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op in
+    let rec request attempt =
+      let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
+      let v =
+        try run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op
+        with R.Error e -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))
+      in
+      answer v attempt
+    and answer v attempt =
       match ready v with
       | Some r -> r
       | None -> (
           match R.Poll.next ?deadline backoff ~started ~now:(now ()) ~attempt with
           | `Sleep d ->
               Eio.Time.sleep c.conn.clock d;
-              loop (attempt + 1)
+              request (attempt + 1)
           | `Timeout waited -> raise (R.Error (R.Poll_timeout { path = op.R.path; waited })))
     in
-    loop 1
+    match first with Some v -> answer v 1 | None -> request 1
 
   (* A page is requested when the sequence reaches it. *)
   let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op =

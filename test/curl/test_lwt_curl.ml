@@ -53,7 +53,8 @@ let pages_case name f =
       | e -> Lwt.fail e)
 
 (* Polling: done at the third request; a deadline; cancelled while it
-   sleeps. *)
+   sleeps; an answer in hand, done or not; a request that outlives the
+   deadline. *)
 let job path =
   R.make ~meth:`GET ~path
     ~response:
@@ -79,6 +80,27 @@ let poll_cases () =
         | R.Error (R.Poll_timeout { path; waited }) ->
             Printf.printf "%-50s Poll_timeout %s, after the deadline: %b\n%!" "poll, a deadline (0.2 s, delays of 10 s)" path
               (waited >= 0.2 && waited < 5.);
+            Lwt.return ()
+        | e -> Lwt.fail e)
+  in
+  let* n = Openapi_lwt.poll ~first:(0, true) c ready (job "/jobs/lwt/unused") in
+  Printf.printf "%-50s %d requests\n%!" "poll, an answer in hand, done" n;
+  let* n = Openapi_lwt.poll ~backoff:quick ~first:(0, false) c ready (job "/jobs/lwt/first/done-2") in
+  Printf.printf "%-50s done at request %d\n%!" "poll, an answer in hand, then done-2" n;
+  let* () =
+    Lwt.catch
+      (fun () ->
+        let* n =
+          Openapi_lwt.poll ~retry:Openapi_lwt.no_retry ~deadline:0.3 ~min_timeout:0.1 c ready (job "/jobs/lwt/slow")
+        in
+        Printf.printf "%-50s done?! %d\n%!" "poll, a request past the deadline" n;
+        Lwt.return ())
+      (function
+        | R.Error (R.Poll_timeout { path; _ }) ->
+            Printf.printf "%-50s Poll_timeout %s\n%!" "poll, a request past the deadline (2 s, 0.3 s)" path;
+            Lwt.return ()
+        | R.Error e ->
+            Printf.printf "%-50s %s\n%!" "poll, a request past the deadline" (Format.asprintf "%a" R.pp_error e);
             Lwt.return ()
         | e -> Lwt.fail e)
   in

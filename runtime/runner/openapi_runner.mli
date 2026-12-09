@@ -549,10 +549,19 @@ module Poll : sig
   (** The delay after request number [attempt] (from 1): exponential, with
       jitter (75% to 100% of it). *)
 
-  val timeout : ?deadline:float -> started:float -> now:float -> float -> float
+  val timeout : ?deadline:float -> ?min_timeout:float -> started:float -> now:float -> float -> float
   (** [timeout ?deadline ~started ~now t] is the timeout of the next
       request: [t], but no more than the time left before [deadline]
-      seconds after [started], nor less than 1 s. *)
+      seconds after [started], nor less than [min_timeout] (1 s by
+      default). *)
+
+  val failed : ?deadline:float -> started:float -> now:float -> path:string -> error -> error
+  (** [failed ?deadline ~started ~now ~path e] is the error of a poll
+      whose request failed with [e]: {!constructor-Poll_timeout} if no
+      response came ({!constructor-Transport}, such as the timeout that
+      {!timeout} cut to the time left) and the deadline has passed, [e]
+      otherwise. A response that came, such as a 404, stays an error of
+      its own. *)
 
   val next :
     ?deadline:float -> backoff -> started:float -> now:float -> attempt:int -> [ `Sleep of float | `Timeout of float ]

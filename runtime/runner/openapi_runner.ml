@@ -747,8 +747,13 @@ module Poll = struct
       let d = Float.min b.max_delay (b.initial *. (b.multiplier ** float_of_int (max 0 (attempt - 1)))) in
       d *. (1. -. Random.State.float (rng ()) 0.25)
 
-  let timeout ?deadline ~started ~now t =
-    match deadline with None -> t | Some d -> Float.min t (Float.max 1. (d -. (now -. started)))
+  let timeout ?deadline ?(min_timeout = 1.) ~started ~now t =
+    match deadline with None -> t | Some d -> Float.min t (Float.max min_timeout (d -. (now -. started)))
+
+  let failed ?deadline ~started ~now ~path e =
+    match (deadline, e) with
+    | Some d, Transport _ when now -. started >= d -> Poll_timeout { path; waited = now -. started }
+    | _ -> e
 
   let next ?deadline b ~started ~now ~attempt =
     let waited = now -. started in

@@ -89,6 +89,20 @@ let poll_cases () =
         (waited >= 0.2 && waited < 5.)
   | Error e -> Printf.printf "poll, a deadline: %s\n%!" (Printexc.to_string e)
   | Ok n -> Printf.printf "poll, a deadline: done?! %d\n%!" n);
+  let* n = Openapi_async.poll ~first:(0, true) c ready (job "/jobs/async/unused") in
+  Printf.printf "%-50s %d requests\n%!" "poll, an answer in hand, done" n;
+  let* n = Openapi_async.poll ~backoff:quick ~first:(0, false) c ready (job "/jobs/async/first/done-2") in
+  Printf.printf "%-50s done at request %d\n%!" "poll, an answer in hand, then done-2" n;
+  let* r =
+    Monitor.try_with ~extract_exn:true (fun () ->
+        Openapi_async.poll ~retry:Openapi_async.no_retry ~deadline:0.3 ~min_timeout:0.1 c ready (job "/jobs/async/slow"))
+  in
+  (match r with
+  | Error (R.Error (R.Poll_timeout { path; _ })) ->
+      Printf.printf "%-50s Poll_timeout %s\n%!" "poll, a request past the deadline (2 s, 0.3 s)" path
+  | Error (R.Error e) -> Printf.printf "%-50s %s\n%!" "poll, a request past the deadline" (Format.asprintf "%a" R.pp_error e)
+  | Error e -> Printf.printf "poll, a request past the deadline: %s\n%!" (Printexc.to_string e)
+  | Ok n -> Printf.printf "poll, a request past the deadline: done?! %d\n%!" n);
   return ()
 
 let pages_cases () =

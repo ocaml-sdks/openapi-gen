@@ -1304,4 +1304,12 @@ let () =
   Printf.printf "  timeout of a request (60 s): no deadline %.0f; 30 s left %.0f; 0.2 s left %.0f\n"
     (R.Poll.timeout ~started:100. ~now:100. 60.)
     (R.Poll.timeout ~deadline:40. ~started:100. ~now:110. 60.)
-    (R.Poll.timeout ~deadline:40. ~started:100. ~now:139.8 60.)
+    (R.Poll.timeout ~deadline:40. ~started:100. ~now:139.8 60.);
+  Printf.printf "  0.2 s left, min_timeout 0.1: %.1f\n" (R.Poll.timeout ~deadline:40. ~min_timeout:0.1 ~started:100. ~now:139.8 60.);
+  let failed now e = Format.asprintf "%a" R.pp_error (R.Poll.failed ~deadline:40. ~started:100. ~now ~path:"/jobs/1" e) in
+  Printf.printf "  no response, before the deadline: %s\n" (failed 120. (R.Transport "timed out"));
+  Printf.printf "  no response, at the deadline: %s\n" (failed 140.2 (R.Transport "timed out"));
+  Printf.printf "  a 404, after the deadline: %s\n"
+    (failed 140.2 (R.Unexpected { status = 404; reason = "Not Found"; body = "" }));
+  Printf.printf "  no deadline: %s\n"
+    (Format.asprintf "%a" R.pp_error (R.Poll.failed ~started:100. ~now:1000. ~path:"/jobs/1" (R.Transport "timed out")))

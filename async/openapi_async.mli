@@ -446,7 +446,9 @@ module type S = sig
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?min_timeout:float ->
     ?backoff:Openapi_runner.Poll.backoff ->
+    ?first:'a ->
     Client.t ->
     ('a -> 'b option) ->
     'a Openapi_runtime.op ->
@@ -458,12 +460,21 @@ module type S = sig
       {!Openapi_runner.Poll.default_backoff}: 1 s, then 1.5 times longer
       each time, up to 20 s).
 
+      With [first], an answer already in hand, such as the job that the
+      request that started it returned, it sends nothing if [first] is
+      ready, and otherwise starts with the first delay rather than with a
+      request.
+
       With a [deadline], in seconds, the last request is made then, and if
       its answer is not ready, [poll] fails with
       {!Openapi_runner.constructor-Poll_timeout}. Each request's timeout
-      is then cut to the time left (but at least 1 s). Without one, it waits
-      as long as the job takes. A request that fails, after its retries,
-      makes [poll] fail with its error. It cannot be cancelled: give it a [deadline].
+      is then cut to the time left, but not below [min_timeout] (1 s by
+      default; less for a request that waits itself, such as Compute
+      Engine's [wait]). Without one, it waits as long as the job takes.
+      A request that fails, after its retries, makes [poll] fail with its
+      error, except that a request that got no response once the deadline
+      has passed, such as one whose timeout was cut, makes it fail with
+      [Poll_timeout] too. It cannot be cancelled: give it a [deadline].
 
       The other arguments are as for {!val-run}, for each request. *)
 

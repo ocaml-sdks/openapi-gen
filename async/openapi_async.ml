@@ -587,7 +587,9 @@ module type S = sig
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?min_timeout:float ->
     ?backoff:Openapi_runner.Poll.backoff ->
+    ?first:'a ->
     Client.t ->
     ('a -> 'b option) ->
     'a Openapi_runtime.op ->
@@ -828,19 +830,26 @@ module Make (A : R.API) = struct
       ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) chunks (Client.client_op c op)
 
   let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
-      ?(backoff = R.Poll.default_backoff) (c : Client.t) ready op =
+      ?min_timeout ?(backoff = R.Poll.default_backoff) ?first (c : Client.t) ready op =
     let started = now () in
-    let rec loop attempt =
-      let timeout = R.Poll.timeout ?deadline ~started ~now:(now ()) (Client.timeout c t) in
-      let* v = run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op in
+    let rec request attempt =
+      let timeout = R.Poll.timeout ?deadline ?min_timeout ~started ~now:(now ()) (Client.timeout c t) in
+      Deferred.bind
+        (Monitor.try_with ~extract_exn:true (fun () ->
+             run ~timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op))
+        ~f:(function
+          | Ok v -> answer v attempt
+          | Stdlib.Error (R.Error e) -> raise (R.Error (R.Poll.failed ?deadline ~started ~now:(now ()) ~path:op.R.path e))
+          | Stdlib.Error e -> raise e)
+    and answer v attempt =
       match ready v with
       | Some r -> return r
       | None -> (
           match R.Poll.next ?deadline backoff ~started ~now:(now ()) ~attempt with
-          | `Sleep d -> Deferred.bind (sleep d) ~f:(fun () -> loop (attempt + 1))
+          | `Sleep d -> Deferred.bind (sleep d) ~f:(fun () -> request (attempt + 1))
           | `Timeout waited -> raise (R.Error (R.Poll_timeout { path = op.R.path; waited })))
     in
-    loop 1
+    match first with Some v -> answer v 1 | None -> request 1
 
   (* Each item is written once the one before has been read, so the next
      page is requested once the last item of a page has been read. *)

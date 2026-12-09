@@ -22,7 +22,8 @@ let page target =
   Printf.sprintf {|{"data":["%s"],"next":%s}|} (if cursor = "" then "-" else cursor) next
 
 (* A job under /jobs/: /jobs/done-N is done from its N-th request on,
-   /jobs/never never. Each answer says how many requests it has had. *)
+   /jobs/never never, and /jobs/slow never, answering after 2 s. Each
+   answer says how many requests it has had. *)
 let jobs = Hashtbl.create 8
 let jobs_lock = Mutex.create ()
 
@@ -31,6 +32,7 @@ let job target =
   let n = 1 + Option.value (Hashtbl.find_opt jobs target) ~default:0 in
   Hashtbl.replace jobs target n;
   Mutex.unlock jobs_lock;
+  if Filename.basename target = "slow" then Thread.delay 2.;
   let done_ =
     match String.split_on_char '-' (Filename.basename target) with
     | [ "done"; k ] -> n >= int_of_string k
@@ -78,6 +80,8 @@ let serve n fd =
 
 (* [start ()] starts the server, on a port of its own: its base URL. *)
 let start () =
+  (* An answer written after the client gave up must not kill the test. *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let sock = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));

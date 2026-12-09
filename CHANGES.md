@@ -139,7 +139,11 @@ runners do.
 - `poll` waits for a job, such as a batch of messages: it sends a request
   until a function of its answer says that the job is done, with growing
   delays (`Openapi_runner.Poll`) and an optional deadline, after which it
-  fails with `Poll_timeout`.
+  fails with `Poll_timeout`, as it does when a request gets no response
+  once the deadline has passed. It can start from an answer in hand
+  (`~first`), such as the job that the request that started it returned,
+  and a request's timeout, cut to the time left, has a floor that can be
+  lowered (`~min_timeout`) for requests that wait themselves.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens
