@@ -575,3 +575,8 @@ Stream:
   a body that ends in an event, with ~partial:`Fail: items 1, then Unexpected (the body ended in the middle of an event)
   [DONE] without its blank line, with ~partial:`Fail: items 1, ended
   blank data, skipped: items 1, ended
+  a body that ends in an event that does not decode: items 1, then Unexpected (the body ended in the middle of an event)
+  an unterminated last event, given to ~unterminated: items 1 2 1003, ended
+  every event ended, none given to ~unterminated: items 1 2, ended
+  an event too long, with ~too_long: Too_long 32, the program's own exception
+  a line too long, with ~too_long: Too_long 32, the program's own exception

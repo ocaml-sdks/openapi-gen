@@ -69,15 +69,12 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
   is an opt-in documented as unsafe for production logs; request headers
   stay out, as today.
-- **What gcloud's Vertex would need to use `with_stream`** (from
-  gcloud's prototype, none urgent): `Stream.sse`'s failure for an event
-  too large is told from others only by its text, where a constructor
-  or a kind would do; an item cannot tell that its event is the
-  unterminated one the body ended in, which Vertex delivers before
-  reporting the stream cut (a flag on the event, or a `~partial` mode
-  that gives it then fails); and the retry loop until the first item
-  could be a function over a one-attempt body reader, so that the
-  runners and gcloud's scripted test runners share it.
+- **The retry loop until a stream's first item, shared**: each runner
+  has its own, in `with_stream`. Written once over a small monad, with a
+  one-attempt body reader in and a reader of items out, the runners and
+  gcloud's scripted test runners could all use it; gcloud would, for
+  Vertex and its media layer, but only if it falls out of a rewrite
+  done for the runners' sake.
 
 ## openapi-oauth2
 

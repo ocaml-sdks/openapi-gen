@@ -225,6 +225,14 @@ let () =
              match r.next () with Some n -> Printf.sprintf "item %d?!" n | None -> "none?!")));
   line "  with ~count_pauses:true, without pauses"
     (try_ (fun () -> Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/stream/sse") all));
+  line "  with ~count_pauses:true, 0.5 s of items read as they come"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/eio-p3") (fun r ->
+             let rec go acc k =
+               if k = 0 then Printf.sprintf "items %s" (String.concat " " (List.rev acc))
+               else match r.next () with Some n -> go (string_of_int n :: acc) (k - 1) | None -> go acc 0
+             in
+             go [] 5)));
   line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"
     (try_ (fun () ->
          let s, _ =

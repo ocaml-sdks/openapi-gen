@@ -397,6 +397,16 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
+        Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/async-p3") (fun r ->
+            let rec go acc k =
+              if k = 0 then return (Printf.sprintf "items %s" (String.concat " " (List.rev acc)))
+              else r.next () >>= function Some n -> go (string_of_int n :: acc) (k - 1) | None -> go acc 0
+            in
+            go [] 5))
+    >>= line "  with ~count_pauses:true, 0.5 s of items read as they come"
+  in
+  let* () =
+    try_ (fun () ->
         Openapi_async.stream_with ~timeout:0.3 ~count_pauses:true ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse")
         >>| fun (s, _) -> Printf.sprintf "sum %d?!" s)
     >>= line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"

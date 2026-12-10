@@ -172,9 +172,12 @@ runners do.
   pieces. With `~whole`, a response that is not `text/event-stream` is
   decoded at once instead. `stream_with` is part of `CALLS`, and of bound
   clients.
-  An event or a line longer than `~max_size` (16 MiB) fails, and when
-  one fails, the items before it are given first. With
-  `~partial:`Fail`, a body that ends in the middle of an event fails.
+  An event or a line longer than `~max_size` (16 MiB) fails, with the
+  program's own exception if it gives `~too_long`, and when one fails,
+  the items before it are given first. With `~partial:`Fail`, a body
+  that ends in the middle of an event fails; `Stream.sse`'s
+  `~unterminated` takes that event otherwise, such as to say that the
+  body was cut.
   Retries apply until the first item: within each attempt, the body is
   read until the decoder gives one, and a failure before it, such as an
   error event, can be retried.

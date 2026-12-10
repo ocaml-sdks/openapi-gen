@@ -1535,4 +1535,26 @@ let () =
   runner "a body that ends in an event, with ~partial:`Fail" (fun () -> R.Stream.sse_json ~partial:`Fail n) [ "data: {\"n\":1}\n\ndata: {\"n\":2}" ];
   runner "[DONE] without its blank line, with ~partial:`Fail" (fun () -> R.Stream.sse_json ~stop:"[DONE]" ~partial:`Fail n)
     [ "data: {\"n\":1}\n\ndata: [DONE]" ];
-  runner "blank data, skipped" (fun () -> R.Stream.sse_json n) [ "data:   \n\ndata: {\"n\":1}\n\n" ]
+  runner "blank data, skipped" (fun () -> R.Stream.sse_json n) [ "data:   \n\ndata: {\"n\":1}\n\n" ];
+  runner "a body that ends in an event that does not decode" (fun () -> R.Stream.sse_json n)
+    [ "data: {\"n\":1}\n\ndata: {\"n\":\"two\"}" ];
+  (* [unterminated] takes the last event when the body ends in it, here
+     adding 1000. *)
+  let tagged () =
+    let num (e : Openapi_runtime.Sse.event) = int_of_string (String.trim e.data) in
+    R.Stream.sse ~unterminated:(fun e -> Some (1000 + num e)) (fun e -> Some (num e))
+  in
+  runner "an unterminated last event, given to ~unterminated" tagged [ "data: 1\n\ndata: 2\n\ndata: 3" ];
+  runner "every event ended, none given to ~unterminated" tagged [ "data: 1\n\ndata: 2\n\n" ];
+  (* [too_long] makes the error of an event or a line too long. *)
+  let module E = struct exception Too_long of int end in
+  let own name make chunks =
+    match runner name make chunks with
+    | () -> ()
+    | exception E.Too_long n -> Printf.printf "  %s: Too_long %d, the program's own exception\n" name n
+  in
+  own "an event too long, with ~too_long" (fun () -> R.Stream.sse_json ~max_size:32 ~too_long:(fun n -> E.Too_long n) n)
+    [ "data: {\"n\":1}\n\ndata: " ^ long ^ "\n\n" ];
+  own "a line too long, with ~too_long"
+    (fun () -> R.Stream.map (fun () -> false) (R.Stream.json_lines ~max_size:32 ~too_long:(fun n -> E.Too_long n) n))
+    [ "{\"n\":1}\n" ^ long ^ "\n" ]

@@ -910,16 +910,18 @@ module Stream = struct
     in
     go [] l
 
-  let sse ?stop ?(max_size = default_max_size) ?(partial = `Give) item =
+  let sse ?stop ?(max_size = default_max_size) ?(too_long = fun n -> too_long ~what:"an event" n) ?(partial = `Give)
+      ?unterminated item =
+    let unterminated = Option.value unterminated ~default:item in
     let p = Openapi_runtime.Sse.parser () and stopped = ref false and f = { failed = None } in
-    let keep events =
+    let keep item events =
       items_until_failure f
         (fun (e : Openapi_runtime.Sse.event) ->
           if !stopped then None
           else if Some e.data = stop then (
             stopped := true;
             None)
-          else if String.length e.data > max_size then raise (too_long ~what:"an event" max_size)
+          else if String.length e.data > max_size then raise (too_long max_size)
           else item e)
         events
     in
@@ -928,9 +930,9 @@ module Stream = struct
         (fun chunk ->
           raise_failed f;
           let events = Openapi_runtime.Sse.feed p chunk in
-          let items = keep events in
+          let items = keep item events in
           if Openapi_runtime.Sse.pending p > max_size && not !stopped && f.failed = None then
-            f.failed <- Some (too_long ~what:"an event" max_size);
+            f.failed <- Some (too_long max_size);
           if items = [] then raise_failed f;
           items);
       finish =
@@ -941,7 +943,7 @@ module Stream = struct
           | `Fail, events when (not !stopped) && List.exists (fun (e : Openapi_runtime.Sse.event) -> Some e.data <> stop) events ->
               raise (Error (Unexpected { status = 200; reason = "the body ended in the middle of an event"; body = "" }))
           | _ -> ());
-          let items = keep events in
+          let items = keep unterminated events in
           if items = [] then raise_failed f;
           items);
       result =
@@ -950,21 +952,24 @@ module Stream = struct
           !stopped);
     }
 
-  let sse_json ?stop ?max_size ?partial codec =
-    sse ?stop ?max_size ?partial (fun e ->
-        if String.trim e.data = "" then None
-        else
+  let sse_json ?stop ?max_size ?too_long ?partial codec =
+    let item ~ended (e : Openapi_runtime.Sse.event) =
+      if String.trim e.data = "" then None
+      else
         match Openapi_runtime.Sse.decode codec e with
         | Ok v -> Some v
         | Error reason ->
             let what = match e.event with Some n -> "an event " ^ n | None -> "an event" in
-            raise (unexpected ~reason:(what ^ ": " ^ reason) e.data))
+            let what = if ended then "the body ended in the middle of " ^ what else what in
+            raise (unexpected ~reason:(what ^ ": " ^ reason) e.data)
+    in
+    sse ?stop ?max_size ?too_long ?partial ~unterminated:(item ~ended:true) (item ~ended:false)
 
-  let json_lines ?(max_size = default_max_size) codec =
+  let json_lines ?(max_size = default_max_size) ?(too_long = fun n -> too_long ~what:"a line" n) codec =
     let pending = Buffer.create 4096 and f = { failed = None } in
     let line l =
       let l = if String.ends_with ~suffix:"\r" l then String.sub l 0 (String.length l - 1) else l in
-      if String.length l > max_size then raise (too_long ~what:"a line" max_size)
+      if String.length l > max_size then raise (too_long max_size)
       else if String.trim l = "" then None
       else
         match Openapi_runtime.decode_json codec l with
@@ -986,7 +991,7 @@ module Stream = struct
     let feed chunk =
       raise_failed f;
       let items = feed chunk in
-      if Buffer.length pending > max_size && f.failed = None then f.failed <- Some (too_long ~what:"a line" max_size);
+      if Buffer.length pending > max_size && f.failed = None then f.failed <- Some (too_long max_size);
       if items = [] then raise_failed f;
       items
     in

@@ -724,7 +724,9 @@ module Stream : sig
   val sse :
     ?stop:string ->
     ?max_size:int ->
+    ?too_long:(int -> exn) ->
     ?partial:[ `Give | `Fail ] ->
+    ?unterminated:(Openapi_runtime.Sse.event -> 'item option) ->
     (Openapi_runtime.Sse.event -> 'item option) ->
     ('item, bool) t
   (** [sse item] cuts the body into server-sent events
@@ -740,31 +742,36 @@ module Stream : sig
       A last event that the body ends without a blank line is given, or,
       with [~partial:`Fail], raises {!Error}: for an API that always ends
       its events, a body that stops in the middle of one has been cut.
-      An event longer than [max_size] bytes ({!default_max_size}), such
-      as from a server that never ends it, raises {!Error}.
+      [unterminated], if given, takes that event in place of [item], such
+      as to word an error that says the body was cut. An event longer
+      than [max_size] bytes ({!default_max_size}), such as from a server
+      that never ends it, raises [too_long max_size], by default an
+      {!Error}; an exception of the program's own goes through the
+      runners as it is.
 
       When [item] raises, or an event is too long, the items before it
       in the chunk are given first: the error is kept for the next call
       to [feed], [finish] or [result]. The runners call [feed ""] before
       they read the next piece of the body, which raises it then. *)
 
-  val sse_json : ?stop:string -> ?max_size:int -> ?partial:[ `Give | `Fail ] -> 'a Jsont.t -> ('a, bool) t
+  val sse_json :
+    ?stop:string -> ?max_size:int -> ?too_long:(int -> exn) -> ?partial:[ `Give | `Fail ] -> 'a Jsont.t -> ('a, bool) t
   (** [sse_json codec] is {!sse} with each event's data decoded with
       [codec]. An event whose data is empty or blank, which a lone
       [data:] line makes, is skipped. Data that does not decode raises
-      {!Error}.
+      {!Error}, which says when the event is the last one, cut.
 
       An API that reports an error in the middle of a stream, as an event
       of its own, can decode its events to a variant, and raise from
       [on_item] or from its result when the error comes. *)
 
-  val json_lines : ?max_size:int -> 'a Jsont.t -> ('a, unit) t
+  val json_lines : ?max_size:int -> ?too_long:(int -> exn) -> 'a Jsont.t -> ('a, unit) t
   (** [json_lines codec] cuts the body into lines, each decoded with
       [codec], as JSON Lines: a line may end with LF or CRLF, blank lines
       are skipped, and the last line need not end with a newline. A line
-      that does not decode, or that is longer than [max_size] bytes
-      ({!default_max_size}), raises {!Error}, once the items before it
-      have been given, as with {!sse}. *)
+      that does not decode raises {!Error}, and one longer than
+      [max_size] bytes ({!default_max_size}) raises [too_long max_size],
+      as with {!sse}, once the items before it have been given. *)
 
   val map : ('r -> 's) -> ('i, 'r) t -> ('i, 's) t
   (** [map f d] is [d] with its result changed by [f]. *)

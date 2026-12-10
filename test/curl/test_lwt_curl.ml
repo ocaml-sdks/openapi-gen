@@ -371,6 +371,17 @@ let with_stream_cases () =
   let* () =
     Lwt.bind
       (try_ (fun () ->
+           Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/lwt-p3") (fun r ->
+               let rec go acc k =
+                 if k = 0 then Lwt.return (Printf.sprintf "items %s" (String.concat " " (List.rev acc)))
+                 else Lwt.bind (r.next ()) (function Some n -> go (string_of_int n :: acc) (k - 1) | None -> go acc 0)
+               in
+               go [] 5)))
+      (line "  with ~count_pauses:true, 0.5 s of items read as they come")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
            Lwt.map
              (fun (s, _) -> Printf.sprintf "sum %d?!" s)
              (Openapi_lwt.stream_with ~timeout:0.3 ~count_pauses:true ~on_item:(fun _ -> Lwt_unix.sleep 0.6) c (summed sse)
