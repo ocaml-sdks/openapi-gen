@@ -15,9 +15,9 @@ HTTP API, and runs them with Lwt, Eio or Async, natively or in JavaScript.
 - **Profiles** for what a specification does not say, such as how an API
   groups its operations or wants to be retried.
 
-It generates the bindings of the whole Cloudflare API, 3,687 operations,
-for [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare), and of
-GitHub's REST API, 1,288 operations, for
+It generates the bindings of the whole Cloudflare API, thousands of
+operations, for [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare),
+and of GitHub's REST API, over a thousand, for
 [github](https://github.com/ocaml-sdks/github). It has also been tried
 on Anthropic's and Stripe's specifications.
 

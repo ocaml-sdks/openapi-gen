@@ -1008,8 +1008,9 @@ responses defined in place, stay in their group.
   schema named like a group or a unit gets the suffix `_schema` there.
 
 Sharing makes large APIs practical. Stripe's bindings, with a copy of
-each schema in each group, had 4.2 million lines and took 46 minutes of
-CPU to build. Shared, they have 640,000 lines and build in 3 minutes.
+each schema in each group, had millions of lines and took most of an
+hour of CPU to build. Shared, they are several times smaller and build
+in a few minutes.
 
 `--group` mode gives the group its own copy of every schema it uses, as
 the merge patch and override examples above do.
@@ -1037,7 +1038,7 @@ and other front ends, such as Cloudflare's and Google's, are built on:
   specification as the command does: overrides applied, OpenAPI 3.1
   forms rewritten. `~extra` adds schemas that no operation uses, such
   as the payloads of an OpenAPI 3.1 description's `webhooks`: GitHub's
-  SDK passes its 276 webhooks' payloads, and its own code tells their
+  SDK passes its webhooks' payloads, and its own code tells their
   events apart.
 - `Normalise.run` turns a group of operations into the generator's
   intermediate form: type definitions, operations, and the operations
