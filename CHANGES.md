@@ -276,6 +276,15 @@ runners do.
   `Make.jwt_credentials`, its credentials provider, gets a token when a
   request first needs one and a new one when it is due, each time with
   a new JWT that a function of the program's signs.
+- `Make.client_credentials`: a token for the application itself, from
+  its client ID and secret (RFC 6749, 4.4), as Shopify's apps get
+  theirs; retried by default. `Make.grant_credentials` is the
+  credentials provider of any grant that gives a new token rather than
+  a refresh token: it asks for one when a request first needs it, again
+  before it expires or once it is rejected. The providers take
+  `?headers`, the headers that carry a token, for APIs that want
+  another than `Authorization: Bearer`, such as Shopify's
+  `X-Shopify-Access-Token`.
 - `Jwt` writes JWTs signed by any function (a key service, or
   `openapi-jwt`), and reads a JWT's claims or expiry without checking its
   signature. In JavaScript and WebAssembly too.

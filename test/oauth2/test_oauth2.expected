@@ -257,6 +257,28 @@ The JWT-bearer credentials provider: a new JWT for each new token:
   no token yet, a token rejected: Authorization: Bearer ya29.FIVE
     requests: 1
 
+The client credentials grant, and its provider with Shopify's header:
+  > POST https://my-store.myshopify.com/admin/oauth/access_token
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    grant_type=client_credentials&client_id=shop-client-id&client_secret=SHOPSECRET
+  token TOKEN1, type bearer, expires 2027-01-16T10:06:39Z, refresh token -, scope read_products
+  may be sent again: true
+  first use: X-Shopify-Access-Token: TOKEN2
+    requests: 1
+  again: X-Shopify-Access-Token: TOKEN2
+    requests: 0
+  the current token rejected: X-Shopify-Access-Token: TOKEN3
+    requests: 1
+  an old token rejected: X-Shopify-Access-Token: TOKEN3
+    requests: 0
+  five minutes before it expires: X-Shopify-Access-Token: TOKEN4
+    requests: 1
+  the grant is refused: HTTP 400, code shop_not_permitted: OAuth error shop_not_permitted (HTTP 400 from https://my-store.myshopify.com/admin/oauth/access_token): The app is not in the shop's organization.
+    requests: 1
+  the next request tries again: X-Shopify-Access-Token: TOKEN5
+    requests: 1
+
 Google's errors: the RFC's with a 401, and its APIs' error object:
   OAuth error invalid_client (HTTP 401 from https://oauth2.googleapis.com/token): The OAuth client was not found.
     error invalid_client, status 401, endpoint https://oauth2.googleapis.com/token

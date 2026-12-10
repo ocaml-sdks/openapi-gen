@@ -193,6 +193,37 @@ keeps its refresh tokens, as Google's does, can have it retried:
 `Oauth.credentials ~retry:true`. A token without a
 refresh token is used as it is until the server rejects it.
 
+## A program's own token
+
+A program that acts for itself, with no user to sign in, gets its token
+with its client ID and secret: the client credentials grant. Shopify's
+apps do so, and their tokens last a day, without a refresh token: the
+program asks for another one. `Oauth.grant_credentials` is a credentials
+provider that asks for the first token when a request needs one, and for
+a new one 5 minutes before it expires, or when the server rejects it.
+Shopify wants the token in a header of its own, which `headers` makes:
+
+```ocaml
+let shop_client ~shop ~client_id ~client_secret =
+  let app =
+    Openapi_oauth2.client ~client_secret
+      ~token_endpoint:(Printf.sprintf "https://%s.myshopify.com/admin/oauth/access_token" shop)
+      client_id
+  in
+  let credentials =
+    Oauth.grant_credentials
+      ~headers:(fun t -> [ ("X-Shopify-Access-Token", t.access_token) ])
+      app
+      (fun () -> Oauth.client_credentials (auth_client ()) app)
+  in
+  Openapi_lwt.Client.make ~credentials (Openapi_runner.Headers [])
+```
+
+The grant is retried after a network error or a 5xx: each request gives
+a new token, and uses nothing up. When it fails, the request that needed
+the token fails with the server's error, and the next request tries
+again.
+
 ## Eio and Async
 
 With Eio, the lock is `Eio.Mutex`, `sleep` is `Eio.Time.sleep clock`,

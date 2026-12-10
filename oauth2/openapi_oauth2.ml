@@ -680,9 +680,6 @@ module type LOCK = sig
   val protect : (unit -> 'a io) -> 'a io
 end
 
-let authorization headers =
-  List.find_map (fun (k, v) -> if String.lowercase_ascii k = "authorization" then Some v else None) headers
-
 (* Make's result, documented in the interface. *)
 module type S = sig
   type 'a io
@@ -705,17 +702,26 @@ module type S = sig
     client ->
     assertion:string ->
     (token, error) result io
+  val client_credentials : ?retry:bool -> ?scope:string list -> http -> client -> (token, error) result io
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   val credentials :
     ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->
     http ->
     client ->
     token ->
     credentials
+  val grant_credentials :
+    ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
+    client ->
+    (unit -> (token, error) result io) ->
+    credentials
   val jwt_credentials :
     ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
     http ->
@@ -811,6 +817,12 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
          ([ ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"); ("assertion", assertion) ]
          @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
 
+  let client_credentials ?(retry = true) ?(scope = []) http client =
+    check_scope "client_credentials" scope;
+    token client http
+      (request ~idempotent:retry client client.token_endpoint
+         ([ ("grant_type", "client_credentials") ] @ match scope with [] -> [] | s -> [ ("scope", String.concat " " s) ]))
+
   let refresh ?(retry = false) ?(scope = []) http client (t : token) =
     check_scope "refresh" scope;
     match t.refresh_token with
@@ -836,12 +848,14 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
   (* Whether [t] can be sent: it does not expire within [margin] seconds,
-     and it is not the token that the server rejected. *)
-  let usable ~margin client rejected (t : token) =
+     and it is not the token that the server rejected, as the headers that
+     [hs] makes of it tell. *)
+  let usable ~margin ~headers:hs client rejected (t : token) =
+    let norm l = List.sort compare (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) l) in
     (match t.expires_at with
     | Some e -> Ptime.Span.to_float_s (Ptime.diff e (client.now ())) > margin
     | None -> true)
-    && match rejected with Some sent -> authorization sent <> authorization (headers t) | None -> true
+    && match rejected with Some sent -> norm sent <> norm (hs t) | None -> true
 
   (* One renewal at a time: the requests that wait find the token that the
      first one got, as [f] checks again. A failure leaves the lock as a
@@ -853,10 +867,10 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
     in
     match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
 
-  let credentials ?(margin = 300.) ?retry ?on_refresh http client t : credentials =
+  let credentials ?(margin = 300.) ?(headers = headers) ?retry ?on_refresh http client t : credentials =
     let lock = L.create () in
     let current = ref t in
-    let usable = usable ~margin client in
+    let usable = usable ~margin ~headers client in
     let renew () =
       let* r = refresh ?retry http client !current in
       match r with
@@ -884,24 +898,36 @@ module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) 
                replaced the refresh token already. *)
             if usable rejected t then R.Io.return (headers t) else L.protect renew)
 
-  let jwt_credentials ?(margin = 300.) ?retry ?scope http client ~assertion : credentials =
+  (* A provider whose tokens come from [fetch], which fails with the
+     runner's error: the first when a request first needs one, then a new
+     one before it expires or once it is rejected. *)
+  let fetching ~margin ~headers client fetch : credentials =
     let lock = L.create () in
     let current = ref None in
-    let ready rejected = match !current with Some t when usable ~margin client rejected t -> Some (headers t) | _ -> None in
+    let ready rejected =
+      match !current with Some t when usable ~margin ~headers client rejected t -> Some (headers t) | _ -> None
+    in
     let renew () =
-      let* a = assertion (client.now ()) in
-      match a with
-      | Error m -> R.Io.fail (Openapi_runner.Error (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
-      | Ok assertion -> (
-          let* r = jwt_bearer ?retry ?scope http client ~assertion in
-          match r with
-          | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
-          | Ok t ->
-              current := Some t;
-              R.Io.return (headers t))
+      let* t = fetch () in
+      current := Some t;
+      R.Io.return (headers t)
     in
     fun ?rejected () ->
       match ready rejected with
       | Some h -> R.Io.return h
       | None -> one_at_a_time lock (fun () -> match ready rejected with Some h -> R.Io.return h | None -> renew ())
+
+  let grant_credentials ?(margin = 300.) ?(headers = headers) client grant : credentials =
+    fetching ~margin ~headers client (fun () ->
+        let* r = grant () in
+        match r with Error e -> R.Io.fail (Openapi_runner.Error (runner_error e)) | Ok t -> R.Io.return t)
+
+  let jwt_credentials ?(margin = 300.) ?(headers = headers) ?retry ?scope http client ~assertion : credentials =
+    fetching ~margin ~headers client (fun () ->
+        let* a = assertion (client.now ()) in
+        match a with
+        | Error m -> R.Io.fail (Openapi_runner.Error (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
+        | Ok assertion -> (
+            let* r = jwt_bearer ?retry ?scope http client ~assertion in
+            match r with Error e -> R.Io.fail (Openapi_runner.Error (runner_error e)) | Ok t -> R.Io.return t))
 end

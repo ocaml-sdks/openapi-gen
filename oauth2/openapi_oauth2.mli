@@ -19,6 +19,14 @@
       runners' clients that keeps a token and renews it with its refresh
       token ({!S.val-credentials}).
 
+    A program that acts for itself rather than for a user gets its token
+    with its own credentials: the {b client credentials grant}, with its
+    client ID and secret ({!S.val-client_credentials}), as Shopify's apps
+    do, or the {b JWT-bearer grant}, with a JWT signed with its key
+    ({!S.val-jwt_bearer}), as Google's service accounts do. Their
+    credentials providers ask for a new token before the old one expires
+    ({!S.val-grant_credentials}, {!S.val-jwt_credentials}).
+
     Requests go through a runner's client, as an API's operations do: a
     {!Make} instance for [Openapi_lwt], [Openapi_eio] or [Openapi_async].
     That client must have no credentials of its own and no base URL. Its
@@ -442,11 +450,22 @@ module type S = sig
       answer a retry with [invalid_grant] if the first answer was lost:
       give it [~retry:false], or sign a new JWT for each request. *)
 
+  val client_credentials : ?retry:bool -> ?scope:string list -> http -> client -> (token, error) result io
+  (** [client_credentials http client] is a token for the application
+      itself, from its client ID and secret: the client credentials grant
+      (RFC 6749, 4.4), as Shopify's apps use it. The ID and the secret go in
+      the request's body. Such a token has no refresh token: ask for
+      another one ({!val-grant_credentials}).
+
+      The request is retried by default after a network error or a 5xx,
+      since each request gives a new token and uses nothing up. *)
+
   type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)
 
   val credentials :
     ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->
     http ->
@@ -470,10 +489,43 @@ module type S = sig
       the provider fails with {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}),
       and so does the request that wanted the token. The next request
       tries again. When [on_refresh] fails, the request fails with its
-      exception, and the provider keeps the new token. *)
+      exception, and the provider keeps the new token.
+
+      [headers] makes the headers that carry a token: by default
+      {!Openapi_oauth2.headers}, a bearer token. *)
+
+  val grant_credentials :
+    ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
+    client ->
+    (unit -> (token, error) result io) ->
+    credentials
+  (** [grant_credentials client grant] gives the tokens of [grant], for a
+      token that is renewed by asking for another one rather than with a
+      refresh token, such as {!val-client_credentials}'s. It gets the first
+      token when a request first needs one, and a new one [margin] seconds
+      (5 minutes by default) before the token expires, by [client]'s clock,
+      or when the server rejects it. One at a time, as {!val-credentials}.
+
+      [headers] makes the headers that carry a token, by default a bearer
+      token. Shopify's Admin API wants its own:
+
+      {[
+        let shopify http client =
+          M.grant_credentials
+            ~headers:(fun t -> [ ("X-Shopify-Access-Token", t.access_token) ])
+            client
+            (fun () -> M.client_credentials http client)
+      ]}
+
+      [http], which [grant] uses, is a client apart, as {!val-credentials}
+      needs. When the grant fails, the request that wanted the token fails
+      with {!Openapi_runner.Error}, the {!Openapi_oauth2.runner_error} of
+      its error. The next request tries again. *)
 
   val jwt_credentials :
     ?margin:float ->
+    ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
     http ->
@@ -485,7 +537,8 @@ module type S = sig
       acts for itself, such as a Google service account. It gets the first
       token when a request first needs one, and a new one [margin] seconds
       (5 minutes by default) before the token expires, or when the server
-      rejects it. One at a time, as {!val-credentials}.
+      rejects it. One at a time, as {!val-credentials}. [headers] is as
+      {!val-grant_credentials}'s.
 
       Each new token comes from a new JWT: [assertion now] makes it, signed,
       [now] being the time of [client]'s clock, from which its [iat] and

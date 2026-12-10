@@ -20,7 +20,12 @@ application. Its parts:
    {!Openapi_oauth2.S.jwt_bearer}, and its credentials provider,
    {!Openapi_oauth2.S.jwt_credentials}; {!Openapi_oauth2.Jwt} writes the JWT,
    and {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
-   signs it with a private key, natively.}}
+   signs it with a private key, natively;}
+{- for a program that acts for itself with its client ID and secret, the
+   client credentials grant: {!Openapi_oauth2.S.client_credentials}, and
+   {!Openapi_oauth2.S.grant_credentials}, a credentials provider that asks
+   for a new token before the old one expires, and that sends it in the
+   headers that the API wants.}}
 
 The guide
 {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User

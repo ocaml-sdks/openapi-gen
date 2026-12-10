@@ -445,6 +445,44 @@ let () =
   try_ "no token yet, a token rejected" (fun () -> first ~rejected:[ ("Authorization", "Bearer ya29.FOUR") ] ());
   verbose := true;
 
+  (* Shopify's answer, as its documentation shows it: no token_type, a
+     day's expires_in, no refresh token. Its refusal's code is
+     documented, the description is made up. *)
+  section "The client credentials grant, and its provider with Shopify's header:";
+  let shopify =
+    O.client ~client_secret:"SHOPSECRET" ~now ~token_endpoint:"https://my-store.myshopify.com/admin/oauth/access_token"
+      "shop-client-id"
+  in
+  let answer tok = script := [ (200, Printf.sprintf {|{"access_token":%S,"scope":"read_products","expires_in":86399}|} tok) ] in
+  answer "TOKEN1";
+  (match M.client_credentials () shopify with
+  | Ok t ->
+      Printf.printf "  token %s, type %s, expires %s, refresh token %s, scope %s\n" t.access_token t.token_type
+        (opt time t.expires_at) (opt Fun.id t.refresh_token) (opt Fun.id t.scope)
+  | Error e -> Format.printf "  %a@." O.pp_error e);
+  Printf.printf "  may be sent again: %s\n" (opt string_of_bool !last_idempotent);
+  verbose := false;
+  let creds =
+    M.grant_credentials
+      ~headers:(fun t -> [ ("X-Shopify-Access-Token", t.access_token) ])
+      shopify
+      (fun () -> M.client_credentials () shopify)
+  in
+  answer "TOKEN2";
+  try_ "first use" (fun () -> creds ());
+  try_ "again" (fun () -> creds ());
+  answer "TOKEN3";
+  try_ "the current token rejected" (fun () -> creds ~rejected:[ ("X-Shopify-Access-Token", "TOKEN2") ] ());
+  try_ "an old token rejected" (fun () -> creds ~rejected:[ ("x-shopify-access-token", "TOKEN2") ] ());
+  advance 86100;
+  answer "TOKEN4";
+  try_ "five minutes before it expires" (fun () -> creds ());
+  script := [ (400, {|{"error":"shop_not_permitted","error_description":"The app is not in the shop's organization."}|}) ];
+  try_ "the grant is refused" (fun () -> creds ~rejected:[ ("X-Shopify-Access-Token", "TOKEN4") ] ());
+  answer "TOKEN5";
+  try_ "the next request tries again" (fun () -> creds ~rejected:[ ("X-Shopify-Access-Token", "TOKEN4") ] ());
+  verbose := true;
+
   (* The token endpoint's, as gcloud recorded them, and the error object
      of Google's other credential endpoints (iamcredentials, sts). *)
   section "Google's errors: the RFC's with a 401, and its APIs' error object:";
