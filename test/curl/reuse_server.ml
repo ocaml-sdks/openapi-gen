@@ -61,7 +61,7 @@ let stream target =
 let gone = Hashtbl.create 8
 let gone_lock = Mutex.create ()
 
-let slow ?(stall = 0.) oc target =
+let slow ?(stall = 0.) ?(pause = 0.) oc target =
   output_string oc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
   flush oc;
   Thread.delay stall;
@@ -72,7 +72,7 @@ let slow ?(stall = 0.) oc target =
         flush oc
       with
       | () ->
-          Thread.delay 0.1;
+          Thread.delay (if i = 1 then Float.max 0.1 pause else 0.1);
           go (i + 1)
       | exception Sys_error _ ->
           Mutex.lock gone_lock;
@@ -185,6 +185,8 @@ let serve n fd =
       let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
       if String.starts_with ~prefix:"/slow/" target then slow oc target;
       if String.starts_with ~prefix:"/stall/" target then stall oc target;
+      (* /pause/NAME: as /slow/, with 1.5 s after the first event. *)
+      if String.starts_with ~prefix:"/pause/" target then slow ~pause:1.5 oc target;
       if String.starts_with ~prefix:"/late/" target then late oc target;
       if String.starts_with ~prefix:"/holdwhole/" target then hold_whole oc;
       let status, content_type, body =

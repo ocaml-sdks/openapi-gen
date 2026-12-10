@@ -1312,6 +1312,9 @@ module Make (A : R.API) = struct
         && String.starts_with ~prefix:"text/event-stream" (String.lowercase_ascii (String.trim v)))
       headers
 
+  (* A read stopped because [with_stream]'s [f] is done. *)
+  exception Stream_closed
+
   (* [with_stream], with its deadline made. Within the attempt: the body
      read up to its first item, a failure before it retried as [verdict]
      says, then [f]. *)
@@ -1329,10 +1332,25 @@ module Make (A : R.API) = struct
       (fun d ->
         let queue = Queue.create () and ended = ref false and result = ref None and failed = ref None in
         let buf = Cstruct.create 65536 in
+        (* Resolved once [f] is done: a read still waiting then, in a fiber
+           that [f] did not cancel, stops, since closing the connection
+           would wait for it. *)
+        let stop, stopping = Eio.Promise.create () in
         (* A read that the idle timeout watches. *)
         let read () =
           reading := Some (Eio.Time.now clock);
-          Fun.protect ~finally:(fun () -> reading := None) (fun () -> Eio.Flow.single_read d.body buf)
+          Fun.protect
+            ~finally:(fun () -> reading := None)
+            (fun () ->
+              match
+                Eio.Fiber.first
+                  (fun () -> Some (Eio.Flow.single_read d.body buf))
+                  (fun () ->
+                    Eio.Promise.await stop;
+                    None)
+              with
+              | Some n -> n
+              | None -> raise Stream_closed)
         in
         let read_all () =
           let b = Buffer.create 4096 in
@@ -1407,7 +1425,11 @@ module Make (A : R.API) = struct
           | Some r -> r
           | None -> invalid_arg "Openapi_eio.with_stream: the result of a stream not read to its end"
         in
-        Fun.protect ~finally:(fun () -> closed := true) (fun () -> f { next; result }))
+        Fun.protect
+          ~finally:(fun () ->
+            closed := true;
+            Eio.Promise.resolve stopping ())
+          (fun () -> f { next; result }))
 
   let with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole
       (c : Client.t) make op f =

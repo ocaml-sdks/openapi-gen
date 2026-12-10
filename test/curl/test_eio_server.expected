@@ -27,6 +27,7 @@ with_stream, fails after the first item            Unexpected, requests: 1
 stream_with, fails before the first item, retried  sum 3, requests: 2
 run, a 503 to a GET, a verdict that fails it       Status 503, requests: 1
 with_stream, f done while next waits               returned, the connection closed
+with_stream, f done while next waits outside it    returned, the waiting next: None, the connection closed
 with_stream ~timeout:0.3, 0.6 s between two items  items 1 2
 stream_with ~timeout:0.3, an on_item of 0.6 s      sum 3
 with_stream ~timeout:0.3 ~whole, a body held 1 s   Transport

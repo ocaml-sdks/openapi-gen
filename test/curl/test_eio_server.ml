@@ -188,6 +188,28 @@ let () =
             "returned"))
   in
   line "with_stream, f done while next waits" (s ^ ", " ^ closed "eio-w4");
+  (* [f] done while a [next] waits in a fiber outside it, which it does
+     not cancel: that [next] gives None, and the connection is closed. *)
+  let started = Unix.gettimeofday () in
+  let late =
+    Eio.Switch.run (fun sw ->
+        let late, set = Eio.Promise.create () in
+        let s =
+          Openapi_eio.with_stream c sse (stream_op "/pause/eio-w5") (fun r ->
+              ignore (r.next ());
+              Eio.Fiber.fork ~sw (fun () ->
+                  Eio.Promise.resolve set
+                    (match r.next () with Some _ -> "an item?!" | None -> "None" | exception e -> Printexc.to_string e));
+              sleep 0.1;
+              "returned")
+        in
+        s ^ ", the waiting next: " ^ Eio.Promise.await late)
+  in
+  let took = Unix.gettimeofday () -. started in
+  (* The server sees the connection closed at its first write after the pause. *)
+  sleep 1.5;
+  line "with_stream, f done while next waits outside it"
+    (Printf.sprintf "%s%s, %s" late (if took < 1. then "" else " after the pause?!") (closed "eio-w5"));
   line "with_stream ~timeout:0.3, 0.6 s between two items"
     (try_ (fun () ->
          Openapi_eio.with_stream ~timeout:0.3 c sse (stream_op "/slow/eio-p1") (fun r ->
