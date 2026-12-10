@@ -563,3 +563,12 @@ Stream:
   an event longer than max_size (32): Unexpected, status 200, body 
   a line longer than max_size (32): Unexpected, status 200, body 
   events under max_size (32): items 1 2 3, stopped false; the same in chunks of 1 to 8 bytes: true
+  an event that does not decode, after two in its chunk: items 1 2, then Unexpected (an event)
+  a line that does not decode, after one in its chunk: items 1, then Unexpected (a line)
+  a whole event longer than max_size (32), in the chunk that ends the one before: items 1, then Unexpected (an event longer than 32 bytes)
+  an event longer than max_size (32), ended in its chunk: items 1, then Unexpected (an event longer than 32 bytes)
+  a line longer than max_size (32), ended in its chunk: items 1, then Unexpected (a line longer than 32 bytes)
+  a body that ends in an event, given: items 1 2, ended
+  a body that ends in an event, with ~partial:`Fail: items 1, then Unexpected (the body ended in the middle of an event)
+  [DONE] without its blank line, with ~partial:`Fail: items 1, ended
+  blank data, skipped: items 1, ended

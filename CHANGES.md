@@ -169,6 +169,9 @@ runners do.
   pieces. With `~whole`, a response that is not `text/event-stream` is
   decoded at once instead. `stream_with` is part of `CALLS`, and of bound
   clients.
+  An event or a line longer than `~max_size` (16 MiB) fails, and when
+  one fails, the items before it are given first. With
+  `~partial:`Fail`, a body that ends in the middle of an event fails.
 - `download` and `stream_with` take a `~deadline`, a time limit for the
   whole call: its retries, the wait for the response, and the body. Once
   it passes, the connection is closed, no more items are given, and the

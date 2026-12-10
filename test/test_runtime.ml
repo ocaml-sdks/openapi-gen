@@ -1492,3 +1492,44 @@ let () =
   fails "a line longer than max_size (32)" (fun () -> R.Stream.json_lines ~max_size:32 n) ("{\"n\":1}\n" ^ long);
   same "events under max_size (32)" (fun () -> R.Stream.sse_json ~max_size:32 n)
     "data: {\"n\":1}\n\ndata: {\"n\":2}\n\ndata: {\"n\":3}\n\n" (Printf.sprintf "stopped %b")
+
+(* Stream: errors as the runners see them, fed whole chunks with [feed ""]
+   after each: the items before an error first, then the error; the size
+   cap whatever the chunks hold; a body that ends in the middle of an
+   event. *)
+let () =
+  let n = Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish) in
+  let runner name make chunks =
+    let (d : _ R.Stream.t) = make () in
+    let items = ref [] in
+    let give l = items := !items @ l in
+    let show () = String.concat " " (List.map string_of_int !items) in
+    match
+      List.iter
+        (fun c ->
+          give (d.feed c);
+          give (d.feed ""))
+        chunks;
+      give (d.finish ());
+      d.result ()
+    with
+    | (_ : bool) -> Printf.printf "  %s: items %s, ended\n" name (show ())
+    | exception R.Error (R.Unexpected { reason; _ }) ->
+        let reason = match String.index_opt reason ':' with Some i -> String.sub reason 0 i | None -> reason in
+        Printf.printf "  %s: items %s, then Unexpected (%s)\n" name (show ()) reason
+  in
+  let lines () = R.Stream.map (fun () -> false) (R.Stream.json_lines ~max_size:32 n) in
+  let long = String.make 40 'x' in
+  runner "an event that does not decode, after two in its chunk" (fun () -> R.Stream.sse_json n)
+    [ "data: {\"n\":1}\n\ndata: {\"n\":2}\n\ndata: {\"n\":\"three\"}\n\ndata: {\"n\":4}\n\n" ];
+  runner "a line that does not decode, after one in its chunk" lines [ "{\"n\":1}\nnot JSON\n{\"n\":3}\n" ];
+  runner "a whole event longer than max_size (32), in the chunk that ends the one before" (fun () -> R.Stream.sse_json ~max_size:32 n)
+    [ "data: {\"n\":1}\n\ndata: " ^ long ^ "\n" ];
+  runner "an event longer than max_size (32), ended in its chunk" (fun () -> R.Stream.sse_json ~max_size:32 n)
+    [ "data: {\"n\":1}\n\ndata: " ^ long ^ "\n\ndata: {\"n\":3}\n\n" ];
+  runner "a line longer than max_size (32), ended in its chunk" lines [ "{\"n\":1}\n" ^ long ^ "\n{\"n\":3}\n" ];
+  runner "a body that ends in an event, given" (fun () -> R.Stream.sse_json n) [ "data: {\"n\":1}\n\ndata: {\"n\":2}" ];
+  runner "a body that ends in an event, with ~partial:`Fail" (fun () -> R.Stream.sse_json ~partial:`Fail n) [ "data: {\"n\":1}\n\ndata: {\"n\":2}" ];
+  runner "[DONE] without its blank line, with ~partial:`Fail" (fun () -> R.Stream.sse_json ~stop:"[DONE]" ~partial:`Fail n)
+    [ "data: {\"n\":1}\n\ndata: [DONE]" ];
+  runner "blank data, skipped" (fun () -> R.Stream.sse_json n) [ "data:   \n\ndata: {\"n\":1}\n\n" ]

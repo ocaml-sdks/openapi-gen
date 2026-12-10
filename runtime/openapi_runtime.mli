@@ -704,6 +704,11 @@ module Sse : sig
   (** [finish p] is the last event, when the stream ends without a blank
       line. *)
 
+  val pending : parser -> int
+  (** [pending p] is about the size in bytes of what [p] holds of the
+      event in progress: its data, and the line not yet ended. It bounds
+      the memory that a stream that never ends its event takes. *)
+
   val decode : 'a Jsont.t -> event -> ('a, string) result
   (** [decode codec e] decodes the data of [e] as JSON, with error messages
       on one line, as {!decode_json}. *)

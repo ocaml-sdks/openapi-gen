@@ -707,13 +707,16 @@ module Sse = struct
   type parser = {
     line : Buffer.t;
     mutable data : string list;
+    mutable size : int;  (** the bytes of [data], with a newline after each line *)
     mutable event : string option;
     mutable id : string option;
     mutable pending_cr : bool;
     mutable started : bool;  (** past the stream's first bytes (and a BOM) *)
   }
 
-  let parser () = { line = Buffer.create 256; data = []; event = None; id = None; pending_cr = false; started = false }
+  let pending p = p.size + Buffer.length p.line
+
+  let parser () = { line = Buffer.create 256; data = []; size = 0; event = None; id = None; pending_cr = false; started = false }
 
   (* A blank line ends an event; one without data is dropped. *)
   let dispatch p out =
@@ -723,6 +726,7 @@ module Sse = struct
       | lines -> { event = p.event; data = String.concat "\n" (List.rev lines); id = p.id } :: out
     in
     p.data <- [];
+    p.size <- 0;
     p.event <- None;
     out
 
@@ -738,7 +742,9 @@ module Sse = struct
             (String.sub line 0 i, String.sub line start (String.length line - start))
       in
       (match field with
-      | "data" -> p.data <- value :: p.data
+      | "data" ->
+          p.data <- value :: p.data;
+          p.size <- p.size + String.length value + 1
       | "event" -> p.event <- Some value
       | "id" -> p.id <- Some value
       | _ -> ());

@@ -1276,6 +1276,8 @@ module Make (A : R.API) = struct
               match Eio.Flow.single_read d.body buf with
               | n ->
                   List.iter on_item (s.feed (Cstruct.to_string ~len:n buf));
+                  (* An error that came after the items, at once. *)
+                  List.iter on_item (s.feed "");
                   loop ()
               | exception End_of_file -> ()
             in

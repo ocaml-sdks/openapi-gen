@@ -964,7 +964,10 @@ module Make (A : R.API) = struct
             | _ ->
                 Lwt.bind (Lwt.wrap make) (fun (s : _ R.Stream.t) ->
                     let items l = Lwt_list.iter_s on_item l in
-                    Lwt.bind (Lwt_stream.iter_s (fun chunk -> Lwt.bind (Lwt.wrap1 s.feed chunk) items) d.body) (fun () ->
+                    (* [feed ""], once a chunk's items are given: an error
+                       that came after them, at once. *)
+                    let chunk c = Lwt.bind (Lwt.bind (Lwt.wrap1 s.feed c) items) (fun () -> Lwt.bind (Lwt.wrap1 s.feed "") items) in
+                    Lwt.bind (Lwt_stream.iter_s chunk d.body) (fun () ->
                         Lwt.bind (Lwt.bind (Lwt.wrap s.finish) items) (fun () -> Lwt.wrap s.result))))
           (fun () ->
             d.close ();

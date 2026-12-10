@@ -698,7 +698,9 @@ module Stream : sig
     feed : string -> 'item list;
         (** [feed chunk] is the items that [chunk], the next piece of the
             body, completes. A chunk may end anywhere, even within an
-            item. *)
+            item. The runners also call [feed ""] after giving a chunk's
+            items, so that a decoder that keeps an error until those
+            items are given can raise it then. *)
     finish : unit -> 'item list;
         (** [finish ()] is the last items, once the body has ended, such as
             a last line without its newline. *)
@@ -719,23 +721,38 @@ module Stream : sig
   (** 16 MiB: the longest event or line that the decoders below accept by
       default. *)
 
-  val sse : ?stop:string -> ?max_size:int -> (Openapi_runtime.Sse.event -> 'item option) -> ('item, bool) t
+  val sse :
+    ?stop:string ->
+    ?max_size:int ->
+    ?partial:[ `Give | `Fail ] ->
+    (Openapi_runtime.Sse.event -> 'item option) ->
+    ('item, bool) t
   (** [sse item] cuts the body into server-sent events
       ({!Openapi_runtime.Sse}), and gives those that [item] keeps. Lines
       may end with LF, CRLF or CR, comments and a byte order mark are
-      skipped, and an event's [data:] lines are joined with newlines. A
-      last event that the body ends without a blank line is given too.
+      skipped, and an event's [data:] lines are joined with newlines.
+
       With [stop], an event whose data is [stop], such as OpenAI's
       [[DONE]], ends the stream: it is not given to [item], nor is
       anything after it. The result is whether [stop] came, false without
-      [stop]. An event longer than [max_size] bytes
-      ({!default_max_size}), such as from a server that never ends it,
-      raises {!Error}. *)
+      [stop].
 
-  val sse_json : ?stop:string -> ?max_size:int -> 'a Jsont.t -> ('a, bool) t
+      A last event that the body ends without a blank line is given, or,
+      with [~partial:`Fail], raises {!Error}: for an API that always ends
+      its events, a body that stops in the middle of one has been cut.
+      An event longer than [max_size] bytes ({!default_max_size}), such
+      as from a server that never ends it, raises {!Error}.
+
+      When [item] raises, or an event is too long, the items before it
+      in the chunk are given first: the error is kept for the next call
+      to [feed], [finish] or [result]. The runners call [feed ""] once
+      they have given a chunk's items, which raises it at once. *)
+
+  val sse_json : ?stop:string -> ?max_size:int -> ?partial:[ `Give | `Fail ] -> 'a Jsont.t -> ('a, bool) t
   (** [sse_json codec] is {!sse} with each event's data decoded with
-      [codec]. An event with empty data, which a lone [data:] line makes,
-      is skipped. Data that does not decode raises {!Error}.
+      [codec]. An event whose data is empty or blank, which a lone
+      [data:] line makes, is skipped. Data that does not decode raises
+      {!Error}.
 
       An API that reports an error in the middle of a stream, as an event
       of its own, can decode its events to a variant, and raise from
@@ -746,7 +763,8 @@ module Stream : sig
       [codec], as JSON Lines: a line may end with LF or CRLF, blank lines
       are skipped, and the last line need not end with a newline. A line
       that does not decode, or that is longer than [max_size] bytes
-      ({!default_max_size}), raises {!Error}. *)
+      ({!default_max_size}), raises {!Error}, once the items before it
+      have been given, as with {!sse}. *)
 
   val map : ('r -> 's) -> ('i, 'r) t -> ('i, 's) t
   (** [map f d] is [d] with its result changed by [f]. *)

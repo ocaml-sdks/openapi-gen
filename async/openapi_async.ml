@@ -939,7 +939,9 @@ module Make (A : R.API) = struct
         | _ ->
             let (s : _ R.Stream.t) = make () in
             let items l = Deferred.List.iter ~how:`Sequential l ~f:on_item in
-            Pipe.iter d.body ~f:(fun chunk -> items (s.feed chunk)) >>= fun () ->
+            (* [feed ""], once a chunk's items are given: an error that came
+               after them, at once. *)
+            Pipe.iter d.body ~f:(fun chunk -> items (s.feed chunk) >>= fun () -> items (s.feed "")) >>= fun () ->
             transferred () >>= fun () ->
             items (s.finish ()) >>| fun () -> s.result ())
 
