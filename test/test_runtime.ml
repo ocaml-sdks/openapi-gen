@@ -1635,7 +1635,44 @@ let () =
   case "the server's delay, 5 s" [ Busy 5. ];
   case "the server's delay, 120 s, over max_retry_after" [ Busy 120. ];
   case "max_elapsed 10 s, delays of 4 s" ~retry:(R.Retry.make ~max_retries:5 ~max_elapsed:10. ())
-    [ Busy 4.; Busy 4.; Busy 4.; Busy 4. ]
+    [ Busy 4.; Busy 4.; Busy 4.; Busy 4. ];
+  (* [progress]: a failure that made progress restarts the count and the
+     budget. *)
+  let progressed = function Performed _ -> true | _ -> false in
+  let seen = ref [] in
+  let run_progress name ?(retry = R.Retry.default) failures =
+    clock := 0.;
+    slept := [];
+    seen := [];
+    let outcome =
+      match
+        Retries.run ~idempotent:true ~progress:progressed ~classify ~retry ~sleep ~now
+          ~on_retry:(fun ~attempt ~delay:_ _ -> seen := attempt :: !seen)
+          (fun ~attempt:_ ~time_left ->
+            let n = List.length !slept in
+            match List.nth_opt failures n with
+            | Some e ->
+                clock := !clock +. 3.;
+                ignore time_left;
+                raise e
+            | None -> "ok")
+      with
+      | v -> v
+      | exception e -> "failed, " ^ Printexc.to_string e
+    in
+    Printf.printf "  %s: %s; retries after attempts %s\n" name outcome
+      (String.concat " " (List.rev_map string_of_int !seen))
+  in
+  run_progress "progress twice, then 2 transient failures"
+    [ Transient "a"; Performed "b"; Transient "c"; Performed "d"; Transient "e"; Transient "f" ];
+  run_progress "progress, then 3 transient failures"
+    [ Performed "a"; Transient "b"; Transient "c"; Transient "d" ];
+  run_progress "max_elapsed 10 s, attempts of 3 s, progress each time"
+    ~retry:(R.Retry.make ~max_retries:2 ~max_elapsed:10. ())
+    [ Performed "a"; Performed "b"; Performed "c"; Performed "d"; Performed "e" ];
+  run_progress "max_elapsed 10 s, attempts of 3 s, no progress"
+    ~retry:(R.Retry.make ~max_retries:5 ~max_elapsed:10. ())
+    [ Busy 0.5; Busy 0.5; Busy 0.5; Busy 0.5; Busy 0.5 ]
 
 let () =
   print_endline "Stream_reader.with_retries:";
@@ -1694,4 +1731,25 @@ let () =
       kept := Some r;
       [])
     [ `Body [ Some "data: {\"n\":1}\n\ndata: {\"n\":2}\n\n" ] ];
-  Printf.printf "  next on it: %s\n" (match Reader.next (Option.get !kept) with None -> "None" | Some _ -> "an item?!")
+  Printf.printf "  next on it: %s\n" (match Reader.next (Option.get !kept) with None -> "None" | Some _ -> "an item?!");
+  (* With [~close:false], the reader reads on after [f]. *)
+  let tried = ref 0 in
+  let r =
+    Reader.with_retries ~close:false ~classify ~retry:R.Retry.none ~sleep:ignore ~now:(fun () -> 0.)
+      ~attempt:(fun ~attempt:_ ~time_left:_ k ->
+        incr tried;
+        let rest = ref [ "data: {\"n\":1}\n\n"; "data: {\"n\":2}\n\n" ] in
+        k (fun () ->
+            match !rest with
+            | [] -> None
+            | p :: tl ->
+                rest := tl;
+                Some p))
+      (fun () -> R.Stream.sse_json n)
+      Fun.id
+  in
+  let a = Reader.next r in
+  let b = Reader.next r in
+  let c = Reader.next r in
+  let show = function Some i -> string_of_int i | None -> "None" in
+  Printf.printf "  ~close:false, next after f: %s %s %s; attempts %d\n" (show a) (show b) (show c) !tried

@@ -589,6 +589,10 @@ Retry_loop:
   the server's delay, 5 s: ok; attempts 2, waits 1; time left - -
   the server's delay, 120 s, over max_retry_after: failed with the same exception, Busy 120; attempts 1, waits 0; time left -
   max_elapsed 10 s, delays of 4 s: failed with the same exception, Busy 4; attempts 3, waits 2; time left 10 6 2
+  progress twice, then 2 transient failures: failed, Transient "f"; retries after attempts 1 1 2 1 2
+  progress, then 3 transient failures: failed, Transient "c"; retries after attempts 1 2
+  max_elapsed 10 s, attempts of 3 s, progress each time: ok; retries after attempts 1 1 1 1 1
+  max_elapsed 10 s, attempts of 3 s, no progress: failed, Busy 0.5; retries after attempts 1 2
 Stream_reader.with_retries:
   the request fails, then the stream comes: items 1; attempts 2
   an event that does not decode first, retried: items 1 2; attempts 2
@@ -600,3 +604,4 @@ Stream_reader.with_retries:
   f stops early; next once closed: items 7; attempts 1
   the reader kept after f: items ; attempts 1
   next on it: None
+  ~close:false, next after f: 1 2 None; attempts 1

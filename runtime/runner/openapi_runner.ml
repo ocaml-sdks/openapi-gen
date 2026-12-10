@@ -1580,21 +1580,23 @@ module type IO = sig
 end
 
 module Retry_loop (M : IO) = struct
-  let run ?(rules = Retry.default_rules) ?(idempotent = false) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~classify ~retry ~sleep
-      ~now f =
-    let started = now () in
-    let time_left () = Option.map (fun b -> b -. (now () -. started)) retry.Retry.max_elapsed in
-    let rec go attempt =
+  let run ?(rules = Retry.default_rules) ?(idempotent = false) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ())
+      ?(progress = fun _ -> false) ~classify ~retry ~sleep ~now f =
+    let time_left started = Option.map (fun b -> b -. (now () -. started)) retry.Retry.max_elapsed in
+    let rec go ~started attempt =
       M.catch
-        (fun () -> f ~attempt ~time_left:(time_left ()))
+        (fun () -> f ~attempt ~time_left:(time_left started))
         (fun e ->
-          match Retry.decide_within retry rules ~idempotent ~attempt ~time_left:(time_left ()) (classify e) with
+          (* After progress, the failed attempt counts as the first, and the
+             budget starts again. *)
+          let attempt, started = if progress e then (1, now ()) else (attempt, started) in
+          match Retry.decide_within retry rules ~idempotent ~attempt ~time_left:(time_left started) (classify e) with
           | Some delay ->
               on_retry ~attempt ~delay e;
-              M.bind (sleep delay) (fun () -> go (attempt + 1))
+              M.bind (sleep delay) (fun () -> go ~started (attempt + 1))
           | None -> M.fail e)
     in
-    go 1
+    go ~started:(now ()) 1
 end
 
 module Stream_reader (M : IO) = struct
@@ -1687,7 +1689,8 @@ module Stream_reader (M : IO) = struct
 
   module Loop = Retry_loop (M)
 
-  let with_retries ?rules ?idempotent ?on_retry ~classify ~retry ~sleep ~now ~attempt make_decoder f =
+  let with_retries ?rules ?idempotent ?on_retry ?(close = true) ~classify ~retry ~sleep ~now ~attempt make_decoder f =
+    let close st = if close then st.closed <- true in
     (* Once [f] has the reader, its failure is the call's, as it is. *)
     let given = ref false in
     let classify e = if !given then Retry.Fail else classify e in

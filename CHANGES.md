@@ -195,7 +195,10 @@ runners do.
   item by item. An SDK's own runner can use it too, with
   `Stream_reader.with_retries`, which retries until the first item, and
   `Openapi_runner.Retry_loop` retries any attempt with a `Retry.t`
-  policy and a function that classifies its exceptions.
+  policy and a function that classifies its exceptions; with
+  `~progress`, a failure that made progress, such as part of a download,
+  restarts the count and the budget. `Retry.decide_within` is how the
+  runners decide.
 - Every call that retries takes a `~verdict`, which changes how the
   call's failures are retried: it gets the error and the API's verdict,
   and gives the verdict to apply, such as to retry a `503` of a `POST`

@@ -535,6 +535,13 @@ module Retry : sig
       is not idempotent; and when the server's delay or the rate limit's
       minimum delay is longer than [max_retry_after]. *)
 
+  val decide_within :
+    t -> rules -> idempotent:bool -> attempt:int -> time_left:float option -> verdict -> float option
+  (** [decide_within policy rules ~idempotent ~attempt ~time_left verdict]
+      is {!decide}'s delay, if the next attempt then starts within
+      [time_left], what is left of the call's [max_elapsed] ([None]
+      without it), and [None] otherwise: how the runners decide. *)
+
   val retry_after : ?now:float -> (string * string) list -> float option
   (** [retry_after headers] is the delay the server asks for, in seconds:
       [retry-after-ms], in milliseconds, or else [Retry-After], in seconds
@@ -1103,6 +1110,7 @@ module Retry_loop (M : IO) : sig
     ?rules:Retry.rules ->
     ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> exn -> unit) ->
+    ?progress:(exn -> bool) ->
     classify:(exn -> Retry.verdict) ->
     retry:Retry.t ->
     sleep:(float -> unit M.t) ->
@@ -1123,7 +1131,19 @@ module Retry_loop (M : IO) : sig
       the minimum delay after a rate limit, from its [rate_limit_delay]
       ({!Retry.default_rules} by default). [on_retry] is called before
       each wait, with the attempt that failed, counted from 1. [now] is
-      the current time, in seconds. *)
+      the current time, in seconds.
+
+      [progress e], false by default, is whether the attempt that failed
+      with [e] made progress, such as a download that read part of its
+      body, to go on from where it stopped: the failed attempt then
+      counts as the first, and the retry waits as after it, with the
+      whole of [max_elapsed] again.
+
+      A [Retry] verdict waits as the server asked, or else with backoff,
+      while a [Rate_limit] without a delay waits a minimum delay that
+      doubles at each attempt ({!Retry.verdict}): to keep a backoff, an
+      SDK's [classify] gives [Retry { delay = None; safe = true }] for a
+      failure that was not performed. *)
 end
 
 (** The reading of a streamed body, written once for every runner over its
@@ -1196,6 +1216,7 @@ module Stream_reader (M : IO) : sig
     ?rules:Retry.rules ->
     ?idempotent:bool ->
     ?on_retry:(attempt:int -> delay:float -> exn -> unit) ->
+    ?close:bool ->
     classify:(exn -> Retry.verdict) ->
     retry:Retry.t ->
     sleep:(float -> unit M.t) ->
@@ -1213,7 +1234,10 @@ module Stream_reader (M : IO) : sig
       until [k] is done. It fails as the request does, such as with an
       error status. [with_retries] reads the body with a new decoder,
       [make ()], up to the first item ({!first}), then gives the reader
-      to [f], and closes it once [f] is done.
+      to [f], and closes it once [f] is done ({!close}). With
+      [~close:false], it leaves the reader open: a [next] after [f] reads
+      on, with whatever the connection gives then, such as an error once
+      [attempt] has let it go.
 
       A failure before [f] has the reader, of the attempt or of the
       decoder, is retried as {!Retry_loop.run} does, with the same
