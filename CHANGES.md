@@ -160,6 +160,15 @@ runners do.
   it, with `?no_response` to say which of its exceptions mean that no
   response came, so that they end a poll past its deadline with
   `Poll_timeout`. `poll` is part of `CALLS`, and of bound clients.
+- `stream_with` reads a response as it comes, with a decoder
+  (`Openapi_runner.Stream`) that cuts the body into items, given to
+  `~on_item` as they come, and builds a result from them: server-sent
+  events, typed with a codec and ended by a stop marker such as OpenAI's
+  `[DONE]` (`Stream.sse_json`), or JSON Lines (`Stream.json_lines`), or
+  an SDK's own decoder, such as one that rebuilds a message from its
+  pieces. With `~whole`, a response that is not `text/event-stream` is
+  decoded at once instead. `stream_with` is part of `CALLS`, and of bound
+  clients.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens

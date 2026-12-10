@@ -30,3 +30,11 @@ poll, an answer in hand, then done-2               done at request 2
 poll, a request past the deadline (2 s, 0.3 s)     Poll_timeout /jobs/lwt/slow
 poll, retries and a deadline (2 s, 0.3 s)          Poll_timeout, no retry after it: true
 poll, cancelled while it sleeps                    Canceled, at once: true
+stream, events up to [DONE]                        items 1 2, sum 3, stopped true
+stream, a whole answer (~whole)                    items none, sum 42, stopped false
+stream, events, with ~whole                        items 1 2, sum 3, stopped true
+stream, JSON Lines                                 items 1 2 3, sum 6
+stream, data that does not decode                  Unexpected, status 200
+stream, a 404                                      Status 404
+stream, on_item fails                              Failure on_item
+stream of a bound client                           items 1 2, sum 3, stopped true

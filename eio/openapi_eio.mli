@@ -167,6 +167,51 @@ module type CALLS = sig
       [Poll_timeout] too. Cancelling the fiber stops the waiting, not the job.
 
       The other arguments are as for {!val-run}, for each request. *)
+
+  val stream_with :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    ?on_item:('i -> unit) ->
+    ?whole:('a -> 'r) ->
+    client ->
+    (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+    'a Openapi_runtime.op ->
+    'r
+  (** [stream_with client decoder op] sends [op] and reads its response as it
+      comes, such as server-sent events or JSON Lines. [decoder ()] makes
+      a decoder ({!Openapi_runner.Stream}), which cuts the body into items,
+      each given to [on_item] as it comes, and [stream_with] gives the
+      decoder's result once the body has ended.
+
+      With [whole], a response that is not [text/event-stream], such as a
+      message asked for without streaming, is decoded at once as [op]
+      describes, and its result is [whole] of that; no item is given.
+
+      A response that is not a 2xx fails with
+      {!Openapi_runner.exception-Error}, as the runner's [download] does,
+      whatever its content type, and the decoder sees nothing of it. The
+      media type is compared without its parameters, in any case.
+
+      Retries apply only until the response's status and headers arrive,
+      so that no item is given twice. Once the body has started, a
+      failure fails [stream_with] and is not retried, and the body is closed:
+      a body that breaks off is a [Transport] error, not an end, and the
+      decoder's [finish] is not called. The decoder gets the next piece of
+      the body once [on_item] has returned for the items before it.
+
+      To stop early, such as when a reader no longer wants the rest of an
+      answer, raise from [on_item]: the body is closed, and [stream_with]
+      fails with that exception. Cancelling the fiber closes it too.
+
+      [timeout] applies to inactivity, as for [download]: the stream may
+      last as long as it keeps moving. The other arguments are as for
+      {!val-run}. *)
 end
 
 (** Getting the pages of a paginated list. *)
@@ -671,6 +716,21 @@ module type S = sig
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
       'b;  (** {!val-poll} *)
+    stream_with :
+      'a 'i 'r.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      ?on_item:('i -> unit) ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      'r;  (** {!val-stream_with} *)
     upload : 'a.
       ?timeout:float ->
       ?content_type:string ->

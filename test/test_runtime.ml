@@ -1442,3 +1442,53 @@ let () =
     (failed 140.2 (R.Unexpected { status = 404; reason = "Not Found"; body = "" }));
   Printf.printf "  no deadline: %s\n"
     (Format.asprintf "%a" R.pp_error (R.Poll.failed ~started:100. ~now:1000. ~path:"/jobs/1" (R.Transport "timed out")))
+
+(* Stream: the same items and result whatever the chunks, cut at every
+   byte; the stop marker, and nothing read after it; JSON Lines with CRLF,
+   blank lines and a last line without a newline; fold and map. *)
+let () =
+  print_endline "Stream:";
+  let n = Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish) in
+  let run make body ~cut =
+    let (d : _ R.Stream.t) = make () in
+    let items = ref [] in
+    let rec go i =
+      if i < String.length body then (
+        let len = min cut (String.length body - i) in
+        items := !items @ d.feed (String.sub body i len);
+        go (i + len))
+    in
+    go 0;
+    items := !items @ d.finish ();
+    (!items, d.result ())
+  in
+  let same name make body show =
+    let whole = run make body ~cut:max_int in
+    let all_cuts = List.for_all (fun cut -> run make body ~cut = whole) (List.init 8 (fun i -> i + 1)) in
+    let items, result = whole in
+    Printf.printf "  %s: items %s, %s; the same in chunks of 1 to 8 bytes: %b\n" name
+      (String.concat " " (List.map string_of_int items))
+      (show result) all_cuts
+  in
+  let sse = "data: {\"n\":1}\r\n\r\nevent: two\ndata: {\"n\":2}\n\n: a comment\n\ndata: [DONE]\n\ndata: {\"n\":100}\n\n" in
+  same "events up to [DONE]" (fun () -> R.Stream.sse_json ~stop:"[DONE]" n) sse (Printf.sprintf "stopped %b");
+  same "events without a stop marker" (fun () -> R.Stream.sse_json n) "data: {\"n\":1}\n\ndata: {\"n\":2}" (Printf.sprintf "stopped %b");
+  same "events kept by a function" (fun () ->
+      R.Stream.sse ~stop:"[DONE]" (fun e -> if e.event = Some "two" then None else Some (String.length e.data)))
+    sse (Printf.sprintf "stopped %b");
+  same "JSON Lines" (fun () -> R.Stream.json_lines n) "{\"n\":1}\r\n\n{\"n\":2}\n  \n{\"n\":3}" (fun () -> "()");
+  same "fold, then map" (fun () -> R.Stream.map (fun (s, ()) -> s * 10) (R.Stream.fold ( + ) 0 (R.Stream.json_lines n)))
+    "{\"n\":1}\n{\"n\":2}\n" string_of_int;
+  let fails name make body =
+    match run make body ~cut:3 with
+    | _ -> Printf.printf "  %s: no error?!\n" name
+    | exception R.Error (R.Unexpected { status; body; _ }) -> Printf.printf "  %s: Unexpected, status %d, body %s\n" name status body
+  in
+  fails "an event that does not decode" (fun () -> R.Stream.sse_json ~stop:"[DONE]" n) "event: x\ndata: {\"n\":\"one\"}\n\n";
+  fails "a line that does not decode" (fun () -> R.Stream.json_lines n) "{\"n\":1}\nnot JSON\n";
+  same "a lone data: line, skipped" (fun () -> R.Stream.sse_json n) "data:\n\ndata: {\"n\":5}\n\n" (Printf.sprintf "stopped %b");
+  let long = String.make 40 'x' in
+  fails "an event longer than max_size (32)" (fun () -> R.Stream.sse_json ~max_size:32 n) ("data: " ^ long);
+  fails "a line longer than max_size (32)" (fun () -> R.Stream.json_lines ~max_size:32 n) ("{\"n\":1}\n" ^ long);
+  same "events under max_size (32)" (fun () -> R.Stream.sse_json ~max_size:32 n)
+    "data: {\"n\":1}\n\ndata: {\"n\":2}\n\ndata: {\"n\":3}\n\n" (Printf.sprintf "stopped %b")

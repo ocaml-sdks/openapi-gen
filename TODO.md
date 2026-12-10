@@ -37,9 +37,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   - HTTP/3 as an option, where libcurl has it.
 
   Pacing already caps how many requests are in flight, as GitHub needs.
-- **JSON Lines**: a decoder of one JSON value per line, next to
-  `Openapi_runtime.Sse`, and its helper in the runners. It is in the
-  Anthropic SDK today (`Anthropic_batch`), for a batch's results.
 - **Bodies in the logs**: a `trace` level (`NAME_LOG=trace`) that also
   prints the request and response bodies, cut at a few KB, for debugging.
   Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it

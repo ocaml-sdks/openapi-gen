@@ -66,6 +66,63 @@ let job path =
 let quick = { R.Poll.initial = 0.01; multiplier = 1.; max_delay = 0.01 }
 let ready (n, d) = if d then Some n else None
 
+(* Streams: events up to [DONE], a whole answer with ~whole, JSON Lines,
+   data that does not decode, a 404, an on_item that fails, a bound
+   client. *)
+let n_codec = Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish)
+let stream_op path = R.make ~meth:`GET ~path ~response:(R.Json n_codec) ()
+let summed d () = R.Stream.fold ( + ) 0 (d ())
+
+let stream_case name f =
+  Lwt.catch
+    (fun () ->
+      let seen = ref [] in
+      let* r = f (fun n -> seen := n :: !seen; Lwt.return ()) in
+      let items = if !seen = [] then "none" else String.concat " " (List.rev_map string_of_int !seen) in
+      Printf.printf "%-50s items %s, %s\n%!" name items r;
+      Lwt.return ())
+    (function
+      | R.Error (R.Unexpected { status; _ }) -> Lwt.return (Printf.printf "%-50s Unexpected, status %d\n%!" name status)
+      | R.Error (R.Status { status; _ }) -> Lwt.return (Printf.printf "%-50s Status %d\n%!" name status)
+      | Failure m -> Lwt.return (Printf.printf "%-50s Failure %s\n%!" name m)
+      | e -> Lwt.fail e)
+
+let stream_cases () =
+  let c = Openapi_lwt.Client.make ~base_url auth in
+  let sum (s, stopped) = Printf.sprintf "sum %d, stopped %b" s stopped in
+  let sse () = R.Stream.sse_json ~stop:"[DONE]" n_codec in
+  let* () =
+    stream_case "stream, events up to [DONE]" (fun on_item ->
+        Lwt.map sum (Openapi_lwt.stream_with ~on_item c (summed sse) (stream_op "/stream/sse")))
+  in
+  let* () =
+    stream_case "stream, a whole answer (~whole)" (fun on_item ->
+        Lwt.map sum (Openapi_lwt.stream_with ~on_item ~whole:(fun n -> (n, false)) c (summed sse) (stream_op "/stream/whole")))
+  in
+  let* () =
+    stream_case "stream, events, with ~whole" (fun on_item ->
+        Lwt.map sum (Openapi_lwt.stream_with ~on_item ~whole:(fun n -> (n, false)) c (summed sse) (stream_op "/stream/sse")))
+  in
+  let* () =
+    stream_case "stream, JSON Lines" (fun on_item ->
+        Lwt.map
+          (fun (s, ()) -> Printf.sprintf "sum %d" s)
+          (Openapi_lwt.stream_with ~on_item c (summed (fun () -> R.Stream.json_lines n_codec)) (stream_op "/stream/lines")))
+  in
+  let* () =
+    stream_case "stream, data that does not decode" (fun on_item ->
+        Lwt.map sum (Openapi_lwt.stream_with ~on_item c (summed sse) (stream_op "/stream/bad")))
+  in
+  let* () =
+    stream_case "stream, a 404" (fun on_item -> Lwt.map sum (Openapi_lwt.stream_with ~on_item c (summed sse) (stream_op "/stream/no")))
+  in
+  let* () =
+    stream_case "stream, on_item fails" (fun _ ->
+        Lwt.map sum (Openapi_lwt.stream_with ~on_item:(fun _ -> failwith "on_item") c (summed sse) (stream_op "/stream/sse")))
+  in
+  stream_case "stream of a bound client" (fun on_item ->
+      Lwt.map sum ((Openapi_lwt.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse")))
+
 let poll_cases () =
   let c = Openapi_lwt.Client.make ~base_url auth in
   let* n = Openapi_lwt.poll ~backoff:quick c ready (job "/jobs/lwt/done-3") in
@@ -209,4 +266,5 @@ let () =
            Lwt.map ignore (Cloudflare.upload ~length:3 client (Lwt_stream.of_list [ "abc" ]) (op `PUT)))
      in
      let* () = pages_cases () in
-     poll_cases ())
+     let* () = poll_cases () in
+     stream_cases ())

@@ -75,6 +75,64 @@ let job path =
 let quick = { R.Poll.initial = 0.01; multiplier = 1.; max_delay = 0.01 }
 let ready (n, d) = if d then Some n else None
 
+(* Streams, as in test_lwt_curl. *)
+let n_codec = Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish)
+let stream_op path = R.make ~meth:`GET ~path ~response:(R.Json n_codec) ()
+let summed d () = R.Stream.fold ( + ) 0 (d ())
+
+let stream_case name f =
+  let seen = ref [] in
+  let* r =
+    Monitor.try_with ~extract_exn:true (fun () ->
+        f (fun n ->
+            seen := n :: !seen;
+            return ()))
+  in
+  (match r with
+  | Ok r ->
+      let items = if !seen = [] then "none" else String.concat " " (List.rev_map string_of_int !seen) in
+      Printf.printf "%-50s items %s, %s\n%!" name items r
+  | Error (R.Error (R.Unexpected { status; _ })) -> Printf.printf "%-50s Unexpected, status %d\n%!" name status
+  | Error (R.Error (R.Status { status; _ })) -> Printf.printf "%-50s Status %d\n%!" name status
+  | Error (Failure m) -> Printf.printf "%-50s Failure %s\n%!" name m
+  | Error e -> raise e);
+  return ()
+
+let stream_cases () =
+  let c = Openapi_async.Client.make ~base_url auth in
+  let sum (s, stopped) = Printf.sprintf "sum %d, stopped %b" s stopped in
+  let sse () = R.Stream.sse_json ~stop:"[DONE]" n_codec in
+  let* () =
+    stream_case "stream, events up to [DONE]" (fun on_item ->
+        Openapi_async.stream_with ~on_item c (summed sse) (stream_op "/stream/sse") >>| sum)
+  in
+  let* () =
+    stream_case "stream, a whole answer (~whole)" (fun on_item ->
+        Openapi_async.stream_with ~on_item ~whole:(fun n -> (n, false)) c (summed sse) (stream_op "/stream/whole") >>| sum)
+  in
+  let* () =
+    stream_case "stream, events, with ~whole" (fun on_item ->
+        Openapi_async.stream_with ~on_item ~whole:(fun n -> (n, false)) c (summed sse) (stream_op "/stream/sse") >>| sum)
+  in
+  let* () =
+    stream_case "stream, JSON Lines" (fun on_item ->
+        Openapi_async.stream_with ~on_item c (summed (fun () -> R.Stream.json_lines n_codec)) (stream_op "/stream/lines")
+        >>| fun (s, ()) -> Printf.sprintf "sum %d" s)
+  in
+  let* () =
+    stream_case "stream, data that does not decode" (fun on_item ->
+        Openapi_async.stream_with ~on_item c (summed sse) (stream_op "/stream/bad") >>| sum)
+  in
+  let* () =
+    stream_case "stream, a 404" (fun on_item -> Openapi_async.stream_with ~on_item c (summed sse) (stream_op "/stream/no") >>| sum)
+  in
+  let* () =
+    stream_case "stream, on_item fails" (fun _ ->
+        Openapi_async.stream_with ~on_item:(fun _ -> failwith "on_item") c (summed sse) (stream_op "/stream/sse") >>| sum)
+  in
+  stream_case "stream of a bound client" (fun on_item ->
+      (Openapi_async.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse") >>| sum)
+
 let poll_cases () =
   let c = Openapi_async.Client.make ~base_url auth in
   let* n = Openapi_async.poll ~backoff:quick c ready (job "/jobs/async/done-3") in
@@ -177,6 +235,7 @@ let main () =
      in
      let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
      let* () = pages_cases () in
-     poll_cases ()
+     let* () = poll_cases () in
+     stream_cases ()
 
 let () = Async_unix.Thread_safe.block_on_async_exn main

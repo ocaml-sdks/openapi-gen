@@ -800,6 +800,22 @@ module type CALLS = sig
     ('a -> 'b option) ->
     'a Openapi_runtime.op ->
     'b
+
+  val stream_with :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    ?on_item:('i -> unit) ->
+    ?whole:('a -> 'r) ->
+    client ->
+    (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+    'a Openapi_runtime.op ->
+    'r
 end
 
 module type PAGES = sig
@@ -1062,6 +1078,21 @@ module type S = sig
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
       'b;
+    stream_with :
+      'a 'i 'r.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      ?on_item:('i -> unit) ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      'r;
     upload : 'a.
       ?timeout:float ->
       ?content_type:string ->
@@ -1190,6 +1221,36 @@ module Make (A : R.API) = struct
       ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
       ~auth:(Client.auth c credentials) c.conn (Client.client_op c op) f
 
+  (* Whether a response is server-sent events, for [stream_with]'s [whole]. *)
+  let event_stream headers =
+    List.exists
+      (fun (k, v) ->
+        String.lowercase_ascii k = "content-type"
+        && String.starts_with ~prefix:"text/event-stream" (String.lowercase_ascii (String.trim v)))
+      headers
+
+  let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?(on_item = ignore)
+      ?whole c make op =
+    download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op (fun d ->
+        match whole with
+        | Some whole when not (event_stream d.headers) -> (
+            match R.of_http ~headers:d.headers op ~status:d.status (Eio.Flow.read_all d.body) with
+            | Ok v -> whole v
+            | Error e -> raise (Error e))
+        | _ ->
+            let (s : _ R.Stream.t) = make () in
+            let buf = Cstruct.create 65536 in
+            let rec loop () =
+              match Eio.Flow.single_read d.body buf with
+              | n ->
+                  List.iter on_item (s.feed (Cstruct.to_string ~len:n buf));
+                  loop ()
+              | exception End_of_file -> ()
+            in
+            loop ();
+            List.iter on_item (s.finish ());
+            s.result ())
+
   let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) (c : Client.t) source op =
     upload_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ?content_type ?length ?headers ?on_response
       ~limiter:c.limiter
@@ -1308,6 +1369,21 @@ module Make (A : R.API) = struct
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
       'b;
+    stream_with :
+      'a 'i 'r.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      ?on_item:('i -> unit) ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      'r;
     upload : 'a.
       ?timeout:float ->
       ?content_type:string ->
@@ -1334,6 +1410,10 @@ module Make (A : R.API) = struct
              ?backoff ?first ready op ->
           poll ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
             ?min_timeout ?backoff ?first c ready op);
+      stream_with =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole make op ->
+          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole c make
+            op);
       upload =
         (fun ?timeout ?content_type ?length ?headers ?on_response ?credentials source op ->
           upload ?timeout ?content_type ?length ?headers ?on_response ?credentials c source op);

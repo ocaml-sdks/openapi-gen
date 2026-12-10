@@ -444,6 +444,22 @@ module type CALLS = sig
     ('a -> 'b option) ->
     'a Openapi_runtime.op ->
     'b Lwt.t
+
+  val stream_with :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?credentials:bool ->
+    ?on_item:('i -> unit Lwt.t) ->
+    ?whole:('a -> 'r) ->
+    client ->
+    (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+    'a Openapi_runtime.op ->
+    'r Lwt.t
 end
 
 module type PAGES = sig
@@ -698,6 +714,21 @@ module type S = sig
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
       'b Lwt.t;
+    stream_with :
+      'a 'i 'r.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      ?on_item:('i -> unit Lwt.t) ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      'r Lwt.t;
     upload :
       'a.
       ?timeout:float ->
@@ -871,6 +902,35 @@ module Make (A : R.API) = struct
       ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
 
+  (* Whether a response is server-sent events, for [stream_with]'s [whole]. *)
+  let event_stream headers =
+    List.exists
+      (fun (k, v) ->
+        String.lowercase_ascii k = "content-type"
+        && String.starts_with ~prefix:"text/event-stream" (String.lowercase_ascii (String.trim v)))
+      headers
+
+  let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials
+      ?(on_item = fun _ -> Lwt.return_unit) ?whole c make op =
+    Lwt.bind (download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op) (fun d ->
+        Lwt.finalize
+          (fun () ->
+            match whole with
+            | Some whole when not (event_stream d.headers) ->
+                let b = Buffer.create 4096 in
+                Lwt.bind (Lwt_stream.iter (Buffer.add_string b) d.body) (fun () ->
+                    match R.of_http ~headers:d.headers op ~status:d.status (Buffer.contents b) with
+                    | Ok v -> Lwt.return (whole v)
+                    | Error e -> Lwt.fail (Error e))
+            | _ ->
+                Lwt.bind (Lwt.wrap make) (fun (s : _ R.Stream.t) ->
+                    let items l = Lwt_list.iter_s on_item l in
+                    Lwt.bind (Lwt_stream.iter_s (fun chunk -> Lwt.bind (Lwt.wrap1 s.feed chunk) items) d.body) (fun () ->
+                        Lwt.bind (Lwt.bind (Lwt.wrap s.finish) items) (fun () -> Lwt.wrap s.result))))
+          (fun () ->
+            d.close ();
+            Lwt.return_unit))
+
   let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) (c : Client.t) chunks op =
     upload_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ?content_type
       ?length ?headers ?on_response ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
@@ -969,6 +1029,21 @@ module Make (A : R.API) = struct
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
       'b Lwt.t;
+    stream_with :
+      'a 'i 'r.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?credentials:bool ->
+      ?on_item:('i -> unit Lwt.t) ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      'r Lwt.t;
     upload :
       'a.
       ?timeout:float ->
@@ -1008,6 +1083,10 @@ module Make (A : R.API) = struct
              ?backoff ?first ready op ->
           poll ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
             ?min_timeout ?backoff ?first c ready op);
+      stream_with =
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole make op ->
+          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole c make
+            op);
       upload =
         (fun ?timeout ?content_type ?length ?headers ?on_response ?credentials chunks op ->
           upload ?timeout ?content_type ?length ?headers ?on_response ?credentials c chunks op);

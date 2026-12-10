@@ -831,6 +831,102 @@ module Poll = struct
   end
 end
 
+module Stream = struct
+  type ('item, 'result) t = { feed : string -> 'item list; finish : unit -> 'item list; result : unit -> 'result }
+
+  let excerpt s = if String.length s <= max_error_body then s else String.sub s 0 max_error_body
+  let unexpected ~reason data = Error (Unexpected { status = 200; reason; body = excerpt data })
+
+  let default_max_size = 16 * 1024 * 1024
+
+  let too_long ~what max_size =
+    Error (Unexpected { status = 200; reason = Printf.sprintf "%s longer than %d bytes" what max_size; body = "" })
+
+  let sse ?stop ?(max_size = default_max_size) item =
+    let p = Openapi_runtime.Sse.parser () and stopped = ref false in
+    (* The bytes of the event in progress, about: those after the last
+       line end of a chunk that ended events, then whole chunks. *)
+    let since = ref 0 in
+    let after_last_line chunk =
+      let rec go i = if i < 0 then String.length chunk else if chunk.[i] = '\n' || chunk.[i] = '\r' then String.length chunk - i - 1 else go (i - 1) in
+      go (String.length chunk - 1)
+    in
+    let keep events =
+      List.filter_map
+        (fun (e : Openapi_runtime.Sse.event) ->
+          if !stopped then None
+          else if Some e.data = stop then (
+            stopped := true;
+            None)
+          else item e)
+        events
+    in
+    {
+      feed =
+        (fun chunk ->
+          let events = Openapi_runtime.Sse.feed p chunk in
+          since := if events = [] then !since + String.length chunk else after_last_line chunk;
+          if !since > max_size && not !stopped then raise (too_long ~what:"an event" max_size);
+          keep events);
+      finish = (fun () -> keep (Openapi_runtime.Sse.finish p));
+      result = (fun () -> !stopped);
+    }
+
+  let sse_json ?stop ?max_size codec =
+    sse ?stop ?max_size (fun e ->
+        if e.data = "" then None
+        else
+        match Openapi_runtime.Sse.decode codec e with
+        | Ok v -> Some v
+        | Error reason ->
+            let what = match e.event with Some n -> "an event " ^ n | None -> "an event" in
+            raise (unexpected ~reason:(what ^ ": " ^ reason) e.data))
+
+  let json_lines ?(max_size = default_max_size) codec =
+    let pending = Buffer.create 4096 in
+    let line l =
+      let l = if String.ends_with ~suffix:"\r" l then String.sub l 0 (String.length l - 1) else l in
+      if String.trim l = "" then None
+      else
+        match Openapi_runtime.decode_json codec l with
+        | Ok v -> Some v
+        | Error reason -> raise (unexpected ~reason:("a line: " ^ reason) l)
+    in
+    let feed chunk =
+      match String.rindex_opt chunk '\n' with
+      | None ->
+          Buffer.add_string pending chunk;
+          []
+      | Some i ->
+          Buffer.add_substring pending chunk 0 i;
+          let complete = Buffer.contents pending in
+          Buffer.clear pending;
+          Buffer.add_substring pending chunk (i + 1) (String.length chunk - i - 1);
+          List.filter_map line (String.split_on_char '\n' complete)
+    in
+    let feed chunk =
+      let items = feed chunk in
+      if Buffer.length pending > max_size then raise (too_long ~what:"a line" max_size);
+      items
+    in
+    let finish () =
+      let rest = Buffer.contents pending in
+      Buffer.clear pending;
+      Option.to_list (line rest)
+    in
+    { feed; finish; result = ignore }
+
+  let map f d = { d with result = (fun () -> f (d.result ())) }
+
+  let fold f init d =
+    let acc = ref init in
+    let seen l =
+      List.iter (fun i -> acc := f !acc i) l;
+      l
+    in
+    { feed = (fun c -> seen (d.feed c)); finish = (fun () -> seen (d.finish ())); result = (fun () -> (!acc, d.result ())) }
+end
+
 module Redirect = struct
   let max = 5
 

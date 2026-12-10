@@ -551,3 +551,15 @@ poll:
   no response, at the deadline: polling /jobs/1: not done after 40.2 s
   a 404, after the deadline: HTTP 404, unexpected response: Not Found
   no deadline: transport error: timed out
+Stream:
+  events up to [DONE]: items 1 2, stopped true; the same in chunks of 1 to 8 bytes: true
+  events without a stop marker: items 1 2, stopped false; the same in chunks of 1 to 8 bytes: true
+  events kept by a function: items 7, stopped true; the same in chunks of 1 to 8 bytes: true
+  JSON Lines: items 1 2 3, (); the same in chunks of 1 to 8 bytes: true
+  fold, then map: items 1 2, 30; the same in chunks of 1 to 8 bytes: true
+  an event that does not decode: Unexpected, status 200, body {"n":"one"}
+  a line that does not decode: Unexpected, status 200, body not JSON
+  a lone data: line, skipped: items 5, stopped false; the same in chunks of 1 to 8 bytes: true
+  an event longer than max_size (32): Unexpected, status 200, body 
+  a line longer than max_size (32): Unexpected, status 200, body 
+  events under max_size (32): items 1 2 3, stopped false; the same in chunks of 1 to 8 bytes: true
