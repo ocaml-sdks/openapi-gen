@@ -217,6 +217,20 @@ let () =
              sleep 0.6;
              let b = r.next () in
              Printf.sprintf "items %s" (String.concat " " (List.map (function Some n -> string_of_int n | None -> "none") [ a; b ])))));
+  line "  with ~count_pauses:true"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/eio-p2") (fun r ->
+             ignore (r.next ());
+             sleep 0.6;
+             match r.next () with Some n -> Printf.sprintf "item %d?!" n | None -> "none?!")));
+  line "  with ~count_pauses:true, without pauses"
+    (try_ (fun () -> Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/stream/sse") all));
+  line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"
+    (try_ (fun () ->
+         let s, _ =
+           Openapi_eio.stream_with ~timeout:0.3 ~count_pauses:true ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse")
+         in
+         Printf.sprintf "sum %d?!" s));
   line "stream_with ~timeout:0.3, an on_item of 0.6 s"
     (try_ (fun () ->
          let s, _ = Openapi_eio.stream_with ~timeout:0.3 ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse") in

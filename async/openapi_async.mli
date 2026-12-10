@@ -206,6 +206,7 @@ module type CALLS = sig
     ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?count_pauses:bool ->
     ?on_item:('i -> unit Deferred.t) ->
     ?whole:('a -> 'r) ->
     client ->
@@ -245,7 +246,9 @@ module type CALLS = sig
 
       [timeout] bounds each wait for the body: the stream may last as
       long as it keeps moving, and the time [on_item] takes does not
-      count, unlike [download]'s. [deadline] limits the whole call, in
+      count, unlike [download]'s. With [~count_pauses:true], it counts,
+      as in [download]: the body must move within [timeout] seconds,
+      [on_item]'s time included. [deadline] limits the whole call, in
       seconds from its start: its retries, the wait for the response, and
       the body. Once it has passed, no retry starts, no more items are
       given, the connection is closed, and [stream_with] fails with
@@ -264,6 +267,7 @@ module type CALLS = sig
     ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?count_pauses:bool ->
     ?whole:('a -> 'r) ->
     client ->
     (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -279,7 +283,10 @@ module type CALLS = sig
       body has been read to its end or not: to stop early, return.
 
       [timeout] bounds each wait for the body within [next]: [f] may take
-      as long as it needs between two reads. Once the
+      as long as it needs between two reads. With [~count_pauses:true],
+      the time between two reads counts too, as in [download]: [f] must
+      ask for the next item within [timeout] seconds of the last piece
+      of the body. Once the
       [deadline] has passed, [next] fails with
       {!Openapi_runner.constructor-Deadline}. With [whole], a response
       that is not [text/event-stream] gives no item, and its [result] is
@@ -804,6 +811,7 @@ module type S = sig
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?on_item:('i -> unit Deferred.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -821,6 +829,7 @@ module type S = sig
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->

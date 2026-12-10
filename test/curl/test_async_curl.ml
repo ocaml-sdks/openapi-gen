@@ -385,6 +385,24 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
+        Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/async-p2") (fun r ->
+            r.next () >>= fun _ ->
+            sleep 0.6 >>= fun () ->
+            r.next () >>| function Some n -> Printf.sprintf "item %d?!" n | None -> "none?!"))
+    >>= line "  with ~count_pauses:true"
+  in
+  let* () =
+    try_ (fun () -> Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/stream/sse") all)
+    >>= line "  with ~count_pauses:true, without pauses"
+  in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.stream_with ~timeout:0.3 ~count_pauses:true ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse")
+        >>| fun (s, _) -> Printf.sprintf "sum %d?!" s)
+    >>= line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"
+  in
+  let* () =
+    try_ (fun () ->
         Openapi_async.stream_with ~timeout:0.3 ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse")
         >>| fun (s, _) -> Printf.sprintf "sum %d" s)
     >>= line "stream_with ~timeout:0.3, an on_item of 0.6 s"

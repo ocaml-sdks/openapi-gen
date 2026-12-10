@@ -183,7 +183,10 @@ runners do.
 - `with_stream` reads a stream's items as they are wanted, rather than
   giving them as they come: `f` gets a reader whose `next ()` gives the
   next item, and the connection is closed once `f` is done, read to the
-  end or not. It is part of `CALLS`, and of bound clients.
+  end or not. It is part of `CALLS`, and of bound clients. Its
+  `timeout`, as `stream_with`'s, bounds the waits for the body, not the
+  time that the reader takes between two items; with
+  `~count_pauses:true`, that time counts too, as in `download`.
 - Every call that retries takes a `~verdict`, which changes how the
   call's failures are retried: it gets the error and the API's verdict,
   and gives the verdict to apply, such as to retry a `503` of a `POST`

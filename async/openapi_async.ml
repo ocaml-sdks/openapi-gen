@@ -459,16 +459,13 @@ let rec fill st =
    [verdict] says ([Fail] by default); another response given whole. *)
 let stream_ready ~event_stream ?whole make ~reading d =
   match whole with
-  | Some _ when not (event_stream d.headers) ->
-      (* Its body is read at once, all of it: the idle timeout counts. *)
-      reading true;
-      return (L.Done (d, None))
+  | Some _ when not (event_stream d.headers) -> return (L.Done (d, `Whole reading))
   | _ -> (
       Monitor.try_with ~extract_exn:true (fun () ->
           let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None; reading } in
           fill st >>| fun () -> st)
       >>| function
-      | Ok st -> L.Done (d, Some st)
+      | Ok st -> L.Done (d, `Stream st)
       | Error e -> (
           close d;
           match e with R.Error e -> L.Failed (e, R.Retry.Fail) | e -> raise e))
@@ -576,6 +573,7 @@ module type CALLS = sig
     ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?count_pauses:bool ->
     ?on_item:('i -> unit Deferred.t) ->
     ?whole:('a -> 'r) ->
     client ->
@@ -594,6 +592,7 @@ module type CALLS = sig
     ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
+    ?count_pauses:bool ->
     ?whole:('a -> 'r) ->
     client ->
     (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -881,6 +880,7 @@ module type S = sig
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?on_item:('i -> unit Deferred.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -898,6 +898,7 @@ module type S = sig
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->
@@ -1042,11 +1043,22 @@ module Make (A : R.API) = struct
       headers
 
   (* [with_stream], with its deadline made. *)
-  let with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole
+  let with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?(count_pauses = false) ?whole
       c make op f =
     let deadline_failed e = match e with R.Error e -> R.Error (R.Deadline.failed deadline ~now:(now ()) e) | e -> e in
+    (* The last progress, a piece of the body read or an item taken: with
+       [count_pauses], the reader's pauses count from it, as libcurl's
+       transfer, which buffers the body, cannot tell them. *)
+    let last = ref (now ()) in
     download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
-      ~only_reads:true ~ready:(stream_ready ~event_stream ?whole make) c op
+      ~only_reads:true
+      ~ready:(fun ~reading d ->
+        stream_ready ~event_stream ?whole make
+          ~reading:(fun b ->
+            if not b then last := now ();
+            reading b)
+          d)
+      c op
     >>= fun (d, st) ->
     (* Once [f] is done: a [next] still waiting, or called then, gives
        [None], rather than failing in a monitor that is gone. *)
@@ -1058,11 +1070,18 @@ module Make (A : R.API) = struct
         return ())
       (fun () ->
         (match (st, whole) with
-        | Some st, _ -> return st
-        | None, None -> assert false
-        | None, Some whole -> (
+        | `Stream st, _ -> return st
+        | `Whole _, None -> assert false
+        | `Whole reading, Some whole -> (
             Monitor.try_with ~extract_exn:true (fun () ->
-                Pipe.to_list d.body >>= fun chunks ->
+                (* Read with reads that the idle timeout watches. *)
+                let rec read_all acc =
+                  reading true;
+                  Pipe.read d.body >>= fun r ->
+                  reading false;
+                  match r with `Ok c -> read_all (c :: acc) | `Eof -> return (List.rev acc)
+                in
+                read_all [] >>= fun chunks ->
                 d.transfer >>| function
                 | Error e -> raise (Error e)
                 | Ok () -> (
@@ -1076,14 +1095,33 @@ module Make (A : R.API) = struct
         let fail e =
           if !closed then None
           else
-            let e = deadline_failed e in
+            (* A timeout of [count_pauses] closed the body: it wins over
+               what the read saw then. *)
+            let e = match st.failed with Some e -> e | None -> deadline_failed e in
             st.failed <- Some e;
             close d;
             raise e
         in
+        (if count_pauses then
+           let idle = Client.timeout c timeout in
+           last := now ();
+           let rec watch () =
+             if !closed || st.failed <> None || (st.ended && Queue.is_empty st.queue) then return ()
+             else
+               let remaining = idle -. (now () -. !last) in
+               if remaining <= 0. then (
+                 st.failed <- Some (Error (R.Retry.timed_out idle));
+                 close d;
+                 return ())
+               else sleep remaining >>= watch
+           in
+           don't_wait_for (watch ()));
         let rec take () =
           match Queue.take_opt st.queue with
-          | Some i -> return (Some i)
+          | Some i ->
+              last := now ();
+              return (Some i)
+          | None when st.ended && st.failed <> None -> raise (Option.get st.failed)
           | None when st.ended -> (
               match (st.result, st.s) with
               | Some _, _ | None, None -> return None
@@ -1109,14 +1147,14 @@ module Make (A : R.API) = struct
         in
         f { next; result })
 
-  let with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole c make
+  let with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?whole c make
       op f =
     with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials
       ?deadline:(R.Deadline.make ~now:(now ()) ~path:op.R.path deadline)
-      ?whole c make op f
+      ?count_pauses ?whole c make op f
 
   let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
-      ?(on_item = fun _ -> return ()) ?whole c make op =
+      ?count_pauses ?(on_item = fun _ -> return ()) ?whole c make op =
     let deadline = R.Deadline.make ~now:(now ()) ~path:op.R.path deadline in
     (* No item once the deadline has passed: an [on_item] cannot be
        cancelled, but the next one is not called. *)
@@ -1126,7 +1164,7 @@ module Make (A : R.API) = struct
       | Some d when R.Deadline.passed deadline ~now -> raise (Error (R.Deadline.error d ~now))
       | _ -> on_item i
     in
-    with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole c make
+    with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?whole c make
       op (fun r ->
         let rec loop () = r.next () >>= function Some i -> on_item i >>= loop | None -> return (r.result ()) in
         loop ())
@@ -1288,6 +1326,7 @@ module Make (A : R.API) = struct
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?on_item:('i -> unit Deferred.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -1305,6 +1344,7 @@ module Make (A : R.API) = struct
       ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
+      ?count_pauses:bool ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->
@@ -1337,12 +1377,12 @@ module Make (A : R.API) = struct
           poll ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
             ?min_timeout ?backoff ?first c ready op);
       stream_with =
-        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?on_item ?whole make op ->
-          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?on_item ?whole c make
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?on_item ?whole make op ->
+          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?on_item ?whole c make
             op);
       with_stream =
-        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole make op f ->
-          with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?whole c make
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?whole make op f ->
+          with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses ?whole c make
             op f);
       upload =
         (fun ?timeout ?content_type ?length ?headers ?on_response ?credentials chunks op ->

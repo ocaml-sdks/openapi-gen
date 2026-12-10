@@ -356,6 +356,30 @@ let with_stream_cases () =
   let* () =
     Lwt.bind
       (try_ (fun () ->
+           Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/slow/lwt-p2") (fun r ->
+               let* _ = r.next () in
+               let* () = Lwt_unix.sleep 0.6 in
+               let* b = r.next () in
+               Lwt.return (match b with Some n -> Printf.sprintf "item %d?!" n | None -> "none?!"))))
+      (line "  with ~count_pauses:true")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () -> Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse (stream_op "/stream/sse") all))
+      (line "  with ~count_pauses:true, without pauses")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Lwt.map
+             (fun (s, _) -> Printf.sprintf "sum %d?!" s)
+             (Openapi_lwt.stream_with ~timeout:0.3 ~count_pauses:true ~on_item:(fun _ -> Lwt_unix.sleep 0.6) c (summed sse)
+                (stream_op "/stream/sse"))))
+      (line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
            Lwt.map
              (fun (s, _) -> Printf.sprintf "sum %d" s)
              (Openapi_lwt.stream_with ~timeout:0.3 ~on_item:(fun _ -> Lwt_unix.sleep 0.6) c (summed sse) (stream_op "/stream/sse"))))
