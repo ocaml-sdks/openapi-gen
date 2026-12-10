@@ -37,6 +37,33 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   - HTTP/3 as an option, where libcurl has it.
 
   Pacing already caps how many requests are in flight, as GitHub needs.
+- **An HTTP client of our own**, someday: HTTP/1.1 and HTTP/2 under one
+  request API, chosen by ALPN, with a real pool (several connections per
+  host, idle expiry, limits, a queue per host), proxies (`CONNECT` and
+  the environment variables), client certificates, happy eyeballs,
+  timeouts for each phase, and h2c for tests. It would be a backend
+  next to libcurl and cohttp, which an SDK opts into, and the default
+  only once it has earned it: h2spec, an HTTP/1.1 conformance corpus,
+  fuzzed parsers, and long runs under the SDKs next to curl.
+
+  gcloud's gRPC client (`grpc/` in ocaml-sdks/gcloud) could seed the
+  HTTP/2 half. Its connection is a state machine without I/O over `h2`,
+  with TLS through `Tls.Engine`, so a runner only moves bytes. Its
+  channel has reconnection with backoff, keepalive, the limit on
+  concurrent streams, and the replay of requests a server refused. It
+  comes with a deterministic test runner on a virtual clock. Before it
+  can move here:
+  - its HTTP/2 transport must be separated from gRPC's framing of calls;
+  - it keeps one connection per host, right for HTTP/2 but not a pool;
+  - it needs a fork of `h2` (ocaml-sdks/ocaml-h2), whose fixes are going
+    upstream one pull request at a time: build on it only once they are
+    in, or once carrying the fork for good is a decision;
+  - it has met Google's front ends only, and has no HTTP/1.1.
+
+  A possible order: gcloud keeps building gRPC, keeping its connection
+  and channel free of what is Google's or gRPC's where that is cheap;
+  the `h2` fixes go upstream; the transport moves here as a new backend,
+  and gcloud's gRPC depends on it; then HTTP/1.1 and the pool.
 - **Bodies in the logs**: a `trace` level (`NAME_LOG=trace`) that also
   prints the request and response bodies, cut at a few KB, for debugging.
   Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
