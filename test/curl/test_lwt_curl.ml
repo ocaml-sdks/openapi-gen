@@ -210,6 +210,161 @@ let stream_cases () =
   stream_case "stream of a bound client" (fun on_item ->
       Lwt.map sum ((Openapi_lwt.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse")))
 
+(* with_stream: the items read as wanted, to the end or stopping early (the
+   server sees the connection closed), [None] then [None] again, [result]
+   before the end, a failure given again, a deadline. Retries until the
+   first item, as [verdict] says: a stream that fails before it, a 503 to
+   a POST, a stream that fails after it (not retried). *)
+let error_name = function
+  | R.Error (R.Deadline _) -> "Deadline"
+  | R.Error (R.Unexpected _) -> "Unexpected"
+  | R.Error (R.Status { status; _ }) -> Printf.sprintf "Status %d" status
+  | R.Error (R.Transport _) -> "Transport"
+  | Invalid_argument _ -> "Invalid_argument"
+  | e -> Printexc.to_string e
+
+let with_stream_cases () =
+  let c = Openapi_lwt.Client.make ~base_url auth in
+  let sse () = R.Stream.sse_json ~stop:"[DONE]" n_codec in
+  let quick = R.Retry.make ~initial_delay:0.01 ~max_delay:0.01 () in
+  let ask path =
+    let* (r : R.raw) = Openapi_lwt.exchange c (R.make ~meth:`GET ~path ~response:R.Text ()) in
+    Lwt.return r.body
+  in
+  let line name s = Lwt.return (Printf.printf "%-50s %s\n%!" name s) in
+  let try_ f = Lwt.catch f (fun e -> Lwt.return (error_name e)) in
+  (* Every item, then [None] twice, and the result. *)
+  let all (r : _ Openapi_lwt.reader) =
+    let rec go acc =
+      Lwt.bind (r.next ()) (function
+        | Some n -> go (n :: acc)
+        | None ->
+            Lwt.map
+              (fun again ->
+                Printf.sprintf "items %s, then %s, stopped %b" (String.concat " " (List.rev_map string_of_int acc))
+                  (if again = None then "None again" else "an item?!") (r.result ()))
+              (r.next ()))
+    in
+    go []
+  in
+  let* () = Lwt.bind (try_ (fun () -> Openapi_lwt.with_stream c sse (stream_op "/stream/sse") all)) (line "with_stream, read to the end") in
+  let* () =
+    Lwt.bind
+      (try_ (fun () -> Openapi_lwt.with_stream ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ())) (stream_op "/stream/whole") (fun r ->
+           Lwt.map (fun i -> Printf.sprintf "%s, result %d" (if i = None then "no item" else "an item?!") (r.result ())) (r.next ()))))
+      (line "with_stream, a whole answer (~whole)")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () -> Openapi_lwt.with_stream c sse (stream_op "/stream/sse") (fun r -> Lwt.return (ignore (r.result ()); "a result?!"))))
+      (line "with_stream, result before the end")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Openapi_lwt.with_stream c sse (stream_op "/slow/lwt-w1") (fun r ->
+               Lwt.bind (r.next ()) (fun _ -> Lwt.map (fun _ -> "stopped after two items") (r.next ())))))
+      (fun s ->
+        let* () = Lwt_unix.sleep 0.5 in
+        let* gone = ask "/gone/lwt-w1" in
+        let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 10 | _ -> false in
+        line "with_stream, stopping early" (s ^ ", " ^ if early then "the connection closed" else gone))
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Openapi_lwt.with_stream c sse (stream_op "/flakylate/lwt-w2") (fun r ->
+               let* first = r.next () in
+               let* e1 = try_ (fun () -> Lwt.map (fun _ -> "an item?!") (r.next ())) in
+               let* e2 = try_ (fun () -> Lwt.map (fun _ -> "an item?!") (r.next ())) in
+               Lwt.return (Printf.sprintf "item %s, then %s, then %s" (match first with Some n -> string_of_int n | None -> "none") e1 e2))))
+      (line "with_stream, a failure after the first item")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Openapi_lwt.with_stream ~deadline:0.35 c sse (stream_op "/slow/lwt-w3") (fun r ->
+               let rec go n = Lwt.bind (r.next ()) (function Some _ -> go (n + 1) | None -> Lwt.return "ended?!") in
+               go 0)))
+      (line "with_stream ~deadline, during the body")
+  in
+  (* Retries until the first item. *)
+  let unexpected e v = match e with R.Unexpected _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v in
+  let retried name path ?verdict ?(meth = `GET) () =
+    let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
+    let* r = try_ (fun () -> Openapi_lwt.with_stream ~retry:quick ?verdict c sse op all) in
+    let* hits = ask ("/hits/" ^ Filename.basename path) in
+    line name (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () = retried "with_stream, fails before the first item" "/flaky/lwt-r1-2" () in
+  let* () = retried "  with a verdict that retries it" "/flaky/lwt-r2-2" ~verdict:unexpected () in
+  let* () = retried "with_stream, a 503 to a POST" "/flaky503/lwt-r3-1" ~meth:`POST () in
+  let* () =
+    retried "  with a verdict that retries it" "/flaky503/lwt-r4-1" ~meth:`POST
+      ~verdict:(fun e v -> match (e, v) with R.Status { status = 503; _ }, R.Retry.Retry r -> R.Retry.Retry { r with safe = true } | _ -> v)
+      ()
+  in
+  let* () = retried "with_stream, fails after the first item" "/flakylate/lwt-r5" ~verdict:unexpected () in
+  let* () =
+    let* r =
+      try_ (fun () ->
+          Lwt.map
+            (fun (s, _) -> Printf.sprintf "sum %d" s)
+            (Openapi_lwt.stream_with ~retry:quick ~verdict:unexpected c (summed sse) (stream_op "/flaky/lwt-r6-1")))
+    in
+    let* hits = ask "/hits/lwt-r6-1" in
+    line "stream_with, fails before the first item, retried" (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () =
+    let* r = try_ (fun () -> Lwt.map (fun _ -> "succeeded?!") (Openapi_lwt.run ~retry:quick ~verdict:(fun _ _ -> R.Retry.Fail) c (R.make ~meth:`GET ~path:"/flaky503/lwt-r7-1" ~response:R.Text ()))) in
+    let* hits = ask "/hits/lwt-r7-1" in
+    line "run, a 503 to a GET, a verdict that fails it" (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  (* [f] done while a [next] waits: that [next] gives [None], and the
+     connection is closed. *)
+  let closed name =
+    let* gone = ask ("/gone/" ^ name) in
+    let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 20 | _ -> false in
+    Lwt.return (if early then "the connection closed" else gone)
+  in
+  let* () =
+    let* pending, s =
+      Openapi_lwt.with_stream c sse (stream_op "/slow/lwt-w4") (fun r ->
+          let rec go () = Lwt.bind (r.next ()) (function Some _ -> go () | None -> Lwt.return "None") in
+          let pending = Lwt.catch go (fun e -> Lwt.return (error_name e)) in
+          Lwt.map (fun () -> (pending, "returned")) (Lwt_unix.sleep 0.35))
+    in
+    let* () = Lwt_unix.sleep 0.5 in
+    let* gone = closed "lwt-w4" in
+    let waiting = match Lwt.state pending with Lwt.Return v -> "the waiting next gave " ^ v | _ -> "the waiting next still waits?!" in
+    line "with_stream, f done while next waits" (String.concat ", " [ s; waiting; gone ])
+  in
+  (* Between the headers and the first item. *)
+  let stalled name path ?deadline ?timeout ?verdict () =
+    let* r = try_ (fun () -> Openapi_lwt.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
+    let* hits = ask ("/hits/" ^ Filename.basename path) in
+    line name (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () = stalled "with_stream ~deadline, before the first item" "/stall/lwt-s1" ~deadline:0.35 () in
+  let* () = stalled "with_stream ~timeout, before the first item" "/stall/lwt-s2" ~timeout:0.3 () in
+  let* () =
+    stalled "  with a verdict that retries it" "/stall/lwt-s3" ~timeout:0.3
+      ~verdict:(fun e v -> match e with R.Transport _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v)
+      ()
+  in
+  let* () =
+    let p = Openapi_lwt.with_stream c sse (stream_op "/stall/lwt-s4") all in
+    let* () = Lwt_unix.sleep 0.35 in
+    Lwt.cancel p;
+    let* () = Lwt_unix.sleep 1.5 in
+    let* gone = closed "lwt-s4" in
+    line "with_stream, cancelled before the first item"
+      ((match Lwt.state p with Lwt.Fail Lwt.Canceled -> "Canceled" | _ -> "not Canceled?!") ^ ", " ^ gone)
+  in
+  Lwt.bind
+    (try_ (fun () -> (Openapi_lwt.bound c).with_stream sse (stream_op "/stream/sse") all))
+    (line "with_stream of a bound client")
+
 let poll_cases () =
   let c = Openapi_lwt.Client.make ~base_url auth in
   let* n = Openapi_lwt.poll ~backoff:quick c ready (job "/jobs/lwt/done-3") in
@@ -354,4 +509,5 @@ let () =
      in
      let* () = pages_cases () in
      let* () = poll_cases () in
-     stream_cases ())
+     let* () = stream_cases () in
+     with_stream_cases ())

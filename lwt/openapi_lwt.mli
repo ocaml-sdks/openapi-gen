@@ -61,6 +61,22 @@ type download = {
 }
 (** A response whose body is streamed, as {!S.val-download} gives it. *)
 
+type ('i, 'r) reader = {
+  next : unit -> 'i option Lwt.t;
+      (** [next ()] is the next item, as soon as the decoder has it, or
+          [None] once the body has ended and given all its items, and
+          then again. It fails with {!Openapi_runner.exception-Error} as
+          [stream_with] does, and then fails the same way at each call.
+          Call it again only once the previous call is determined. Once [with_stream]'s
+          function is done, a call still waiting, or a later one, gives
+          [None]. *)
+  result : unit -> 'r;
+      (** [result ()] is what the decoder made of the items, once [next]
+          has given [None]. Before that, it raises [Invalid_argument]. *)
+}
+(** A stream's items, read as they are wanted, as {!CALLS.val-with_stream}
+    gives them. *)
+
 (** {1 Calling conventions}
 
     Every SDK built on openapi-gen calls operations the same way: the
@@ -87,6 +103,7 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     'a Openapi_runtime.op ->
@@ -118,6 +135,15 @@ module type CALLS = sig
       - [on_retry] is called before each retry, with the number of the
         attempt that failed, counted from 1, the delay before the next
         one, and the error.
+      - [verdict e v] decides, for this call, how a failure [e] is
+        retried: [v] is the API's verdict ({!Openapi_runner.Retry.type-rules}),
+        and [verdict] may change it, such as to retry a [503] of a [POST]
+        with [Retry { delay; safe = true }], or never to retry a timeout
+        with [Fail]. A rate limit's error is a
+        {!Openapi_runner.constructor-Rate_limited}. The retry policy still
+        bounds the retries, and a request still counts as idempotent or
+        not: a verdict with [safe = false] retries only an idempotent
+        request.
       - With [~credentials:false], the call sends no credentials at all.
         That is for a URL that carries its own authorization, such as a
         signed URL or the session URI of a resumable upload.
@@ -133,6 +159,7 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     ?min_timeout:float ->
@@ -177,6 +204,7 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     ?on_item:('i -> unit Lwt.t) ->
@@ -200,12 +228,16 @@ module type CALLS = sig
       whatever its content type, and the decoder sees nothing of it. The
       media type is compared without its parameters, in any case.
 
-      Retries apply only until the response's status and headers arrive,
-      so that no item is given twice. Once the body has started, a
-      failure fails [stream_with] and is not retried, and the body is closed:
-      a body that breaks off is a [Transport] error, not an end, and the
-      decoder's [finish] is not called. The decoder gets the next piece of
-      the body once [on_item] has returned for the items before it.
+      Retries apply until the first item, so that no item is given twice.
+      Within each attempt, the body is read until the decoder gives its
+      first item, or ends. A failure before then, such as a body that
+      breaks off or an error event that the decoder raises, is retried
+      only if [verdict] says so: its verdict is [Fail] by default. Once an
+      item has been given, a failure fails [stream_with] and is not
+      retried, and the body is closed: a body that breaks off is a
+      [Transport] error, not an end, and the decoder's [finish] is not
+      called. The decoder gets the next piece of the body once [on_item]
+      has returned for the items before it.
 
       To stop early, such as when a reader no longer wants the rest of an
       answer, raise from [on_item]: the body is closed, and [stream_with]
@@ -220,6 +252,39 @@ module type CALLS = sig
       {!Openapi_runner.constructor-Deadline}, at once, also while
       [on_item] waits; that [on_item] is cancelled, if it can be. There is
       no deadline by default. The other arguments are as for {!val-run}. *)
+
+  val with_stream :
+    ?timeout:float ->
+    ?retry:Openapi_runner.Retry.t ->
+    ?idempotent:bool ->
+    ?follow_redirects:bool ->
+    ?headers:(string * string) list ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?credentials:bool ->
+    ?deadline:float ->
+    ?whole:('a -> 'r) ->
+    client ->
+    (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+    'a Openapi_runtime.op ->
+    (('i, 'r) reader -> 'b Lwt.t) ->
+    'b Lwt.t
+  (** [with_stream client decoder op f] is {!val-stream_with}, with the
+      items read as they are wanted rather than given as they come: [f r]
+      reads them with [r.next ()] ({!Openapi_lwt.type-reader}). [f] is
+      called once the first item has come, or the body has ended, after
+      retries as for [stream_with]. The connection is closed once [f]'s
+      promise is determined, whether the body has been read to its end or
+      not: to stop early, return. Cancelling the promise closes it too.
+
+      [timeout] applies to inactivity, also while [f] does not read: read
+      the next item within [timeout] seconds of the last. Once the
+      [deadline] has passed, [next] fails with
+      {!Openapi_runner.constructor-Deadline}; [f] is not cancelled. With
+      [whole], a response that is not [text/event-stream] gives no item,
+      and its [result] is [whole] of the decoded response. The other
+      arguments are as for [stream_with]. *)
 end
 
 (** Getting the pages of a paginated list. *)
@@ -240,6 +305,7 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('acc -> ('r, 'i) page -> 'acc Lwt.t) ->
@@ -259,6 +325,7 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('r, 'i) page Openapi_runtime.op ->
@@ -274,6 +341,7 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('r, 'i) page Openapi_runtime.op ->
@@ -515,6 +583,7 @@ module type S = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     Client.t ->
     'a Openapi_runtime.op ->
@@ -555,6 +624,7 @@ module type S = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     Client.t ->
@@ -632,6 +702,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
       'a Lwt.t;  (** {!val-run} *)
@@ -644,6 +715,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
       Openapi_runtime.raw Lwt.t;  (** {!val-exchange} *)
@@ -656,6 +728,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Lwt.t) ->
       'acc ->
@@ -670,6 +743,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
       'a list Lwt.t;  (** {!val-all} *)
@@ -682,6 +756,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
       'a Lwt_seq.t;  (** {!val-items} *)
@@ -694,6 +769,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       'a Openapi_runtime.op ->
@@ -707,6 +783,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       ?min_timeout:float ->
@@ -724,6 +801,7 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       ?on_item:('i -> unit Lwt.t) ->
@@ -731,6 +809,23 @@ module type S = sig
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->
       'r Lwt.t;  (** {!val-stream_with} *)
+    with_stream :
+      'a 'i 'r 'b.
+      ?timeout:float ->
+      ?retry:retry ->
+      ?idempotent:bool ->
+      ?follow_redirects:bool ->
+      ?headers:(string * string) list ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?credentials:bool ->
+      ?deadline:float ->
+      ?whole:('a -> 'r) ->
+      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
+      'a Openapi_runtime.op ->
+      (('i, 'r) reader -> 'b Lwt.t) ->
+      'b Lwt.t;  (** {!val-with_stream} *)
     upload :
       'a.
       ?timeout:float ->

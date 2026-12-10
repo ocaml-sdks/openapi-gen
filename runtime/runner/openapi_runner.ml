@@ -1406,7 +1406,11 @@ module Loop (M : sig
   val fail : exn -> 'a t
 end) =
 struct
-  type 'a outcome = Done of 'a | Failed of error * Retry.verdict | Redirect of int * http_request
+  type 'a outcome =
+    | Done of 'a
+    | Failed of error * Retry.verdict
+    | Redirect of int * http_request
+    | Continue of (unit -> 'a outcome M.t)
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
@@ -1419,7 +1423,7 @@ struct
     let norm l = List.sort compare (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) l) in
     norm a = norm b
 
-  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ?mutation ~log ~retry ~rules ~idempotent
+  let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider ?(keep = []) ?mutation ?verdict ~log ~retry ~rules ~idempotent
       ~on_retry ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
     (* The operation's own classification holds for its method; a 303's
        GET is classified by its method. *)
@@ -1457,7 +1461,7 @@ struct
                     declined := Some previous;
                     M.return previous)
                   else (
-                    let error = match previous with Failed (error, _) -> error | Done _ | Redirect _ -> rejected_error in
+                    let error = match previous with Failed (error, _) -> error | Done _ | Redirect _ | Continue _ -> rejected_error in
                     report log (fun () -> Log.Retry { meth; url; attempt = attempt - 1; delay = 0.; error });
                     on_retry ~attempt:(attempt - 1) ~delay:0. error;
                     k renewed))
@@ -1489,14 +1493,16 @@ struct
       in
       (* The retries' count leaves out the attempt after a 401. *)
       let counted = if renewed then attempt - 1 else attempt in
-      M.bind (pace ~mutation:(mutating meth) attempt_once) (fun outcome ->
+      (* [Continue k]: the attempt goes on with [k], out of the pacing. *)
+      let rec settled outcome = match outcome with Continue k -> M.bind (k ()) settled | o -> M.return o in
+      M.bind (M.bind (pace ~mutation:(mutating meth) attempt_once) settled) (fun outcome ->
           match outcome with
           | _ when Option.is_some !declined -> (
               (* The previous attempt's answer, the 401, as it was. *)
               match outcome with
               | Done v -> M.return v
               | Failed (error, _) -> fail ~meth ~url ~attempt:(attempt - 1) error
-              | Redirect _ -> fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
+              | Redirect _ | Continue _ -> fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
           | (Done _ | Failed _) when !status_seen = Some 401 && Option.is_some provider && provide && (not renewed) && fits 0. ->
               (* The credentials were rejected: the provider renews them, and
                  the request, which was not performed, is sent again without
@@ -1513,14 +1519,16 @@ struct
                 let idempotent = idempotent || (next.meth <> meth && not (Pacing.mutating next.meth)) in
                 let provide = provide && Redirect.same_origin url next.url in
                 loop ~attempt ~hops:(hops + 1) ~idempotent ~provide ~rejected:None ~renewed next)
-          | Failed (error, verdict) -> (
-              match Retry.decide retry rules ~idempotent ~attempt:counted verdict with
+          | Failed (error, v) -> (
+              let v = match verdict with Some f -> f error v | None -> v in
+              match Retry.decide retry rules ~idempotent ~attempt:counted v with
               | Some delay when fits delay ->
                   report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
                   on_retry ~attempt ~delay error;
                   M.bind (sleep delay) (fun () ->
                       loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:None ~renewed request)
-              | Some _ | None -> fail ~meth ~url ~attempt error))
+              | Some _ | None -> fail ~meth ~url ~attempt error)
+          | Continue _ -> (* [settled] has gone through them. *) assert false)
     in
     loop ~attempt:1 ~hops:0 ~idempotent ~provide:true ~rejected:None ~renewed:false request
 end

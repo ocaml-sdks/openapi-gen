@@ -13,3 +13,22 @@ stream_with ~deadline, on_item waiting             Deadline, no item after it, t
 stream_with ~deadline, before the headers          Deadline, requests: 1
 download ~deadline, its body                       Deadline
 stream_with ~deadline, ended in time               items 1 2, sum 3, stopped true
+with_stream, read to the end                       items 1 2, then None again, stopped true
+with_stream, a whole answer (~whole)               no item, result 42
+with_stream, result before the end                 Invalid_argument
+with_stream, stopping early                        stopped after two items, the connection closed
+with_stream, a failure after the first item        item 1, then Unexpected, then Unexpected
+with_stream ~deadline, during the body             Deadline
+with_stream, fails before the first item           Unexpected, requests: 1
+  with a verdict that retries it                   items 1 2, then None again, stopped true, requests: 3
+with_stream, a 503 to a POST                       Status 503, requests: 1
+  with a verdict that retries it                   items 1 2, then None again, stopped true, requests: 2
+with_stream, fails after the first item            Unexpected, requests: 1
+stream_with, fails before the first item, retried  sum 3, requests: 2
+run, a 503 to a GET, a verdict that fails it       Status 503, requests: 1
+with_stream, f done while next waits               returned, the connection closed
+with_stream ~deadline, before the first item       Deadline, requests: 1
+with_stream ~timeout, before the first item        Transport, requests: 1
+  with a verdict that retries it                   Transport, requests: 3
+with_stream, cancelled before the first item       cancelled, the connection closed
+with_stream of a bound client                      items 1 2, then None again, stopped true

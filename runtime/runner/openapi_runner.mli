@@ -244,9 +244,9 @@ val follow_page :
 (** How the runners retry failed requests.
 
     When an attempt fails, the API's {b retry rules} ({!Retry.type-rules})
-    classify the failure. The client's {b retry policy} ({!Retry.type-t})
-    and the request's idempotency then decide whether to try again, and
-    when. A request is {b idempotent} when sending it twice has the same
+    classify the failure, and a call's [~verdict], if any, may change that
+    verdict. The client's {b retry policy} ({!Retry.type-t}) and the
+    request's idempotency then decide whether to try again, and when. A request is {b idempotent} when sending it twice has the same
     effect as sending it once. With the default rules:
 
     - A rate limit is retried whatever the method, since the request was
@@ -698,9 +698,9 @@ module Stream : sig
     feed : string -> 'item list;
         (** [feed chunk] is the items that [chunk], the next piece of the
             body, completes. A chunk may end anywhere, even within an
-            item. The runners also call [feed ""] after giving a chunk's
-            items, so that a decoder that keeps an error until those
-            items are given can raise it then. *)
+            item. The runners also call [feed ""] before they read the
+            next piece, so that a decoder that keeps an error until the
+            items before it are given can raise it then. *)
     finish : unit -> 'item list;
         (** [finish ()] is the last items, once the body has ended, such as
             a last line without its newline. *)
@@ -745,8 +745,8 @@ module Stream : sig
 
       When [item] raises, or an event is too long, the items before it
       in the chunk are given first: the error is kept for the next call
-      to [feed], [finish] or [result]. The runners call [feed ""] once
-      they have given a chunk's items, which raises it at once. *)
+      to [feed], [finish] or [result]. The runners call [feed ""] before
+      they read the next piece of the body, which raises it then. *)
 
   val sse_json : ?stop:string -> ?max_size:int -> ?partial:[ `Give | `Fail ] -> 'a Jsont.t -> ('a, bool) t
   (** [sse_json codec] is {!sse} with each event's data decoded with
@@ -1256,7 +1256,8 @@ val add_credentials : keep:string list -> (string * string) list -> http_request
    rejected headers, and the request sent again at once, one time.
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
-   the GET's). *)
+   the GET's). [verdict], a call's, changes the verdict on each failure
+   before it is decided. *)
 module Loop (M : sig
   type 'a t
 
@@ -1264,7 +1265,13 @@ module Loop (M : sig
   val bind : 'a t -> ('a -> 'b t) -> 'b t
   val fail : exn -> 'a t
 end) : sig
-  type 'a outcome = Done of 'a | Failed of error * Retry.verdict | Redirect of int * http_request
+  type 'a outcome =
+    | Done of 'a
+    | Failed of error * Retry.verdict
+    | Redirect of int * http_request
+    | Continue of (unit -> 'a outcome M.t)
+        (** The attempt goes on, out of the pacing, such as to read a
+            stream up to its first item once its headers have come. *)
 
   val run :
     ?cache:Cache.t ->
@@ -1272,6 +1279,7 @@ end) : sig
     ?provider:(?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
     ?keep:string list ->
     ?mutation:bool ->
+    ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->
     rules:Retry.rules ->

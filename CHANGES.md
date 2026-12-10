@@ -172,6 +172,17 @@ runners do.
   An event or a line longer than `~max_size` (16 MiB) fails, and when
   one fails, the items before it are given first. With
   `~partial:`Fail`, a body that ends in the middle of an event fails.
+  Retries apply until the first item: within each attempt, the body is
+  read until the decoder gives one, and a failure before it, such as an
+  error event, can be retried.
+- `with_stream` reads a stream's items as they are wanted, rather than
+  giving them as they come: `f` gets a reader whose `next ()` gives the
+  next item, and the connection is closed once `f` is done, read to the
+  end or not. It is part of `CALLS`, and of bound clients.
+- Every call that retries takes a `~verdict`, which changes how the
+  call's failures are retried: it gets the error and the API's verdict,
+  and gives the verdict to apply, such as to retry a `503` of a `POST`
+  that did nothing, or never to retry a timeout.
 - `download` and `stream_with` take a `~deadline`, a time limit for the
   whole call: its retries, the wait for the response, and the body. Once
   it passes, the connection is closed, no more items are given, and the

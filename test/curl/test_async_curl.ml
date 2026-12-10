@@ -253,6 +253,140 @@ let pages_cases () =
   let* () = items "items, A, B, end" "/pages/end" in
   items "items, A, B, A" "/pages/cycle"
 
+(* with_stream and verdict, as in test_lwt_curl. *)
+let error_name = function
+  | R.Error (R.Deadline _) -> "Deadline"
+  | R.Error (R.Unexpected _) -> "Unexpected"
+  | R.Error (R.Status { status; _ }) -> Printf.sprintf "Status %d" status
+  | R.Error (R.Transport _) -> "Transport"
+  | Invalid_argument _ -> "Invalid_argument"
+  | e -> Printexc.to_string e
+
+let with_stream_cases () =
+  let c = Openapi_async.Client.make ~base_url auth in
+  let sse () = R.Stream.sse_json ~stop:"[DONE]" n_codec in
+  let quick = R.Retry.make ~initial_delay:0.01 ~max_delay:0.01 () in
+  let sleep s = Async_unix.after (Core.Time_float.Span.of_sec s) in
+  let ask path =
+    let* (r : R.raw) = Openapi_async.exchange c (R.make ~meth:`GET ~path ~response:R.Text ()) in
+    return r.body
+  in
+  let line name s = return (Printf.printf "%-50s %s\n%!" name s) in
+  let try_ f = Monitor.try_with ~extract_exn:true f >>| function Ok s -> s | Error e -> error_name e in
+  let all (r : _ Openapi_async.reader) =
+    let rec go acc =
+      r.next () >>= function
+      | Some n -> go (n :: acc)
+      | None ->
+          r.next () >>| fun again ->
+          Printf.sprintf "items %s, then %s, stopped %b" (String.concat " " (List.rev_map string_of_int acc))
+            (if again = None then "None again" else "an item?!") (r.result ())
+    in
+    go []
+  in
+  let* () = try_ (fun () -> Openapi_async.with_stream c sse (stream_op "/stream/sse") all) >>= line "with_stream, read to the end" in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.with_stream ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ())) (stream_op "/stream/whole") (fun r ->
+            r.next () >>| fun i -> Printf.sprintf "%s, result %d" (if i = None then "no item" else "an item?!") (r.result ())))
+    >>= line "with_stream, a whole answer (~whole)"
+  in
+  let* () =
+    try_ (fun () -> Openapi_async.with_stream c sse (stream_op "/stream/sse") (fun r -> return (ignore (r.result ()); "a result?!")))
+    >>= line "with_stream, result before the end"
+  in
+  let* () =
+    let* s =
+      try_ (fun () ->
+          Openapi_async.with_stream c sse (stream_op "/slow/async-w1") (fun r ->
+              r.next () >>= fun _ -> r.next () >>| fun _ -> "stopped after two items"))
+    in
+    let* () = sleep 0.5 in
+    let* gone = ask "/gone/async-w1" in
+    let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 10 | _ -> false in
+    line "with_stream, stopping early" (s ^ ", " ^ if early then "the connection closed" else gone)
+  in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.with_stream c sse (stream_op "/flakylate/async-w2") (fun r ->
+            let* first = r.next () in
+            let* e1 = try_ (fun () -> r.next () >>| fun _ -> "an item?!") in
+            let* e2 = try_ (fun () -> r.next () >>| fun _ -> "an item?!") in
+            return (Printf.sprintf "item %s, then %s, then %s" (match first with Some n -> string_of_int n | None -> "none") e1 e2)))
+    >>= line "with_stream, a failure after the first item"
+  in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.with_stream ~deadline:0.35 c sse (stream_op "/slow/async-w3") (fun r ->
+            let rec go n = r.next () >>= function Some _ -> go (n + 1) | None -> return "ended?!" in
+            go 0))
+    >>= line "with_stream ~deadline, during the body"
+  in
+  let unexpected e v = match e with R.Unexpected _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v in
+  let retried name path ?verdict ?(meth = `GET) () =
+    let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
+    let* r = try_ (fun () -> Openapi_async.with_stream ~retry:quick ?verdict c sse op all) in
+    let* hits = ask ("/hits/" ^ Filename.basename path) in
+    line name (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () = retried "with_stream, fails before the first item" "/flaky/async-r1-2" () in
+  let* () = retried "  with a verdict that retries it" "/flaky/async-r2-2" ~verdict:unexpected () in
+  let* () = retried "with_stream, a 503 to a POST" "/flaky503/async-r3-1" ~meth:`POST () in
+  let* () =
+    retried "  with a verdict that retries it" "/flaky503/async-r4-1" ~meth:`POST
+      ~verdict:(fun e v -> match (e, v) with R.Status { status = 503; _ }, R.Retry.Retry r -> R.Retry.Retry { r with safe = true } | _ -> v)
+      ()
+  in
+  let* () = retried "with_stream, fails after the first item" "/flakylate/async-r5" ~verdict:unexpected () in
+  let* () =
+    let* r =
+      try_ (fun () ->
+          Openapi_async.stream_with ~retry:quick ~verdict:unexpected c (summed sse) (stream_op "/flaky/async-r6-1")
+          >>| fun (s, _) -> Printf.sprintf "sum %d" s)
+    in
+    let* hits = ask "/hits/async-r6-1" in
+    line "stream_with, fails before the first item, retried" (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () =
+    let* r =
+      try_ (fun () ->
+          Openapi_async.run ~retry:quick ~verdict:(fun _ _ -> R.Retry.Fail) c (R.make ~meth:`GET ~path:"/flaky503/async-r7-1" ~response:R.Text ())
+          >>| fun _ -> "succeeded?!")
+    in
+    let* hits = ask "/hits/async-r7-1" in
+    line "run, a 503 to a GET, a verdict that fails it" (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let closed name =
+    let* gone = ask ("/gone/" ^ name) in
+    let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 20 | _ -> false in
+    return (if early then "the connection closed" else gone)
+  in
+  let* () =
+    let* pending, s =
+      Openapi_async.with_stream c sse (stream_op "/slow/async-w4") (fun r ->
+          let rec go () = r.next () >>= function Some _ -> go () | None -> return "None" in
+          let pending = try_ go in
+          sleep 0.35 >>| fun () -> (pending, "returned"))
+    in
+    let* () = sleep 0.5 in
+    let* gone = closed "async-w4" in
+    let waiting = match Deferred.peek pending with Some v -> "the waiting next gave " ^ v | None -> "the waiting next still waits?!" in
+    line "with_stream, f done while next waits" (String.concat ", " [ s; waiting; gone ])
+  in
+  let stalled name path ?deadline ?timeout ?verdict () =
+    let* r = try_ (fun () -> Openapi_async.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
+    let* hits = ask ("/hits/" ^ Filename.basename path) in
+    line name (Printf.sprintf "%s, requests: %s" r hits)
+  in
+  let* () = stalled "with_stream ~deadline, before the first item" "/stall/async-s1" ~deadline:0.35 () in
+  let* () = stalled "with_stream ~timeout, before the first item" "/stall/async-s2" ~timeout:0.3 () in
+  let* () =
+    stalled "  with a verdict that retries it" "/stall/async-s3" ~timeout:0.3
+      ~verdict:(fun e v -> match e with R.Transport _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v)
+      ()
+  in
+  try_ (fun () -> (Openapi_async.bound c).with_stream sse (stream_op "/stream/sse") all) >>= line "with_stream of a bound client"
+
 let main () =
   let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
      let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
@@ -290,6 +424,7 @@ let main () =
      let* () = case "GET" (fun () -> Openapi_async.exchange (Openapi_async.Client.make ~base_url auth) (op `GET)) in
      let* () = pages_cases () in
      let* () = poll_cases () in
-     stream_cases ()
+     let* () = stream_cases () in
+     with_stream_cases ()
 
 let () = Async_unix.Thread_safe.block_on_async_exn main

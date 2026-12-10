@@ -98,3 +98,114 @@ let () =
   Printf.printf "%-50s %s\n%!" "download ~deadline, its body" r;
   stream_case "stream_with ~deadline, ended in time" (fun on_item ->
       sum (Openapi_eio.stream_with ~deadline:5. ~on_item c (summed sse) (stream_op "/stream/sse")))
+  ;
+  (* with_stream and verdict, as in test_lwt_curl. *)
+  let error_name = function
+    | R.Error (R.Deadline _) -> "Deadline"
+    | R.Error (R.Unexpected _) -> "Unexpected"
+    | R.Error (R.Status { status; _ }) -> Printf.sprintf "Status %d" status
+    | R.Error (R.Transport _) -> "Transport"
+    | Invalid_argument _ -> "Invalid_argument"
+    | e -> Printexc.to_string e
+  in
+  let quick = R.Retry.make ~initial_delay:0.01 ~max_delay:0.01 () in
+  let line name s = Printf.printf "%-50s %s\n%!" name s in
+  let try_ f = try f () with Eio.Cancel.Cancelled _ as e -> raise e | e -> error_name e in
+  let all (r : _ Openapi_eio.reader) =
+    let rec go acc =
+      match r.next () with
+      | Some n -> go (n :: acc)
+      | None ->
+          let again = r.next () in
+          Printf.sprintf "items %s, then %s, stopped %b" (String.concat " " (List.rev_map string_of_int acc))
+            (if again = None then "None again" else "an item?!") (r.result ())
+    in
+    go []
+  in
+  line "with_stream, read to the end" (try_ (fun () -> Openapi_eio.with_stream c sse (stream_op "/stream/sse") all));
+  line "with_stream, a whole answer (~whole)"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ())) (stream_op "/stream/whole") (fun r ->
+             let i = r.next () in
+             Printf.sprintf "%s, result %d" (if i = None then "no item" else "an item?!") (r.result ()))));
+  line "with_stream, result before the end"
+    (try_ (fun () -> Openapi_eio.with_stream c sse (stream_op "/stream/sse") (fun r -> ignore (r.result ()); "a result?!")));
+  let s =
+    try_ (fun () ->
+        Openapi_eio.with_stream c sse (stream_op "/slow/eio-w1") (fun r ->
+            ignore (r.next ());
+            ignore (r.next ());
+            "stopped after two items"))
+  in
+  line "with_stream, stopping early" (s ^ ", " ^ closed "eio-w1");
+  line "with_stream, a failure after the first item"
+    (try_ (fun () ->
+         Openapi_eio.with_stream c sse (stream_op "/flakylate/eio-w2") (fun r ->
+             let first = r.next () in
+             let e1 = try_ (fun () -> ignore (r.next ()); "an item?!") in
+             let e2 = try_ (fun () -> ignore (r.next ()); "an item?!") in
+             Printf.sprintf "item %s, then %s, then %s" (match first with Some n -> string_of_int n | None -> "none") e1 e2)));
+  line "with_stream ~deadline, during the body"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~deadline:0.35 c sse (stream_op "/slow/eio-w3") (fun r ->
+             let rec go () = match r.next () with Some _ -> go () | None -> "ended?!" in
+             go ())));
+  let unexpected e v = match e with R.Unexpected _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v in
+  let retried name path ?verdict ?(meth = `GET) () =
+    let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
+    let r = try_ (fun () -> Openapi_eio.with_stream ~retry:quick ?verdict c sse op all) in
+    line name (Printf.sprintf "%s, requests: %s" r (ask ("/hits/" ^ Filename.basename path)))
+  in
+  retried "with_stream, fails before the first item" "/flaky/eio-r1-2" ();
+  retried "  with a verdict that retries it" "/flaky/eio-r2-2" ~verdict:unexpected ();
+  retried "with_stream, a 503 to a POST" "/flaky503/eio-r3-1" ~meth:`POST ();
+  retried "  with a verdict that retries it" "/flaky503/eio-r4-1" ~meth:`POST
+    ~verdict:(fun e v -> match (e, v) with R.Status { status = 503; _ }, R.Retry.Retry r -> R.Retry.Retry { r with safe = true } | _ -> v)
+    ();
+  retried "with_stream, fails after the first item" "/flakylate/eio-r5" ~verdict:unexpected ();
+  let r =
+    try_ (fun () ->
+        let s, _ = Openapi_eio.stream_with ~retry:quick ~verdict:unexpected c (summed sse) (stream_op "/flaky/eio-r6-1") in
+        Printf.sprintf "sum %d" s)
+  in
+  line "stream_with, fails before the first item, retried" (Printf.sprintf "%s, requests: %s" r (ask "/hits/eio-r6-1"));
+  let r =
+    try_ (fun () ->
+        ignore (Openapi_eio.run ~retry:quick ~verdict:(fun _ _ -> R.Retry.Fail) c (R.make ~meth:`GET ~path:"/flaky503/eio-r7-1" ~response:R.Text ()));
+        "succeeded?!")
+  in
+  line "run, a 503 to a GET, a verdict that fails it" (Printf.sprintf "%s, requests: %s" r (ask "/hits/eio-r7-1"));
+  (* [f] done while a [next] waits, in a fiber that [Fiber.first]
+     cancels: the connection is closed. *)
+  let s =
+    Openapi_eio.with_stream c sse (stream_op "/slow/eio-w4") (fun r ->
+        Eio.Fiber.first
+          (fun () ->
+            let rec go () = match r.next () with Some _ -> go () | None -> "ended?!" in
+            go ())
+          (fun () ->
+            sleep 0.35;
+            "returned"))
+  in
+  line "with_stream, f done while next waits" (s ^ ", " ^ closed "eio-w4");
+  let stalled name path ?deadline ?timeout ?verdict () =
+    let r = try_ (fun () -> Openapi_eio.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
+    line name (Printf.sprintf "%s, requests: %s" r (ask ("/hits/" ^ Filename.basename path)))
+  in
+  stalled "with_stream ~deadline, before the first item" "/stall/eio-s1" ~deadline:0.35 ();
+  stalled "with_stream ~timeout, before the first item" "/stall/eio-s2" ~timeout:0.3 ();
+  stalled "  with a verdict that retries it" "/stall/eio-s3" ~timeout:0.3
+    ~verdict:(fun e v -> match e with R.Transport _ -> R.Retry.Retry { delay = None; safe = true } | _ -> v)
+    ();
+  let r =
+    Eio.Fiber.first
+      (fun () ->
+        ignore (Openapi_eio.with_stream c sse (stream_op "/stall/eio-s4") all);
+        "not cancelled?!")
+      (fun () ->
+        sleep 0.35;
+        "cancelled")
+  in
+  sleep 1.;
+  line "with_stream, cancelled before the first item" (r ^ ", " ^ closed "eio-s4");
+  line "with_stream of a bound client" (try_ (fun () -> (Openapi_eio.bound c).with_stream sse (stream_op "/stream/sse") all))

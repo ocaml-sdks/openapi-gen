@@ -61,9 +61,10 @@ let stream target =
 let gone = Hashtbl.create 8
 let gone_lock = Mutex.create ()
 
-let slow oc target =
+let slow ?(stall = 0.) oc target =
   output_string oc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
   flush oc;
+  Thread.delay stall;
   let rec go i =
     if i <= 100 then (
       match
@@ -91,6 +92,16 @@ let gone_answer target =
    its headers; /hits/NAME says how many requests it had. *)
 let hits = Hashtbl.create 8
 
+(* /stall/NAME: the headers at once, then nothing for 1 s, then as
+   /slow/; it counts its requests (/hits/NAME). *)
+let stall oc target =
+  Mutex.lock gone_lock;
+  let name = Filename.basename target in
+  Hashtbl.replace hits name (1 + Option.value ~default:0 (Hashtbl.find_opt hits name));
+  Mutex.unlock gone_lock;
+  slow ~stall:1. oc target
+
+
 let late oc target =
   let name = Filename.basename target in
   Mutex.lock gone_lock;
@@ -108,6 +119,30 @@ let hits_answer target =
   let n = Option.value ~default:0 (Hashtbl.find_opt hits (Filename.basename target)) in
   Mutex.unlock gone_lock;
   string_of_int n
+
+(* Streams that fail, for retries until the first item; each counts its
+   requests, which /hits/NAME says. /flaky/NAME-K answers an event whose
+   data does not decode to its first K requests, then events up to
+   [DONE]; /flaky503/NAME-K a 503 to its first K requests, then events;
+   /flakylate/NAME an event, then one that does not decode. *)
+let counted target =
+  let name = Filename.basename target in
+  Mutex.lock gone_lock;
+  let n = 1 + Option.value ~default:0 (Hashtbl.find_opt hits name) in
+  Hashtbl.replace hits name n;
+  Mutex.unlock gone_lock;
+  n
+
+let failures target = match String.rindex_opt target '-' with Some i -> int_of_string (String.sub target (i + 1) (String.length target - i - 1)) | None -> 0
+let events = "data: {\"n\":1}\n\ndata: {\"n\":2}\n\ndata: [DONE]\n\n"
+
+let flaky target =
+  let n = counted target in
+  if String.starts_with ~prefix:"/flakylate/" target then ("200 OK", "text/event-stream", "data: {\"n\":1}\n\ndata: {\"n\":\"two\"}\n\n")
+  else if n > failures target then ("200 OK", "text/event-stream", events)
+  else if String.starts_with ~prefix:"/flaky503/" target then
+    ("503 Service Unavailable", "application/json", {|{"error":{"message":"overloaded","type":"server_error"}}|})
+  else ("200 OK", "text/event-stream", "data: {\"n\":\"one\"}\n\n")
 
 let serve n fd =
   let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
@@ -137,11 +172,13 @@ let serve n fd =
       (match headers (Some 0) with Some len -> ignore (really_input_string ic len) | None -> chunked ());
       let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
       if String.starts_with ~prefix:"/slow/" target then slow oc target;
+      if String.starts_with ~prefix:"/stall/" target then stall oc target;
       if String.starts_with ~prefix:"/late/" target then late oc target;
       let status, content_type, body =
         if String.starts_with ~prefix:"/pages/" target then ("200 OK", "application/json", page target)
         else if String.starts_with ~prefix:"/jobs/" target then ("200 OK", "application/json", job target)
         else if String.starts_with ~prefix:"/stream/" target then stream target
+        else if String.starts_with ~prefix:"/flaky" target then flaky target
         else if String.starts_with ~prefix:"/gone/" target then ("200 OK", "text/plain", gone_answer target)
         else if String.starts_with ~prefix:"/hits/" target then ("200 OK", "text/plain", hits_answer target)
         else ("200 OK", "text/plain", string_of_int n)
