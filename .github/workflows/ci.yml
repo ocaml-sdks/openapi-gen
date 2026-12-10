@@ -8,7 +8,7 @@ on:
 
 jobs:
   native:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
@@ -70,7 +70,7 @@ jobs:
 
   js:
     # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
@@ -85,7 +85,7 @@ jobs:
   ocaml-4_14:
     # The Lwt side on OCaml 4.14: the runtime, the generator, openapi-lwt and its backends, and openapi-oauth2 with its loopback (openapi-eio
     # and openapi-async need OCaml >= 5.1).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
@@ -121,7 +121,7 @@ jobs:
             packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
           - ocaml: "5.1"
             packages: openapi-runtime,openapi-eio,openapi-async
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       OPAMCRITERIA: "+removed,+count[version-lag,solution]"
       OPAMFIXUPCRITERIA: "+removed,+count[version-lag,solution]"
@@ -160,7 +160,7 @@ jobs:
           - openapi-oauth2
           - openapi-oauth2-loopback
           - openapi-jwt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
@@ -178,7 +178,7 @@ jobs:
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [native, js, ocaml-4_14, lower-bounds, opam-install]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
