@@ -1328,19 +1328,35 @@ module Make (A : R.API) = struct
       c op
       (fun d ->
         let queue = Queue.create () and ended = ref false and result = ref None and failed = ref None in
+        let buf = Cstruct.create 65536 in
+        (* A read that the idle timeout watches. *)
+        let read () =
+          reading := Some (Eio.Time.now clock);
+          Fun.protect ~finally:(fun () -> reading := None) (fun () -> Eio.Flow.single_read d.body buf)
+        in
+        let read_all () =
+          let b = Buffer.create 4096 in
+          let rec go () =
+            match read () with
+            | n ->
+                Buffer.add_string b (Cstruct.to_string ~len:n buf);
+                go ()
+            | exception End_of_file -> Buffer.contents b
+          in
+          go ()
+        in
         let s =
           match whole with
           | Some whole when not (event_stream d.headers) -> (
               delivered := true;
               ended := true;
-              match R.of_http ~headers:d.headers op ~status:d.status (Eio.Flow.read_all d.body) with
+              match R.of_http ~headers:d.headers op ~status:d.status (read_all ()) with
               | Ok v ->
                   result := Some (whole v);
                   None
               | Error e -> raise (Error e))
           | _ -> Some (make ())
         in
-        let buf = Cstruct.create 65536 in
         (* Reads until an item is decoded or the body ends; [feed ""] first:
            an error kept by the decoder, before a read. *)
         let rec fill (s : _ R.Stream.t) =
@@ -1348,10 +1364,7 @@ module Make (A : R.API) = struct
             let push = List.iter (fun i -> Queue.add i queue) in
             push (s.feed "");
             if Queue.is_empty queue then
-              match
-                reading := Some (Eio.Time.now clock);
-                Fun.protect ~finally:(fun () -> reading := None) (fun () -> Eio.Flow.single_read d.body buf)
-              with
+              match read () with
               | n ->
                   push (s.feed (Cstruct.to_string ~len:n buf));
                   fill s

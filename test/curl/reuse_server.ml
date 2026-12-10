@@ -114,6 +114,18 @@ let late oc target =
    with Sys_error _ -> ());
   raise End_of_file
 
+(* /holdwhole/NAME: a whole JSON answer, its headers at once and its
+   body after 1 s. *)
+let hold_whole oc =
+  (try
+     output_string oc "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 8\r\nConnection: close\r\n\r\n";
+     flush oc;
+     Thread.delay 1.;
+     output_string oc {|{"n":42}|};
+     flush oc
+   with Sys_error _ -> ());
+  raise End_of_file
+
 let hits_answer target =
   Mutex.lock gone_lock;
   let n = Option.value ~default:0 (Hashtbl.find_opt hits (Filename.basename target)) in
@@ -174,6 +186,7 @@ let serve n fd =
       if String.starts_with ~prefix:"/slow/" target then slow oc target;
       if String.starts_with ~prefix:"/stall/" target then stall oc target;
       if String.starts_with ~prefix:"/late/" target then late oc target;
+      if String.starts_with ~prefix:"/holdwhole/" target then hold_whole oc;
       let status, content_type, body =
         if String.starts_with ~prefix:"/pages/" target then ("200 OK", "application/json", page target)
         else if String.starts_with ~prefix:"/jobs/" target then ("200 OK", "application/json", job target)

@@ -199,6 +199,10 @@ let () =
     (try_ (fun () ->
          let s, _ = Openapi_eio.stream_with ~timeout:0.3 ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse") in
          Printf.sprintf "sum %d" s));
+  line "with_stream ~timeout:0.3 ~whole, a body held 1 s"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~timeout:0.3 ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
+           (stream_op "/holdwhole/eio") (fun r -> ignore (r.next ()); Printf.sprintf "result %d?!" (r.result ()))));
   let stalled name path ?deadline ?timeout ?verdict () =
     let r = try_ (fun () -> Openapi_eio.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
     line name (Printf.sprintf "%s, requests: %s" r (ask ("/hits/" ^ Filename.basename path)))

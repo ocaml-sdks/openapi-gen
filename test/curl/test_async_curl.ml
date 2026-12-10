@@ -389,6 +389,12 @@ let with_stream_cases () =
         >>| fun (s, _) -> Printf.sprintf "sum %d" s)
     >>= line "stream_with ~timeout:0.3, an on_item of 0.6 s"
   in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.with_stream ~timeout:0.3 ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
+          (stream_op "/holdwhole/async") (fun r -> r.next () >>| fun _ -> Printf.sprintf "result %d?!" (r.result ())))
+    >>= line "with_stream ~timeout:0.3 ~whole, a body held 1 s"
+  in
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r = try_ (fun () -> Openapi_async.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
     let* hits = ask ("/hits/" ^ Filename.basename path) in

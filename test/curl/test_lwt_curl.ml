@@ -361,6 +361,14 @@ let with_stream_cases () =
              (Openapi_lwt.stream_with ~timeout:0.3 ~on_item:(fun _ -> Lwt_unix.sleep 0.6) c (summed sse) (stream_op "/stream/sse"))))
       (line "stream_with ~timeout:0.3, an on_item of 0.6 s")
   in
+  (* A whole answer's body, held after its headers, is a wait for the body. *)
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Openapi_lwt.with_stream ~timeout:0.3 ~whole:(fun n -> n) c (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
+             (stream_op "/holdwhole/lwt") (fun r -> Lwt.map (fun _ -> Printf.sprintf "result %d?!" (r.result ())) (r.next ()))))
+      (line "with_stream ~timeout:0.3 ~whole, a body held 1 s")
+  in
   (* Between the headers and the first item. *)
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r = try_ (fun () -> Openapi_lwt.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in

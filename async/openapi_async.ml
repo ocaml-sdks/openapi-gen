@@ -459,7 +459,10 @@ let rec fill st =
    [verdict] says ([Fail] by default); another response given whole. *)
 let stream_ready ~event_stream ?whole make ~reading d =
   match whole with
-  | Some _ when not (event_stream d.headers) -> return (L.Done (d, None))
+  | Some _ when not (event_stream d.headers) ->
+      (* Its body is read at once, all of it: the idle timeout counts. *)
+      reading true;
+      return (L.Done (d, None))
   | _ -> (
       Monitor.try_with ~extract_exn:true (fun () ->
           let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None; reading } in
