@@ -190,6 +190,12 @@ runners do.
   `timeout`, as `stream_with`'s, bounds the waits for the body, not the
   time that the reader takes between two items; with
   `~count_pauses:true`, that time counts too, as in `download`.
+- `Openapi_runner.Stream_reader`, a functor over `IO`, is how the
+  runners read a stream: up to the first item within the attempt, then
+  item by item. An SDK's own runner can use it too, with
+  `Stream_reader.with_retries`, which retries until the first item, and
+  `Openapi_runner.Retry_loop` retries any attempt with a `Retry.t`
+  policy and a function that classifies its exceptions.
 - Every call that retries takes a `~verdict`, which changes how the
   call's failures are retried: it gets the error and the API's verdict,
   and gives the verdict to apply, such as to retry a `503` of a `POST`

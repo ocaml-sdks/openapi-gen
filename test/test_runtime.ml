@@ -1558,3 +1558,140 @@ let () =
   own "a line too long, with ~too_long"
     (fun () -> R.Stream.map (fun () -> false) (R.Stream.json_lines ~max_size:32 ~too_long:(fun n -> E.Too_long n) n))
     [ "{\"n\":1}\n" ^ long ^ "\n" ]
+
+(* Retry_loop and Stream_reader.with_retries on a runner in direct style
+   whose attempts are scripted, as gcloud's tests run them: a fake clock
+   that [sleep] moves, and exceptions of the program's own. *)
+module Direct = struct
+  type 'a t = 'a
+
+  let return x = x
+  let bind x f = f x
+  let map f x = f x
+  let fail e = raise e
+  let catch f h = match f () with v -> v | exception e -> h e
+end
+
+module Retries = R.Retry_loop (Direct)
+module Reader = R.Stream_reader (Direct)
+
+exception Transient of string
+exception Performed of string
+exception Busy of float
+
+let () =
+  Printexc.register_printer (function
+    | Transient s -> Some (Printf.sprintf "Transient %S" s)
+    | Performed s -> Some (Printf.sprintf "Performed %S" s)
+    | Busy d -> Some (Printf.sprintf "Busy %g" d)
+    | _ -> None)
+
+let () =
+  print_endline "Retry_loop:";
+  let clock = ref 0. and slept = ref [] in
+  let sleep d =
+    slept := d :: !slept;
+    clock := !clock +. d
+  in
+  let now () = !clock in
+  let classify = function
+    | Transient _ -> R.Retry.Retry { delay = None; safe = true }
+    | Performed _ -> R.Retry.Retry { delay = None; safe = false }
+    | Busy d -> R.Retry.Retry { delay = Some d; safe = true }
+    | _ -> R.Retry.Fail
+  in
+  let case name ?idempotent ?(retry = R.Retry.default) failures =
+    clock := 0.;
+    slept := [];
+    let attempts = ref 0 and lefts = ref [] in
+    let raised = ref None in
+    let outcome =
+      match
+        Retries.run ?idempotent ~classify ~retry ~sleep ~now (fun ~attempt ~time_left ->
+            incr attempts;
+            assert (attempt = !attempts);
+            lefts := time_left :: !lefts;
+            match List.nth_opt failures (attempt - 1) with
+            | Some e ->
+                raised := Some e;
+                raise e
+            | None -> "ok")
+      with
+      | v -> v
+      | exception e -> (
+          match !raised with
+          | Some r when r == e -> "failed with the same exception, " ^ Printexc.to_string e
+          | _ -> "failed with another exception?!")
+    in
+    let left = function Some l -> Printf.sprintf "%g" l | None -> "-" in
+    Printf.printf "  %s: %s; attempts %d, waits %d; time left %s\n" name outcome !attempts (List.length !slept)
+      (String.concat " " (List.rev_map left !lefts))
+  in
+  case "a transient failure, then success" [ Transient "a" ];
+  case "always transient: max_retries 2" [ Transient "a"; Transient "b"; Transient "c"; Transient "d" ];
+  case "a failure that may have been performed, not idempotent" [ Performed "a" ];
+  case "a failure that may have been performed, idempotent" ~idempotent:true [ Performed "a" ];
+  case "not to retry" [ Failure "no" ];
+  case "the server's delay, 5 s" [ Busy 5. ];
+  case "the server's delay, 120 s, over max_retry_after" [ Busy 120. ];
+  case "max_elapsed 10 s, delays of 4 s" ~retry:(R.Retry.make ~max_retries:5 ~max_elapsed:10. ())
+    [ Busy 4.; Busy 4.; Busy 4.; Busy 4. ]
+
+let () =
+  print_endline "Stream_reader.with_retries:";
+  let n = Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish) in
+  let classify = function
+    | R.Error _ | Transient _ -> R.Retry.Retry { delay = None; safe = true }
+    | _ -> R.Retry.Fail
+  in
+  (* Each attempt: a failure of the request, or the body's pieces, where
+     [None] is a failure of the read. *)
+  let case name ?(f = fun r -> List.of_seq (Seq.of_dispenser (fun () -> Reader.next r))) attempts =
+    let tried = ref 0 in
+    let attempt ~attempt:_ ~time_left:_ k =
+      incr tried;
+      match List.nth attempts (!tried - 1) with
+      | `Fails e -> raise e
+      | `Body pieces ->
+          let rest = ref pieces in
+          k (fun () ->
+              match !rest with
+              | [] -> None
+              | Some p :: tl ->
+                  rest := tl;
+                  Some p
+              | None :: _ -> raise (Transient "the connection was reset"))
+    in
+    match
+      Reader.with_retries ~classify ~retry:(R.Retry.make ~initial_delay:0. ()) ~sleep:ignore ~now:(fun () -> 0.) ~attempt
+        (fun () -> R.Stream.sse_json n) f
+    with
+    | items -> Printf.printf "  %s: items %s; attempts %d\n" name (String.concat " " (List.map string_of_int items)) !tried
+    | exception (R.Error (R.Unexpected { reason; _ })) ->
+        let reason = match String.index_opt reason ':' with Some i -> String.sub reason 0 i | None -> reason in
+        Printf.printf "  %s: Unexpected (%s); attempts %d\n" name reason !tried
+    | exception e -> Printf.printf "  %s: %s; attempts %d\n" name (Printexc.to_string e) !tried
+  in
+  case "the request fails, then the stream comes" [ `Fails (Transient "503"); `Body [ Some "data: {\"n\":1}\n\n" ] ];
+  case "an event that does not decode first, retried"
+    [ `Body [ Some "data: {\"n\":\"one\"}\n\n" ]; `Body [ Some "data: {\"n\":1}\n\ndata: {\"n\":2}\n\n" ] ];
+  case "the read fails before the first item, retried" [ `Body [ None ]; `Body [ Some "data: {\"n\":1}\n\n" ] ];
+  case "the read fails after the first item, not retried"
+    [ `Body [ Some "data: {\"n\":1}\n\n"; None ]; `Body [ Some "data: {\"n\":1}\n\n" ] ];
+  case "an event that does not decode after the first, not retried"
+    [ `Body [ Some "data: {\"n\":1}\n\n"; Some "data: {\"n\":\"two\"}\n\n" ]; `Body [] ];
+  case "an empty stream" [ `Body [] ];
+  case "f fails, not retried" ~f:(fun _ -> raise (Transient "f")) [ `Body [ Some "data: {\"n\":1}\n\n" ]; `Body [] ];
+  case "f stops early; next once closed"
+    ~f:(fun r ->
+      let first = Reader.next r in
+      [ Option.get first ])
+    [ `Body [ Some "data: {\"n\":7}\n\ndata: {\"n\":8}\n\n" ] ];
+  (* The reader given to [f] is closed once [f] is done. *)
+  let kept = ref None in
+  case "the reader kept after f"
+    ~f:(fun r ->
+      kept := Some r;
+      [])
+    [ `Body [ Some "data: {\"n\":1}\n\ndata: {\"n\":2}\n\n" ] ];
+  Printf.printf "  next on it: %s\n" (match Reader.next (Option.get !kept) with None -> "None" | Some _ -> "an item?!")

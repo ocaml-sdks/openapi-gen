@@ -580,3 +580,23 @@ Stream:
   every event ended, none given to ~unterminated: items 1 2, ended
   an event too long, with ~too_long: Too_long 32, the program's own exception
   a line too long, with ~too_long: Too_long 32, the program's own exception
+Retry_loop:
+  a transient failure, then success: ok; attempts 2, waits 1; time left - -
+  always transient: max_retries 2: failed with the same exception, Transient "c"; attempts 3, waits 2; time left - - -
+  a failure that may have been performed, not idempotent: failed with the same exception, Performed "a"; attempts 1, waits 0; time left -
+  a failure that may have been performed, idempotent: ok; attempts 2, waits 1; time left - -
+  not to retry: failed with the same exception, Failure("no"); attempts 1, waits 0; time left -
+  the server's delay, 5 s: ok; attempts 2, waits 1; time left - -
+  the server's delay, 120 s, over max_retry_after: failed with the same exception, Busy 120; attempts 1, waits 0; time left -
+  max_elapsed 10 s, delays of 4 s: failed with the same exception, Busy 4; attempts 3, waits 2; time left 10 6 2
+Stream_reader.with_retries:
+  the request fails, then the stream comes: items 1; attempts 2
+  an event that does not decode first, retried: items 1 2; attempts 2
+  the read fails before the first item, retried: items 1; attempts 2
+  the read fails after the first item, not retried: Transient "the connection was reset"; attempts 1
+  an event that does not decode after the first, not retried: Unexpected (an event); attempts 1
+  an empty stream: items ; attempts 1
+  f fails, not retried: Transient "f"; attempts 1
+  f stops early; next once closed: items 7; attempts 1
+  the reader kept after f: items ; attempts 1
+  next on it: None

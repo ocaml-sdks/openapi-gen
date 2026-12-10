@@ -1092,14 +1092,49 @@ module type IO = sig
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
 end
 
+(** A retry loop, written once for every runner over its {!IO}, for a
+    runner's own requests: it applies a {!Retry.t} policy to attempts that
+    may fail with any exception, which a function of the caller's
+    classifies. An SDK whose requests do not go through the runners'
+    [run], such as one that sends a request for each chunk of an upload,
+    can retry them with it. *)
+module Retry_loop (M : IO) : sig
+  val run :
+    ?rules:Retry.rules ->
+    ?idempotent:bool ->
+    ?on_retry:(attempt:int -> delay:float -> exn -> unit) ->
+    classify:(exn -> Retry.verdict) ->
+    retry:Retry.t ->
+    sleep:(float -> unit M.t) ->
+    now:(unit -> float) ->
+    (attempt:int -> time_left:float option -> 'a M.t) ->
+    'a M.t
+  (** [run ~classify ~retry ~sleep ~now f] is [f ~attempt:1 ~time_left],
+      tried again as long as it fails with an exception that [classify]
+      says to retry, and that [retry] allows: as {!Retry.decide} says,
+      after waiting with [sleep], and as long as the retry starts within
+      the policy's [max_elapsed]. [time_left] is what is left of
+      [max_elapsed] then, to cut the attempt's own timeout ({!Retry.cut}),
+      or [None] without it. The last failure is the call's, the same
+      exception.
+
+      [idempotent], false by default, is whether a failure that may have
+      been performed ([Retry { safe = false }]) is retried. [rules] gives
+      the minimum delay after a rate limit, from its [rate_limit_delay]
+      ({!Retry.default_rules} by default). [on_retry] is called before
+      each wait, with the attempt that failed, counted from 1. [now] is
+      the current time, in seconds. *)
+end
+
 (** The reading of a streamed body, written once for every runner over its
     {!IO}: the runners' [with_stream] and [stream_with] use it, and so can
     an SDK's own runner, or a test's runner that plays scripted answers.
 
     A reader takes a function that reads the next piece of the body, and a
-    {!Stream.t} decoder. {!first} reads up to the first item, within the
-    attempt, so that a failure before it can be retried; then {!next}
-    gives the items, one at a time. Once a call to {!next} has failed, the
+    {!Stream.t} decoder. {!Stream_reader.first} reads up to the first
+    item, within the attempt, so that a failure before it can be retried;
+    then {!Stream_reader.next} gives the items, one at a time. Once a call
+    to [next] has failed, the
     reader keeps the failure, and every later call fails with it again. *)
 module Stream_reader (M : IO) : sig
   type ('i, 'r) t
@@ -1156,6 +1191,34 @@ module Stream_reader (M : IO) : sig
   val close : ('i, 'r) t -> unit
   (** [close r] stops [r]: {!next} gives [None] from then on. The body is
       the caller's to close. *)
+
+  val with_retries :
+    ?rules:Retry.rules ->
+    ?idempotent:bool ->
+    ?on_retry:(attempt:int -> delay:float -> exn -> unit) ->
+    classify:(exn -> Retry.verdict) ->
+    retry:Retry.t ->
+    sleep:(float -> unit M.t) ->
+    now:(unit -> float) ->
+    attempt:(attempt:int -> time_left:float option -> ((unit -> string option M.t) -> 'b M.t) -> 'b M.t) ->
+    (unit -> ('i, 'r) Stream.t) ->
+    (('i, 'r) t -> 'b M.t) ->
+    'b M.t
+  (** [with_retries ~classify ~retry ~sleep ~now ~attempt make f] reads a
+      stream, retried until its first item, as the runners'
+      [with_stream] does, for a runner that is not one of them.
+
+      [attempt ~attempt ~time_left k] makes one request, and calls [k
+      read] with the reader of its body, keeping the connection open
+      until [k] is done. It fails as the request does, such as with an
+      error status. [with_retries] reads the body with a new decoder,
+      [make ()], up to the first item ({!first}), then gives the reader
+      to [f], and closes it once [f] is done.
+
+      A failure before [f] has the reader, of the attempt or of the
+      decoder, is retried as {!Retry_loop.run} does, with the same
+      arguments. Once [f] has it, nothing is retried: [f]'s failure is
+      the call's, the same exception. *)
 end
 
 (** A runner, as code written once for every runner sees it. *)

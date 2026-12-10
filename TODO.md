@@ -69,13 +69,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
   is an opt-in documented as unsafe for production logs; request headers
   stay out, as today.
-- **The retry loop until a stream's first item, shared**: each runner
-  has its own, in `with_stream`. Written once over a small monad, with a
-  one-attempt body reader in and a reader of items out, the runners and
-  gcloud's scripted test runners could all use it; gcloud would, for
-  Vertex and its media layer, but only if it falls out of a rewrite
-  done for the runners' sake.
-
 ## openapi-oauth2
 
 - **What the gcloud SDK's switch may need later**: a credentials provider

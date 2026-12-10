@@ -748,6 +748,13 @@ module Retry = struct
             let d = if attempt > 60 then infinity else ldexp minimum (attempt - 1) in
             if d <= t.max_retry_after then Some d else None
 
+  (* [decide]'s delay, if the retry also starts within the call's
+     budget, [time_left]. *)
+  let decide_within t rules ~idempotent ~attempt ~time_left verdict =
+    match decide t rules ~idempotent ~attempt verdict with
+    | Some delay when (match time_left with None -> true | Some left -> delay < left) -> Some delay
+    | Some _ | None -> None
+
   let with_verdict ~headers error = function
     | Rate_limit { delay; reset; _ } -> Rate_limited { error; retry_after = delay; reset; headers = rate_limit_headers headers }
     | Fail | Retry _ -> error
@@ -1468,6 +1475,7 @@ struct
     let call_started = now () in
     let time_left () = Option.map (fun b -> b -. (now () -. call_started)) retry.Retry.max_elapsed in
     let fits delay = match time_left () with None -> true | Some left -> delay < left in
+    (* [Retry.decide_within] makes the same check, for retries. *)
     let rec loop ~attempt ~hops ~idempotent ~provide ~rejected ~renewed (request : http_request) =
       let meth = request.meth and url = request.url in
       let redirect ~status ~headers = if follow then Redirect.next ~credentials request ~status ~headers else None in
@@ -1545,13 +1553,13 @@ struct
                 loop ~attempt ~hops:(hops + 1) ~idempotent ~provide ~rejected:None ~renewed next)
           | Failed (error, v) -> (
               let v = match verdict with Some f -> f error v | None -> v in
-              match Retry.decide retry rules ~idempotent ~attempt:counted v with
-              | Some delay when fits delay ->
+              match Retry.decide_within retry rules ~idempotent ~attempt:counted ~time_left:(time_left ()) v with
+              | Some delay ->
                   report log (fun () -> Log.Retry { meth; url; attempt; delay; error });
                   on_retry ~attempt ~delay error;
                   M.bind (sleep delay) (fun () ->
                       loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide ~rejected:None ~renewed request)
-              | Some _ | None -> fail ~meth ~url ~attempt error)
+              | None -> fail ~meth ~url ~attempt error)
           | Continue _ -> (* [settled] has gone through them. *) assert false)
     in
     loop ~attempt:1 ~hops:0 ~idempotent ~provide:true ~rejected:None ~renewed:false request
@@ -1569,6 +1577,24 @@ module type IO = sig
 
   val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
+end
+
+module Retry_loop (M : IO) = struct
+  let run ?(rules = Retry.default_rules) ?(idempotent = false) ?(on_retry = fun ~attempt:_ ~delay:_ _ -> ()) ~classify ~retry ~sleep
+      ~now f =
+    let started = now () in
+    let time_left () = Option.map (fun b -> b -. (now () -. started)) retry.Retry.max_elapsed in
+    let rec go attempt =
+      M.catch
+        (fun () -> f ~attempt ~time_left:(time_left ()))
+        (fun e ->
+          match Retry.decide_within retry rules ~idempotent ~attempt ~time_left:(time_left ()) (classify e) with
+          | Some delay ->
+              on_retry ~attempt ~delay e;
+              M.bind (sleep delay) (fun () -> go (attempt + 1))
+          | None -> M.fail e)
+    in
+    go 1
 end
 
 module Stream_reader (M : IO) = struct
@@ -1658,6 +1684,33 @@ module Stream_reader (M : IO) = struct
   let active st = not (st.closed || Option.is_some st.failed || (st.ended && Queue.is_empty st.queue))
   let result st = st.result
   let close st = st.closed <- true
+
+  module Loop = Retry_loop (M)
+
+  let with_retries ?rules ?idempotent ?on_retry ~classify ~retry ~sleep ~now ~attempt make_decoder f =
+    (* Once [f] has the reader, its failure is the call's, as it is. *)
+    let given = ref false in
+    let classify e = if !given then Retry.Fail else classify e in
+    Loop.run ?rules ?idempotent ?on_retry ~classify ~retry ~sleep ~now (fun ~attempt:n ~time_left ->
+        attempt ~attempt:n ~time_left (fun read ->
+            M.bind
+              (M.catch
+                 (fun () ->
+                   let st = make ~read (make_decoder ()) in
+                   M.map (fun () -> st) (first st))
+                 M.fail)
+              (fun st ->
+                given := true;
+                M.catch
+                  (fun () ->
+                    M.map
+                      (fun v ->
+                        close st;
+                        v)
+                      (f st))
+                  (fun e ->
+                    close st;
+                    M.fail e))))
 end
 
 module type RUNNER = sig
