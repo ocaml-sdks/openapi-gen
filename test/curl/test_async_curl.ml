@@ -130,6 +130,60 @@ let stream_cases () =
     stream_case "stream, on_item fails" (fun _ ->
         Openapi_async.stream_with ~on_item:(fun _ -> failwith "on_item") c (summed sse) (stream_op "/stream/sse") >>| sum)
   in
+  let sleep s = Async_unix.after (Core.Time_float.Span.of_sec s) in
+  let ask path =
+    let* (r : R.raw) = Openapi_async.exchange c (R.make ~meth:`GET ~path ~response:R.Text ()) in
+    return r.body
+  in
+  let outcome d =
+    Monitor.try_with ~extract_exn:true d >>| function
+    | Ok _ -> "succeeded?!"
+    | Error (R.Error (R.Deadline _)) -> "Deadline"
+    | Error e -> Printexc.to_string e
+  in
+  (* A deadline of 0.35 s: the call fails with Deadline, no item comes
+     after it, and the server sees the connection closed. An on_item that
+     waits cannot be cancelled: the call fails once it returns. *)
+  let deadline label name on_item =
+    let over = ref false and late = ref 0 in
+    let* r =
+      outcome (fun () ->
+          Openapi_async.stream_with ~deadline:0.35 c
+            ~on_item:(fun i ->
+              if !over then incr late;
+              on_item i)
+            (summed sse)
+            (stream_op ("/slow/" ^ name)))
+    in
+    over := true;
+    let* () = sleep 0.5 in
+    let* gone = ask ("/gone/" ^ name) in
+    let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 10 | _ -> false in
+    Printf.printf "%-50s %s, %s, %s\n%!" ("stream_with ~deadline, " ^ label) r
+      (if !late = 0 then "no item after it" else "items after it?!")
+      (if early then "the connection closed" else gone);
+    return ()
+  in
+  let* () = deadline "during the body" "async-d1" (fun _ -> return ()) in
+  let* () = deadline "on_item waiting" "async-d2" (fun _ -> sleep 0.6) in
+  let* () =
+    let* r = outcome (fun () -> Openapi_async.stream_with ~deadline:0.35 c (summed sse) (stream_op "/late/async-d4")) in
+    let* hits = ask "/hits/async-d4" in
+    return (Printf.printf "%-50s %s, requests: %s\n%!" "stream_with ~deadline, before the headers" r hits)
+  in
+  let* () =
+    let* r =
+      outcome (fun () ->
+          let* d = Openapi_async.download ~deadline:0.35 c (stream_op "/slow/async-d5") in
+          let* () = Pipe.drain d.body in
+          d.transfer >>| function Ok () -> () | Error e -> raise (R.Error e))
+    in
+    return (Printf.printf "%-50s %s\n%!" "download ~deadline, its body" r)
+  in
+  let* () =
+    stream_case "stream_with ~deadline, ended in time" (fun on_item ->
+        Openapi_async.stream_with ~deadline:5. ~on_item c (summed sse) (stream_op "/stream/sse") >>| sum)
+  in
   stream_case "stream of a bound client" (fun on_item ->
       (Openapi_async.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse") >>| sum)
 

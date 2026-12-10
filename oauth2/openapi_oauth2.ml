@@ -570,7 +570,7 @@ let refused ~status ~endpoint (a : answer) =
 let rec error_status = function
   | Openapi_runner.Status { status; _ } | Unexpected { status; _ } | Redirected { status; _ } -> Some status
   | Rate_limited { error; _ } -> error_status error
-  | Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ -> None
+  | Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ | Deadline _ -> None
 
 (* A failure that may not happen again: no response, a 408, a 429 or a
    5xx. *)
@@ -622,7 +622,7 @@ let classify ~endpoint r =
       let rec body = function
         | Openapi_runner.Status { body; _ } | Unexpected { body; _ } -> Some body
         | Rate_limited { error; _ } -> body error
-        | Api _ | Redirected _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ -> None
+        | Api _ | Redirected _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ | Deadline _ -> None
       in
       match Option.bind (body e) decode_answer with
       | Some a -> (

@@ -17,3 +17,9 @@
  (modules test_async_curl)
  (package openapi-async)
  (libraries reuse_server openapi-async openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
+
+(test
+ (name test_eio_server)
+ (modules test_eio_server)
+ (package openapi-eio)
+ (libraries reuse_server openapi-eio openapi-runtime openapi-runtime.runner jsont eio eio_main))

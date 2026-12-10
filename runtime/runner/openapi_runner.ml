@@ -31,6 +31,7 @@ type error =
     }
   | Page_cycle of { path : string; query : (string * string) list; cursor : (string * string) option }
   | Poll_timeout of { path : string; waited : float }
+  | Deadline of { path : string; waited : float }
 
 (* The headers that say how a client is rate limited, or identify a
    request: x-ratelimit-*, anthropic-ratelimit-*, ratelimit-*,
@@ -132,6 +133,7 @@ let rec pp_error ppf = function
       Format.fprintf ppf "pages: the request for the next page, %s%s, was already sent" path
         (if query = [] then "" else "?" ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query))
   | Poll_timeout { path; waited } -> Format.fprintf ppf "polling %s: not done after %.1f s" path waited
+  | Deadline { path; waited } -> Format.fprintf ppf "%s: its deadline passed, after %.1f s" path waited
 
 (* Transports *)
 
@@ -829,6 +831,28 @@ module Poll = struct
       in
       match first with Some v -> answer v 1 | None -> request 1
   end
+end
+
+module Deadline = struct
+  type t = { started : float; at : float; path : string }
+
+  let make ~now ~path = Option.map (fun d -> { started = now; at = now +. d; path })
+  let at d = d.at
+  let error d ~now = Deadline { path = d.path; waited = now -. d.started }
+
+  (* A timer may wake up a little early. *)
+  let slack = 0.005
+  let passed d ~now = match d with Some d -> now >= d.at -. slack | None -> false
+
+  let retry d (r : Retry.t) =
+    match d with
+    | None -> r
+    | Some d ->
+        let left = d.at -. d.started in
+        { r with max_elapsed = Some (match r.max_elapsed with Some m -> Float.min m left | None -> left) }
+
+  let failed d ~now e =
+    match (d, e) with Some d', Transport _ when passed d ~now -> error d' ~now | _ -> e
 end
 
 module Stream = struct

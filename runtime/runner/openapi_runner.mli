@@ -111,6 +111,11 @@ type error =
       (** A runner's [poll] sent the request to [path] until its deadline,
           and the answer never said that the job was done: [waited] is how
           long it waited, in seconds. *)
+  | Deadline of { path : string; waited : float }
+      (** A runner's [download] or [stream_with] was given a [deadline],
+          and the request to [path] had not ended [waited] seconds after
+          the call: its connection was closed. Unlike a timeout, which is
+          a [Transport] error, the server may still have been sending. *)
 
 val rate_limit_headers : (string * string) list -> (string * string) list
 (** [rate_limit_headers headers] keeps the headers that say how the client
@@ -654,6 +659,39 @@ end
 
     How the runners' [stream_with] reads a body that comes piece by piece, such
     as server-sent events or JSON Lines. *)
+
+(** {2 Deadlines}
+
+    How the runners' [download] and [stream_with] keep to a [deadline]: a
+    time limit for the whole call, its retries and its body. *)
+
+module Deadline : sig
+  type t
+  (** A call's deadline. *)
+
+  val make : now:float -> path:string -> float option -> t option
+  (** [make ~now ~path d] is the deadline [d] seconds after [now], of a
+      request to [path]; [None] without [d]. *)
+
+  val at : t -> float
+  (** When it passes. *)
+
+  val error : t -> now:float -> error
+  (** The {!constructor-Deadline} error at [now]. *)
+
+  val passed : t option -> now:float -> bool
+  (** Whether the deadline has passed at [now]. *)
+
+  val retry : t option -> Retry.t -> Retry.t
+  (** The retry policy cut to the deadline: its time budget
+      ({!Retry.field-max_elapsed}) is no more than the deadline's, so no
+      retry starts after it. *)
+
+  val failed : t option -> now:float -> error -> error
+  (** [failed d ~now e] is the error of a call that failed with [e]:
+      {!constructor-Deadline} if no response came ([Transport]) and the
+      deadline has passed, else [e]. *)
+end
 
 module Stream : sig
   type ('item, 'result) t = {

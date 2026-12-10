@@ -87,6 +87,28 @@ let gone_answer target =
   Mutex.unlock gone_lock;
   match r with Some i -> Printf.sprintf "closed, at event %d" i | None -> "not closed"
 
+(* /late/NAME answers after 1.5 s, an answer that a deadline cuts before
+   its headers; /hits/NAME says how many requests it had. *)
+let hits = Hashtbl.create 8
+
+let late oc target =
+  let name = Filename.basename target in
+  Mutex.lock gone_lock;
+  Hashtbl.replace hits name (1 + Option.value ~default:0 (Hashtbl.find_opt hits name));
+  Mutex.unlock gone_lock;
+  Thread.delay 1.5;
+  (try
+     output_string oc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"n\":1}\n\n";
+     flush oc
+   with Sys_error _ -> ());
+  raise End_of_file
+
+let hits_answer target =
+  Mutex.lock gone_lock;
+  let n = Option.value ~default:0 (Hashtbl.find_opt hits (Filename.basename target)) in
+  Mutex.unlock gone_lock;
+  string_of_int n
+
 let serve n fd =
   let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
   (* The body's length, or [None] if chunked. *)
@@ -115,11 +137,13 @@ let serve n fd =
       (match headers (Some 0) with Some len -> ignore (really_input_string ic len) | None -> chunked ());
       let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
       if String.starts_with ~prefix:"/slow/" target then slow oc target;
+      if String.starts_with ~prefix:"/late/" target then late oc target;
       let status, content_type, body =
         if String.starts_with ~prefix:"/pages/" target then ("200 OK", "application/json", page target)
         else if String.starts_with ~prefix:"/jobs/" target then ("200 OK", "application/json", job target)
         else if String.starts_with ~prefix:"/stream/" target then stream target
         else if String.starts_with ~prefix:"/gone/" target then ("200 OK", "text/plain", gone_answer target)
+        else if String.starts_with ~prefix:"/hits/" target then ("200 OK", "text/plain", hits_answer target)
         else ("200 OK", "text/plain", string_of_int n)
       in
       Printf.fprintf oc "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s" status content_type

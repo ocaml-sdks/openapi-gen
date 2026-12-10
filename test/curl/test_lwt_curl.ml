@@ -141,6 +141,72 @@ let stream_cases () =
   in
   let* () = cancelled "lwt-1" ~wait:false in
   let* () = cancelled "lwt-2" ~wait:true in
+  let ask path =
+    let* (r : R.raw) = Openapi_lwt.exchange c (R.make ~meth:`GET ~path ~response:R.Text ()) in
+    Lwt.return r.body
+  in
+  (* A deadline of 0.35 s: the call fails with Deadline, no item comes
+     after it, and the server sees the connection closed. *)
+  let deadline label name on_item =
+    let over = ref false and late = ref 0 in
+    let* r =
+      Lwt.catch
+        (fun () ->
+          let* _ =
+            Openapi_lwt.stream_with ~deadline:0.35 c
+              ~on_item:(fun i -> if !over then incr late; on_item i)
+              (summed sse)
+              (stream_op ("/slow/" ^ name))
+          in
+          Lwt.return "succeeded?!")
+        (function R.Error (R.Deadline _) -> Lwt.return "Deadline" | e -> Lwt.return (Printexc.to_string e))
+    in
+    over := true;
+    let* () = Lwt_unix.sleep 0.5 in
+    let* gone = ask ("/gone/" ^ name) in
+    let early = match String.split_on_char ' ' gone with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 10 | _ -> false in
+    Printf.printf "%-50s %s, %s, %s\n%!" ("stream_with ~deadline, " ^ label) r
+      (if !late = 0 then "no item after it" else "items after it?!")
+      (if early then "the connection closed" else gone);
+    Lwt.return ()
+  in
+  let* () = deadline "during the body" "lwt-d1" (fun _ -> Lwt.return ()) in
+  let* () = deadline "on_item waiting" "lwt-d2" (fun _ -> Lwt_unix.sleep 10.) in
+  let* () = deadline "on_item not cancelable" "lwt-d3" (fun _ -> Lwt.protected (Lwt_unix.sleep 0.6)) in
+  let* () =
+    let* r =
+      Lwt.catch
+        (fun () -> Lwt.map (fun _ -> "succeeded?!") (Openapi_lwt.stream_with ~deadline:0.35 c (summed sse) (stream_op "/late/lwt-d4")))
+        (function R.Error (R.Deadline _) -> Lwt.return "Deadline" | e -> Lwt.return (Printexc.to_string e))
+    in
+    let* hits = ask "/hits/lwt-d4" in
+    Lwt.return (Printf.printf "%-50s %s, requests: %s\n%!" "stream_with ~deadline, before the headers" r hits)
+  in
+  let* () =
+    let* r =
+      Lwt.catch
+        (fun () ->
+          let* d = Openapi_lwt.download ~deadline:0.35 c (stream_op "/slow/lwt-d5") in
+          Lwt.map (fun () -> "succeeded?!") (Lwt_stream.iter ignore d.body))
+        (function R.Error (R.Deadline _) -> Lwt.return "Deadline" | e -> Lwt.return (Printexc.to_string e))
+    in
+    Lwt.return (Printf.printf "%-50s %s\n%!" "download ~deadline, its body" r)
+  in
+  (* Without stream_with's own timer: the retry budget cut to the deadline
+     and the timeout read as a Deadline. *)
+  let* () =
+    let* r =
+      Lwt.catch
+        (fun () -> Lwt.map (fun _ -> "succeeded?!") (Openapi_lwt.download ~deadline:0.35 c (stream_op "/late/lwt-d6")))
+        (function R.Error (R.Deadline _) -> Lwt.return "Deadline" | e -> Lwt.return (Printexc.to_string e))
+    in
+    let* hits = ask "/hits/lwt-d6" in
+    Lwt.return (Printf.printf "%-50s %s, requests: %s\n%!" "download ~deadline, before the headers" r hits)
+  in
+  let* () =
+    stream_case "stream_with ~deadline, ended in time" (fun on_item ->
+        Lwt.map sum (Openapi_lwt.stream_with ~deadline:5. ~on_item c (summed sse) (stream_op "/stream/sse")))
+  in
   stream_case "stream of a bound client" (fun on_item ->
       Lwt.map sum ((Openapi_lwt.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse")))
 

@@ -169,6 +169,11 @@ runners do.
   pieces. With `~whole`, a response that is not `text/event-stream` is
   decoded at once instead. `stream_with` is part of `CALLS`, and of bound
   clients.
+- `download` and `stream_with` take a `~deadline`, a time limit for the
+  whole call: its retries, the wait for the response, and the body. Once
+  it passes, the connection is closed, no more items are given, and the
+  call fails with a new error, `Deadline`, which tells a call that took
+  too long from one whose connection broke.
 - Clients, `Client.make`, hold the settings, credentials, pacing and
   response cache of their requests, and headers to send with each.
   `Client.with_auth` gives the same client other credentials, for tokens

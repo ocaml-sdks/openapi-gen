@@ -39,4 +39,11 @@ stream, a 404                                      Status 404
 stream, on_item fails                              Failure on_item
 stream_with, cancelled                             Canceled, the connection closed
 stream_with, cancelled, on_item waiting            Canceled, the connection closed
+stream_with ~deadline, during the body             Deadline, no item after it, the connection closed
+stream_with ~deadline, on_item waiting             Deadline, no item after it, the connection closed
+stream_with ~deadline, on_item not cancelable      Deadline, no item after it, the connection closed
+stream_with ~deadline, before the headers          Deadline, requests: 1
+download ~deadline, its body                       Deadline
+download ~deadline, before the headers             Deadline, requests: 1
+stream_with ~deadline, ended in time               items 1 2, sum 3, stopped true
 stream of a bound client                           items 1 2, sum 3, stopped true

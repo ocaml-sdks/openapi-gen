@@ -177,6 +177,7 @@ module type CALLS = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     ?on_item:('i -> unit) ->
     ?whole:('a -> 'r) ->
     client ->
@@ -210,8 +211,13 @@ module type CALLS = sig
       fails with that exception. Cancelling the fiber closes it too.
 
       [timeout] applies to inactivity, as for [download]: the stream may
-      last as long as it keeps moving. The other arguments are as for
-      {!val-run}. *)
+      last as long as it keeps moving. [deadline] limits the whole call, in
+      seconds from its start: its retries, the wait for the response, and
+      the body. Once it has passed, no retry starts, no more items are
+      given, the connection is closed, and [stream_with] fails with
+      {!Openapi_runner.constructor-Deadline}, at once, also while
+      [on_item] waits; that [on_item] is cancelled. There is no deadline by
+      default. The other arguments are as for {!val-run}. *)
 end
 
 (** Getting the pages of a paginated list. *)
@@ -568,6 +574,7 @@ module type S = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     Client.t ->
     'a Openapi_runtime.op ->
     (download -> 'b) ->
@@ -587,6 +594,13 @@ module type S = sig
       [timeout] seconds, because the body stalls or [f] stops reading, [f]
       is cancelled and {!Error} is raised, with a timeout. What [f] raises
       is not retried.
+
+      [deadline] limits the whole call, in seconds from its start: its
+      retries, the wait for the response, and the body. Once it has passed,
+      no retry starts and [f] is cancelled: {!Error} is raised with
+      {!Openapi_runner.constructor-Deadline}, as it is if no response had
+      come. A response that came in time, such as a 404, fails as usual.
+      There is no deadline by default.
 
       The optional arguments are those of {!val-run}, and redirects are
       followed by default. *)
@@ -696,6 +710,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       'a Openapi_runtime.op ->
       (download -> 'b) ->
       'b;  (** {!val-download} *)
@@ -726,6 +741,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       ?on_item:('i -> unit) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->

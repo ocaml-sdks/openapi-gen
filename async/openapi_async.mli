@@ -177,6 +177,7 @@ module type CALLS = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     ?on_item:('i -> unit Deferred.t) ->
     ?whole:('a -> 'r) ->
     client ->
@@ -207,11 +208,17 @@ module type CALLS = sig
 
       To stop early, such as when a reader no longer wants the rest of an
       answer, raise from [on_item]: the body is closed, and [stream_with]
-      fails with that exception. Async has no cancellation: raising is the way to stop.
+      fails with that exception. Async has no cancellation: raising is the
+      way to stop, or a [deadline].
 
       [timeout] applies to inactivity, as for [download]: the stream may
-      last as long as it keeps moving. The other arguments are as for
-      {!val-run}. *)
+      last as long as it keeps moving. [deadline] limits the whole call, in
+      seconds from its start: its retries, the wait for the response, and
+      the body. Once it has passed, no retry starts, no more items are
+      given, the connection is closed, and [stream_with] fails with
+      {!Openapi_runner.constructor-Deadline}, or, if [on_item] is
+      waiting then, once it returns, since it cannot be cancelled. There is
+      no deadline by default. The other arguments are as for {!val-run}. *)
 end
 
 (** Getting the pages of a paginated list. *)
@@ -549,6 +556,7 @@ module type S = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     Client.t ->
     'a Openapi_runtime.op ->
     download Deferred.t
@@ -565,6 +573,13 @@ module type S = sig
       long as it needs while it keeps moving, but it is aborted once
       nothing has moved for [timeout] seconds, also when it is left unread.
       [transfer] then gives the timeout.
+
+      [deadline] limits the whole call, in seconds from its start: its
+      retries, the wait for the response, and the body. Once it has passed,
+      no retry starts and the transfer is aborted: [transfer] gives
+      {!Openapi_runner.constructor-Deadline}, and [download] fails with it
+      if no response had come. A response that came in time, such as a
+      404, fails as usual. There is no deadline by default.
 
       The optional arguments are those of {!val-run}, and redirects are
       followed by default. *)
@@ -679,6 +694,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       'a Openapi_runtime.op ->
       download Deferred.t;  (** {!val-download} *)
     poll :
@@ -708,6 +724,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       ?on_item:('i -> unit Deferred.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->

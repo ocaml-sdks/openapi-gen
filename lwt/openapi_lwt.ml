@@ -178,10 +178,11 @@ let transport_errors s =
           | e -> Lwt.fail (R.Error (R.Transport (error_msg e)))))
 
 (* A watchdog: [fired] is resolved, and [on_fire] called, once [touch] has
-   not been called for [idle] seconds; [stop] disarms it. *)
+   not been called for [idle] seconds, or at [until] at the latest; [stop]
+   disarms it. *)
 type watchdog = { touch : unit -> unit; stop : unit -> unit; fired : unit Lwt.t }
 
-let watchdog ~idle ~on_fire =
+let watchdog ~idle ?(until = infinity) ~on_fire () =
   let last = ref (Openapi_http.now ()) and stopped = ref false in
   let fired, fire = Lwt.wait () and stop_p, stop_w = Lwt.wait () in
   let stop () =
@@ -193,7 +194,8 @@ let watchdog ~idle ~on_fire =
   let rec loop () =
     if !stopped then Lwt.return ()
     else
-      let remaining = idle -. (Openapi_http.now () -. !last) in
+      let now = Openapi_http.now () in
+      let remaining = Float.min (idle -. (now -. !last)) (until -. now) in
       if remaining <= 0. then begin
         stop ();
         on_fire ();
@@ -207,15 +209,26 @@ let watchdog ~idle ~on_fire =
 
 (* [chunks], read under a watchdog: when nothing happens for [idle] seconds
    (no data arrives while a read waits, or no read is made), the transfer is
-   aborted and reads fail with a timeout, never end. [close] aborts it at
-   once; reads then fail. *)
-let watched ~idle ~abort chunks =
+   aborted and reads fail with a timeout, never end; so too once [deadline]
+   passes, with its error. [close] aborts it at once; reads then fail. *)
+let watched ~idle ?deadline ~abort chunks =
   let failure = ref None in
   let fail_with e =
     if !failure = None then failure := Some e;
     abort ()
   in
-  let w = watchdog ~idle ~on_fire:(fun () -> fail_with (R.Error (R.Retry.timed_out idle))) in
+  let w =
+    watchdog ~idle
+      ?until:(Option.map R.Deadline.at deadline)
+      ~on_fire:(fun () ->
+        let now = Openapi_http.now () in
+        fail_with
+          (R.Error
+             (match deadline with
+             | Some d when R.Deadline.passed deadline ~now -> R.Deadline.error d ~now
+             | _ -> R.Retry.timed_out idle)))
+      ()
+  in
   let closed, close_w = Lwt.wait () in
   let close () =
     if !failure = None then begin
@@ -295,7 +308,9 @@ let read_error_body ?max ~timeout ~abort chunks =
       | e -> Lwt.return (Stdlib.Error (`Transport (error_msg e))))
 
 let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
-    ?on_response ?(on_retry = no_on_retry) ~limiter ~rules ~log ~agent ?user_agent ~auth op =
+    ?on_response ?(on_retry = no_on_retry) ?deadline ~limiter ~rules ~log ~agent ?user_agent ~auth op =
+  let retry = R.Deadline.retry deadline retry in
+  Lwt.catch (fun () ->
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
   loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response ~log ~retry ~rules ~idempotent ~on_retry ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
@@ -308,7 +323,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
       | Stdlib.Error (`Transport msg) -> Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } when s_status >= 200 && s_status < 300 ->
           response ~status:s_status ~headers:s_headers;
-          let body, close = watched ~idle:timeout ~abort (transport_errors chunks) in
+          let body, close = watched ~idle:timeout ?deadline ~abort (transport_errors chunks) in
           Lwt.return (L.Done { status = s_status; headers = s_headers; body; close })
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
           match redirect ~status:s_status ~headers:s_headers with
@@ -326,7 +341,10 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
               | Ok body ->
                   response ~status:s_status ~headers:s_headers;
                   let e, verdict = R.Retry.failure ~rules ~now:(Openapi_http.now ()) ~headers:s_headers ~status:s_status body in
-                  Lwt.return (L.Failed (e, verdict)))))
+                  Lwt.return (L.Failed (e, verdict))))))
+    (function
+      | R.Error e -> Lwt.fail (R.Error (R.Deadline.failed deadline ~now:(Openapi_http.now ()) e))
+      | e -> Lwt.fail e)
 
 let with_content_type headers content_type =
   List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers @ [ ("Content-Type", content_type) ]
@@ -364,7 +382,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length ?
   (* The timeout is an idle timeout: the body is sent for as long as it
      progresses (the backend takes chunks), then the response must come
      within [timeout]. *)
-  let w = watchdog ~idle:timeout ~on_fire:ignore in
+  let w = watchdog ~idle:timeout ~on_fire:ignore () in
   let chunks =
     Lwt_stream.from (fun () ->
         Lwt.map
@@ -454,6 +472,7 @@ module type CALLS = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     ?on_item:('i -> unit Lwt.t) ->
     ?whole:('a -> 'r) ->
     client ->
@@ -605,6 +624,7 @@ module type S = sig
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
     ?credentials:bool ->
+    ?deadline:float ->
     Client.t ->
     'a Openapi_runtime.op ->
     download Lwt.t
@@ -695,6 +715,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       'a Openapi_runtime.op ->
       download Lwt.t;
     poll :
@@ -724,6 +745,7 @@ module type S = sig
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       ?on_item:('i -> unit Lwt.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -897,10 +919,17 @@ module Make (A : R.API) = struct
     in
     from (R.first_page op) op
 
-  let download ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) (c : Client.t) op =
+  (* [download], with its deadline made. *)
+  let download_until ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?(credentials = true) ?deadline
+      (c : Client.t) op =
     download_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ~limiter:c.limiter ~rules
+      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?deadline ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
+
+  let download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline c op =
+    download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials
+      ?deadline:(R.Deadline.make ~now:(Openapi_http.now ()) ~path:op.R.path deadline)
+      c op
 
   (* Whether a response is server-sent events, for [stream_with]'s [whole]. *)
   let event_stream headers =
@@ -910,9 +939,19 @@ module Make (A : R.API) = struct
         && String.starts_with ~prefix:"text/event-stream" (String.lowercase_ascii (String.trim v)))
       headers
 
-  let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials
+  let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
       ?(on_item = fun _ -> Lwt.return_unit) ?whole c make op =
-    Lwt.bind (download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op) (fun d ->
+    let deadline = R.Deadline.make ~now:(Openapi_http.now ()) ~path:op.R.path deadline in
+    (* No item once the deadline has passed, even one of the chunk being
+       given, or after an [on_item] that could not be cancelled. *)
+    let on_item i =
+      let now = Openapi_http.now () in
+      match deadline with
+      | Some d when R.Deadline.passed deadline ~now -> Lwt.fail (Error (R.Deadline.error d ~now))
+      | _ -> on_item i
+    in
+    let streamed =
+    Lwt.bind (download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline c op) (fun d ->
         Lwt.finalize
           (fun () ->
             match whole with
@@ -930,6 +969,18 @@ module Make (A : R.API) = struct
           (fun () ->
             d.close ();
             Lwt.return_unit))
+    in
+    (* At the deadline, [streamed] is cancelled, with the [on_item] it waits
+       for. *)
+    match deadline with
+    | None -> streamed
+    | Some d ->
+        Lwt.pick
+          [
+            streamed;
+            Lwt.bind (Openapi_http.sleep (R.Deadline.at d -. Openapi_http.now ())) (fun () ->
+                Lwt.fail (Error (R.Deadline.error d ~now:(Openapi_http.now ()))));
+          ]
 
   let upload ?timeout:t ?content_type ?length ?headers ?on_response ?(credentials = true) (c : Client.t) chunks op =
     upload_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ?content_type
@@ -1010,6 +1061,7 @@ module Make (A : R.API) = struct
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       'a R.op ->
       download Lwt.t;
     poll :
@@ -1039,6 +1091,7 @@ module Make (A : R.API) = struct
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
       ?credentials:bool ->
+      ?deadline:float ->
       ?on_item:('i -> unit Lwt.t) ->
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
@@ -1076,16 +1129,16 @@ module Make (A : R.API) = struct
         (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
           items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
       download =
-        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials op ->
-          download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials c op);
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline op ->
+          download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline c op);
       poll =
         (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline ?min_timeout
              ?backoff ?first ready op ->
           poll ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline
             ?min_timeout ?backoff ?first c ready op);
       stream_with =
-        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole make op ->
-          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?on_item ?whole c make
+        (fun ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline ?on_item ?whole make op ->
+          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?credentials ?deadline ?on_item ?whole c make
             op);
       upload =
         (fun ?timeout ?content_type ?length ?headers ?on_response ?credentials chunks op ->

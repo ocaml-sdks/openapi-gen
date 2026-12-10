@@ -25,6 +25,7 @@ depends: [
   "domain-name" {>= "0.3.0"}
   "uri" {>= "2.0.0"}
   "http" {>= "6.0.0"}
+  "eio_main" {with-test}
   "odoc" {with-doc}
 ]
 build: [
