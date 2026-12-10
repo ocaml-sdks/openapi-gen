@@ -47,6 +47,10 @@ type transfer = {
   mutable failure : R.error option;  (** Why the transfer was aborted. *)
   mutable over : bool;  (** Set before the pipe is closed at the end. *)
   mutable watched : bool;  (** Under the idle timeout already (see [watch]). *)
+  mutable only_reads : bool;
+      (** The idle timeout counts only while [reading]: a stream's reader
+          may take its time between two items. *)
+  mutable reading : bool;
 }
 
 (* Progress, for the idle timeout: data arriving, the reader taking it
@@ -110,7 +114,7 @@ let start ?upload ?idempotent ?decode (r : R.http_request) =
         Pipe.close writer;
         res)
   in
-  let t = { head; chunks; finished; curl; aborted; last = now (); failure = None; over = false; watched = false } in
+  let t = { head; chunks; finished; curl; aborted; last = now (); failure = None; over = false; watched = false; only_reads = false; reading = false } in
   t_ref := Some t;
   (* A pull still waiting on the body (the response came first) stops. *)
   upon finished (fun _ -> Ivar.fill_if_empty aborted ());
@@ -148,6 +152,7 @@ let watch ?deadline t ~idle =
     if Deferred.is_determined over then return ()
     else
       let now = now () in
+      if t.only_reads && not t.reading then t.last <- now;
       let remaining = Float.min (idle -. (now -. t.last)) (until -. now) in
       if remaining <= 0. then begin
         abort_with t
@@ -362,7 +367,7 @@ type ('i, 'r) reader = { next : unit -> 'i option Deferred.t; result : unit -> '
    its outcome, such as a failure to retry before a stream's first
    item. *)
 let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
-    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ~limiter ~rules ~log ~agent ?user_agent ~auth ~ready op =
+    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ?(only_reads = false) ~limiter ~rules ~log ~agent ?user_agent ~auth ~ready op =
   let retry = R.Deadline.retry deadline retry in
   Deferred.bind
     (Monitor.try_with ~extract_exn:true @@ fun () ->
@@ -377,9 +382,14 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
       | Error e -> return (L.Failed (e, R.Retry.transport))
       | Ok (status, headers) when status >= 200 && status < 300 ->
           response ~status ~headers;
+          t.only_reads <- only_reads;
           watch ?deadline t ~idle:timeout;
           (* Out of the pacing, which the response's headers end. *)
-          return (L.Continue (fun () -> ready { status; headers; body = t.chunks; transfer = outcome t }))
+          let reading b =
+            if b then t.last <- now ();
+            t.reading <- b
+          in
+          return (L.Continue (fun () -> ready ~reading { status; headers; body = t.chunks; transfer = outcome t }))
       | Ok (status, headers) -> (
           match redirect ~status ~headers with
           | Some next ->
@@ -410,6 +420,7 @@ type ('i, 'r) streaming = {
   mutable ended : bool;
   mutable result : 'r option;
   mutable failed : exn option;
+  reading : bool -> unit;  (** Whether a read waits, for the idle timeout. *)
 }
 
 let close (d : download) = Pipe.close_read d.body
@@ -426,7 +437,11 @@ let rec fill st =
         push (s.feed "");
         if not (Queue.is_empty st.queue) then return ()
         else
-          Pipe.read st.d.body >>= function
+          (st.reading true;
+           Pipe.read st.d.body >>| fun r ->
+           st.reading false;
+           r)
+          >>= function
           | `Ok c ->
               push (s.feed c);
               fill st
@@ -442,12 +457,12 @@ let rec fill st =
    response, without [whole]) read up to its first item within the
    attempt, so that a failure before it is retried as the call's
    [verdict] says ([Fail] by default); another response given whole. *)
-let stream_ready ~event_stream ?whole make d =
+let stream_ready ~event_stream ?whole make ~reading d =
   match whole with
   | Some _ when not (event_stream d.headers) -> return (L.Done (d, None))
   | _ -> (
       Monitor.try_with ~extract_exn:true (fun () ->
-          let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None } in
+          let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None; reading } in
           fill st >>| fun () -> st)
       >>| function
       | Ok st -> L.Done (d, Some st)
@@ -1004,15 +1019,15 @@ module Make (A : R.API) = struct
 
   (* [download], with its deadline made. *)
   let download_until ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?(credentials = true) ?deadline
-      ~ready (c : Client.t) op =
-    download_ready ~ready ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ~retry:(Client.retry c r) ?idempotent
+      ?only_reads ~ready (c : Client.t) op =
+    download_ready ~ready ?only_reads ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ~retry:(Client.retry c r) ?idempotent
       ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?deadline ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
       ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
 
   let download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline c op =
     download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials
       ?deadline:(R.Deadline.make ~now:(now ()) ~path:op.R.path deadline)
-      ~ready:(fun d -> return (L.Done d))
+      ~ready:(fun ~reading:_ d -> return (L.Done d))
       c op
 
   (* Whether a response is server-sent events, for [stream_with]'s [whole]. *)
@@ -1028,7 +1043,7 @@ module Make (A : R.API) = struct
       c make op f =
     let deadline_failed e = match e with R.Error e -> R.Error (R.Deadline.failed deadline ~now:(now ()) e) | e -> e in
     download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
-      ~ready:(stream_ready ~event_stream ?whole make) c op
+      ~only_reads:true ~ready:(stream_ready ~event_stream ?whole make) c op
     >>= fun (d, st) ->
     (* Once [f] is done: a [next] still waiting, or called then, gives
        [None], rather than failing in a monitor that is gone. *)
@@ -1049,7 +1064,7 @@ module Make (A : R.API) = struct
                 | Error e -> raise (Error e)
                 | Ok () -> (
                     match R.of_http ~headers:d.headers op ~status:d.status (String.concat "" chunks) with
-                    | Ok v -> { d; s = None; queue = Queue.create (); ended = true; result = Some (whole v); failed = None }
+                    | Ok v -> { d; s = None; queue = Queue.create (); ended = true; result = Some (whole v); failed = None; reading = ignore }
                     | Error e -> raise (Error e)))
             >>| function
             | Ok st -> st

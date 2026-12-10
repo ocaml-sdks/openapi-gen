@@ -181,10 +181,10 @@ let transport_errors s =
 
 (* A watchdog: [fired] is resolved, and [on_fire] called, once [touch] has
    not been called for [idle] seconds, or at [until] at the latest; [stop]
-   disarms it. *)
+   disarms it. While [active ()] is false, the idle time does not count. *)
 type watchdog = { touch : unit -> unit; stop : unit -> unit; fired : unit Lwt.t }
 
-let watchdog ~idle ?(until = infinity) ~on_fire () =
+let watchdog ~idle ?(until = infinity) ?(active = fun () -> true) ~on_fire () =
   let last = ref (Openapi_http.now ()) and stopped = ref false in
   let fired, fire = Lwt.wait () and stop_p, stop_w = Lwt.wait () in
   let stop () =
@@ -197,6 +197,7 @@ let watchdog ~idle ?(until = infinity) ~on_fire () =
     if !stopped then Lwt.return ()
     else
       let now = Openapi_http.now () in
+      if not (active ()) then last := now;
       let remaining = Float.min (idle -. (now -. !last)) (until -. now) in
       if remaining <= 0. then begin
         stop ();
@@ -212,8 +213,11 @@ let watchdog ~idle ?(until = infinity) ~on_fire () =
 (* [chunks], read under a watchdog: when nothing happens for [idle] seconds
    (no data arrives while a read waits, or no read is made), the transfer is
    aborted and reads fail with a timeout, never end; so too once [deadline]
-   passes, with its error. [close] aborts it at once; reads then fail. *)
-let watched ~idle ?deadline ~abort chunks =
+   passes, with its error. [close] aborts it at once; reads then fail. With
+   [~only_reads:true], the time when no read is made does not count: a
+   stream's reader may take its time between two items. *)
+let watched ~idle ?deadline ?(only_reads = false) ~abort chunks =
+  let waiting = ref false in
   let failure = ref None in
   let fail_with e =
     if !failure = None then failure := Some e;
@@ -222,6 +226,7 @@ let watched ~idle ?deadline ~abort chunks =
   let w =
     watchdog ~idle
       ?until:(Option.map R.Deadline.at deadline)
+      ~active:(fun () -> (not only_reads) || !waiting)
       ~on_fire:(fun () ->
         let now = Openapi_http.now () in
         fail_with
@@ -249,9 +254,12 @@ let watched ~idle ?deadline ~abort chunks =
         if !failure <> None then fail ()
         else begin
           w.touch ();
+          waiting := true;
           Lwt.bind
             (Lwt.pick [ Lwt.map (fun c -> `Chunk c) (Lwt_stream.get chunks); stop ])
-            (function
+            (fun r ->
+              waiting := false;
+              match r with
               (* An abort can end or break the backend's stream before
                  [fired] or [closed] is seen: what follows an abort is
                  never data, nor the end. *)
@@ -313,7 +321,7 @@ let read_error_body ?max ~timeout ~abort chunks =
    its outcome, such as a failure to retry before a stream's first
    item. *)
 let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
-    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ~limiter ~rules ~log ~agent ?user_agent ~auth ~ready op =
+    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ?only_reads ~limiter ~rules ~log ~agent ?user_agent ~auth ~ready op =
   let retry = R.Deadline.retry deadline retry in
   Lwt.catch (fun () ->
   let* request, idempotent = prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op in
@@ -328,7 +336,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
       | Stdlib.Error (`Transport msg) -> Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } when s_status >= 200 && s_status < 300 ->
           response ~status:s_status ~headers:s_headers;
-          let body, close = watched ~idle:timeout ?deadline ~abort (transport_errors chunks) in
+          let body, close = watched ~idle:timeout ?deadline ?only_reads ~abort (transport_errors chunks) in
           (* Out of the pacing, which the response's headers end. *)
           Lwt.return (L.Continue (fun () -> ready { status = s_status; headers = s_headers; body; close }))
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
@@ -1026,8 +1034,8 @@ module Make (A : R.API) = struct
 
   (* [download], with its deadline made. *)
   let download_until ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?(credentials = true) ?deadline
-      ~ready (c : Client.t) op =
-    download_ready ~ready ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
+      ?only_reads ~ready (c : Client.t) op =
+    download_ready ~ready ?only_reads ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
       ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?deadline ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) (Client.client_op c op)
 
@@ -1052,7 +1060,7 @@ module Make (A : R.API) = struct
     let deadline_failed e = match e with R.Error e -> R.Error (R.Deadline.failed deadline ~now:(now ()) e) | e -> e in
     Lwt.bind
       (download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
-         ~ready:(stream_ready ~event_stream ?whole make) c op)
+         ~only_reads:true ~ready:(stream_ready ~event_stream ?whole make) c op)
       (fun (d, st) ->
         (* Once [f] is done: a [next] still waiting, or called then, gives
            [None]. *)

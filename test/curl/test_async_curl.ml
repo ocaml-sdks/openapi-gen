@@ -373,6 +373,22 @@ let with_stream_cases () =
     let waiting = match Deferred.peek pending with Some v -> "the waiting next gave " ^ v | None -> "the waiting next still waits?!" in
     line "with_stream, f done while next waits" (String.concat ", " [ s; waiting; gone ])
   in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.with_stream ~timeout:0.3 c sse (stream_op "/slow/async-p1") (fun r ->
+            let* a = r.next () in
+            let* () = sleep 0.6 in
+            let* b = r.next () in
+            return
+              (Printf.sprintf "items %s" (String.concat " " (List.map (function Some n -> string_of_int n | None -> "none") [ a; b ])))))
+    >>= line "with_stream ~timeout:0.3, 0.6 s between two items"
+  in
+  let* () =
+    try_ (fun () ->
+        Openapi_async.stream_with ~timeout:0.3 ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse")
+        >>| fun (s, _) -> Printf.sprintf "sum %d" s)
+    >>= line "stream_with ~timeout:0.3, an on_item of 0.6 s"
+  in
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r = try_ (fun () -> Openapi_async.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
     let* hits = ask ("/hits/" ^ Filename.basename path) in

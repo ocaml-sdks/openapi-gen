@@ -175,6 +175,8 @@ runners do.
   Retries apply until the first item: within each attempt, the body is
   read until the decoder gives one, and a failure before it, such as an
   error event, can be retried.
+  Their timeout bounds each wait for the body: the time a reader takes
+  between two items does not count.
 - `with_stream` reads a stream's items as they are wanted, rather than
   giving them as they come: `f` gets a reader whose `next ()` gives the
   next item, and the connection is closed once `f` is done, read to the

@@ -188,6 +188,17 @@ let () =
             "returned"))
   in
   line "with_stream, f done while next waits" (s ^ ", " ^ closed "eio-w4");
+  line "with_stream ~timeout:0.3, 0.6 s between two items"
+    (try_ (fun () ->
+         Openapi_eio.with_stream ~timeout:0.3 c sse (stream_op "/slow/eio-p1") (fun r ->
+             let a = r.next () in
+             sleep 0.6;
+             let b = r.next () in
+             Printf.sprintf "items %s" (String.concat " " (List.map (function Some n -> string_of_int n | None -> "none") [ a; b ])))));
+  line "stream_with ~timeout:0.3, an on_item of 0.6 s"
+    (try_ (fun () ->
+         let s, _ = Openapi_eio.stream_with ~timeout:0.3 ~on_item:(fun _ -> sleep 0.6) c (summed sse) (stream_op "/stream/sse") in
+         Printf.sprintf "sum %d" s));
   let stalled name path ?deadline ?timeout ?verdict () =
     let r = try_ (fun () -> Openapi_eio.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in
     line name (Printf.sprintf "%s, requests: %s" r (ask ("/hits/" ^ Filename.basename path)))

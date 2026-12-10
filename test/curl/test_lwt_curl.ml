@@ -339,6 +339,28 @@ let with_stream_cases () =
     let waiting = match Lwt.state pending with Lwt.Return v -> "the waiting next gave " ^ v | _ -> "the waiting next still waits?!" in
     line "with_stream, f done while next waits" (String.concat ", " [ s; waiting; gone ])
   in
+  (* The timeout counts only the waits for the body: a reader, or an
+     on_item, may take longer between two items. *)
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Openapi_lwt.with_stream ~timeout:0.3 c sse (stream_op "/slow/lwt-p1") (fun r ->
+               let* a = r.next () in
+               let* () = Lwt_unix.sleep 0.6 in
+               let* b = r.next () in
+               Lwt.return
+                 (Printf.sprintf "items %s"
+                    (String.concat " " (List.map (function Some n -> string_of_int n | None -> "none") [ a; b ]))))))
+      (line "with_stream ~timeout:0.3, 0.6 s between two items")
+  in
+  let* () =
+    Lwt.bind
+      (try_ (fun () ->
+           Lwt.map
+             (fun (s, _) -> Printf.sprintf "sum %d" s)
+             (Openapi_lwt.stream_with ~timeout:0.3 ~on_item:(fun _ -> Lwt_unix.sleep 0.6) c (summed sse) (stream_op "/stream/sse"))))
+      (line "stream_with ~timeout:0.3, an on_item of 0.6 s")
+  in
   (* Between the headers and the first item. *)
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r = try_ (fun () -> Openapi_lwt.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse (stream_op path) all) in

@@ -242,8 +242,9 @@ module type CALLS = sig
       answer, raise from [on_item]: the body is closed, and [stream_with]
       fails with that exception. Cancelling the fiber closes it too.
 
-      [timeout] applies to inactivity, as for [download]: the stream may
-      last as long as it keeps moving. [deadline] limits the whole call, in
+      [timeout] bounds each wait for the body: the stream may last as
+      long as it keeps moving, and the time [on_item] takes does not
+      count, unlike [download]'s. [deadline] limits the whole call, in
       seconds from its start: its retries, the wait for the response, and
       the body. Once it has passed, no retry starts, no more items are
       given, the connection is closed, and [stream_with] fails with
@@ -276,10 +277,10 @@ module type CALLS = sig
       returns, whether the body has been read to its end or not: to stop
       early, return. Cancelling the fiber closes it too.
 
-      [timeout] applies to inactivity, also while [f] does not read: read
-      the next item within [timeout] seconds of the last. As with
-      [download], [f] is cancelled when nothing moves for [timeout]
-      seconds, or once the [deadline] has passed, and [with_stream] raises
+      [timeout] bounds each wait for the body within [next]: [f] may take
+      as long as it needs between two reads. As with [download], [f] is
+      cancelled when a read waits for [timeout] seconds, or once the
+      [deadline] has passed, and [with_stream] raises
       the timeout's error or {!Openapi_runner.constructor-Deadline}. With
       [whole], a response that is not [text/event-stream] gives no item,
       and its [result] is [whole] of the decoded response. The other

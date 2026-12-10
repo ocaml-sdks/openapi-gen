@@ -250,8 +250,10 @@ let touching_source =
 
 (* [with_idle t ~idle f]: [f touch], cancelled with a timeout error once
    [touch] has not been called for [idle] seconds (an idle timeout), or
-   with the deadline's error once [deadline] passes. *)
-let with_idle t ~idle ?deadline f =
+   with the deadline's error once [deadline] passes. With [reading], the
+   idle time counts only while a read waits: [reading ()] is when the
+   read waiting started, or [None]. *)
+let with_idle t ~idle ?deadline ?reading f =
   let last = ref (Eio.Time.now t.clock) in
   let touch () = last := Eio.Time.now t.clock in
   let until = match deadline with Some d -> R.Deadline.at d | None -> infinity in
@@ -260,6 +262,9 @@ let with_idle t ~idle ?deadline f =
     (fun () ->
       let rec loop () =
         let now = Eio.Time.now t.clock in
+        (match reading with
+        | None -> ()
+        | Some r -> ( match r () with None -> last := now | Some started -> last := Float.max !last started));
         let remaining = Float.min (idle -. (now -. !last)) (until -. now) in
         if remaining <= 0. then
           raise
@@ -676,7 +681,7 @@ let checked_source =
 
 
 let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
-    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ?(retryable = fun () -> false) ~limiter ~rules ~log ~agent ?user_agent ~auth t
+    ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ?(retryable = fun () -> false) ?reading ~limiter ~rules ~log ~agent ?user_agent ~auth t
     op f =
   let retry = R.Deadline.retry deadline retry in
   try
@@ -698,7 +703,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_ret
             (* The body under the idle timeout: [f] is cancelled, with a
                timeout error, if nothing moves for [timeout] seconds. *)
             match
-              with_idle t ~idle:timeout ?deadline (fun touch ->
+              with_idle t ~idle:timeout ?deadline ?reading (fun touch ->
                   f { status = s; headers = hs; body = checked_source (touching_source ~touch body) })
             with
             | v -> `Outcome (L.Done v)
@@ -1289,9 +1294,9 @@ module Make (A : R.API) = struct
 
   (* [download], with its deadline made. *)
   let download_until ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?(credentials = true) ?deadline
-      ?retryable (c : Client.t) op f =
+      ?retryable ?reading (c : Client.t) op f =
     download_with_log ?provider:(Client.provider c credentials) ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ~retry:(Client.retry c r) ?idempotent
-      ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?deadline ?retryable ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?deadline ?retryable ?reading ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
       ?user_agent:c.config.user_agent ~auth:(Client.auth c credentials) c.conn (Client.client_op c op) f
 
   let download ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline (c : Client.t) op f =
@@ -1314,8 +1319,12 @@ module Make (A : R.API) = struct
       (c : Client.t) make op f =
     let clock = c.conn.clock in
     let delivered = ref false in
+    (* The idle timeout counts only while a read waits: [f] may take its
+       time between two items. *)
+    let reading = ref None in
     download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
       ~retryable:(fun () -> not !delivered)
+      ~reading:(fun () -> !reading)
       c op
       (fun d ->
         let queue = Queue.create () and ended = ref false and result = ref None and failed = ref None in
@@ -1339,7 +1348,10 @@ module Make (A : R.API) = struct
             let push = List.iter (fun i -> Queue.add i queue) in
             push (s.feed "");
             if Queue.is_empty queue then
-              match Eio.Flow.single_read d.body buf with
+              match
+                reading := Some (Eio.Time.now clock);
+                Fun.protect ~finally:(fun () -> reading := None) (fun () -> Eio.Flow.single_read d.body buf)
+              with
               | n ->
                   push (s.feed (Cstruct.to_string ~len:n buf));
                   fill s
