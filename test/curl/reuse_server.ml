@@ -55,6 +55,38 @@ let stream target =
   | "bad" -> ("200 OK", "text/event-stream", "data: {\"n\":\"one\"}\n\n")
   | _ -> ("404 Not Found", "application/json", {|{"message":"no such stream"}|})
 
+(* A slow stream under /slow/: an event every 0.1 s, up to 100, until a
+   write fails because the client closed the connection. /gone/NAME says
+   whether that happened to /slow/NAME. *)
+let gone = Hashtbl.create 8
+let gone_lock = Mutex.create ()
+
+let slow oc target =
+  output_string oc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+  flush oc;
+  let rec go i =
+    if i <= 100 then (
+      match
+        Printf.fprintf oc "data: {\"n\":%d}\n\n" i;
+        flush oc
+      with
+      | () ->
+          Thread.delay 0.1;
+          go (i + 1)
+      | exception Sys_error _ ->
+          Mutex.lock gone_lock;
+          Hashtbl.replace gone (Filename.basename target) i;
+          Mutex.unlock gone_lock)
+  in
+  go 1;
+  raise End_of_file
+
+let gone_answer target =
+  Mutex.lock gone_lock;
+  let r = Hashtbl.find_opt gone (Filename.basename target) in
+  Mutex.unlock gone_lock;
+  match r with Some i -> Printf.sprintf "closed, at event %d" i | None -> "not closed"
+
 let serve n fd =
   let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
   (* The body's length, or [None] if chunked. *)
@@ -82,10 +114,12 @@ let serve n fd =
       let request_line = input_line ic in
       (match headers (Some 0) with Some len -> ignore (really_input_string ic len) | None -> chunked ());
       let target = match String.split_on_char ' ' request_line with _ :: t :: _ -> t | _ -> "/" in
+      if String.starts_with ~prefix:"/slow/" target then slow oc target;
       let status, content_type, body =
         if String.starts_with ~prefix:"/pages/" target then ("200 OK", "application/json", page target)
         else if String.starts_with ~prefix:"/jobs/" target then ("200 OK", "application/json", job target)
         else if String.starts_with ~prefix:"/stream/" target then stream target
+        else if String.starts_with ~prefix:"/gone/" target then ("200 OK", "text/plain", gone_answer target)
         else ("200 OK", "text/plain", string_of_int n)
       in
       Printf.fprintf oc "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s" status content_type

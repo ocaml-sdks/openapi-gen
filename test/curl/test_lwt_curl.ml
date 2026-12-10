@@ -120,6 +120,27 @@ let stream_cases () =
     stream_case "stream, on_item fails" (fun _ ->
         Lwt.map sum (Openapi_lwt.stream_with ~on_item:(fun _ -> failwith "on_item") c (summed sse) (stream_op "/stream/sse")))
   in
+  (* Cancelling the promise closes the connection, also while on_item
+     waits: the server's next write fails. *)
+  let cancelled name ~wait =
+    let p =
+      Openapi_lwt.stream_with c
+        ~on_item:(fun _ -> if wait then Lwt_unix.sleep 10. else Lwt.return ())
+        (summed sse)
+        (stream_op ("/slow/" ^ name))
+    in
+    let* () = Lwt_unix.sleep 0.35 in
+    Lwt.cancel p;
+    let* () = Lwt_unix.sleep 0.5 in
+    let* (r : R.raw) = Openapi_lwt.exchange c (R.make ~meth:`GET ~path:("/gone/" ^ name) ~response:R.Text ()) in
+    let early = match String.split_on_char ' ' r.body with [ "closed,"; "at"; "event"; i ] -> int_of_string i <= 10 | _ -> false in
+    Printf.printf "%-50s %s, %s\n%!" ("stream_with, cancelled" ^ if wait then ", on_item waiting" else "")
+      (match Lwt.state p with Lwt.Fail Lwt.Canceled -> "Canceled" | _ -> "not Canceled?!")
+      (if early then "the connection closed" else r.body);
+    Lwt.return ()
+  in
+  let* () = cancelled "lwt-1" ~wait:false in
+  let* () = cancelled "lwt-2" ~wait:true in
   stream_case "stream of a bound client" (fun on_item ->
       Lwt.map sum ((Openapi_lwt.bound c).stream_with ~on_item (summed sse) (stream_op "/stream/sse")))
 

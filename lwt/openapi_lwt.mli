@@ -208,7 +208,8 @@ module type CALLS = sig
 
       To stop early, such as when a reader no longer wants the rest of an
       answer, raise from [on_item]: the body is closed, and [stream_with]
-      fails with that exception.
+      fails with that exception. Cancelling the promise closes it too,
+      also while [on_item] waits, with libcurl and cohttp.
 
       [timeout] applies to inactivity, as for [download]: the stream may
       last as long as it keeps moving. The other arguments are as for

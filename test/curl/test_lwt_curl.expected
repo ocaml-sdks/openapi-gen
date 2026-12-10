@@ -37,4 +37,6 @@ stream, JSON Lines                                 items 1 2 3, sum 6
 stream, data that does not decode                  Unexpected, status 200
 stream, a 404                                      Status 404
 stream, on_item fails                              Failure on_item
+stream_with, cancelled                             Canceled, the connection closed
+stream_with, cancelled, on_item waiting            Canceled, the connection closed
 stream of a bound client                           items 1 2, sum 3, stopped true
