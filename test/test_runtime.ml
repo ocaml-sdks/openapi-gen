@@ -888,7 +888,7 @@ let errors () =
   | Error (R.Unexpected { body; _ }) -> Printf.printf "error body kept: %d of 200000 bytes\n" (String.length body)
   | _ -> print_endline "no error?!");
   (* Error bodies: error lists (Cloudflare's), the general forms
-     (Anthropic's...), other. *)
+     (Anthropic's...), a string of errors (Shopify's), other. *)
   List.iter
     (fun (status, body) ->
       match R.of_http op ~status body with
@@ -906,6 +906,9 @@ let errors () =
       (402, {|{"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","charge":"ch_1"}}|});
       (404, {|{"error":{"code":404,"message":"Not found","status":"NOT_FOUND","details":[]}}|});
       (400, {|{"error":{"type":"invalid_request_error","code":null,"param":null,"message":"Missing"}}|});
+      (403, {|{"errors":"User does not have access"}|});
+      (400, {|{"errors":{"query":"Required parameter missing or invalid"}}|});
+      (422, {|{"errors":{"title":["can't be blank"],"handle":["is taken","is too long"]}}|});
     ];
   (* Stripe's error object: code, param, and the other string members. *)
   (match

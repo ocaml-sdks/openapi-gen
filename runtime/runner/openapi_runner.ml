@@ -272,7 +272,26 @@ let status_error ~status body =
                 Some (str (mem "type" e), m, code, str (mem "param" e), details)
             | None, None -> None)
         | Some (Jsont.String (m, _)) -> Some (plain m)
-        | _ -> Option.map plain top
+        | _ -> (
+            (* Shopify's {"errors": "Not Found"}, and its 400's
+               {"errors": {"query": "Required parameter missing or
+               invalid"}}: a message for each member that is a string or a
+               list of strings. *)
+            match mem "errors" j with
+            | Some (Jsont.String (m, _)) -> Some (plain m)
+            | Some (Jsont.Object (members, _)) -> (
+                let messages =
+                  List.concat_map
+                    (fun ((n, _), v) ->
+                      match v with
+                      | Jsont.String (s, _) -> [ n ^ ": " ^ s ]
+                      | Jsont.Array (l, _) ->
+                          List.filter_map (function Jsont.String (s, _) -> Some (n ^ ": " ^ s) | _ -> None) l
+                      | _ -> [])
+                    members
+                in
+                match messages with [] -> Option.map plain top | l -> Some (plain (String.concat "; " l)))
+            | _ -> Option.map plain top)
       in
       match found with
       | Some (kind, message, code, param, details) ->

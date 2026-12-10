@@ -475,6 +475,9 @@ error body kept: 65536 of 200000 bytes
 402 {"error":{"type":"card_error","code":"card_declined","decline_code":"insufficient_funds","param":"source","message":"Your card was declined.","doc_url":"https://stripe.com/docs/error-codes/card-declined","charge":"ch_1"}} HTTP 402, card_error, code card_declined, param source: Your card was declined.
 404 {"error":{"code":404,"message":"Not found","status":"NOT_FOUND","details":[]}} HTTP 404, code 404: Not found
 400 {"error":{"type":"invalid_request_error","code":null,"param":null,"message":"Missing"}} HTTP 400, invalid_request_error: Missing
+403 {"errors":"User does not have access"}                                 HTTP 403: User does not have access
+400 {"errors":{"query":"Required parameter missing or invalid"}}           HTTP 400: query: Required parameter missing or invalid
+422 {"errors":{"title":["can't be blank"],"handle":["is taken","is too long"]}} HTTP 422: title: can't be blank; handle: is taken; handle: is too long
 code card_declined, param source, details: decline_code=insufficient_funds, doc_url=https://stripe.com/docs/error-codes/card-declined
 User-Agent headers: mine
 x-api-key: k; anthropic-version: 2023-06-01

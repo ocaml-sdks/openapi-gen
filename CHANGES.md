@@ -99,8 +99,11 @@ runners do.
   `..` are rejected.
 - `Openapi_runner`, library `openapi-runtime.runner`, is what the runners
   share, so that they all behave the same:
-  - **Errors** with the API's error code and parameter. A rate limit is
-    its own error, with when the limit resets and the request ids.
+  - **Errors** with the API's error code and parameter, read from the
+    usual forms of error bodies, Shopify's `errors`, a string or an object
+    of messages, among them.
+    A rate limit is its own error, with when the limit resets and the
+    request ids.
   - **Pages** are followed by `follow_page`, which the runners' loops
     share: a server that gives back a cursor it was sent, or that of an
     earlier page, is an error, `Page_cycle`, with the parameter and the
