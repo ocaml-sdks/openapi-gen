@@ -411,59 +411,42 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
       | Stdlib.Error (R.Error e) -> raise (R.Error (R.Deadline.failed deadline ~now:(now ()) e))
       | Stdlib.Error e -> raise e)
 
-(* A stream being read: its decoder (none for a whole response), the
-   items decoded but not given yet, and how it ended. *)
-type ('i, 'r) streaming = {
-  d : download;
-  s : ('i, 'r) R.Stream.t option;
-  queue : 'i Queue.t;
-  mutable ended : bool;
-  mutable result : 'r option;
-  mutable failed : exn option;
-  reading : bool -> unit;  (** Whether a read waits, for the idle timeout. *)
-}
-
 let close (d : download) = Pipe.close_read d.body
 
-(* Reads until an item is decoded or the body ends. [feed ""] first: an
-   error kept by the decoder, before a read. *)
-let rec fill st =
-  match st.s with
-  | None -> return ()
-  | Some s ->
-      if st.ended || not (Queue.is_empty st.queue) then return ()
-      else
-        let push l = List.iter (fun i -> Queue.add i st.queue) l in
-        push (s.feed "");
-        if not (Queue.is_empty st.queue) then return ()
-        else
-          (st.reading true;
-           Pipe.read st.d.body >>| fun r ->
-           st.reading false;
-           r)
-          >>= function
-          | `Ok c ->
-              push (s.feed c);
-              fill st
-          | `Eof -> (
-              st.d.transfer >>= function
-              | Ok () ->
-                  push (s.finish ());
-                  st.ended <- true;
-                  return ()
-              | Error e -> raise (R.Error e))
+(* A stream being read, as every runner reads it. *)
+module Reader = R.Stream_reader (struct
+  type 'a t = 'a Deferred.t
+
+  let return = Deferred.return
+  let bind d f = Deferred.bind d ~f
+  let map f d = Deferred.map d ~f
+  let fail e = raise e
+
+  let catch f h =
+    Deferred.bind (Monitor.try_with ~extract_exn:true f) ~f:(function Ok v -> return v | Stdlib.Error e -> h e)
+end)
+
+(* The body's next piece, with [reading] told whether a read waits, for the
+   idle timeout. *)
+let read_piece ~reading (d : download) () =
+  reading true;
+  Pipe.read d.body >>= fun r ->
+  reading false;
+  match r with
+  | `Ok c -> return (Some c)
+  | `Eof -> ( d.transfer >>| function Ok () -> None | Error e -> raise (R.Error e))
 
 (* [stream_with]'s and [with_stream]'s [ready]: an event stream (or any
    response, without [whole]) read up to its first item within the
    attempt, so that a failure before it is retried as the call's
    [verdict] says ([Fail] by default); another response given whole. *)
-let stream_ready ~event_stream ?whole make ~reading d =
+let stream_ready ~event_stream ?whole ~on_fail ~before ~on_item make ~reading d =
   match whole with
   | Some _ when not (event_stream d.headers) -> return (L.Done (d, `Whole reading))
   | _ -> (
       Monitor.try_with ~extract_exn:true (fun () ->
-          let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None; reading } in
-          fill st >>| fun () -> st)
+          let st = Reader.make ~on_fail:(on_fail d) ~before ~on_item ~read:(read_piece ~reading d) (make ()) in
+          Reader.first st >>| fun () -> st)
       >>| function
       | Ok st -> L.Done (d, `Stream st)
       | Error e -> (
@@ -1050,10 +1033,24 @@ module Make (A : R.API) = struct
        [count_pauses], the reader's pauses count from it, as libcurl's
        transfer, which buffers the body, cannot tell them. *)
     let last = ref (now ()) in
+    (* A failure of [next]: with the deadline's context, the body closed. *)
+    let on_fail d e =
+      let e = deadline_failed e in
+      close d;
+      e
+    in
+    let before () =
+      let t = now () in
+      match deadline with
+      | Some dl when R.Deadline.passed deadline ~now:t -> Some (Error (R.Deadline.error dl ~now:t))
+      | _ -> None
+    in
     download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
       ~only_reads:true
       ~ready:(fun ~reading d ->
-        stream_ready ~event_stream ?whole make
+        stream_ready ~event_stream ?whole ~on_fail ~before
+          ~on_item:(fun () -> last := now ())
+          make
           ~reading:(fun b ->
             if not b then last := now ();
             reading b)
@@ -1062,10 +1059,10 @@ module Make (A : R.API) = struct
     >>= fun (d, st) ->
     (* Once [f] is done: a [next] still waiting, or called then, gives
        [None], rather than failing in a monitor that is gone. *)
-    let closed = ref false in
+    let reader = ref None in
     Monitor.protect
       ~finally:(fun () ->
-        closed := true;
+        Option.iter Reader.close !reader;
         close d;
         return ())
       (fun () ->
@@ -1086,62 +1083,31 @@ module Make (A : R.API) = struct
                 | Error e -> raise (Error e)
                 | Ok () -> (
                     match R.of_http ~headers:d.headers op ~status:d.status (String.concat "" chunks) with
-                    | Ok v -> { d; s = None; queue = Queue.create (); ended = true; result = Some (whole v); failed = None; reading = ignore }
+                    | Ok v -> Reader.of_result ~on_fail:(on_fail d) ~before (whole v)
                     | Error e -> raise (Error e)))
             >>| function
             | Ok st -> st
             | Error e -> raise (deadline_failed e)))
         >>= fun st ->
-        let fail e =
-          if !closed then None
-          else
-            (* A timeout of [count_pauses] closed the body: it wins over
-               what the read saw then. *)
-            let e = match st.failed with Some e -> e | None -> deadline_failed e in
-            st.failed <- Some e;
-            close d;
-            raise e
-        in
+        reader := Some st;
         (if count_pauses then
            let idle = Client.timeout c timeout in
            last := now ();
            let rec watch () =
-             if !closed || st.failed <> None || (st.ended && Queue.is_empty st.queue) then return ()
+             if not (Reader.active st) then return ()
              else
                let remaining = idle -. (now () -. !last) in
                if remaining <= 0. then (
-                 st.failed <- Some (Error (R.Retry.timed_out idle));
+                 (* The timeout wins over what a read waiting then sees. *)
+                 Reader.abort st (Error (R.Retry.timed_out idle));
                  close d;
                  return ())
                else sleep remaining >>= watch
            in
            don't_wait_for (watch ()));
-        let rec take () =
-          match Queue.take_opt st.queue with
-          | Some i ->
-              last := now ();
-              return (Some i)
-          | None when st.ended && st.failed <> None -> raise (Option.get st.failed)
-          | None when st.ended -> (
-              match (st.result, st.s) with
-              | Some _, _ | None, None -> return None
-              | None, Some s ->
-                  st.result <- Some (s.result ());
-                  return None)
-          | None -> fill st >>= take
-        in
-        let next () =
-          match st.failed with
-          | _ when !closed -> return None
-          | Some e -> raise e
-          | None -> (
-              let t = now () in
-              match deadline with
-              | Some dl when R.Deadline.passed deadline ~now:t -> return (fail (Error (R.Deadline.error dl ~now:t)))
-              | _ -> ( Monitor.try_with ~extract_exn:true take >>| function Ok v -> v | Error e -> fail e))
-        in
+        let next () = Reader.next st in
         let result () =
-          match st.result with
+          match Reader.result st with
           | Some r -> r
           | None -> invalid_arg "Openapi_async.with_stream: the result of a stream not read to its end"
         in

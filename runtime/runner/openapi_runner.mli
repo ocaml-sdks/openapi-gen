@@ -1092,6 +1092,72 @@ module type IO = sig
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
 end
 
+(** The reading of a streamed body, written once for every runner over its
+    {!IO}: the runners' [with_stream] and [stream_with] use it, and so can
+    an SDK's own runner, or a test's runner that plays scripted answers.
+
+    A reader takes a function that reads the next piece of the body, and a
+    {!Stream.t} decoder. {!first} reads up to the first item, within the
+    attempt, so that a failure before it can be retried; then {!next}
+    gives the items, one at a time. Once a call to {!next} has failed, the
+    reader keeps the failure, and every later call fails with it again. *)
+module Stream_reader (M : IO) : sig
+  type ('i, 'r) t
+  (** A stream being read, with items of type ['i] and a result of type
+      ['r]. *)
+
+  val make :
+    ?on_fail:(exn -> exn) ->
+    ?on_item:(unit -> unit) ->
+    ?before:(unit -> exn option) ->
+    read:(unit -> string option M.t) ->
+    ('i, 'r) Stream.t ->
+    ('i, 'r) t
+  (** [make ~read d] reads the body with [read], which gives its next
+      piece, or [None] at its end, and decodes it with [d]. Nothing is
+      read until {!first} or {!next}.
+
+      - [on_fail e] is the failure kept when a call to {!next} fails with
+        [e], such as [e] with more context. It may also close the body.
+      - [on_item ()] is called each time {!next} gives an item.
+      - [before ()], called by each {!next} that would read, is a failure
+        to give instead, such as the call's deadline that has passed. *)
+
+  val of_result : ?on_fail:(exn -> exn) -> ?before:(unit -> exn option) -> 'r -> ('i, 'r) t
+  (** [of_result r] is a reader with no items and the result [r], for a
+      response decoded whole. *)
+
+  val first : ('i, 'r) t -> unit M.t
+  (** [first r] reads until the decoder gives its first item, or the body
+      ends. It fails as the read or the decoder does, and does not keep
+      that failure: before any item, the attempt can be retried. *)
+
+  val next : ('i, 'r) t -> 'i option M.t
+  (** [next r] is the next item, or [None] once the body has ended, or
+      once {!close} has been called, even while a read waits. *)
+
+  val result : ('i, 'r) t -> 'r option
+  (** [result r] is the decoder's result, once {!next} has given [None] at
+      the end of the body. *)
+
+  val abort : ('i, 'r) t -> exn -> unit
+  (** [abort r e] makes [r] fail with [e], unless it has failed already:
+      the next {!next} fails with it, as does one that waits for a read
+      that [e]'s cause interrupts, such as a timeout that closes the
+      body. *)
+
+  val failed : ('i, 'r) t -> exn option
+  (** [failed r] is the failure that [r] keeps, if any. *)
+
+  val active : ('i, 'r) t -> bool
+  (** [active r] is whether [r] may still give an item: it is not closed,
+      has not failed, and has items left or a body to read. *)
+
+  val close : ('i, 'r) t -> unit
+  (** [close r] stops [r]: {!next} gives [None] from then on. The body is
+      the caller's to close. *)
+end
+
 (** A runner, as code written once for every runner sees it. *)
 module type RUNNER = sig
   module Io : IO

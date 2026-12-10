@@ -1571,6 +1571,95 @@ module type IO = sig
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
 end
 
+module Stream_reader (M : IO) = struct
+  type ('i, 'r) t = {
+    s : ('i, 'r) Stream.t option;
+    read : unit -> string option M.t;
+    queue : 'i Queue.t;
+    mutable ended : bool;
+    mutable result : 'r option;
+    mutable failed : exn option;
+    mutable closed : bool;
+    on_fail : exn -> exn;
+    on_item : unit -> unit;
+    before : unit -> exn option;
+  }
+
+  let none () = None
+
+  let make ?(on_fail = Fun.id) ?(on_item = ignore) ?(before = none) ~read s =
+    { s = Some s; read; queue = Queue.create (); ended = false; result = None; failed = None; closed = false; on_fail; on_item; before }
+
+  let of_result ?(on_fail = Fun.id) ?(before = none) r =
+    {
+      s = None;
+      read = (fun () -> M.return None);
+      queue = Queue.create ();
+      ended = true;
+      result = Some r;
+      failed = None;
+      closed = false;
+      on_fail;
+      on_item = ignore;
+      before;
+    }
+
+  (* Reads until an item is decoded or the body ends. [feed ""] first: an
+     error kept by the decoder, before a read. The recursion is in tail
+     position, for a runner in direct style. *)
+  let rec fill st =
+    match st.s with
+    | None -> M.return ()
+    | Some s ->
+        if st.ended || not (Queue.is_empty st.queue) then M.return ()
+        else
+          let push l = List.iter (fun i -> Queue.add i st.queue) l in
+          push (s.feed "");
+          if not (Queue.is_empty st.queue) then M.return ()
+          else
+            M.bind (st.read ()) (function
+              | Some c ->
+                  push (s.feed c);
+                  fill st
+              | None ->
+                  push (s.finish ());
+                  st.ended <- true;
+                  M.return ())
+
+  let first st = M.catch (fun () -> fill st) M.fail
+
+  let rec take st =
+    match Queue.take_opt st.queue with
+    | Some i ->
+        st.on_item ();
+        M.return (Some i)
+    | None when st.ended && Option.is_some st.failed -> M.fail (Option.get st.failed)
+    | None when st.ended ->
+        (match (st.result, st.s) with None, Some s -> st.result <- Some (s.result ()) | _ -> ());
+        M.return None
+    | None -> M.bind (fill st) (fun () -> take st)
+
+  let fail st e =
+    if st.closed then M.return None
+    else
+      let e = match st.failed with Some e -> e | None -> st.on_fail e in
+      st.failed <- Some e;
+      M.fail e
+
+  let next st =
+    if st.closed then M.return None
+    else
+      match st.failed with
+      | Some e -> M.fail e
+      | None -> ( match st.before () with Some e -> fail st e | None -> M.catch (fun () -> take st) (fail st))
+
+  let abort st e = if Option.is_none st.failed then st.failed <- Some e
+  let failed st = st.failed
+  let active st = not (st.closed || Option.is_some st.failed || (st.ended && Queue.is_empty st.queue))
+  let result st = st.result
+  let close st = st.closed <- true
+end
+
 module type RUNNER = sig
   module Io : IO
 

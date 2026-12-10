@@ -360,50 +360,29 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
       | R.Error e -> Lwt.fail (R.Error (R.Deadline.failed deadline ~now:(Openapi_http.now ()) e))
       | e -> Lwt.fail e)
 
-(* A stream being read: its decoder (none for a whole response), the
-   items decoded but not given yet, and how it ended. *)
-type ('i, 'r) streaming = {
-  d : download;
-  s : ('i, 'r) R.Stream.t option;
-  queue : 'i Queue.t;
-  mutable ended : bool;
-  mutable result : 'r option;
-  mutable failed : exn option;
-}
+(* A stream being read, as every runner reads it. *)
+module Reader = R.Stream_reader (struct
+  type 'a t = 'a Lwt.t
 
-(* Reads until an item is decoded or the body ends. [feed ""] first: an
-   error kept by the decoder, before a read. *)
-let rec fill st =
-  match st.s with
-  | None -> Lwt.return_unit
-  | Some s ->
-      if st.ended || not (Queue.is_empty st.queue) then Lwt.return_unit
-      else
-        let push l = List.iter (fun i -> Queue.add i st.queue) l in
-        push (s.feed "");
-        if not (Queue.is_empty st.queue) then Lwt.return_unit
-        else
-          Lwt.bind (Lwt_stream.get st.d.body) (function
-            | Some c ->
-                push (s.feed c);
-                fill st
-            | None ->
-                push (s.finish ());
-                st.ended <- true;
-                Lwt.return_unit)
+  let return = Lwt.return
+  let bind = Lwt.bind
+  let map = Lwt.map
+  let fail = Lwt.fail
+  let catch = Lwt.catch
+end)
 
 (* [stream_with]'s and [with_stream]'s [ready]: an event stream (or any
    response, without [whole]) read up to its first item within the
    attempt, so that a failure before it is retried as the call's
    [verdict] says ([Fail] by default); another response given whole. *)
-let stream_ready ~event_stream ?whole make d =
+let stream_ready ~event_stream ?whole ~on_fail ~before make d =
   match whole with
   | Some _ when not (event_stream d.headers) -> Lwt.return (L.Done (d, None))
   | _ ->
       Lwt.catch
         (fun () ->
-          let st = { d; s = Some (make ()); queue = Queue.create (); ended = false; result = None; failed = None } in
-          Lwt.map (fun () -> L.Done (d, Some st)) (fill st))
+          let st = Reader.make ~on_fail:(on_fail d) ~before ~read:(fun () -> Lwt_stream.get d.body) (make ()) in
+          Lwt.map (fun () -> L.Done (d, Some st)) (Reader.first st))
         (fun e ->
           d.close ();
           match e with R.Error e -> Lwt.return (L.Failed (e, R.Retry.Fail)) | e -> Lwt.fail e)
@@ -1062,13 +1041,25 @@ module Make (A : R.API) = struct
       c make op f =
     let now = Openapi_http.now in
     let deadline_failed e = match e with R.Error e -> R.Error (R.Deadline.failed deadline ~now:(now ()) e) | e -> e in
+    (* A failure of [next]: with the deadline's context, the body closed. *)
+    let on_fail (d : download) e =
+      let e = deadline_failed e in
+      d.close ();
+      e
+    in
+    let before () =
+      let t = now () in
+      match deadline with
+      | Some dl when R.Deadline.passed deadline ~now:t -> Some (Error (R.Deadline.error dl ~now:t))
+      | _ -> None
+    in
     Lwt.bind
       (download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict ?credentials ?deadline
-         ~only_reads:(not count_pauses) ~ready:(stream_ready ~event_stream ?whole make) c op)
+         ~only_reads:(not count_pauses) ~ready:(stream_ready ~event_stream ?whole ~on_fail ~before make) c op)
       (fun (d, st) ->
         (* Once [f] is done: a [next] still waiting, or called then, gives
            [None]. *)
-        let closed = ref false in
+        let reader = ref None in
         Lwt.finalize
           (fun () ->
             let* st =
@@ -1081,47 +1072,20 @@ module Make (A : R.API) = struct
                     (fun () ->
                       Lwt.bind (Lwt_stream.iter (Buffer.add_string b) d.body) (fun () ->
                           match R.of_http ~headers:d.headers op ~status:d.status (Buffer.contents b) with
-                          | Ok v -> Lwt.return { d; s = None; queue = Queue.create (); ended = true; result = Some (whole v); failed = None }
+                          | Ok v -> Lwt.return (Reader.of_result ~on_fail:(on_fail d) ~before (whole v))
                           | Error e -> Lwt.fail (Error e)))
                     (fun e -> Lwt.fail (deadline_failed e))
             in
-            let fail e =
-              if !closed then Lwt.return None
-              else
-                let e = deadline_failed e in
-                st.failed <- Some e;
-                d.close ();
-                Lwt.fail e
-            in
-            let rec take () =
-              match Queue.take_opt st.queue with
-              | Some i -> Lwt.return (Some i)
-              | None when st.ended -> (
-                  match (st.result, st.s) with
-                  | Some _, _ | None, None -> Lwt.return None
-                  | None, Some s ->
-                      st.result <- Some (s.result ());
-                      Lwt.return None)
-              | None -> Lwt.bind (fill st) take
-            in
-            let next () =
-              match st.failed with
-              | _ when !closed -> Lwt.return None
-              | Some e -> Lwt.fail e
-              | None -> (
-                  let t = now () in
-                  match deadline with
-                  | Some dl when R.Deadline.passed deadline ~now:t -> fail (Error (R.Deadline.error dl ~now:t))
-                  | _ -> Lwt.catch take fail)
-            in
+            reader := Some st;
+            let next () = Reader.next st in
             let result () =
-              match st.result with
+              match Reader.result st with
               | Some r -> r
               | None -> invalid_arg "Openapi_lwt.with_stream: the result of a stream not read to its end"
             in
             f { next; result })
           (fun () ->
-            closed := true;
+            Option.iter Reader.close !reader;
             d.close ();
             Lwt.return_unit))
 

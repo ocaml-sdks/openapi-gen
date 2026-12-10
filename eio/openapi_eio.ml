@@ -1319,6 +1319,20 @@ module Make (A : R.API) = struct
   (* A read stopped because [with_stream]'s [f] is done. *)
   exception Stream_closed
 
+  (* A stream being read, as every runner reads it; a cancellation is
+     never kept as its failure. *)
+  module Reader = R.Stream_reader (struct
+    type 'a t = 'a
+
+    let return x = x
+    let bind x f = f x
+    let map f x = f x
+    let fail e = raise e
+
+    let catch f h =
+      match f () with v -> v | exception (Eio.Cancel.Cancelled _ as e) -> raise e | exception e -> h e
+  end)
+
   (* [with_stream], with its deadline made. Within the attempt: the body
      read up to its first item, a failure before it retried as [verdict]
      says, then [f]. *)
@@ -1334,7 +1348,6 @@ module Make (A : R.API) = struct
       ?reading:(if count_pauses then None else Some (fun () -> !reading))
       c op
       (fun d ->
-        let queue = Queue.create () and ended = ref false and result = ref None and failed = ref None in
         let buf = Cstruct.create 65536 in
         (* Resolved once [f] is done: a read still waiting then, in a fiber
            that [f] did not cancel, stops, since closing the connection
@@ -1367,71 +1380,35 @@ module Make (A : R.API) = struct
           in
           go ()
         in
-        let s =
+        let before () =
+          let now = Eio.Time.now clock in
+          match deadline with
+          | Some dl when R.Deadline.passed deadline ~now -> Some (Error (R.Deadline.error dl ~now))
+          | _ -> None
+        in
+        let st =
           match whole with
           | Some whole when not (event_stream d.headers) -> (
               delivered := true;
-              ended := true;
               match R.of_http ~headers:d.headers op ~status:d.status (read_all ()) with
-              | Ok v ->
-                  result := Some (whole v);
-                  None
+              | Ok v -> Reader.of_result ~before (whole v)
               | Error e -> raise (Error e))
-          | _ -> Some (make ())
+          | _ ->
+              let read () = match read () with n -> Some (Cstruct.to_string ~len:n buf) | exception End_of_file -> None in
+              let st = Reader.make ~before ~read (make ()) in
+              Reader.first st;
+              st
         in
-        (* Reads until an item is decoded or the body ends; [feed ""] first:
-           an error kept by the decoder, before a read. *)
-        let rec fill (s : _ R.Stream.t) =
-          if not (!ended || not (Queue.is_empty queue)) then (
-            let push = List.iter (fun i -> Queue.add i queue) in
-            push (s.feed "");
-            if Queue.is_empty queue then
-              match read () with
-              | n ->
-                  push (s.feed (Cstruct.to_string ~len:n buf));
-                  fill s
-              | exception End_of_file ->
-                  push (s.finish ());
-                  ended := true)
-        in
-        Option.iter fill s;
         delivered := true;
-        let rec take () =
-          match Queue.take_opt queue with
-          | Some i -> Some i
-          | None when !ended ->
-              (match (!result, s) with None, Some s -> result := Some (s.result ()) | _ -> ());
-              None
-          | None ->
-              Option.iter fill s;
-              take ()
-        in
-        let closed = ref false in
-        let next () =
-          match !failed with
-          | _ when !closed -> None
-          | Some e -> raise e
-          | None -> (
-              try
-                let now = Eio.Time.now clock in
-                match deadline with
-                | Some dl when R.Deadline.passed deadline ~now -> raise (Error (R.Deadline.error dl ~now))
-                | _ -> take ()
-              with
-              | Eio.Cancel.Cancelled _ as e -> raise e
-              | _ when !closed -> None
-              | e ->
-                  failed := Some e;
-                  raise e)
-        in
+        let next () = Reader.next st in
         let result () =
-          match !result with
+          match Reader.result st with
           | Some r -> r
           | None -> invalid_arg "Openapi_eio.with_stream: the result of a stream not read to its end"
         in
         Fun.protect
           ~finally:(fun () ->
-            closed := true;
+            Reader.close st;
             Eio.Promise.resolve stopping ())
           (fun () -> f { next; result }))
 
