@@ -6,10 +6,13 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Release
 
-- **Prepare 0.1.0**, with graphql-gen's packages: the version
-  constraints between the packages, `dune-release`'s metadata, and a dry
-  run of opam-repository's checks (lint, lower bounds, each package on
-  its own). Stop before tagging or submitting.
+- **Release 0.1.0**, with graphql-gen's packages. Checked on 2026-12-11:
+  `opam lint` and `dune-release lint` of every package, and each package
+  built and tested on its own, with only its declared dependencies (in
+  the release profile). Left: the lower bounds, which need an opam
+  switch of their own; a run on macOS, where the loopback tests now run
+  their SIGPIPE part on Linux only but have not run; then tagging and
+  submitting.
 
 ## Runners
 
