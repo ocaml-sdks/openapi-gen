@@ -566,29 +566,42 @@ module Retry : sig
 
   val decode :
     ?rules:rules ->
-    now:float ->
+    ?now:float ->
     headers:(string * string) list ->
     'a op ->
     status:int ->
     string ->
     [ `Ok of 'a | `Error of error * verdict ]
-  (** [decode ~now ~headers op ~status body] decodes a response as
-      {!of_http} does. On a failure, it also gives the rules' verdict, and
-      the error is a {!Rate_limited} when the verdict is a rate limit.
-      [rules] defaults to {!default_rules}. *)
+  (** [decode ~headers op ~status body] decodes a response as {!of_http}
+      does. On a failure, it also gives the rules' verdict, and the error
+      is a {!Rate_limited} when the verdict is a rate limit. [rules]
+      defaults to {!default_rules}.
+
+      [now] is the current time, in seconds since the epoch, which the
+      times of a rate limit may need. Code that does not wait, and has no
+      clock, leaves it out: the verdict and the error then leave out what
+      depends on it, a delay that the server gives as a date, a reset
+      given in seconds from now, and the delay until a reset. *)
 
   val failure :
     ?rules:rules ->
-    now:float ->
+    ?now:float ->
     headers:(string * string) list ->
     status:int ->
     string ->
     error * verdict
-  (** [failure ~now ~headers ~status body] is the error for a response that
+  (** [failure ~headers ~status body] is the error for a response that
       failed, whatever the operation, and the rules' verdict. For a
       redirect, it is a {!constructor-Redirected} error, and for another
       2xx or 3xx status an {!constructor-Unexpected} error, both with the
-      verdict {!Fail}. *)
+      verdict {!Fail}. [now] is as {!decode}'s. *)
+
+  val retryable : rules -> status:int -> bool
+  (** [retryable rules ~status] is whether [rules] retry a response with
+      the status [status], without headers or body: whether their verdict
+      is a [Retry] or a [Rate_limit]. Code that drives its own retries,
+      such as Google's resumable uploads, asks it. A [Retry] that is not
+      [safe] is retried only for an idempotent request ({!decide}). *)
 
   val decide :
     t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option

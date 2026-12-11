@@ -1083,20 +1083,44 @@ module Retry = struct
           }
     | Fail | Retry _ -> error
 
-  let decode ?(rules = default_rules) ~now ~headers op ~status body =
+  (* Without a clock, [nan] for the time: what is computed from it is then
+     [nan], and left out. *)
+  let known = function Some f when Float.is_nan f -> None | o -> o
+
+  let verdict rules ?now ~status ~headers body =
+    match now with
+    | Some now -> rules.classify ~now ~status ~headers body
+    | None -> (
+        match rules.classify ~now:Float.nan ~status ~headers body with
+        | Fail -> Fail
+        | Retry { delay; safe } -> Retry { delay = known delay; safe }
+        | Rate_limit { delay; reset; minimum } ->
+            Rate_limit
+              {
+                delay = known delay;
+                reset = known reset;
+                minimum = known minimum;
+              })
+
+  let retryable rules ~status =
+    match verdict rules ~status ~headers:[] "" with
+    | Retry _ | Rate_limit _ -> true
+    | Fail -> false
+
+  let decode ?(rules = default_rules) ?now ~headers op ~status body =
     match of_http ~headers op ~status body with
     | Ok v -> `Ok v
     | Error e ->
-        let verdict = rules.classify ~now ~status ~headers body in
+        let verdict = verdict rules ?now ~status ~headers body in
         `Error (with_verdict ~headers e verdict, verdict)
 
   let raw_op = Openapi_runtime.make ~meth:`GET ~path:"" ~response:Raw ()
 
-  let failure ?rules ~now ~headers ~status body =
+  let failure ?rules ?now ~headers ~status body =
     match redirect_location ~status headers with
     | Some location -> (redirected ~status ~location body, Fail)
     | None -> (
-        match decode ?rules ~now ~headers raw_op ~status body with
+        match decode ?rules ?now ~headers raw_op ~status body with
         | `Error (e, v) -> (e, v)
         | `Ok _ -> (unexpected ~status ~reason:"unexpected status" body, Fail))
 

@@ -17,8 +17,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   authentication, API keys in the query or in a cookie, and requirements
   that combine several schemes. They fall back to a bearer token from
   `NAME_TOKEN`.
-- **`Retry.failure` and the rules without `~now`**, for the callers that
-  do not wait, as the gcloud SDK's port asked.
 - **Connections that each host gets right.** The libcurl backends pool
   connections and send concurrent requests over one HTTP/2 connection;
   the cohttp and Eio backends open a connection for each request, and no

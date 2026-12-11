@@ -2837,3 +2837,47 @@ let () =
   let show = function Some i -> string_of_int i | None -> "None" in
   Printf.printf "  ~close:false, next after f: %s %s %s; attempts %d\n" (show a)
     (show b) (show c) !tried
+
+(* Without a clock: what depends on the time is left out, and the rest
+   kept. A 429 with a Retry-After date and an absolute reset: no delay,
+   the reset; with Retry-After in seconds, its delay. *)
+let () =
+  print_endline "Retry.failure without ~now:";
+  let show name headers =
+    let e, v =
+      R.Retry.failure ~headers ~status:429 {|{"message": "slow down"}|}
+    in
+    let opt = function Some f -> Printf.sprintf "%.0f" f | None -> "-" in
+    (match v with
+    | R.Retry.Rate_limit { delay; reset; _ } ->
+        Printf.printf "  %s: rate limit, delay %s, reset %s\n" name (opt delay)
+          (opt reset)
+    | _ -> Printf.printf "  %s: not a rate limit?!\n" name);
+    Format.printf "    %a@." R.pp_error e
+  in
+  show "a date and a reset"
+    [
+      ("Retry-After", "Wed, 21 Oct 2026 07:28:00 GMT");
+      ("x-ratelimit-remaining", "0");
+      ("x-ratelimit-reset", "1792567680");
+    ];
+  show "a reset in seconds from now"
+    [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "60") ];
+  show "Retry-After: 5" [ ("Retry-After", "5") ];
+  print_endline "Retry.retryable:";
+  List.iter
+    (fun (name, rules) ->
+      Printf.printf "  %s: %s\n" name
+        (String.concat ", "
+           (List.map
+              (fun status ->
+                Printf.sprintf "%d %b" status (R.Retry.retryable rules ~status))
+              [ 200; 404; 408; 409; 429; 500; 503 ])))
+    [
+      ("default", R.Retry.default_rules);
+      ( "409 retried",
+        {
+          R.Retry.default_rules with
+          classify = R.Retry.classify ~conflict:true;
+        } );
+    ]

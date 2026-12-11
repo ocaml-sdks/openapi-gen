@@ -199,6 +199,10 @@ runners do.
   `~progress`, a failure that made progress, such as part of a download,
   restarts the count and the budget. `Retry.decide_within` is how the
   runners decide.
+- For code that drives its own retries without a clock, such as
+  Google's resumable uploads: `Retry.failure` and `Retry.decode` take
+  `?now`, and without it leave out the times that need it, and
+  `Retry.retryable` says whether the API's rules retry a status.
 - Every call that retries takes a `~verdict`, which changes how the
   call's failures are retried: it gets the error and the API's verdict,
   and gives the verdict to apply, such as to retry a `503` of a `POST`

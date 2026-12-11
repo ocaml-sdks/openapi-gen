@@ -605,3 +605,13 @@ Stream_reader.with_retries:
   the reader kept after f: items ; attempts 1
   next on it: None
   ~close:false, next after f: 1 2 None; attempts 1
+Retry.failure without ~now:
+  a date and a reset: rate limit, delay -, reset 1792567680
+    HTTP 429: slow down (rate limited; resets at 2026-10-21T07:28:00Z)
+  a reset in seconds from now: rate limit, delay -, reset -
+    HTTP 429: slow down (rate limited)
+  Retry-After: 5: rate limit, delay 5, reset -
+    HTTP 429: slow down (rate limited; retry after 5s)
+Retry.retryable:
+  default: 200 false, 404 false, 408 true, 409 false, 429 true, 500 true, 503 true
+  409 retried: 200 false, 404 false, 408 true, 409 true, 429 true, 500 true, 503 true
