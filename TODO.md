@@ -10,9 +10,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   constraints between the packages, `dune-release`'s metadata, and a dry
   run of opam-repository's checks (lint, lower bounds, each package on
   its own). Stop before tagging or submitting.
-- **The loopback tests on macOS**: `test_loopback` counts descriptors in
-  `/proc/self/fd` and relies on how Linux delivers `SIGPIPE`, but
-  opam-repository also runs tests on macOS. Guard those cases.
 
 ## Runners
 

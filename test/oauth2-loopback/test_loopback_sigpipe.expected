@@ -1,0 +1,6 @@
+== SIGPIPE
+such a browser, on a socket of the test's: request read: true, the write: Broken pipe, SIGPIPE raised: true
+SIGPIPE at its default action: a reset before the answer, then the redirect: a code
+  ignored for the process meanwhile: false; still the default action: true; SIGPIPE pending: false
+SIGPIPE handled by the program: a reset before the answer, then the redirect: a code
+  ignored for the process meanwhile: false; the handler: called 0 times, still installed: true; SIGPIPE pending: false

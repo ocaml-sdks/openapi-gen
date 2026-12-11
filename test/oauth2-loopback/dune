@@ -14,6 +14,21 @@
    (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
    (diff test_loopback.expected test_loopback.output))))
 
+; Its SIGPIPE section, on Linux only: it relies on Linux's EPIPE for a
+; write after a reset in CLOSE_WAIT, where macOS may answer ECONNRESET.
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2-loopback)
+ (enabled_if
+  (= %{system} linux))
+ (action
+  (progn
+   (with-stdout-to
+    test_loopback_sigpipe.output
+    (run %{exe:test_loopback.exe} sigpipe))
+   (diff test_loopback_sigpipe.expected test_loopback_sigpipe.output))))
+
 ; The listener above descriptor 1024 (select's FD_SETSIZE): 1100
 ; descriptors open, under a soft limit of at least 2048 (raised here when
 ; the hard limit allows; skipped otherwise, with a message on stderr and

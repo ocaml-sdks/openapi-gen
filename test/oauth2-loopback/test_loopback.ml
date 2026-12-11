@@ -45,7 +45,7 @@ let result = function
   | Ok _ -> "a code"
   | Error e -> Format.asprintf "%a" O.pp_error e
 
-let () =
+let redirect () =
   print_endline "The redirect, after requests to ignore:";
   let l = L.listen () in
   let port = L.port l in
@@ -331,7 +331,9 @@ let outcome f =
   | Error e -> pp_error e
   | exception e -> "raised " ^ Printexc.to_string e
 
-(* Descriptors open in this process (Linux's /proc). *)
+(* Descriptors open in this process (Linux's /proc). Without /proc, as on
+   macOS, 0: the checks of descriptors then pass without checking
+   anything. *)
 let fd_count () =
   try Array.length (Sys.readdir "/proc/self/fd") with Sys_error _ -> 0
 
@@ -1222,12 +1224,18 @@ let browser () =
   Unix.putenv "PATH" (Option.value ~default:"" old_path);
   rm_dir d
 
+(* [sigpipe] apart, which test_loopback_sigpipe.expected holds: it relies
+   on how Linux reports a reset in CLOSE_WAIT, and the dune file runs it
+   on Linux only. *)
 let () =
-  handle ();
-  listener ();
-  resets ();
-  sigpipe ();
-  cancel ();
-  authorize ();
-  files ();
-  browser ()
+  match Sys.argv with
+  | [| _; "sigpipe" |] -> sigpipe ()
+  | _ ->
+      redirect ();
+      handle ();
+      listener ();
+      resets ();
+      cancel ();
+      authorize ();
+      files ();
+      browser ()

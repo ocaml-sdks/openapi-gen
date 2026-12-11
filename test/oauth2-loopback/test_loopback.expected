@@ -64,12 +64,6 @@ a request then a reset: OAuth: no redirect reached the listener within 1s
   no descriptor left open: true
 the redirect then a reset: a code
   no descriptor left open: true
-== SIGPIPE
-such a browser, on a socket of the test's: request read: true, the write: Broken pipe, SIGPIPE raised: true
-SIGPIPE at its default action: a reset before the answer, then the redirect: a code
-  ignored for the process meanwhile: false; still the default action: true; SIGPIPE pending: false
-SIGPIPE handled by the program: a reset before the answer, then the redirect: a code
-  ignored for the process meanwhile: false; the handler: called 0 times, still installed: true; SIGPIPE pending: false
 == cancelling a wait
 closed from another thread after 0.2 s: OAuth: the listener was closed (within 1 s: true); the port: refused
   no descriptor left open: true
