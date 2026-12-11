@@ -84,6 +84,8 @@ val wait :
 
     It runs in a thread of its own, which blocks [SIGPIPE], so that a
     browser that goes away while it answers does not kill the program.
+    macOS raises [SIGPIPE] for the whole process instead: there, it is
+    also ignored while each page is written, then set back as it was.
     The connections are closed when it returns; the listener is not,
     unless {!close} was called meanwhile.
 

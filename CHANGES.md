@@ -324,5 +324,8 @@ runners do.
   and saves tokens to files that only their owner can read. It ignores
   requests without the authorization's `state`, so that a web page
   cannot end the sign-in, and a fixed port can be listened on again as
-  soon as a sign-in ends. It is adapted from gcloud's consent listener.
+  soon as a sign-in ends. A browser that goes away while it answers
+  does not kill the program with `SIGPIPE`, on macOS too, which raises
+  it for the whole process. It is adapted from gcloud's consent
+  listener.
 - [User tokens with OAuth](doc/oauth2.md) shows each flow.

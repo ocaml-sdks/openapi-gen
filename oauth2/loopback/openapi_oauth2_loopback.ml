@@ -187,6 +187,31 @@ let send fd page ~timeout =
   in
   go 0 min_pause
 
+(* macOS raises SIGPIPE for the whole process, not for the writing
+   thread (XNU's soo_write: psignal on the process), and a thread that
+   does not block it, such as the program's main thread, takes it and
+   dies. There, SIGPIPE is ignored while a page is written, and put back
+   as it was once the last of the concurrent writes is done. Elsewhere,
+   [while_writing f] is [f ()]. *)
+let writing = Mutex.create ()
+let writers = ref 0
+let before = ref Sys.Signal_default
+
+let locked f =
+  Mutex.lock writing;
+  Fun.protect ~finally:(fun () -> Mutex.unlock writing) f
+
+let while_writing f =
+  if not Loopback_system.macos then f ()
+  else (
+    locked (fun () ->
+        if !writers = 0 then before := Sys.signal Sys.sigpipe Sys.Signal_ignore;
+        incr writers);
+    Fun.protect f ~finally:(fun () ->
+        locked (fun () ->
+            decr writers;
+            if !writers = 0 then Sys.set_signal Sys.sigpipe !before)))
+
 (* The head of a request, once its blank line has come. *)
 let head b =
   let n = Buffer.length b in
@@ -203,10 +228,11 @@ let head b =
   go 0
 
 (* [f ()] in a thread of its own where SIGPIPE is blocked. A write to a
-   peer that went away fails with EPIPE and raises SIGPIPE for the writing
-   thread: blocked there, it stays pending on that thread, and is
-   discarded when the thread ends. The process's disposition of SIGPIPE
-   is left as it is. *)
+   peer that went away fails with EPIPE and, on Linux, raises SIGPIPE for
+   the writing thread: blocked there, it stays pending on that thread,
+   and is discarded when the thread ends. The process's disposition of
+   SIGPIPE is left as it is. macOS raises it for the process instead:
+   see [while_writing]. *)
 let without_sigpipe f =
   let result = ref None in
   let run () =
@@ -271,7 +297,7 @@ let wait ?(timeout = 300.) ?(read_timeout = 10.) ?(max_connections = 8)
         | Some h -> handle session ~port:l.port ~path h
         | None -> (Ignored, page_too_large)
       in
-      send c.cfd page ~timeout:read_timeout;
+      while_writing (fun () -> send c.cfd page ~timeout:read_timeout);
       drop c;
       incr served;
       outcome

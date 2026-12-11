@@ -10,8 +10,8 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   `opam lint` and `dune-release lint` of every package, and each package
   built and tested on its own, with only its declared dependencies (in
   the release profile). CI checks the lower bounds, in both
-  repositories. Left: a run on macOS, where the loopback tests now run
-  their SIGPIPE part on Linux only but have not run; then tagging and
+  repositories, and runs the tests on macOS, which found that
+  `openapi-oauth2-loopback` died of SIGPIPE there. Left: tagging and
   submitting.
 
 ## Runners

@@ -2,6 +2,12 @@
 ; generator (mirage-crypto-rng's getrandom), a blocking listener (Unix
 ; sockets, in a thread of its own), the browser, and token files. Adapted
 ; from gcloud's consent listener.
+; Whether the system is macOS, which raises SIGPIPE for the process.
+(rule
+ (with-stdout-to
+  loopback_system.ml
+  (echo "let macos = \"%{system}\" = \"macosx\"\n")))
+
 (library
  (name openapi_oauth2_loopback)
  (public_name openapi-oauth2-loopback)
