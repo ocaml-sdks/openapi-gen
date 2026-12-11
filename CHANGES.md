@@ -82,6 +82,9 @@ runners do.
   of their own, with schemas that no operation uses, such as the
   payloads of webhooks, add responses of their own, use schemas defined
   elsewhere, and write the documentation of a group's module.
+  `Library.generate` tells the module of each component schema it
+  generates (`schema_module`), whether an operation uses it or another
+  schema does.
 - `openapi-gen-diff` compares two trees of generated modules: the
   modules, values and types removed or added between two versions of a
   specification.

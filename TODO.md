@@ -83,10 +83,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Generator
 
-- **`Library.schema_module` for every generated schema**: it knows only
-  the schemas of operations and of `~extra`, not those they reach, which
-  its documentation promises. The Stripe SDK's front end passes the
-  events' objects as extras to get their modules.
 - **The webhooks of OpenAPI 3.1**: types for the payloads of a
   specification's `webhooks`, and a variant of them. GitHub's front end
   does it today (`gen/src/webhooks.ml` in its repository), and Stripe's

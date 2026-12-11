@@ -57,7 +57,7 @@ let () =
     (fun c ->
       Printf.bprintf b "%s: %s\n" c
         (match r.schema_module c with Some m -> m | None -> "none"))
-    [ "webhook-issues-opened"; "issue"; "no-such-schema" ];
+    [ "webhook-issues-opened"; "issue"; "simple-user"; "no-such-schema" ];
   String.split_on_char '\n' main
   |> List.filter (fun l -> String.starts_with ~prefix:"module Webhook" l)
   |> List.iter (fun l -> Printf.bprintf b "%s\n" l);

@@ -3267,7 +3267,8 @@ let make_state ?(strip_area = true) ~(profile : Profile.t) ~spec ~prefix () =
    define inline), for a front end placing them in modules of their own
    (see [Profile.external_schema]): the definitions, in dependency order, and
    each schema's module (none for a schema inlined at its uses: a scalar, a
-   list). No definition is sent in requests: see [mark_sent]. *)
+   list), for [names] and then for the component schemas that they reach.
+   No definition is sent in requests: see [mark_sent]. *)
 let schemas ?strip_area ~(profile : Profile.t) ~spec ~prefix names =
   let st = make_state ?strip_area ~profile ~spec ~prefix () in
   let modules =
@@ -3279,5 +3280,16 @@ let schemas ?strip_area ~(profile : Profile.t) ~spec ~prefix names =
         | _ -> None)
       names
   in
+  let reached =
+    Hashtbl.fold
+      (fun k m acc ->
+        match String.index_opt k ':' with
+        | Some 1 when k.[0] = 'c' ->
+            let name = String.sub k 2 (String.length k - 2) in
+            if List.mem_assoc name modules then acc else (name, m) :: acc
+        | _ -> acc)
+      st.keys []
+  in
+  let modules = modules @ List.sort compare reached in
   let f = better_names st in
   (entries st, List.map (fun (name, m) -> (name, f m)) modules)

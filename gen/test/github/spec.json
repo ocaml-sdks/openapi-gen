@@ -958,6 +958,9 @@
           },
           "issue": {
             "$ref": "#/components/schemas/issue"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/simple-user"
           }
         },
         "required": [
@@ -1001,6 +1004,18 @@
             }
           }
         }
+      },
+      "simple-user": {
+        "title": "Simple User",
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "login"
+        ]
       }
     }
   },
