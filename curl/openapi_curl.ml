@@ -220,7 +220,15 @@ struct
                     t.failure <- Some (Printf.sprintf "upload body longer than its length (%d bytes)" l);
                     u.failed <- true
                 | _ -> ())
-            | End -> u.eof <- true
+            | End -> (
+                (* A body shorter than its length fails at once too: libcurl
+                   8.5, Ubuntu 24.04's, would wait for the rest until the
+                   timeout. *)
+                match u.length with
+                | Some l when u.taken < l ->
+                    t.failure <- Some (Printf.sprintf "upload body shorter than its length (%d bytes)" l);
+                    u.failed <- true
+                | _ -> u.eof <- true)
             | Failed -> u.failed <- true);
             resume_send t
         | _ -> ())
