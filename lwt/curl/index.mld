@@ -1,7 +1,7 @@
 {0 openapi-lwt-curl}
 
 A backend of {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/index.html}openapi-lwt} that sends
-requests with libcurl, for native programs. Requests share one multi handle per program, which reuses connections and multiplexes HTTP/2.
+requests with libcurl, for native programs. All the requests of a program go through one libcurl multi handle, so they reuse connections, and concurrent requests share an HTTP/2 connection.
 
 It has no module of its own. Link it next to openapi-lwt, and use
 {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/Openapi_lwt/index.html}[Openapi_lwt]}:

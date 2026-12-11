@@ -1,7 +1,7 @@
 {0 openapi-lwt-js}
 
 A backend of {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/index.html}openapi-lwt} that sends
-requests with the fetch API, for programs compiled with js_of_ocaml or wasm_of_ocaml: in a browser, in Node.js or in a Cloudflare Worker.
+requests with the fetch API, for programs compiled with js_of_ocaml or wasm_of_ocaml. They can run in a browser, in Node.js or in a Cloudflare Worker.
 
 It has no module of its own. Link it next to openapi-lwt, and use
 {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/Openapi_lwt/index.html}[Openapi_lwt]}:

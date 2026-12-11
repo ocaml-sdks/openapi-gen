@@ -3,8 +3,8 @@
 An application that acts for a user, rather than with a key of its own,
 asks the user's permission on the server's site. The user signs in there
 and allows the application, and the application gets an **access token**
-that acts for the user. This is OAuth 2.0, and the package
-`openapi-oauth2` does the application's part with any runner.
+that acts for the user. This is OAuth 2.0. The package `openapi-oauth2`
+implements the application's side of it, with any runner.
 
 There are two ways to ask the user:
 
@@ -24,11 +24,11 @@ the token and renews it.
 The examples use Lwt and an imaginary server, `auth.example.com`. The
 GitHub SDK gives GitHub's endpoints.
 
-## The application
+## Setting up the application
 
-An application is registered with the server, which gives it a client
-ID, and for some flows a client secret. `Openapi_oauth2.client` holds
-them with the server's endpoints:
+You register the application with the server, which gives it a client
+ID and, for some flows, a client secret. `Openapi_oauth2.client` holds
+them together with the server's endpoints:
 
 ```ocaml
 let app =
@@ -39,12 +39,12 @@ let app =
     "my-client-id"
 ```
 
-The requests to the server go through a runner's client, as an API's
-operations do. `Openapi_oauth2.Make` takes the runner and a lock, which
-makes requests that need a new token wait for one renewal instead of
-starting their own, and keeps a renewal going when the request that
-started it is cancelled, since the server may already have replaced the
-refresh token:
+The requests to the server go through a runner's client, like an API's
+operations. `Openapi_oauth2.Make` takes the runner and a lock. With the
+lock, the requests that need a new token wait for a single renewal
+instead of each starting its own. The lock also keeps a renewal going
+when the request that started it is cancelled, since the server may
+already have replaced the refresh token:
 
 ```ocaml
 module Lock = struct
@@ -60,20 +60,22 @@ module Oauth = Openapi_oauth2.Make (Openapi_lwt.Runner) (Lock)
 
 The client that talks to the server must have no credentials and no base
 URL of its own. Credentials would be sent to the server with each
-request, and a base URL would replace the server's, so that the client
-secret would go to the API's host. A client made for the purpose has
-neither:
+request. A base URL would replace the server's, and the client secret
+would then go to the API's host. So make a separate client for the
+server, with neither:
 
 ```ocaml
 let auth_client () = Openapi_lwt.Client.make (Openapi_runner.Headers [])
 ```
 
-## The device flow
+## Signing in from a terminal with the device flow
 
 The program asks for a code, shows it to the user, then asks for the
 token every few seconds until the user has allowed the application.
-`poll` waits as long as the server says between two requests, and 5
-seconds more each time the server asks it to slow down:
+Between two requests, `poll` waits as long as the server says, and 5
+seconds longer each time the server asks it to slow down. After a
+network error, a 408, a 429 or a 5xx, it doubles its wait and tries
+again, since the runner does not retry these requests itself:
 
 ```ocaml
 let sign_in () =
@@ -88,23 +90,24 @@ let sign_in () =
       Oauth.poll ~sleep:Lwt_unix.sleep http app d
 ```
 
-The result is a token, or an error. `Refused` carries the server's error
-code: `access_denied` when the user did not allow the application, and
-`expired_token` when the code expired first, after 15 minutes on most
-servers. Some servers give the error with a 400 or 401 status, as the
-standard says, and others with a 200, as GitHub does: `Refused` stands
-for all of them, with the status and the endpoint's URL, which
-`Openapi_oauth2.pp_error` prints. So does the error object that
-Google's other credential endpoints send (IAM Credentials, STS), whose
-`status`, such as `UNAUTHENTICATED`, is then the error code.
+The result is a token or an error. The error `Refused` carries the
+server's error code, such as `access_denied` when the user did not
+allow the application, or `expired_token` when the user's code expired
+first, which takes 15 minutes on most servers. Some servers send the
+error with a 400 or 401 status, as the standard says. Others, such as
+GitHub, send it with a 200. `Refused` covers all of them, and carries
+the status and the endpoint's URL, which `Openapi_oauth2.pp_error`
+prints. It also covers the error object of Google's other credential
+endpoints, IAM Credentials and STS. The object's `status` field, such
+as `UNAUTHENTICATED`, then becomes the error code.
 
-## The web flow on the user's machine
+## Signing in through the browser on the user's machine
 
 The program listens on `127.0.0.1`, opens the authorization page in the
 user's browser, and waits for the browser to come back.
 `Openapi_oauth2_loopback.authorize` does all three. Its listener blocks,
-so a Lwt program runs it in a thread of its own. The code it gets is
-then exchanged for the token:
+so a Lwt program runs it in a separate thread. The program then
+exchanges the code it gets for the token:
 
 ```ocaml
 let show url =
@@ -122,14 +125,14 @@ let sign_in_with_browser () =
   | Ok (session, code) -> Oauth.exchange (auth_client ()) session code
 ```
 
-The browser comes back to `http://127.0.0.1:PORT/callback`, where `PORT`
-is one that the system chose. The server must accept that address, which
-the application's settings on the server name. The standard for native
-applications, RFC 8252, asks servers to accept any port on a loopback
-address, and GitHub does: `http://127.0.0.1/callback` in an app's
-settings matches the redirect of any port. For a server
-that wants the exact port, the program listens on a fixed one, and the
-settings name it:
+The browser comes back to `http://127.0.0.1:PORT/callback`, where the
+system chose `PORT`. The server must accept that address, which you
+enter in the application's settings on the server. RFC 8252, the
+standard for native applications, asks servers to accept any port on a
+loopback address. GitHub does, so `http://127.0.0.1/callback` in an
+app's settings matches a redirect to any port. If a server wants the
+exact port, the program listens on a fixed one, and you enter that port
+in the settings:
 
 ```ocaml
 let sign_in_on_port () =
@@ -137,34 +140,36 @@ let sign_in_on_port () =
   Lwt_preemptive.detach (fun () -> Openapi_oauth2_loopback.authorize ~listener ~path:"/callback" ~show app) ()
 ```
 
-Each authorization has a random `state`, which the redirect must carry,
-so that a page that sends the browser to the listener with another
-authorization's code is refused. It also has a random PKCE verifier,
-which the exchange sends: a code that someone else intercepts is useless
-without it. The listener ignores requests for another path, with another
-`Host` than `127.0.0.1:PORT`, or without the authorization's `state`, so
-that a web page cannot end the sign-in, and stops after 5 minutes.
+Each authorization has a random `state`, which the redirect must carry.
+If a page sends the browser to the listener with the code of another
+authorization, the redirect is refused. Each authorization also has a
+random **PKCE verifier**, a secret that the exchange sends along with
+the code, so that someone who intercepts the code cannot use it. The
+listener ignores requests for another path, with a `Host` other than
+`127.0.0.1:PORT`, or without the authorization's `state`, so that a web
+page cannot end the sign-in. The listener stops after 5 minutes.
 
 The redirect's `error` and `error_description` come from whoever sent
-the browser to the listener, so they are reduced to printable ASCII and
-cut before they reach the program. Google's redirect also says which
-scopes the user granted, which may be fewer than those asked for:
-`Openapi_oauth2.code_scope` gives them, and so does the token's `scope`
-when the token response does not.
+the browser to the listener. They are therefore reduced to printable
+ASCII, and truncated, before they reach the program. Google's redirect
+also lists the scopes that the user granted, which may be fewer than
+those the program asked for. `Openapi_oauth2.code_scope` returns them.
+When the token response leaves out the scopes, the token's `scope`
+holds these too.
 
-`open_browser ~allowed:[endpoint]` opens nothing but the authorization
-page, where `endpoint` is `Openapi_oauth2.authorization_endpoint app`:
-a URL from elsewhere that reaches `show` is then refused, not opened.
+With `~allowed:[endpoint]`, where `endpoint` is
+`Openapi_oauth2.authorization_endpoint app`, `open_browser` opens only
+the authorization page. It refuses any other URL that reaches `show`.
 
 A program that receives the redirect itself, such as a web server, uses
 `Openapi_oauth2.start`, `url` and `redirect` instead.
 
-## Tokens that expire
+## Refreshing user tokens before they expire
 
 GitHub's user tokens last 8 hours, and come with a refresh token that
 lasts 6 months. `Oauth.credentials` is a credentials provider that sends
-the token and refreshes it 5 minutes before it expires, or when the
-server rejects it:
+the token. It refreshes the token 5 minutes before it expires, or when
+the server rejects it:
 
 ```ocaml
 let save token =
@@ -179,7 +184,7 @@ let user_client token =
 ```
 
 The server may replace the refresh token at each refresh, as GitHub
-does, and the old one then stops working. `on_refresh` receives each new
+does. The old one then stops working. `on_refresh` receives each new
 token before the requests that wait for it, so that the program saves it
 before anything else. `Openapi_oauth2_loopback.save` writes it to a file
 that only its owner can read, and `load` reads it back when the program
@@ -188,20 +193,21 @@ starts again.
 When the refresh fails, the request that needed the token fails with
 the server's error, and the next request tries again. A refresh is not
 retried after a network error or a 5xx, since the server may have
-replaced the refresh token before the response was lost. A server that
-keeps its refresh tokens, as Google's does, can have it retried:
-`Oauth.credentials ~retry:true`. A token without a
-refresh token is used as it is until the server rejects it.
+replaced the refresh token before the response was lost. If the server
+keeps its refresh tokens, as Google's does, pass `~retry:true` to
+`Oauth.credentials` to retry the refresh. A token that comes without a
+refresh token is used unchanged until the server rejects it.
 
-## A program's own token
+## Tokens for a program that acts for itself
 
 A program that acts for itself, with no user to sign in, gets its token
-with its client ID and secret: the client credentials grant. Shopify's
-apps do so, and their tokens last a day, without a refresh token: the
-program asks for another one. `Oauth.grant_credentials` is a credentials
-provider that asks for the first token when a request needs one, and for
-a new one 5 minutes before it expires, or when the server rejects it.
-Shopify wants the token in a header of its own, which `headers` makes:
+with its client ID and secret. This is the **client credentials grant**.
+Shopify's apps work this way. Their tokens last a day and come without a
+refresh token, so the program asks for a new token instead.
+`Oauth.grant_credentials` is a credentials provider that asks for the
+first token when a request needs one. It asks for a new one 5 minutes
+before the token expires, or when the server rejects it. Shopify wants
+the token in a header of its own, which the `~headers` argument builds:
 
 ```ocaml
 let shop_client ~shop ~client_id ~client_secret =
@@ -219,12 +225,12 @@ let shop_client ~shop ~client_id ~client_secret =
   Openapi_lwt.Client.make ~credentials (Openapi_runner.Headers [])
 ```
 
-The grant is retried after a network error or a 5xx: each request gives
-a new token, and uses nothing up. When it fails, the request that needed
-the token fails with the server's error, and the next request tries
-again.
+Unlike a refresh, the grant is retried after a network error or a 5xx,
+since each request gets a new token and invalidates nothing. When the
+grant fails, the request that needed the token fails with the server's
+error, and the next request tries again.
 
-## Eio and Async
+## Using Eio or Async
 
 With Eio, the lock is `Eio.Mutex`, `sleep` is `Eio.Time.sleep clock`,
 and the listener runs in `Eio_unix.run_in_systhread`. With Async, the
@@ -232,8 +238,8 @@ lock is a `Throttle.Sequencer`, `sleep` is
 `fun d -> Async.after (Time_float.Span.of_sec d)`, and the listener runs
 in `In_thread.run`. The interface of `Openapi_oauth2` shows each lock.
 
-## In JavaScript
+## OAuth in JavaScript
 
 `openapi-oauth2` works in programs compiled with js_of_ocaml or
 wasm_of_ocaml, but `openapi-oauth2-loopback` does not. Such a program
-gives `Openapi_oauth2.start` random bytes from `crypto.getRandomValues`.
+passes random bytes from `crypto.getRandomValues` to `Openapi_oauth2.start`.

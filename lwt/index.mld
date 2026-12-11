@@ -14,8 +14,8 @@ let titles () =
     (Notes_lwt.all client (Notes_api.Notes.list ()))
 ]}
 
-openapi-lwt is a dune virtual library: a program links one of its
-backends too.
+openapi-lwt is a dune virtual library, so a program must also link one
+of its backends:
 
 {ul
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-curl/index.html}openapi-lwt-curl}: libcurl, natively.}

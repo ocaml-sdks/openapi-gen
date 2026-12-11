@@ -10,21 +10,22 @@ HTTP API, and runs them with Lwt, Eio or Async, natively or in JavaScript.
   [Ptime](https://erratique.ch/software/ptime) values. Unions, forms,
   paginated lists and server-sent events are supported.
 - **No I/O in generated code**: a generated function returns a value
-  that describes the request. A runner sends it, with retries, rate
-  limits, redirects, timeouts, logs and streamed bodies.
-- **Profiles** for what a specification does not say, such as how an API
-  groups its operations or wants to be retried.
+  that describes the request. A **runner** sends it, and handles
+  retries, rate limits, redirects, timeouts, logs and streamed bodies.
+- **Profiles** describe what a specification does not say, such as how
+  an API groups its operations or how it wants to be retried.
 
-It generates the bindings of the whole Cloudflare API, thousands of
-operations, for [cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare),
-and of GitHub's REST API, over a thousand, for
-[github](https://github.com/ocaml-sdks/github). It has also been tried
+It generates the bindings in
+[cloudflare-ocaml](https://github.com/ocaml-sdks/cloudflare), which
+cover the whole Cloudflare API with its thousands of operations, and
+those in [github](https://github.com/ocaml-sdks/github), for GitHub's
+REST API and its more than a thousand operations. It has also been tried
 on Anthropic's and Stripe's specifications.
 
 ## Installing
 
-The packages are not on opam yet. Once they are released, this will
-install the generator and a runner, here openapi-lwt with its libcurl
+The packages are not on opam yet. Once they are released, this command
+will install the generator and a runner, openapi-lwt with its libcurl
 backend:
 
 ```shell
@@ -42,27 +43,27 @@ opam install openapi-gen openapi-lwt-curl
 The libcurl backends, `openapi-lwt-curl` and `openapi-async`, build
 against the system's libcurl. On Debian and Ubuntu, install its OpenSSL
 flavour, `libcurl4-openssl-dev`. opam's `conf-libcurl` asks for the
-GnuTLS one, `libcurl4-gnutls-dev`, and `opam install --assume-depexts`
-goes on without it. Built with GnuTLS, libcurl cannot verify the
-certificate chain of Stripe's servers, and every request to Stripe
-fails.
+GnuTLS flavour, `libcurl4-gnutls-dev`, instead. With
+`--assume-depexts`, `opam install` goes on without that package. Built
+with GnuTLS, libcurl cannot verify the certificate chain of Stripe's
+servers, and every request to Stripe fails.
 
 ## Quick start
 
 [`doc/notes.json`](doc/notes.json) describes a small API for notes. Copy it
-into a dune project of yours. There, this generates its bindings, as
-library `notes_api` in directory `notes`:
+into one of your dune projects. In that project, this command generates
+its bindings as the library `notes_api`, in the directory `notes`:
 
 ```sh
 $ openapi-gen default notes.json notes notes_api
 1 groups, 5 operations (0 skipped), 5 schemas in 1 units
 ```
 
-`default` is the **profile**, for a plain specification. The directory
-has a `dune` file, a module for each group of operations, here
-`Notes_api.Notes`, and an `Api` module that says where the API is and
-where to find credentials. A program that uses it, with Lwt and libcurl,
-needs these libraries:
+`default` is the profile for a plain specification. The directory has
+a `dune` file, a module for each group of operations (here only
+`Notes_api.Notes`), and an `Api` module that says where the API is and
+where to find credentials. A program that uses these bindings with Lwt
+and libcurl needs these libraries:
 
 ```
 (executable
@@ -70,8 +71,8 @@ needs these libraries:
  (libraries notes_api openapi-lwt openapi-lwt-curl lwt.unix))
 ```
 
-`Notes_api.Notes.list` builds the request that lists notes, and a
-**runner**, made by `Openapi_lwt.Make` for the API, sends it:
+`Notes_api.Notes.list` builds the request that lists notes. A runner
+sends it, and `Openapi_lwt.Make` makes the runner for the API:
 
 ```ocaml
 module Notes_lwt = Openapi_lwt.Make (Notes_api.Api)
@@ -91,7 +92,7 @@ safe, and `NOTES_LOG=debug` shows every request on stderr.
 
 For a real API, pass its specification and the matching profile, such
 as `stripe` for Stripe's. A profile is an OCaml value, so an API with
-needs of its own gets a front end of its own, a small program that calls
+needs of its own gets its own **front end**: a small program that calls
 the generator as a library. The SDKs for GitHub, Cloudflare and
 Anthropic are built that way.
 
@@ -102,6 +103,9 @@ Anthropic are built that way.
 - [Running operations](doc/runners.md): clients and credentials, pages,
   errors, retries, redirects, pacing, logs, streamed bodies, Eio and
   Async.
+- [User tokens with OAuth](doc/oauth2.md): signing a user in, from a
+  terminal or through the browser, refreshing tokens, and a program's
+  own tokens.
 - [The API documentation](https://ocaml-sdks.github.io/openapi-gen/).
 
 ## Packages
@@ -109,34 +113,37 @@ Anthropic are built that way.
 | Package | Contents |
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library, `Openapi_gen`, for other front ends |
-| `openapi-runtime` | `Openapi_runtime`, what generated code needs: operations, codecs, pages, server-sent events. `Openapi_runner`, library `openapi-runtime.runner`, what the runners share: errors, credentials, retries, logs, settings |
-| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. A dune virtual library: link one of the three backends below |
-| `openapi-lwt-curl` | Native backend of `openapi-lwt`, with libcurl: connections reused, HTTP/2 |
+| `openapi-runtime` | `Openapi_runtime`, which generated code uses: operations, codecs, pages, server-sent events. `Openapi_runner` (library `openapi-runtime.runner`), which the runners share: errors, credentials, retries, logs, settings |
+| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. It is a dune virtual library, so link one of the three backends below |
+| `openapi-lwt-curl` | Native backend of `openapi-lwt`, with libcurl. It reuses connections and speaks HTTP/2 |
 | `openapi-lwt-cohttp` | Native backend of `openapi-lwt`, with cohttp. With OpenSSL 4, it needs ssl 0.8.1 or later |
 | `openapi-lwt-js` | Backend of `openapi-lwt` with `fetch`, for js_of_ocaml and wasm_of_ocaml 6.4.0 or later |
-| `openapi-eio` | `Openapi_eio`, the runner for Eio, natively: cohttp's HTTP/1.1 codec, and TLS from tls-eio |
+| `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs. It uses cohttp's HTTP/1.1 codec and TLS from tls-eio |
 | `openapi-async` | `Openapi_async`, the runner for Async, with libcurl |
+| `openapi-oauth2` | `Openapi_oauth2`, OAuth 2.0 tokens that act for a user or for the program, with any runner |
+| `openapi-oauth2-loopback` | Native programs on the user's machine: the browser's redirect on `127.0.0.1`, and tokens saved to files |
+| `openapi-jwt` | RS256 signatures for the JSON Web Tokens of `openapi-oauth2`, natively |
 
 `openapi-eio` and `openapi-async` need OCaml 5.1 or later. The other
 packages work with OCaml 4.14 or later.
 
-With `openapi-eio`, the `tls` library logs every decrypted TLS record and
-the handshake secrets, credentials and response bodies included, through
-the Logs source `tls.tracing` at debug level. In production, do not set
-every Logs source to debug, or keep `tls.tracing` above debug: see
-[Logs](doc/runners.md#logs).
+With `openapi-eio`, the `tls` library logs the handshake secrets and
+every decrypted TLS record, credentials and response bodies included. It
+logs them through the Logs source `tls.tracing`, at debug level. In
+production, do not set every Logs source to debug, or keep `tls.tracing`
+above debug. See [Logs](doc/runners.md#logs).
 
 ## Repository layout
 
 - `gen/`: the generator and its tests.
 - `runtime/`: `Openapi_runtime`, and `Openapi_runner` in
   `runtime/runner/`.
-- `lwt/`, with its backends in `curl/`, `cohttp/` and `js/`, `eio/` and
-  `async/`: the runners.
+- `lwt/`, `eio/` and `async/`: the runners. The backends of the Lwt
+  runner are in `lwt/curl/`, `lwt/cohttp/` and `lwt/js/`.
 - `test/`: the tests of the runtime.
-- `checks/robust/`: retries, rate limits, redirects, pacing, timeouts and
-  streamed bodies, against a server that injects faults, with every
-  runner. CI runs it.
+- `checks/robust/`: tests every runner's retries, rate limits,
+  redirects, pacing, timeouts and streamed bodies against a server that
+  injects faults. CI runs it.
 - `checks/anthropic/`: Anthropic's API, live, with `ANTHROPIC_API_KEY`.
 - `doc/`: the guides, and the small specification their examples use.
 

@@ -2,10 +2,11 @@
 
 The web flow of
 {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2/index.html}openapi-oauth2}
-for programs that run on the user's machine: a listener on [127.0.0.1]
-receives the redirect (RFC 8252), {!Openapi_oauth2_loopback.open_browser}
+for programs that run on the user's machine. A listener on [127.0.0.1]
+receives the redirect (RFC 8252). {!Openapi_oauth2_loopback.open_browser}
 opens the authorization page, and {!Openapi_oauth2_loopback.save} keeps
-tokens in files that only their owner can read. Native only.
+tokens in files that only their owner can read. It works only in native
+programs.
 
 The guide
 {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/oauth2.md}User

@@ -1,10 +1,11 @@
 {0 openapi-jwt}
 
-RS256 signatures, from an RSA private key, for the JSON Web Tokens that
+openapi-jwt signs the JSON Web Tokens that
 {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2/index.html}openapi-oauth2}
-writes: the way a program proves who it is with its key, a GitHub App to
-GitHub, or a Google service account to Google's token endpoint with the
-JWT-bearer grant. Native only: RSA comes from mirage-crypto, and keys are
-read by x509.
+writes, with RS256 and an RSA private key. Such a token is how a program
+proves who it is with its key. A GitHub App uses one with GitHub, and a
+Google service account with Google's token endpoint, through the
+JWT-bearer grant. It works only in native programs, since RSA comes from
+mirage-crypto and x509 reads the keys.
 
 {!modules: Openapi_jwt}

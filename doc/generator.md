@@ -65,14 +65,14 @@ usage: openapi-gen [OPTIONS] [--chunk N] PROFILE SPEC OUTDIR LIBRARY
 [2]
 ```
 
-- `--overrides FILE` corrects the specification before generating: see
-  [Correcting a specification](#correcting-a-specification).
-- `--int64` makes integers without a format `int64`s: see
-  [Integers](#integers).
-- `--merge-patch` sends the body of every `PATCH` as a merge patch: see
-  [Merge patches](#merge-patches).
-- `--chunk N` puts at most `N` schemas in each unit, 100 by default: see
-  [Shared schemas](#shared-schemas).
+- `--overrides FILE` corrects the specification before generating (see
+  [Correcting a specification](#correcting-a-specification)).
+- `--int64` makes integers without a format `int64`s (see
+  [Integers](#integers)).
+- `--merge-patch` sends the body of every `PATCH` as a merge patch (see
+  [Merge patches](#merge-patches)).
+- `--chunk N` puts at most `N` schemas in each unit, 100 by default (see
+  [Shared schemas](#shared-schemas)).
 - `--group` writes the module of one group, `MODULE.ml` and `MODULE.mli`,
   with its own copy of the schemas it uses, and no `dune` file.
 - `--api` writes the `Api` module of library `LIBRARY` alone.
@@ -187,7 +187,8 @@ end
 ```
 
 Each property is a field, documented with its description and example.
-The specification says more about each one, and the types follow:
+The specification says more about each property, and the field types
+reflect it:
 
 - `title` is required, so it is a `string` and a labelled argument of
   `make`. Optional properties, such as `tags`, are options, and optional
@@ -224,14 +225,15 @@ let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 {"title":"Shopping","body":null,"colour":"yellow"}
 ```
 
-The empty `id` is left out. To send `null`, the example updates the
-record that `make` gives with `body = Some None`; without it, the member
-would be left out.
+The empty `id` is left out. To send `null`, the example sets
+`body = Some None` in the record that `make` returns. Without that, the
+member would be left out.
 
 Two kinds of required members need no argument:
 
-- A member with only one possible value, a `const` or an `enum` of one
-  value, such as Anthropic's `"type": "text"`, is set by `make`.
+- `make` sets a member that can take only one value, such as
+  Anthropic's `"type": "text"`. The specification declares it as a
+  `const` or as an `enum` of one value.
 - A member with a `default`, such as a usage counter that defaults to
   `0`, is an optional argument of `make` with that default, and decodes
   to it when absent. It is always sent.
@@ -299,8 +301,8 @@ Other unions become:
 - **`Jsont.json`** for a union that accepts any JSON value, and for an
   object without properties.
 - **A list of a union** for a union of lists of objects, so that each
-  item is decoded on its own. GitHub's stargazers are users, or users
-  with a date.
+  item is decoded on its own. For example, GitHub's stargazers are
+  either users or users with a date.
 
 ### Other schemas
 
@@ -311,28 +313,31 @@ Other unions become:
   modules.
 - A schema defined inline, such as an object in a property, gets a
   module named after where it appears, such as `Note_colour`. Equal
-  schemas defined inline in one group share a module, which takes the
+  schemas defined inline in one group share a module. It takes the
   shortest of the names their places would give it, whatever the order
-  of the specification: Anthropic's message tools, defined in both
+  of the specification. Anthropic's message tools, defined in both
   `CreateMessageParams` and `CountMessageTokensParams`, are
-  `Create_message_params_tools_item`. An enum that is
-  the type of a parameter of several operations is named after the
-  parameter, such as `Direction`, or, when the group has other enums for
-  parameters of that name, after the words that the operations' names
-  start with, such as `List_alerts_sort` for `list_alerts_for_org` and
+  `Create_message_params_tools_item`.
+- An enum used as the type of a parameter in several operations is
+  named after the parameter, such as `Direction`. When the group has
+  other enums for parameters of that name, the enum is named after the
+  words that the operations' names start with instead. For example,
+  `List_alerts_sort` serves `list_alerts_for_org` and
   `list_alerts_for_repo`. Adding an operation that uses such an enum can
   therefore rename it.
 - A `$ref` is a JSON pointer, so a schema named `Owner/record` is
   `#/components/schemas/Owner~1record`.
-- Keywords next to a `$ref` describe the use, not the type: `description`
-  documents the member, and `nullable: true` makes it an option.
+- Keywords next to a `$ref` apply to the member that refers to the
+  schema, and leave the schema itself unchanged. `description` documents
+  the member, and `nullable: true` makes it an option.
 - A property marked `"x-zero-default": true` is absent when it holds its
   zero value, such as `""`, `0`, `false`, `[]` or an enum's first value.
-  Its field is plain: absence and `null` decode to the zero value, the
-  JSON leaves it out while it holds that value, and `make` defaults to
-  it. Types without a zero value, such as objects and dates, ignore it.
-  Google's front end sets it on the fields of protocol buffers that have
-  no presence.
+  Its field is not an option. Absence and `null` decode to the zero
+  value, the JSON leaves the member out while the field holds that value,
+  and `make` defaults to it. Types without a zero value, such as objects
+  and dates, ignore the mark. Google's **front end**, its own program
+  around this generator (see [Writing a profile](#writing-a-profile)),
+  sets the mark on the fields of protocol buffers that have no presence.
 
 ### Groups of members
 
@@ -411,8 +416,9 @@ A `date-time` string is a `Ptime.t`, and a `date` string a `Ptime.date`.
   `2026-12-02T09:15:40.5Z`.
 - `null`, absence and `""` decode to `None`. A malformed date fails
   decoding, with a message that names it.
-- Only the required fields of a form body, which is never decoded, are
-  plain `Ptime.t`s.
+- Date fields are options, even required ones. The exception is a
+  required field of a form body: a form body is never decoded, so such
+  a field is a plain `Ptime.t`.
 
 ### Integers
 
@@ -425,15 +431,15 @@ response with it. So integers become:
   GitHub's ids are already beyond 2<sup>30</sup>. `--int64` does the
   same with any profile, for programs compiled to JavaScript or
   WebAssembly. A profile's `small_integer` names the parameters and
-  members that stay `int`s all the same: GitHub's SDK keeps `int64`s
-  for ids and Unix times only, so that `~per_page:100` and
-  `~issue_number:issue.number` read as they should.
+  members that stay `int`s even then. GitHub's SDK keeps `int64`s for
+  ids and Unix times only, so that you can write `~per_page:100` and
+  `~issue_number:issue.number` without conversions.
 - An `int64` for the formats `int64` and `uint64`, and when the
   `maximum` is beyond 2<sup>30</sup>. Decoding accepts a JSON number or a
   decimal string. Beyond 2<sup>53</sup>, a JSON number decodes to the
   nearest float's value, because jsont reads numbers as floats.
-- An `Openapi_runtime.Uint32.t` for `uint32`: a private `int64` between 0
-  and 2<sup>32</sup>-1, which `(x :> int64)` reads.
+- An `Openapi_runtime.Uint32.t` for `uint32`. It is a private `int64`
+  between 0 and 2<sup>32</sup>-1, which you convert with `(x :> int64)`.
 - A `Ptime.t` for Stripe's `unix-time`, seconds since the epoch. Like
   dates, such fields are options.
 
@@ -441,7 +447,7 @@ response with it. So integers become:
 
 A `number` is a `float`. JSON has no way to write NaN or an infinity, so
 encoding writes them as `null`, as jsont's `Jsont.number` does, and
-decoding reads `null` as NaN: an infinity comes back as NaN. An API that
+decoding reads `null` as NaN, so an infinity comes back as NaN. An API that
 spells them another way, as Google's JSON does with the strings `"NaN"`,
 `"Infinity"` and `"-Infinity"`, needs its own codec. A profile's
 `formats` can give one for the formats the API uses, such as `double`
@@ -465,9 +471,10 @@ group:
 
 - The words of the group's name are dropped: in group `notes`,
   `notes_list` gives `list`.
-- A final `post` gives `create` on a path that also lists, and otherwise
-  the name of the action: `notes_post` gives `create`.
-- An `operationId` made of the method and the path, as Stripe's
+- A final `post` gives `create` when the path also has a list
+  operation, and otherwise the name of the action. `notes_post` gives
+  `create`.
+- An `operationId` made of the method and the path, such as Stripe's
   `GetCustomersCustomerBalanceTransactions`, gives a name from the shape
   of the path: `list_balance_transactions`.
 - An `operationId` in FastAPI's form, `FUNCTION_v1_PATH_METHOD`, gives the
@@ -485,7 +492,7 @@ segments of their paths. An OCaml keyword gets a trailing `_`.
 
 Without an `operationId`, the function is named `op`. Without tags, an
 operation's group is the first segment of its path after the version:
-`/v1/messages` gives `messages`. A path with a query, as Anthropic's
+`/v1/messages` gives `messages`. A path with a query, such as Anthropic's
 `/v1/messages?beta=true`, gives a group of its own, `beta_messages`.
 
 ### Parameters
@@ -493,13 +500,13 @@ operation's group is the first segment of its path after the version:
 Path, query and header parameters become labelled arguments: required
 ones are labelled, others optional. A query or header parameter whose
 name another parameter already has gets the suffix `_query` or
-`_header`. The final `unit` argument lets every optional argument be left
-out.
+`_header`. The final `unit` argument lets you leave out every optional
+argument.
 
-A path parameter is always required, except one whose schema has a
-string or integer `default`, such as Gmail's `userId`, whose default is
-`me`. It becomes an optional argument, here `?user_id:string`, and the
-path takes the default when the argument is left out.
+A path parameter is always required, unless its schema has a string or
+integer `default`. Gmail's `userId`, for example, defaults to `me`. Such
+a parameter becomes an optional argument, here `?user_id:string`, and
+the path takes the default when you leave the argument out.
 
 ### Request bodies
 
@@ -508,14 +515,14 @@ The body is the argument `~body`. Its type depends on the media type:
 - **JSON**, `application/json` or any `+json` type, takes the schema's
   type. Of several JSON types, the schema of `application/json` wins. A
   body whose types do not include `application/json` is sent with its own
-  `Content-Type`, as Cloudflare's SCIM operations need
+  `Content-Type`, since Cloudflare's SCIM operations need
   `application/scim+json`. An optional JSON body without a schema is left
-  out; a required one is a `Jsont.json`.
+  out, and a required one is a `Jsont.json`.
 - **A form**, `multipart/form-data` or
   `application/x-www-form-urlencoded`, takes a record with a field for
   each form field, and a `make` function.
 - **Anything else** is raw bytes: a `string`. A body of the generic
-  type `application/octet-stream` also takes its media type,
+  type `application/octet-stream` also takes the actual media type as
   `?content_type`, such as `application/zip` for a GitHub release
   asset.
 
@@ -524,8 +531,9 @@ file part, an `Openapi_runtime.Multipart.file`: bytes, with an optional
 filename and content type. So is a string that the specification shows
 uploaded with curl's `@file` syntax, in an example such as
 `"@document.pdf"` or in its description. An array of binary strings is a
-list of files, sent as parts with the same name, or with
-`"x-openapi-gen-part-name": "filename"`, named after each file. Objects
+list of files, sent as parts with the same name. With
+`"x-openapi-gen-part-name": "filename"`, each part is named after its
+file instead. Objects
 and arrays are JSON parts. `additionalProperties` gives a list of parts
 whose names you choose.
 
@@ -539,7 +547,7 @@ The function's result is the type of the 2xx response:
 - A JSON response gives its schema's type, or `Jsont.json` without a
   schema.
 - Any other content gives a `string`.
-- A response without content gives `unit`, as `delete` above.
+- A response without content gives `unit`, like `delete` above.
 - A `GET` that answers 204 without content for yes and 404 for no, as
   GitHub's checks do, gives a `bool`: `true` for the 204 and `false`
   for the 404.
@@ -556,27 +564,27 @@ named after the media type, which sends that `Accept`: GitHub's
 `Repos.get_commit` gives the commit's data, and `get_commit_diff`,
 `get_commit_patch` and `get_commit_sha` ask for
 `application/vnd.github.diff`, `.patch` and `.sha`. Their result is a
-`string`, or the type of their schema when it is not a string, as for
-`list_repos_starred_by_authenticated_user_star`, whose items have the
-date each repository was starred. `text/plain` gives `_text` and
-`application/octet-stream` `_bytes`. Server-sent events and multipart
-responses get no function of their own.
+`string`, or the type of their schema when that is not a string. For
+example, the items of `list_repos_starred_by_authenticated_user_star`
+have the date each repository was starred. `text/plain` gives the suffix
+`_text`, and `application/octet-stream` gives `_bytes`. Server-sent
+events and multipart responses get no function of their own.
 
 A **paginated list** returns an `'a Openapi_runtime.page`: a page of
 items, with what is needed to request the next one. The runners' `all`
 and `fold_pages` follow the pages. In the example, `GET /v1/notes`
 returns a `NoteList`, which has the shape `{data, has_more, first_id,
-last_id}` and takes `after_id`: so `list` returns a `Note.t page`, and
-`NoteList` gets no module of its own. The default profile knows three
+last_id}`, and the operation takes `after_id`. So `list` returns a
+`Note.t page`, and `NoteList` gets no module of its own. The default profile knows three
 shapes:
 
 - `{data, next_page}`, with the parameter `page`;
 - `{data, has_more, first_id, last_id}`, with `after_id`, and `before_id`
-  to go backwards, as Anthropic's API;
+  to go backwards, like Anthropic's API;
 - `{data, has_more}`, with `starting_after` taking the last item's `id`,
-  as Stripe's.
+  like Stripe's.
 
-A list paginated by the `Link` response header, as GitHub's, is a page
+A list paginated by the `Link` response header, such as GitHub's, is a page
 too, when the operation declares that header. Its body is the list, or
 an object whose one array member is the list, such as GitHub's
 `{total_count, workflow_runs}`.
@@ -584,8 +592,8 @@ an object whose one array member is the list, such as GitHub's
 An operation whose `servers` give a URL of its own, without
 variables, is sent there rather than to the API's base URL: GitHub's
 release assets go to `https://uploads.github.com`. A client with a base
-URL of its own, such as one from `GITHUB_BASE_URL`, sends it there all
-the same.
+URL of its own, such as one from `GITHUB_BASE_URL`, still sends such an
+operation to its own base URL.
 
 When the generator cannot handle an operation, it leaves it out. It
 prints the operation and the reason, and lists them in the group's
@@ -594,7 +602,7 @@ documentation under "Not generated".
 ## Merge patches
 
 A **merge patch** is a JSON object that lists only the members to change:
-a member left out stays as it is, and a member set to `null` is removed.
+a member left out is unchanged, and a member set to `null` is removed.
 [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) defines it. An
 operation whose body is a merge patch takes a patch of its schema instead
 of a record. By default, these are the operations whose body can be
@@ -616,7 +624,7 @@ val update :
   Note.t Openapi_runtime.op
 ```
 
-and `Note` has four more items:
+Then `Note` has four more items:
 
 <!-- $MDX file=note_patch.txt -->
 ```ocaml
@@ -732,9 +740,9 @@ generated from it change, and the change can break programs that use
 them. `openapi-gen-diff`, installed with openapi-gen, says how. It
 compares two directories of generated modules, such as the bindings
 before and after, and lists the modules removed or added, and for each
-module the values and the types removed or added. These are GitHub's
-GraphQL bindings before and after graphql-gen gave connections their
-`_paged` variants, shortened:
+module the values and the types removed or added. This command compares
+GitHub's GraphQL bindings before and after graphql-gen gave connections
+their `_paged` variants. The output below is shortened:
 
 ```shell
 openapi-gen-diff -name GraphQL old/graphql graphql
@@ -750,11 +758,11 @@ issue.ml: +val 20
 GraphQL: modules: 0 removed, 1 added, 60 with values or types changed, 0 with fields or documentation changed (of 1866); values: 0 removed, 266 added; types: 0 removed, 0 added
 ```
 
-A value removed breaks the programs that use it; a type removed and
+A value removed breaks the programs that use it. A type removed and
 another added in the same module is usually a schema renamed. Changes
 inside a type, such as a new field of a record, are only counted on the
-last line: `-v` lists the modules where they are, and the names of the
-values and types. Directories are read with their subdirectories. A
+last line. With `-v`, the tool also lists the modules where they occur,
+and the names of the values and types. Directories are read with their subdirectories. A
 module is an `.mli` file, or an `.ml` file without one, as graphql-gen
 writes them, so the tool works for GraphQL bindings too.
 
@@ -772,16 +780,16 @@ specification. `openapi-gen` has two:
 | `default` | Any specification |
 | `stripe` | Stripe's API: sends an `Idempotency-Key` with each `POST` and `PATCH`, so that they can be retried |
 
-Their effects at run time, retries and pacing, are those of the generated
+At run time, a profile affects retries and pacing through the generated
 `Api` module, described in [Running operations](runners.md).
 
 ### Writing a profile
 
-A profile is an OCaml value, a `Profile.t`, so another profile needs a
-small program, a **front end**, that uses the generator as a library,
-`openapi-gen`. This one describes an API that takes its key in a header,
-wants a version header on every request, and whose SDKs retry every
-request:
+A profile is an OCaml value of type `Profile.t`. To use a profile of
+your own, you write a front end, a small program that uses the generator
+as a library, `openapi-gen`. This profile describes an API that takes its
+key in a header and wants a version header on every request. The API's
+SDKs retry every request, so the profile does too:
 
 <!-- $MDX file=notes_gen.ml,part=profile -->
 ```ocaml
@@ -803,8 +811,8 @@ let profile =
 
 The profile starts from `Profile.default` and sets only what differs.
 Start yours from it too, or from another profile, rather than listing
-every field: new versions of the generator add fields to `Profile.t`,
-with defaults that keep the generated code as it was, and a profile that
+every field. New versions of the generator add fields to `Profile.t`,
+with defaults that keep the generated code unchanged. A profile that
 lists every field stops compiling when one is added.
 
 The front end then generates a group and the `Api` module as
@@ -851,10 +859,13 @@ end)
 let retry_rules = Openapi_runner.({ Retry.default_rules with retry_all_methods = true })
 ```
 
-The library mode of `openapi-gen`, with its shared units, the groups'
-aliases and the main module, is part of the command, not of the library.
-A front end lays out shared units with `Shared.plan` and
-`Shared.emit_units`, and writes its own main module.
+Without `--group` or `--api`, `openapi-gen` runs in **library mode**: it
+writes a whole library, with shared units, the groups' aliases and the
+main module. A front end gets the same library from `Library.generate`
+(see [The generator as a library](#the-generator-as-a-library)). One
+that lays out its library itself, as Google's does, places the
+shared units with `Shared.plan` and `Shared.emit_units`, and writes its
+own main module.
 
 Cloudflare's component names start with an **area**, the part of the API
 they belong to, as in `dns-records_dns-record-post`. `Normalise.run`
@@ -904,6 +915,9 @@ that suits a plain specification.
   request is built, while fields stay `Uint32.t`s.
 - `integer`: `` `Int `` or `` `Int64 ``, for integers whose format does not
   say otherwise.
+- `small_integer`: the parameters and members, by name, that stay `int`s
+  whatever `integer` says, such as page sizes (see
+  [Integers](#integers)).
 - `merge_patch`: which operations take a merge patch, from a
   `Profile.operation`: its method, path, parameters, media types and
   body's members.
@@ -924,14 +938,14 @@ that suits a plain specification.
 
 **Requests**
 
-- `base_url`: a base URL of an operation's own, for APIs whose operations
+- `base_url`: an operation's own base URL, for APIs whose operations
   are not all on one host. Google's APIs have one per API, and one front
   end covers many. By default, the URL of the operation's `servers`, if
   it has no variables.
 - `reserved_paths`: whether a path parameter with `allowReserved` keeps
   its slashes, as Google's resource names do, such as
   `projects/p/topics/t`. Other characters are encoded as Google's Go
-  client does. Off by default, because Cloudflare's R2 object keys
+  client does. It is off by default, because Cloudflare's R2 object keys
   declare `allowReserved` and their encoding would change. A path
   parameter marked `x-multi-segment`, as GitHub marks Git refs and file
   paths, keeps its slashes whatever the profile.
@@ -1033,8 +1047,8 @@ into 3.0 ones:
 - `const` becomes an enum of one value;
 - `examples` becomes `example`.
 
-Data is left as it is: defaults, examples, enums and discriminator
-mappings. List items and map values that may be `null` are options.
+Data, such as defaults, examples, enums and discriminator mappings, is
+not rewritten. List items and map values that may be `null` are options.
 
 ## The generator as a library
 
@@ -1045,9 +1059,9 @@ and other front ends, such as Cloudflare's and Google's, are built on:
   with the profile it is given. `Library.prepare` reads a
   specification as the command does: overrides applied, OpenAPI 3.1
   forms rewritten. `~extra` adds schemas that no operation uses, such
-  as the payloads of an OpenAPI 3.1 description's `webhooks`: GitHub's
-  SDK passes its webhooks' payloads, and its own code tells their
-  events apart.
+  as the payloads of the `webhooks` of an OpenAPI 3.1 description.
+  GitHub's SDK passes its webhooks' payloads this way, and its own code
+  tells their events apart.
 - `Normalise.run` turns a group of operations into the generator's
   intermediate form: type definitions, operations, and the operations
   left out with the reason.

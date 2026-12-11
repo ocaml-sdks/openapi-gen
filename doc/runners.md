@@ -18,7 +18,7 @@ show what changes with Eio and Async.
 
 ## A first request
 
-A runner is made for an API by applying `Make` to the library's `Api`
+You make a runner for an API by applying `Make` to the library's `Api`
 module. A **client** holds what every request needs: the credentials,
 and optionally a base URL, a timeout, a retry policy, a logger and an
 application name for the `User-Agent`. Every function of the runner
@@ -40,7 +40,7 @@ with the API's base URL, and decodes the response. The program links
 
 ## Clients and credentials
 
-A client is made once, and used for every request:
+Make a client once, and use it for every request:
 
 ```ocaml
 let note_titles () =
@@ -60,37 +60,38 @@ server. `Client.make` takes the credentials themselves:
 - `Openapi_runner.Headers l` sends the headers `l`, such as an API key.
   `Headers []` sends no credentials, for public requests.
 
-The generated `Api` module says which variables hold credentials, from
-the specification's security schemes or the profile: see [the
-generator's guide](generator.md#the-api-module).
+The generated `Api` module says which variables hold credentials. It
+takes them from the specification's security schemes or from the
+profile. See [the generator's guide](generator.md#the-api-module).
 
 A client can be copied with other settings. The copy shares the
 client's pacing and response cache, so that the two never send more
 requests together than the API allows. `Client.with_auth` gives it other
 credentials, and `Client.with_base_url` another base URL, or none. With
 none, each request goes to its operation's own base URL, or else to the
-API's: that is how a client sends an operation made for a URL that a
-server gave, such as the session URI of a resumable upload, with the
-same headers and credentials. `Client.headers` gives the headers that a
-client adds to its requests.
+API's. This lets a client send an operation made for a URL that a
+server returned, such as the session URI of a resumable upload, with
+the same headers and credentials. `Client.headers` gives the headers
+that a client adds to its requests.
 
 ### Credentials that expire
 
 Some credentials only last an hour, such as Google's access tokens or the
 installation tokens of a GitHub App. `Client.with_auth` gives a client new
 credentials, which is enough when the program knows when they expire. A
-**credentials provider** goes further: it is a function that the client
+**credentials provider** goes further. It is a function that the client
 calls before each attempt of a request, and that returns the headers to
 send. A retry after a long wait then gets a token that is still valid.
 
 When the server answers 401 anyway, the client calls the provider again,
 with the headers that were rejected, and sends the request once more,
-whatever its method: the server did not perform it. There is no retry
-delay, but a client that paces requests waits for its turn, as for any
-attempt. This happens once per call, and does not count as a retry. The
-rejected headers let a provider that keeps its token tell whether another
-request has renewed it already, so that a hundred requests failing with
-the same expired token lead to one renewal, not a hundred:
+whatever its method, since the server did not perform it. There is no
+retry delay, but a client that paces requests (see [Pacing](#pacing))
+waits for its turn, as for any attempt. This happens once per call, and
+does not count as a retry. The rejected headers let a provider that
+keeps its token tell whether another request has renewed it already, so
+that a hundred requests failing with the same expired token lead to one
+renewal, not a hundred:
 
 ```ocaml
 let expiring_client (fetch_token : unit -> string Lwt.t) =
@@ -113,38 +114,37 @@ let expiring_client (fetch_token : unit -> string Lwt.t) =
 ```
 
 A provider that cannot renew the credentials, such as one that holds a
-fixed token, gives the rejected headers as they were: the request is then
-not sent again, and the call fails with the 401, or `exchange` returns
-it. The provider is called in the attempt's turn, so with pacing, a
-provider that declines still uses one. In the log, the renewal is a
-`Retry` event with a delay of 0; the attempts are numbered on, and
-retries spent before the 401 stay spent.
+fixed token, returns the rejected headers unchanged. The request is then
+not sent again: the call fails with the 401, or `exchange` returns it.
+The client calls the provider during the attempt's turn, so with pacing,
+a provider that declines still uses up a turn. In the log, the renewal
+is a `Retry` event with a delay of 0. Attempt numbers keep counting up,
+and retries used before the 401 are not given back.
 
-Requests that start together would still fetch a token each, the first
-time: a provider that must avoid that shares the fetch in flight. The
-provider's headers replace those of the same names that the client's
-credentials, the operation or the client's `?headers` would send, but not
-a call's `?headers`. They are not sent after a redirect to another
-origin. An exception that the provider raises ends the call as it is,
-without a retry.
+The first time, requests that start together still fetch a token each.
+To avoid that, a provider can share a fetch in progress between them.
+The provider's headers replace headers of the same names from the
+client's credentials, the operation or the client's `?headers`, but a
+call's `?headers` win over them. They are not sent after a redirect to
+another origin. If the provider raises an exception, the call fails with
+that exception, without a retry.
 
 The provider runs while the request holds its place in the client's
 pacing, so that a request that waits for its turn does not hold a token
 that expires meanwhile. A provider that gets its token through the same
-client would wait for a place that it holds itself: it must use another
+client would wait for a place that it holds itself. It must use another
 client, such as one made for the token endpoint.
 
-`upload` asks the provider once, and does not send its body again after a
-401, since the body is a stream that cannot be read twice: it fails with
-the 401.
+`upload` asks the provider once. After a 401, it fails with the 401
+rather than send its body again, since the body is a stream that cannot
+be read twice.
 
 A call with `~credentials:false` sends no credentials at all, neither the
-client's nor the provider's. That is for a URL that carries its own
+client's nor the provider's. This is for a URL that carries its own
 authorization, such as a signed URL or the session URI of a resumable
-upload.
-The client's `?headers` are still sent, since they are not credentials:
-a header that must not reach such a URL belongs in the client's `auth`
-or in the provider's headers.
+upload. The client's `?headers` are still sent, since they are not
+credentials. Put a header that must not reach such a URL in the client's
+`auth` or in the provider's headers.
 
 ## Lists that span several pages
 
@@ -162,7 +162,7 @@ let count_notes client =
 ```
 
 `items` gives the items one by one, as an `Lwt_seq.t`, and requests a
-page only when the items of the one before have been used. A program
+page only once you have used the items of the page before. A program
 that stops early, here at the first note with a title, requests no more
 pages than it needs:
 
@@ -178,8 +178,8 @@ let first_titled client =
   find (Notes_lwt.items client (Notes_api.Notes.list ()))
 ```
 
-When a page cannot be had, getting the next item fails, as `fold_pages`
-would.
+When a page cannot be fetched, reading the next item fails, as
+`fold_pages` would.
 
 ## When a request fails
 
@@ -188,9 +188,9 @@ Failures raise `Openapi_runner.Error`, also available as
 
 - `Status`: the API answered with an error status. It carries the status
   and what the error body says: its message, its `code` and `param`, and
-  its other string members. This is the general form, as Anthropic's and
-  Stripe's APIs answer.
-- `Api`: the same, for APIs whose errors are a list, as Cloudflare's.
+  its other string members. This is the general form, which Anthropic's
+  and Stripe's APIs use.
+- `Api`: the same, for APIs whose errors are a list, such as Cloudflare's.
 - `Rate_limited`: a rate limit, once retries are spent. It wraps the
   error above, with how long the server asked to wait and when the limit
   resets.
@@ -199,8 +199,8 @@ Failures raise `Openapi_runner.Error`, also available as
 - `Transport`: no HTTP response at all, such as a network error, a TLS
   error or a timeout.
 
-`Openapi_runner.pp_error` prints them. This deletes a note, and treats
-"already gone" as success:
+`Openapi_runner.pp_error` prints them. This function deletes a note, and
+treats "already gone" as success:
 
 ```ocaml
 let delete_note client ~note_id =
@@ -211,12 +211,12 @@ let delete_note client ~note_id =
       | e -> Lwt.fail e)
 ```
 
-## Large bodies
+## Streaming large bodies
 
 `run` holds the whole response in memory. For large bodies, `download`
 streams the response body, and `upload` streams the request body.
-`Notes_api` has no such operation, but any operation works, here a
-note's JSON:
+`Notes_api` has no operation with a large body, but `download` works
+with any operation. This function saves a note's JSON to a file:
 
 ```ocaml
 let save_note client ~note_id file =
@@ -225,9 +225,10 @@ let save_note client ~note_id file =
   Lwt_io.with_file ~mode:Output file (fun oc -> Lwt_stream.iter_s (Lwt_io.write oc) d.body)
 ```
 
-For streamed bodies, the timeout applies to inactivity: a transfer may
-take as long as it needs, but it is aborted once nothing has moved for
-`timeout` seconds, including a downloaded body that you stop reading.
+For streamed bodies, the timeout measures inactivity. A transfer may
+take as long as it needs, but it is aborted once no data has moved for
+`timeout` seconds. This includes a downloaded body that you stop
+reading.
 When a body fails half-way, reading it raises `Openapi_runner.Error`, so
 a truncated body cannot be mistaken for a complete one. An upload is not
 retried, since its stream has been consumed.
@@ -241,8 +242,8 @@ Google's resumable uploads. It only retries network errors and timeouts.
 The runners retry requests that failed for a reason that may go away:
 
 - **A rate limit** is retried whatever the method, since the request was
-  not performed. That is a 429, and with GitHub's rules, its 403s that
-  say so.
+  not performed. This means a 429, and, with GitHub's rules, a GitHub
+  403 that reports a rate limit.
 - **A network error, a timeout, a 408 or a 5xx** is retried only when the
   request is idempotent, since it may have been performed. By default,
   `GET`, `PUT` and `DELETE` are, and `POST` and `PATCH` are not.
@@ -254,7 +255,7 @@ with some randomness. When the server says how long to wait, with
 is 0, the runner waits that long, if it is at most 60 s. If the server
 asks for longer, the request fails at once with `Rate_limited`. Each
 attempt times out after 60 s, unless the API's `Api` module says
-otherwise: Anthropic's waits 10 minutes, since a message can take that
+otherwise. Anthropic's waits 10 minutes, since a message can take that
 long.
 
 A client's `?timeout`, in seconds, and `?retry` apply to all its
@@ -269,19 +270,20 @@ let all_notes client = Notes_lwt.all ~timeout:120. ~retry:patient client (Notes_
 ```
 
 `?idempotent` says whether a request may be sent again after a failure
-that may have been performed. `~idempotent:true` lets a `POST` that is
+where the server may have performed it. `~idempotent:true` lets a `POST` that is
 safe to repeat be retried, and `~idempotent:false` keeps a `PUT` from
 being sent twice.
 
-Each API has **retry rules**, in its `Api` module, which the profile
+Each API's `Api` module holds its **retry rules**, which the profile
 sets:
 
 - `Retry.github_rules`, which GitHub's SDK uses, waits at least a
   minute after a rate limit that gives no delay, then twice as long, as
   GitHub asks. It also counts GitHub's 403 rate limits, and with
   `Retry.graphql_rate_limits`, GraphQL's rate limits in a 200.
-- `stripe` sends an `Idempotency-Key` with each `POST` and `PATCH`, the
-  same for all its attempts, and then retries them.
+- The rules of the `stripe` profile send an `Idempotency-Key` with each
+  `POST` and `PATCH`, the same for all its attempts, and then retry
+  them.
 - Anthropic's SDK retries every method, and 409, as Anthropic's own
   SDKs do.
 
@@ -293,13 +295,13 @@ sent along when the redirect stays on the same scheme, host and port.
 Only `http` and `https` locations are followed.
 
 `run`, `fold_pages`, `all` and `items` follow redirects, except for operations
-that only answer with one, such as GitHub's downloads: their result is
-the redirect, whose `Location` is the answer. `download` follows them
-too, `exchange` does not, and `upload` never does. `?follow_redirects`
-changes the default. A redirect that is not followed fails with a
-`Redirected` error, which gives the status and the `Location` header as
-the server sent it. `exchange` is the exception, since it returns any
-response.
+that only answer with one, such as GitHub's downloads. For those, the
+result is the redirect itself, and its `Location` is the answer.
+`download` follows them too, `exchange` does not, and `upload` never
+does. `?follow_redirects` changes the default. A redirect that is not
+followed fails with a `Redirected` error, which gives the status and the
+`Location` header as the server sent it. `exchange` is the exception,
+since it returns any response.
 
 ## Pacing
 
@@ -308,7 +310,7 @@ how many of them change something, and how often such a request starts.
 GitHub's SDK allows 4 requests at once, and one mutation at a time, a
 second apart, as GitHub asks. openapi-gen's profiles do not pace.
 
-A **mutation** is a request with any method but `GET`, `HEAD` and
+A **mutation** is a request with any method other than `GET`, `HEAD` and
 `OPTIONS`, unless its operation says otherwise. A GraphQL query is sent
 with `POST` but changes nothing, so its operation is made with
 `~mutation:false`, and it waits only for a free slot:
@@ -322,7 +324,8 @@ let search =
     ~response:Openapi_runtime.Empty ()
 ```
 
-A redirect that turns it into a `GET` (a 303) is paced by its method.
+When a 303 redirect turns a request into a `GET`, the new request is
+paced as a `GET`, whatever its operation says.
 
 Each client paces its own requests, and shares that pacing with the
 copies made from it by `Client.with_auth` and the like. The time spent
@@ -331,8 +334,9 @@ waiting does not count in the timeout.
 ## Headers and responses
 
 Every runner function takes `?headers`, which replace the headers of the
-same names that the operation and the client would send. With GitHub, `~headers:[ ("Accept",
-"application/vnd.github.raw") ]` asks for a file's raw contents.
+same names that the operation and the client would send. With GitHub,
+`~headers:[ ("Accept", "application/vnd.github.raw") ]` asks for a
+file's raw contents.
 
 `?on_response` sees the status and headers of every response. GitHub
 asks clients that poll its notifications or events to wait as long as
@@ -346,11 +350,11 @@ let list_with_interval client =
 ```
 
 **Conditional requests.** A client made with a cache sends
-`If-None-Match` or `If-Modified-Since` with a `GET` it has an answer to,
-and decodes the stored answer when the server replies `304 Not
+`If-None-Match` or `If-Modified-Since` with a `GET` that it has a stored
+answer for, and decodes that answer when the server replies `304 Not
 Modified`. GitHub does not count such replies against its primary rate
-limit.
-Entries are per URL and request headers, so per token. Only `run`,
+limit. The cache keys its entries by URL and request headers, so each
+token gets its own entries. Only `run`,
 `fold_pages`, `all` and `items` use the cache.
 
 ```ocaml
@@ -374,24 +378,24 @@ first 4 KB of each, on a line after the event:
 [notes]   body: {"id":"n_42","title":"Shopping","created_at":"2026-12-11T10:00:00Z"}
 ```
 
-Bodies hold whatever the API exchanges, secrets included: the client
-secret of an OAuth token request and the tokens of its answer, or a
-payment's client secret. Use `trace` to debug, never in production
+Bodies hold whatever the API exchanges, including secrets such as the
+client secret of an OAuth token request and the tokens in its response,
+or a payment's client secret. Use `trace` to debug, never in production
 logs. Streamed bodies are not printed, except an error's, and binary
 ones are shown as their length. The events that `~log` receives carry
-the bodies too, in their `body` field, for a logger of your own: it
-should be just as careful with them.
+the bodies too, in their `body` field. A logger of your own should be
+just as careful with them.
 
 The runners' log events never contain request headers, so they never
-contain credentials sent in headers. In URLs, the values of query parameters that usually
-hold secrets, such as `key`, `access_token` or `signature`, are replaced
-by `REDACTED`, and so is a user name and password, as in
-`https://user:password@host/`.
+contain credentials sent in headers. In URLs, the values of query
+parameters that usually hold secrets, such as `key`, `access_token` or
+`signature`, are replaced by `REDACTED`, and so is a user name and
+password, as in `https://user:password@host/`.
 
 With `openapi-eio`, TLS is done by the `tls` library, which logs through
 the Logs library. At debug level, its source `tls.tracing` logs every
-decrypted TLS record and the handshake secrets: credentials and response
-bodies included. In production, do not set every Logs source to debug,
+decrypted TLS record and the handshake secrets, which include credentials
+and response bodies. In production, do not set every Logs source to debug,
 or keep `tls.tracing` above debug. Call this after `Logs.set_level`,
 which sets the level of every source:
 
@@ -417,19 +421,19 @@ How connections are reused depends on the backend:
 With the libcurl backends, a transfer that is cancelled or times out
 closes its connection at once. A test server in the same process that is
 still writing the response then gets `SIGPIPE`, which kills the process
-unless the server ignores it, as servers do:
-`Sys.set_signal Sys.sigpipe Sys.Signal_ignore`.
+unless the server ignores it with
+`Sys.set_signal Sys.sigpipe Sys.Signal_ignore`, as most servers do.
 
 The libcurl backends ask for compressed responses for `run`,
-`fold_pages`, `all` and `items`, whose results they decode; the headers that
-`on_response` sees there still describe the encoded body
-(`Content-Encoding`, `Content-Length`). `exchange` and
-`download` hand over the body as the server sent it, so that its
-checksums and ranges hold. `fetch` asks for compressed responses
-everywhere, and hands over the decoded body. The libcurl backends go
-through the proxies that
-libcurl's environment variables name, such as `https_proxy` and
-`no_proxy`, and check certificates against the system's CA certificates.
+`fold_pages`, `all` and `items`, since these decode the response
+themselves. The headers that `on_response` sees for them still describe
+the compressed body (`Content-Encoding`, `Content-Length`). `exchange`
+and `download` hand over the body as the server sent it, so that
+checksums and byte ranges still match it. `fetch` asks for compressed
+responses everywhere, and hands over the decompressed body. The libcurl
+backends use the proxies named by libcurl's environment variables, such
+as `https_proxy` and `no_proxy`, and check certificates against the
+system's CA certificates.
 
 ## Eio
 
@@ -448,11 +452,11 @@ let print_titles env =
 
 Pass it the environment of `Eio_main.run`. TLS is done by tls-eio, in
 OCaml, and certificates are checked against the system's CA
-certificates; `?authenticator` changes that. With `download`, you read
+certificates. `?authenticator` changes that. With `download`, you read
 the body inside the function you pass, which is cancelled if nothing is
 read for `timeout` seconds. `items` gives a `Seq.t`, which requests a
 page when the sequence reaches it, and raises when the page cannot be
-had. Mind the `tls.tracing` logs described in [Logs](#logs).
+fetched. Beware of the `tls.tracing` logs described in [Logs](#logs).
 
 ## Async
 
@@ -468,18 +472,20 @@ let note_titles () =
     ~f:(List.map (fun (n : Notes_api.Note.t) -> n.title))
 ```
 
-Errors are raised to the current monitor: catch them with
+Errors are raised to the current monitor. Catch them with
 `Async.Monitor.try_with ~extract_exn:true`. Streamed bodies are
 `string Pipe.Reader.t`s, and closing the pipe aborts the transfer.
-`items` gives a pipe of results: the items, each as `Ok`, then `Error`
-if a page cannot be had. Closing it stops the requests.
+`items` gives a pipe of results. Each item comes as `Ok`, followed by an
+`Error` if a page cannot be fetched. Closing the pipe stops the
+requests.
 
 ## Bound clients
 
 Code that runs many operations with one client repeats the client at
-each call. `let run = Notes_lwt.run client` would not do: the function
-it gives loses its optional arguments, and works at one type only.
-`bound` binds the functions to a client once, in a record:
+each call. Defining `let run = Notes_lwt.run client` does not help,
+because the resulting function loses its optional arguments and works
+at one type only. `bound` binds the functions to a client once, in a
+record:
 
 ```ocaml
 let rename_all client ~title =
@@ -494,9 +500,10 @@ let rename_all client ~title =
 
 Its fields, `run`, `exchange`, `fold_pages`, `all`, `items`, `download`
 and `upload`, take the same arguments as the runner's functions, minus
-the client, and `notes.client` is the client. A field is not a function
-name, though: `List.map notes.run ops` is refused, and must be written
-`List.map (fun op -> notes.run op) ops`.
+the client, and `notes.client` is the client. You cannot pass
+`notes.run` itself to another function, though. The compiler rejects
+`List.map notes.run ops`, so write `List.map (fun op -> notes.run op)
+ops` instead.
 
 ## SDKs with a client of their own
 
@@ -531,16 +538,16 @@ GraphQL APIs, such as GitHub's API v4, are not described by OpenAPI.
 [graphql-gen](https://github.com/ocaml-sdks/graphql-gen) sends their
 requests as operations, so the runners, their retry rules and their
 pacing apply to them too. GraphQL servers report rate limits in a 200
-response: `Openapi_runner.Retry.graphql_rate_limits` recognises them, and
-GitHub's SDK uses it.
+response. `Openapi_runner.Retry.graphql_rate_limits` recognises them,
+and GitHub's SDK uses it.
 
 ## What GitHub asks of clients
 
 GitHub may restrict or suspend an integration that keeps sending
 requests that fail, rate limits included. Stop or slow down rather than
 retry blindly. The runners report failures, as errors and to the
-logger, but beyond the retries of one request, nothing slows the next
-requests down after repeated failures: that is up to the program.
+logger. Beyond the retries of a single request, though, they do not slow
+down after repeated failures. That is up to your program.
 
-A private resource that the credentials cannot see is a 404, not a 403,
-so a missing permission can look like a missing resource.
+GitHub answers 404 for a private resource that the credentials cannot
+see, so a missing permission can look like a missing resource.

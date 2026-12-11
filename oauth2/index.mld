@@ -1,8 +1,8 @@
 {0 openapi-oauth2}
 
-Gets access tokens that act for a user, with OAuth 2.0, for the clients
-of every runner: the user signs in on the server's site and allows the
-application. Its parts:
+openapi-oauth2 gets access tokens that act for a user, with OAuth 2.0,
+for the clients of every runner. The user signs in on the server's site
+and allows the application. The library has these parts:
 
 {ul
 {- the device flow (RFC 8628), for programs without a browser:
@@ -13,18 +13,19 @@ application. Its parts:
    to receive the redirect on [127.0.0.1], in native programs;}
 {- a credentials provider that refreshes tokens that expire:
    {!Openapi_oauth2.S.val-credentials};}
-{- the claims of the ID token that comes with a token, who the user is:
-   {!Openapi_oauth2.Id_token};}
+{- the claims of the ID token that comes with a token, which say who
+   the user is: {!Openapi_oauth2.Id_token};}
 {- for a program that acts for itself rather than for a user, the
-   JWT-bearer grant (RFC 7523), a token for a JWT signed with its own key:
-   {!Openapi_oauth2.S.jwt_bearer}, and its credentials provider,
-   {!Openapi_oauth2.S.jwt_credentials}; {!Openapi_oauth2.Jwt} writes the JWT,
-   and {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
-   signs it with a private key, natively;}
+   JWT-bearer grant (RFC 7523). The program signs a JWT with its own key
+   and gets a token in exchange. {!Openapi_oauth2.S.jwt_bearer} makes
+   this exchange, and {!Openapi_oauth2.S.jwt_credentials} is its
+   credentials provider. {!Openapi_oauth2.Jwt} writes the JWT, and
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
+   signs it with a private key, in native programs;}
 {- for a program that acts for itself with its client ID and secret, the
-   client credentials grant: {!Openapi_oauth2.S.client_credentials}, and
-   {!Openapi_oauth2.S.grant_credentials}, a credentials provider that asks
-   for a new token before the old one expires, and that sends it in the
+   client credentials grant: {!Openapi_oauth2.S.client_credentials}.
+   Its credentials provider, {!Openapi_oauth2.S.grant_credentials}, asks
+   for a new token before the old one expires, and sends it in the
    headers that the API wants.}}
 
 The guide

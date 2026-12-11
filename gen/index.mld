@@ -1,10 +1,10 @@
 {0 openapi-gen}
 
 openapi-gen generates OCaml bindings from the OpenAPI specification of
-an HTTP API. For each group of operations, it writes a module with a
-function for each operation and a type, with a jsont codec, for each
-schema. A generated function sends nothing: it returns an operation,
-which a runner sends.
+an HTTP API. It writes a function for each operation, in a module for
+each group of operations, and a type with a jsont codec for each schema.
+A generated function sends nothing. It returns an {b operation}, a value
+that describes the request, and a runner sends it.
 
 {v
 $ openapi-gen default notes.json notes notes_api
@@ -41,8 +41,8 @@ v}
 
 {1 The generator as a library}
 
-The library [openapi-gen] is what the command and other front ends,
-such as Cloudflare's and Google's, are built on. Its interface may
+The command and other front ends, such as Cloudflare's and Google's,
+are built on the library [openapi-gen]. Its interface may
 change before version 1.0. {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/generator.md#the-generator-as-a-library}The
 generator as a library} describes its entry points.
 
