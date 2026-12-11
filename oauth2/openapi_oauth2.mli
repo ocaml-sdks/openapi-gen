@@ -465,8 +465,8 @@ module type S = sig
       [openapi-jwt] signs one with RS256. The JWT is the program's
       credential: the request sends no [client_id] nor secret. [now] is
       the clock from which the token's expiry is computed, as
-      {!val-client}'s, and [token_endpoint] must be a URL that
-      {!val-client} takes, or [Invalid_argument] is raised.
+      {!Openapi_oauth2.val-client}'s, and [token_endpoint] must be a URL that
+      {!Openapi_oauth2.val-client} takes, or [Invalid_argument] is raised.
 
       The request is retried by default after a network error or a 5xx:
       Google accepts the same JWT again until it expires. RFC 7523 lets a
