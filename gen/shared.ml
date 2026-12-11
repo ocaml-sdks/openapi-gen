@@ -22,20 +22,25 @@ open Normalise
 type group = {
   name : string;  (** the group's name (unit names by digest) *)
   module_name : string;  (** its module (units named after it) *)
-  roots : string list;  (** the component schemas it uses (those inlined are ignored) *)
-  sent : string list;  (** the component schemas it sends in requests, directly or not *)
+  roots : string list;
+      (** the component schemas it uses (those inlined are ignored) *)
+  sent : string list;
+      (** the component schemas it sends in requests, directly or not *)
 }
 
 type t = {
-  entries : entry list;  (** the schemas, those sent in requests marked ([mark_sent]) *)
+  entries : entry list;
+      (** the schemas, those sent in requests marked ([mark_sent]) *)
   units : (string * entry list) list;  (** the units and their schemas *)
   module_of : string -> string;
       (** a component schema's module (raises [Failure] for one inlined
           where it is used: a map, an alias of a scalar) *)
   path : string -> string;  (** a schema's module, qualified by its unit *)
   top : string -> string;  (** a schema's name in the main module *)
-  reached : string list -> string list;  (** the schemas reachable from these components (modules) *)
-  used : string list;  (** the names given: the units', with those of [plan]'s [used] *)
+  reached : string list -> string list;
+      (** the schemas reachable from these components (modules) *)
+  used : string list;
+      (** the names given: the units', with those of [plan]'s [used] *)
   patched : string -> bool;
       (** whether a schema's module (named alone, or by its [path]) has
           merge-patch items: those reached from [plan]'s [patch_roots]
@@ -50,7 +55,8 @@ type t = {
    schemas that are the bodies of merge-patch operations
    ([Profile.merge_patch]), directly or through definitions of a group
    (main.ml's library mode). *)
-let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~spec ~used ~names groups =
+let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t)
+    ~spec ~used ~names groups =
   if chunk < 1 then invalid_arg "Shared.plan: chunk < 1";
   let used = ref used in
   let fresh base =
@@ -65,14 +71,22 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
      scalar) is inlined where it is used: no unit has it. *)
   let modules_of l = List.filter_map (Hashtbl.find_opt module_of) l in
   let module_of c =
-    match Hashtbl.find_opt module_of c with Some m -> m | None -> failwith ("schema without a module: " ^ c)
+    match Hashtbl.find_opt module_of c with
+    | Some m -> m
+    | None -> failwith ("schema without a module: " ^ c)
   in
-  let entries = mark_sent entries (List.concat_map (fun g -> modules_of g.sent) groups) in
+  let entries =
+    mark_sent entries (List.concat_map (fun g -> modules_of g.sent) groups)
+  in
   let patched = Hashtbl.create 64 in
-  List.iter (fun m -> Hashtbl.replace patched m ()) (patches entries (modules_of patch_roots));
+  List.iter
+    (fun m -> Hashtbl.replace patched m ())
+    (patches entries (modules_of patch_roots));
   (* Each schema's class: the groups using it, directly or not. *)
   let deps_of = Hashtbl.create 1024 in
-  List.iter (fun (e : entry) -> Hashtbl.replace deps_of e.mname (deps e)) entries;
+  List.iter
+    (fun (e : entry) -> Hashtbl.replace deps_of e.mname (deps e))
+    entries;
   let deps m = Option.value ~default:[] (Hashtbl.find_opt deps_of m) in
   let users = Hashtbl.create 1024 in
   List.iteri
@@ -85,7 +99,10 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
       in
       List.iter visit (modules_of g.roots))
     groups;
-  let class_of (e : entry) = List.sort compare (Option.value ~default:[] (Hashtbl.find_opt users e.mname)) in
+  let class_of (e : entry) =
+    List.sort compare
+      (Option.value ~default:[] (Hashtbl.find_opt users e.mname))
+  in
   let groups = Array.of_list groups in
   let class_name = function
     | [] -> "Schemas_unused"
@@ -93,7 +110,10 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
     | l ->
         "Schemas_"
         ^ String.sub
-            (Digest.to_hex (Digest.string (String.concat "\n" (List.sort compare (List.map (fun i -> groups.(i).name) l)))))
+            (Digest.to_hex
+               (Digest.string
+                  (String.concat "\n"
+                     (List.sort compare (List.map (fun i -> groups.(i).name) l)))))
             0 8
   in
   (* The units: each class's schemas, cut every [chunk], not within a group
@@ -102,23 +122,41 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
     let rec go acc cur n = function
       | [] -> List.rev (if cur = [] then acc else List.rev cur :: acc)
       | (e : entry) :: rest ->
-          let cut = n >= chunk && match e.recursive with [] -> true | first :: _ -> first = e.mname in
-          if cut then go (List.rev cur :: acc) [ e ] 1 rest else go acc (e :: cur) (n + 1) rest
+          let cut =
+            n >= chunk
+            &&
+            match e.recursive with
+            | [] -> true
+            | first :: _ -> first = e.mname
+          in
+          if cut then go (List.rev cur :: acc) [ e ] 1 rest
+          else go acc (e :: cur) (n + 1) rest
     in
     go [] [] 0 es
   in
-  let classes = List.fold_left (fun acc e -> let c = class_of e in if List.mem c acc then acc else c :: acc) [] entries in
+  let classes =
+    List.fold_left
+      (fun acc e ->
+        let c = class_of e in
+        if List.mem c acc then acc else c :: acc)
+      [] entries
+  in
   let units =
     List.concat_map
       (fun c ->
         let base = class_name c in
         List.mapi
-          (fun i es -> (fresh (if i = 0 then base else Printf.sprintf "%s_%d" base (i + 1)), es))
+          (fun i es ->
+            ( fresh (if i = 0 then base else Printf.sprintf "%s_%d" base (i + 1)),
+              es ))
           (cut (List.filter (fun e -> class_of e = c) entries)))
       (List.rev classes)
   in
   let home = Hashtbl.create 1024 in
-  List.iter (fun (u, es) -> List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es) units;
+  List.iter
+    (fun (u, es) ->
+      List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es)
+    units;
   let path m = Hashtbl.find home m ^ "." ^ m in
   (* The schemas' names in the main module. *)
   let top = Hashtbl.create 1024 in
@@ -146,40 +184,75 @@ let plan ?(chunk = 100) ?strip_area ?(patch_roots = []) ~(profile : Profile.t) ~
   in
   let patched m =
     Hashtbl.mem patched m
-    || match String.rindex_opt m '.' with
-       | Some i -> (
-           let base = String.sub m (i + 1) (String.length m - i - 1) in
-           Hashtbl.mem patched base && match Hashtbl.find_opt home base with Some u -> m = u ^ "." ^ base | None -> false)
-       | None -> false
+    ||
+    match String.rindex_opt m '.' with
+    | Some i -> (
+        let base = String.sub m (i + 1) (String.length m - i - 1) in
+        Hashtbl.mem patched base
+        &&
+        match Hashtbl.find_opt home base with
+        | Some u -> m = u ^ "." ^ base
+        | None -> false)
+    | None -> false
   in
   let read_only =
     let paths = Normalise.read_only entries in
     fun m ->
       if not (patched m) then []
-      else paths (match String.rindex_opt m '.' with Some i -> String.sub m (i + 1) (String.length m - i - 1) | None -> m)
+      else
+        paths
+          (match String.rindex_opt m '.' with
+          | Some i -> String.sub m (i + 1) (String.length m - i - 1)
+          | None -> m)
   in
-  { entries; units; module_of; path; top = Hashtbl.find top; reached; used = !used; patched; read_only }
+  {
+    entries;
+    units;
+    module_of;
+    path;
+    top = Hashtbl.find top;
+    reached;
+    used = !used;
+    patched;
+    read_only;
+  }
 
 (* The interface and implementation of each unit, in which odoc shows each
    schema at its alias in the main module [libmod] ([@canonical]); [header]
    gives the unit's doc comment (odoc), from its name. *)
 let emit_units ~(profile : Profile.t) ~libmod ~header t =
-  let canonical m = match t.top m with n -> Some (libmod ^ "." ^ n) | exception Not_found -> None in
-  let env = Emit.env ~canonical ~patches:t.patched ~read_only:t.read_only ~runtime:profile.runtime () in
+  let canonical m =
+    match t.top m with
+    | n -> Some (libmod ^ "." ^ n)
+    | exception Not_found -> None
+  in
+  let env =
+    Emit.env ~canonical ~patches:t.patched ~read_only:t.read_only
+      ~runtime:profile.runtime ()
+  in
   let fallback = Emit.fallback_docs env t.entries [] in
   let home = Hashtbl.create 1024 in
-  List.iter (fun (u, es) -> List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es) t.units;
+  List.iter
+    (fun (u, es) ->
+      List.iter (fun (e : entry) -> Hashtbl.replace home e.mname u) es)
+    t.units;
   let files =
     List.map
       (fun (u, es) ->
-        let qualify m = match Hashtbl.find_opt home m with Some u' when u' <> u -> u' ^ "." ^ m | _ -> m in
+        let qualify m =
+          match Hashtbl.find_opt home m with
+          | Some u' when u' <> u -> u' ^ "." ^ m
+          | _ -> m
+        in
         let mli = Buffer.create 65536 and ml = Buffer.create 65536 in
         Emit.emit_entries env ~fallback mli ml (List.map (map_entry qualify) es);
         ( u,
-          Printf.sprintf "(* Generated by %s; do not edit. *)\n\n(** %s *)\n\n%s" profile.generator (header u)
-            (Buffer.contents mli),
-          Printf.sprintf "(* Generated by %s; do not edit. *)\n\n[@@@warning \"-30\"]\n\n%s" profile.generator
-            (Buffer.contents ml) ))
+          Printf.sprintf
+            "(* Generated by %s; do not edit. *)\n\n(** %s *)\n\n%s"
+            profile.generator (header u) (Buffer.contents mli),
+          Printf.sprintf
+            "(* Generated by %s; do not edit. *)\n\n[@@@warning \"-30\"]\n\n%s"
+            profile.generator (Buffer.contents ml) ))
       t.units
   in
   files

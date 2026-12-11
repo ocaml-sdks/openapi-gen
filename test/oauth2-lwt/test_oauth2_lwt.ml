@@ -44,10 +44,13 @@ let clock = ref 1_800_000_000.
 let now () = Option.get (Ptime.of_float_s !clock)
 
 let app =
-  O.client ~now ~token_endpoint:"https://github.com/login/oauth/access_token" "Iv1.CLIENT"
+  O.client ~now ~token_endpoint:"https://github.com/login/oauth/access_token"
+    "Iv1.CLIENT"
 
 let token n =
-  Printf.sprintf {|{"access_token":"ghu_%d","expires_in":28800,"refresh_token":"ghr_%d","token_type":"bearer"}|} n n
+  Printf.sprintf
+    {|{"access_token":"ghu_%d","expires_in":28800,"refresh_token":"ghr_%d","token_type":"bearer"}|}
+    n n
 
 let main () =
   let t0 : O.token =
@@ -73,38 +76,65 @@ let main () =
   let wait, go = Lwt.wait () in
   gate := wait;
   answer := (200, token 1);
-  let all = Lwt_list.map_p (fun i -> Lwt.map (fun h -> (i, h)) (provider ())) [ 1; 2; 3 ] in
+  let all =
+    Lwt_list.map_p
+      (fun i -> Lwt.map (fun h -> (i, h)) (provider ()))
+      [ 1; 2; 3 ]
+  in
   let* () = Lwt.pause () in
   Lwt.wakeup go ();
   gate := Lwt.return_unit;
   let* results = all in
-  List.iter (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h)) results;
-  Printf.printf "  refreshes: %d, saved: %s\n" !refreshes (String.concat ", " (List.rev !saved));
+  List.iter
+    (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h))
+    results;
+  Printf.printf "  refreshes: %d, saved: %s\n" !refreshes
+    (String.concat ", " (List.rev !saved));
   print_endline "Three requests rejected with the same token, at once:";
   refreshes := 0;
   let wait, go = Lwt.wait () in
   gate := wait;
   answer := (200, token 2);
   let all =
-    Lwt_list.map_p (fun i -> Lwt.map (fun h -> (i, h)) (provider ~rejected:[ ("Authorization", "Bearer ghu_1") ] ())) [ 1; 2; 3 ]
+    Lwt_list.map_p
+      (fun i ->
+        Lwt.map
+          (fun h -> (i, h))
+          (provider ~rejected:[ ("Authorization", "Bearer ghu_1") ] ()))
+      [ 1; 2; 3 ]
   in
   let* () = Lwt.pause () in
   Lwt.wakeup go ();
   gate := Lwt.return_unit;
   let* results = all in
-  List.iter (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h)) results;
+  List.iter
+    (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h))
+    results;
   Printf.printf "  refreshes: %d\n" !refreshes;
   print_endline "The refresh fails, then the next request tries again:";
-  answer := (400, {|{"error":"invalid_grant","error_description":"The refresh token is invalid."}|});
-  let* r = Lwt.catch (fun () -> Lwt.map (fun h -> Ok h) (provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] ())) (fun e -> Lwt.return (Error e)) in
+  answer :=
+    ( 400,
+      {|{"error":"invalid_grant","error_description":"The refresh token is invalid."}|}
+    );
+  let* r =
+    Lwt.catch
+      (fun () ->
+        Lwt.map
+          (fun h -> Ok h)
+          (provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] ()))
+      (fun e -> Lwt.return (Error e))
+  in
   (match r with
-  | Error (Openapi_runner.Error e) -> Format.printf "  failed: %a@." Openapi_runner.pp_error e
+  | Error (Openapi_runner.Error e) ->
+      Format.printf "  failed: %a@." Openapi_runner.pp_error e
   | Error e -> raise e
   | Ok h -> Printf.printf "  %s\n" (auth h));
   answer := (200, token 3);
   let* h = provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] () in
   Printf.printf "  %s\n" (auth h);
-  print_endline "The request that started a refresh is cancelled while the token request is in flight:";
+  print_endline
+    "The request that started a refresh is cancelled while the token request \
+     is in flight:";
   refreshes := 0;
   saved := [];
   (* A token request that a cancellation reaches, as a real one does. *)
@@ -114,7 +144,8 @@ let main () =
   let p = provider ~rejected:[ ("Authorization", "Bearer ghu_3") ] () in
   let* () = Lwt.pause () in
   Lwt.cancel p;
-  Printf.printf "  token request cancelled: %b\n" (Lwt.state wait = Lwt.Fail Lwt.Canceled);
+  Printf.printf "  token request cancelled: %b\n"
+    (Lwt.state wait = Lwt.Fail Lwt.Canceled);
   Lwt.wakeup go ();
   gate := Lwt.return_unit;
   let* () = Lwt.pause () in

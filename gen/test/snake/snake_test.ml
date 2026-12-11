@@ -5,8 +5,52 @@
 let () =
   List.iter
     (fun s -> Printf.printf "%-18s %s\n" s (Openapi_gen.Normalise.snake s))
-    [ "userId"; "userID"; "IDs"; "HTTPServer"; "XMLHttpRequest"; "APIKey"; "OAuth"; "ETag"; "URLs"; "missingUUIDs";
-      "IPv4Range"; "gatewayIPv4"; "externalIPs"; "IPsAllowed"; "TLSv1.2"; "HTTPv2"; "DDoS"; "DDoSDynamicRule";
-      "uniqASNs"; "getX"; "isA"; "aBC"; "snake_case"; "kebab-case"; "KVId"; "APIId"; "VPCId"; "URLTo"; "isHTTPOk";
-      "MyID"; "ToJSON"; "IsIPv4"; "OnURLChange"; "V2API"; "S3URL"; "IpACL"; "NSEC3PARAM"; "ADM1S"; "getAId";
-      "DoS"; "antiDoS"; "DoSomething"; "IPsec"; "TLSv1_2"; "ASNs"; "ShowsVersion"; "TLSvQUIC" ]
+    [
+      "userId";
+      "userID";
+      "IDs";
+      "HTTPServer";
+      "XMLHttpRequest";
+      "APIKey";
+      "OAuth";
+      "ETag";
+      "URLs";
+      "missingUUIDs";
+      "IPv4Range";
+      "gatewayIPv4";
+      "externalIPs";
+      "IPsAllowed";
+      "TLSv1.2";
+      "HTTPv2";
+      "DDoS";
+      "DDoSDynamicRule";
+      "uniqASNs";
+      "getX";
+      "isA";
+      "aBC";
+      "snake_case";
+      "kebab-case";
+      "KVId";
+      "APIId";
+      "VPCId";
+      "URLTo";
+      "isHTTPOk";
+      "MyID";
+      "ToJSON";
+      "IsIPv4";
+      "OnURLChange";
+      "V2API";
+      "S3URL";
+      "IpACL";
+      "NSEC3PARAM";
+      "ADM1S";
+      "getAId";
+      "DoS";
+      "antiDoS";
+      "DoSomething";
+      "IPsec";
+      "TLSv1_2";
+      "ASNs";
+      "ShowsVersion";
+      "TLSvQUIC";
+    ]

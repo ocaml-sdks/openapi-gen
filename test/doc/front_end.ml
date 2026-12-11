@@ -6,7 +6,9 @@ module type API = Openapi_runner.API
 
 type auth = Anonymous | Bearer of string
 
-let runner_auth = function Anonymous -> Openapi_runner.Headers [] | Bearer t -> Openapi_runner.Token t
+let runner_auth = function
+  | Anonymous -> Openapi_runner.Headers []
+  | Bearer t -> Openapi_runner.Token t
 
 type error = Failed of string | Other of Openapi_runner.error
 

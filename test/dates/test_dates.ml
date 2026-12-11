@@ -13,9 +13,15 @@ let () =
       match decode R.date_time (Printf.sprintf "%S" s) with
       | Ok t ->
           let s' = R.date_time_to_string t in
-          let back = match R.date_time_of_string s' with Ok t' -> Ptime.equal t t' | Error _ -> false in
+          let back =
+            match R.date_time_of_string s' with
+            | Ok t' -> Ptime.equal t t'
+            | Error _ -> false
+          in
           let _, ps = Ptime.Span.to_d_ps (Ptime.frac_s t) in
-          Printf.printf "  %-38s -> %-32s frac %012Ld ps, same instant back: %b\n" s s' ps back
+          Printf.printf
+            "  %-38s -> %-32s frac %012Ld ps, same instant back: %b\n" s s' ps
+            back
       | Error e -> Printf.printf "  %-38s -> error: %s\n" s e)
     [
       "2026-12-02T10:15:40Z";
@@ -47,11 +53,20 @@ let () =
       match decode R.date (Printf.sprintf "%S" s) with
       | Ok d -> Printf.printf "  %-12s -> %s\n" s (R.date_to_string d)
       | Error e -> Printf.printf "  %-12s -> error: %s\n" s e)
-    [ "2026-12-02"; "2024-02-29"; "0001-01-01"; "2023-02-29"; "2026-12-2"; "2026-12-02T00:00:00Z"; "" ];
+    [
+      "2026-12-02";
+      "2024-02-29";
+      "0001-01-01";
+      "2023-02-29";
+      "2026-12-2";
+      "2026-12-02T00:00:00Z";
+      "";
+    ];
   print_endline "optional date-time member:";
   let codec =
     Jsont.Object.map (fun at -> at)
-    |> Jsont.Object.mem "at" (R.optional R.date_time) ~dec_absent:None ~enc_omit:Option.is_none ~enc:Fun.id
+    |> Jsont.Object.mem "at" (R.optional R.date_time) ~dec_absent:None
+         ~enc_omit:Option.is_none ~enc:Fun.id
     |> Jsont.Object.finish
   in
   List.iter
@@ -75,7 +90,9 @@ let () =
       {|{"at":true}|};
     ];
   print_endline "encoding:";
-  let t = Option.get (Ptime.of_date_time ((2026, 12, 2), ((10, 15, 40), 3600))) in
+  let t =
+    Option.get (Ptime.of_date_time ((2026, 12, 2), ((10, 15, 40), 3600)))
+  in
   List.iter
     (fun ps ->
       let t = Option.get (Ptime.add_span t (Ptime.Span.v (0, ps))) in

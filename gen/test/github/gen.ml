@@ -10,17 +10,32 @@ let profile =
     api = "GitHub's REST API";
     spec = "GitHub's OpenAPI description";
     integer = `Int64;
-    small_integer = (fun n -> List.mem n [ "per_page"; "page"; "number" ] || String.ends_with ~suffix:"_number" n);
-    retry_rules = Some "{ Retry.github_rules with classify = Retry.graphql_rate_limits Retry.github_rules.classify }";
-    pacing = Some "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 ~mutation_interval:1. ()";
-    client_headers = [ ("accept", "application/vnd.github+json"); ("x-github-api-version", "2022-11-28") ];
+    small_integer =
+      (fun n ->
+        List.mem n [ "per_page"; "page"; "number" ]
+        || String.ends_with ~suffix:"_number" n);
+    retry_rules =
+      Some
+        "{ Retry.github_rules with classify = Retry.graphql_rate_limits \
+         Retry.github_rules.classify }";
+    pacing =
+      Some
+        "Pacing.make ~max_concurrent:4 ~max_concurrent_mutations:1 \
+         ~mutation_interval:1. ()";
+    client_headers =
+      [
+        ("accept", "application/vnd.github+json");
+        ("x-github-api-version", "2022-11-28");
+      ];
   }
 
 let write f s = Out_channel.with_open_bin f (fun oc -> output_string oc s)
 
 let () =
   let spec = Library.prepare (Yojson.Safe.from_file Sys.argv.(1)) in
-  let ir = Normalise.run ~strip_area:false ~profile ~spec ~group:"repos" ~prefix:"" () in
+  let ir =
+    Normalise.run ~strip_area:false ~profile ~spec ~group:"repos" ~prefix:"" ()
+  in
   let mli, ml = Emit.generate ~profile ~title:"repos" ~group:"repos" ir in
   write "repos.mli" mli;
   write "repos.ml" ml;
@@ -29,13 +44,19 @@ let () =
   write "api.ml" ml;
   (* The whole library, with the payload of a webhook, which no operation
      uses: its units, and where the schemas are. *)
-  let r = Library.generate ~extra:[ ("webhooks", [ "webhook-issues-opened" ]) ] ~profile ~spec ~library:"github_api" () in
+  let r =
+    Library.generate
+      ~extra:[ ("webhooks", [ "webhook-issues-opened" ]) ]
+      ~profile ~spec ~library:"github_api" ()
+  in
   let main = List.assoc "github_api.ml" r.files in
   let b = Buffer.create 256 in
-  Printf.bprintf b "files: %s\n" (String.concat " " (List.sort compare (List.map fst r.files)));
+  Printf.bprintf b "files: %s\n"
+    (String.concat " " (List.sort compare (List.map fst r.files)));
   List.iter
     (fun c ->
-      Printf.bprintf b "%s: %s\n" c (match r.schema_module c with Some m -> m | None -> "none"))
+      Printf.bprintf b "%s: %s\n" c
+        (match r.schema_module c with Some m -> m | None -> "none"))
     [ "webhook-issues-opened"; "issue"; "no-such-schema" ];
   String.split_on_char '\n' main
   |> List.filter (fun l -> String.starts_with ~prefix:"module Webhook" l)

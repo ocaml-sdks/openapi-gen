@@ -3,9 +3,14 @@
 let rate_limit_headers headers =
   let s =
     String.concat ", "
-      (List.map (fun (k, v) -> k ^ "=" ^ v) (List.filter (fun (k, _) -> k <> "x-github-request-id") headers))
+      (List.map
+         (fun (k, v) -> k ^ "=" ^ v)
+         (List.filter (fun (k, _) -> k <> "x-github-request-id") headers))
   in
-  if s = "x-ratelimit-remaining=59" && List.mem_assoc "x-github-request-id" headers then "ok, " ^ s
+  if
+    s = "x-ratelimit-remaining=59"
+    && List.mem_assoc "x-github-request-id" headers
+  then "ok, " ^ s
   else "error: unexpected headers: " ^ s
 
 (* The URLs of the Request events of a request with [key=secret] in its
@@ -17,7 +22,8 @@ let redacted urls =
     go 0
   in
   match urls with
-  | [ u ] when contains "key=REDACTED" u && not (contains "secret" u) -> "ok, key=REDACTED"
+  | [ u ] when contains "key=REDACTED" u && not (contains "secret" u) ->
+      "ok, key=REDACTED"
   | l -> "error: logged " ^ String.concat " " l
 
 (* Whether [sub] occurs in [s]. *)
@@ -33,24 +39,40 @@ let failed_at_once d m =
   else Printf.sprintf "error: after %.1fs: %s" d m
 
 (* The port of a base URL. *)
-let port base_url = String.sub base_url (String.rindex base_url ':' + 1) (String.length base_url - String.rindex base_url ':' - 1)
+let port base_url =
+  String.sub base_url
+    (String.rindex base_url ':' + 1)
+    (String.length base_url - String.rindex base_url ':' - 1)
 
 let links_op id =
   let module R = Openapi_runtime in
   R.make ~meth:`GET ~path:("/links/" ^ id)
-    ~paging:{ R.default_paging with cursor_param = Some "page"; page_param = None; offset_param = None }
-    ~response:(R.Link_page (Jsont.int, None)) ()
+    ~paging:
+      {
+        R.default_paging with
+        cursor_param = Some "page";
+        page_param = None;
+        offset_param = None;
+      }
+    ~response:(R.Link_page (Jsont.int, None))
+    ()
 
-let pages l = if l = [ 1; 2 ] then "ok, 2 pages" else "error: " ^ String.concat "," (List.map string_of_int l)
+let pages l =
+  if l = [ 1; 2 ] then "ok, 2 pages"
+  else "error: " ^ String.concat "," (List.map string_of_int l)
 
 (* Two GETs of /etag through a cache: the second a 304, answered with the
    first's body, its X-Poll-Interval seen by the hook. *)
 let conditional a b poll =
   if a = 1 && b = 1 && poll = Some 60. then "ok, the first body twice, poll 60s"
-  else Printf.sprintf "error: %d then %d, poll %s" a b (match poll with Some p -> string_of_float p | None -> "-")
+  else
+    Printf.sprintf "error: %d then %d, poll %s" a b
+      (match poll with Some p -> string_of_float p | None -> "-")
 
 (* Two tokens, one cache: the second gets its own 200. *)
-let fresh a b = if a = 1 && b = 2 then "ok, 1 then 2" else Printf.sprintf "error: %d then %d" a b
+let fresh a b =
+  if a = 1 && b = 2 then "ok, 1 then 2"
+  else Printf.sprintf "error: %d then %d" a b
 
 (* A request target with escapes of unreserved characters, sub-delimiters,
    ':', '@', '/' and '%': sent as is, the server sees it as is. *)
@@ -58,11 +80,14 @@ let target_path id = "/target/a%41b%2Bc%3Ad%40e%21f%2Fg%25h~i/" ^ id
 
 let target_op id =
   let module R = Openapi_runtime in
-  R.make ~meth:`GET ~path:(target_path id) ~query:[ ("q", "+A") ] ~response:R.Text ()
+  R.make ~meth:`GET ~path:(target_path id)
+    ~query:[ ("q", "+A") ]
+    ~response:R.Text ()
 
 (* What to_http makes of it (the query value encoded: "%2BA"). *)
 let same_target id got =
-  if got = target_path id ^ "?q=%2BA" then "ok, sent as built" else "error: the server saw " ^ got
+  if got = target_path id ^ "?q=%2BA" then "ok, sent as built"
+  else "error: the server saw " ^ got
 
 (* An error that is an HTTP status [status], not a transport error (such
    as a timeout, or a broken pipe while the request body is written). *)
@@ -70,32 +95,55 @@ let http_status status e =
   let m = Format.asprintf "%a" Openapi_runner.pp_error e in
   match e with
   | Openapi_runner.Transport _ -> "error: " ^ m
-  | _ when String.starts_with ~prefix:(Printf.sprintf "HTTP %d" status) m -> "ok, HTTP " ^ string_of_int status
+  | _ when String.starts_with ~prefix:(Printf.sprintf "HTTP %d" status) m ->
+      "ok, HTTP " ^ string_of_int status
   | _ -> "error: " ^ m
 
 (* A client's headers, replacing an operation's, a call's replacing them;
    the same client with other credentials ([Client.with_auth]). *)
 let client_headers l =
-  if l = [ "Bearer a; client"; "Bearer a; client"; "Bearer a; call"; "Bearer b; client" ] then
-    "ok, its headers over the op's, the call's over them, other credentials"
+  if
+    l
+    = [
+        "Bearer a; client";
+        "Bearer a; client";
+        "Bearer a; call";
+        "Bearer b; client";
+      ]
+  then "ok, its headers over the op's, the call's over them, other credentials"
   else "error: " ^ String.concat " | " l
 
 (* A body of 100,000 bytes, decoded, and how it was sent (X-Encoded). *)
 let decoded n headers =
-  let encoding = Option.value ~default:"-" (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-encoded" then Some v else None) headers) in
-  if n = 100000 then Printf.sprintf "ok, %d bytes, sent %s" n encoding else Printf.sprintf "error: %d bytes, sent %s" n encoding
+  let encoding =
+    Option.value ~default:"-"
+      (List.find_map
+         (fun (k, v) ->
+           if String.lowercase_ascii k = "x-encoded" then Some v else None)
+         headers)
+  in
+  if n = 100000 then Printf.sprintf "ok, %d bytes, sent %s" n encoding
+  else Printf.sprintf "error: %d bytes, sent %s" n encoding
 
 (* A download of 100,000 bytes, asked for with Accept-Encoding: gzip:
    its body as sent (gzip's magic bytes), or decoded (fetch). *)
 let downloaded body headers =
-  let encoding = Option.value ~default:"-" (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "x-encoded" then Some v else None) headers) in
+  let encoding =
+    Option.value ~default:"-"
+      (List.find_map
+         (fun (k, v) ->
+           if String.lowercase_ascii k = "x-encoded" then Some v else None)
+         headers)
+  in
   let n = String.length body in
   if n = 100000 then Printf.sprintf "ok, decoded, sent %s" encoding
-  else if encoding = "gzip" && n > 2 && body.[0] = '\x1f' && body.[1] = '\x8b' then "ok, as sent, sent gzip"
+  else if encoding = "gzip" && n > 2 && body.[0] = '\x1f' && body.[1] = '\x8b'
+  then "ok, as sent, sent gzip"
   else Printf.sprintf "error: %d bytes, sent %s" n encoding
 
 (* The request target of a URL with a fragment and no path: "/". *)
-let fragment_target got = if got = "/" then "ok, sent /" else "error: the server saw " ^ got
+let fragment_target got =
+  if got = "/" then "ok, sent /" else "error: the server saw " ^ got
 
 (* A credentials provider for /fresh (fault_server.py): it keeps a token,
    "stale" at first, and renews it, to "fresh", only if the rejected

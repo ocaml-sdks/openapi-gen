@@ -122,6 +122,3 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 - **The weekly update of a specification**, shared by the SDKs: the
   workflow's commit and pull request, around `openapi-gen-diff`, which
   already lists what changed.
-
-- **A `.ocamlformat` file**, so that contributions can be formatted the
-  way the code is.

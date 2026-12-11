@@ -94,13 +94,17 @@ val authorization_endpoint : client -> string option
 
 type token = {
   access_token : string;
-  token_type : string;  (** [bearer], in any case, for the tokens that {!headers} sends. *)
-  expires_at : Ptime.t option;  (** When the access token expires, if the server said. *)
-  refresh_token : string option;  (** The token that gets a new access token, for a token that expires. *)
+  token_type : string;
+      (** [bearer], in any case, for the tokens that {!headers} sends. *)
+  expires_at : Ptime.t option;
+      (** When the access token expires, if the server said. *)
+  refresh_token : string option;
+      (** The token that gets a new access token, for a token that expires. *)
   refresh_token_expires_at : Ptime.t option;
       (** When the refresh token expires, if the server said, as GitHub
           does ([refresh_token_expires_in]). *)
-  scope : string option;  (** The scopes granted, separated by spaces, if the server said. *)
+  scope : string option;
+      (** The scopes granted, separated by spaces, if the server said. *)
   id_token : string option;
       (** An OpenID Connect ID token, a JWT that says who the user is,
           which servers such as Google's give with the [openid] scope.
@@ -128,7 +132,12 @@ module Jwt : sig
       error. [openapi-jwt] makes one for RS256 from a private key, natively;
       another may call a key service, such as Google's IAM [signBlob]. *)
 
-  val encode : ?alg:string -> ?kid:string -> signer -> Jsont.json -> (string, string) result
+  val encode :
+    ?alg:string ->
+    ?kid:string ->
+    signer ->
+    Jsont.json ->
+    (string, string) result
   (** [encode signer claims] is a JWT: the header
       [{"alg":"RS256","typ":"JWT"}], with ["kid"] if given (the id of the
       key, which Google's service-account files give as
@@ -162,10 +171,12 @@ module Id_token : sig
     iss : string;  (** The issuer, such as [https://accounts.google.com]. *)
     sub : string;  (** The user's identifier at the issuer, never reused. *)
     aud : string list;  (** The clients it is for: their ids. *)
-    azp : string option;  (** The client it was given to, when there are several audiences. *)
+    azp : string option;
+        (** The client it was given to, when there are several audiences. *)
     exp : Ptime.t;  (** When it expires. *)
     iat : Ptime.t option;  (** When it was issued. *)
-    nonce : string option;  (** The [nonce] of the authorization request, if it had one. *)
+    nonce : string option;
+        (** The [nonce] of the authorization request, if it had one. *)
     email : string option;  (** With the [email] scope. *)
     email_verified : bool option;  (** Whether the issuer checked [email]. *)
     name : string option;  (** With the [profile] scope. *)
@@ -177,7 +188,12 @@ module Id_token : sig
       signature}, and fails if it has no [iss], [sub] or [exp]. *)
 
   val check :
-    ?nonce:string -> issuers:string list -> client_id:string -> now:Ptime.t -> claims -> (unit, string) result
+    ?nonce:string ->
+    issuers:string list ->
+    client_id:string ->
+    now:Ptime.t ->
+    claims ->
+    (unit, string) result
   (** [check ~issuers ~client_id ~now c] checks what can be checked without
       the signature: that the issuer is one of [issuers] (Google's are
       [https://accounts.google.com] and [accounts.google.com]), that the
@@ -397,7 +413,11 @@ module type S = sig
       clients. *)
 
   val poll :
-    sleep:(float -> unit io) -> http -> client -> device -> (token, error) result io
+    sleep:(float -> unit io) ->
+    http ->
+    client ->
+    device ->
+    (token, error) result io
   (** [poll ~sleep http client device] asks for the token every few
       seconds until the user has allowed the application. [sleep d] waits
       [d] seconds: [Lwt_unix.sleep], [Eio.Time.sleep clock] or
@@ -450,7 +470,12 @@ module type S = sig
       answer a retry with [invalid_grant] if the first answer was lost:
       give it [~retry:false], or sign a new JWT for each request. *)
 
-  val client_credentials : ?retry:bool -> ?scope:string list -> http -> client -> (token, error) result io
+  val client_credentials :
+    ?retry:bool ->
+    ?scope:string list ->
+    http ->
+    client ->
+    (token, error) result io
   (** [client_credentials http client] is a token for the application
       itself, from its client ID and secret: the client credentials grant
       (RFC 6749, 4.4), as Shopify's apps use it. The ID and the secret go in
@@ -460,7 +485,8 @@ module type S = sig
       The request is retried by default after a network error or a 5xx,
       since each request gives a new token and uses nothing up. *)
 
-  type credentials = ?rejected:(string * string) list -> unit -> (string * string) list io
+  type credentials =
+    ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)
 
   val credentials :
@@ -577,7 +603,8 @@ module type S = sig
       ]} *)
 end
 
-module Make (R : Openapi_runner.RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) :
-  S with type 'a io := 'a R.Io.t and type http := R.client
 (** The flows with the runner [R], and the lock of its promises. *)
-
+module Make
+    (R : Openapi_runner.RUNNER)
+    (_ : LOCK with type 'a io := 'a R.Io.t) :
+  S with type 'a io := 'a R.Io.t and type http := R.client

@@ -26,7 +26,8 @@ let rec mkdir_p d =
 
 let write outdir f s =
   mkdir_p outdir;
-  Out_channel.with_open_bin (Filename.concat outdir f) (fun oc -> output_string oc s)
+  Out_channel.with_open_bin (Filename.concat outdir f) (fun oc ->
+      output_string oc s)
 
 let profile_of_name name =
   match Profile.of_name name with
@@ -35,7 +36,8 @@ let profile_of_name name =
       prerr_endline ("unknown profile: " ^ name);
       exit 2
 
-let load ?overrides spec = Library.prepare ?overrides (Yojson.Safe.from_file spec)
+let load ?overrides spec =
+  Library.prepare ?overrides (Yojson.Safe.from_file spec)
 
 (* Component names are kept whole (deleted_customer, BashTool_20250124):
    the area prefix that Normalise strips by default is Cloudflare's
@@ -57,13 +59,18 @@ let api ~profile spec outdir lib =
 let chunk = ref 100
 
 let library ~profile spec outdir lib =
-  let r = Library.generate ~chunk:!chunk ~strip_area ~profile ~spec ~library:lib () in
+  let r =
+    Library.generate ~chunk:!chunk ~strip_area ~profile ~spec ~library:lib ()
+  in
   List.iter (fun (f, s) -> write outdir f s) r.files;
   List.iter
-    (fun (f, (s : Normalise.skipped)) -> Printf.printf "  skipped %s.%s (%s %s): %s\n" f s.sk_fn s.sk_meth s.sk_path s.reason)
+    (fun (f, (s : Normalise.skipped)) ->
+      Printf.printf "  skipped %s.%s (%s %s): %s\n" f s.sk_fn s.sk_meth
+        s.sk_path s.reason)
     r.skipped;
-  Printf.printf "%d groups, %d operations (%d skipped), %d schemas in %d units\n" r.groups r.operations
-    (List.length r.skipped) r.schemas r.units
+  Printf.printf
+    "%d groups, %d operations (%d skipped), %d schemas in %d units\n" r.groups
+    r.operations (List.length r.skipped) r.schemas r.units
 
 let usage () =
   prerr_endline
@@ -99,12 +106,17 @@ let () =
   let profile_of_name name =
     let p = profile_of_name name in
     let p = if !int64 then { p with integer = `Int64 } else p in
-    if !merge_patch then { p with merge_patch = (fun o -> o.meth = "patch" || p.merge_patch o) } else p
+    if !merge_patch then
+      { p with merge_patch = (fun o -> o.meth = "patch" || p.merge_patch o) }
+    else p
   in
   match args with
   | [ "--group"; profile; spec; g; modname; outdir ] ->
-      group ~profile:(profile_of_name profile) (load ?overrides spec) g modname outdir
-  | [ "--api"; profile; spec; lib; outdir ] -> api ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
+      group ~profile:(profile_of_name profile) (load ?overrides spec) g modname
+        outdir
+  | [ "--api"; profile; spec; lib; outdir ] ->
+      api ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
   | [ profile; spec; outdir; lib ] when profile <> "" && profile.[0] <> '-' ->
-      library ~profile:(profile_of_name profile) (load ?overrides spec) outdir lib
+      library ~profile:(profile_of_name profile) (load ?overrides spec) outdir
+        lib
   | _ -> usage ()

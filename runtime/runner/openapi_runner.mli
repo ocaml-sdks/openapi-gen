@@ -45,7 +45,8 @@ type error =
           (** The error object's [code]: a string, such as Stripe's
               [card_declined], or a number written in decimal, such as
               Google's [404]. *)
-      param : string option;  (** The error object's [param]: for Stripe, the parameter at fault. *)
+      param : string option;
+          (** The error object's [param]: for Stripe, the parameter at fault. *)
       details : (string * string) list;
           (** The error object's other members whose values are strings, in
               order, such as Stripe's [decline_code], [doc_url] and
@@ -74,14 +75,16 @@ type error =
           request's URL ({!Redirect.resolve}). [body] holds the first
           64 KiB of the body. A 3xx answer to an operation whose response
           is [Raw] is not an error. *)
-  | Transport of string  (** No HTTP response came: a network or TLS error, or a timeout. *)
+  | Transport of string
+      (** No HTTP response came: a network or TLS error, or a timeout. *)
   | Runtime of string
       (** A failure outside HTTP, reported by the platform. For example, a
           call to a Cloudflare Worker binding such as KV or R2 failed, with
           the message of the JavaScript exception, or a service reported
           that part of an operation failed. *)
   | Rate_limited of {
-      error : error;  (** The error itself: an [Api], [Status] or [Unexpected] error, with the status. *)
+      error : error;
+          (** The error itself: an [Api], [Status] or [Unexpected] error, with the status. *)
       retry_after : float option;
           (** How long the server asked to wait, in seconds from when the
               response came: from [Retry-After] or [retry-after-ms], or the
@@ -98,7 +101,11 @@ type error =
           (see {!Retry.val-classify}). A runner reports it once retries are
           spent, or at once when the wait is longer than the retry policy
           accepts, its [max_retry_after]. *)
-  | Page_cycle of { path : string; query : (string * string) list; cursor : (string * string) option }
+  | Page_cycle of {
+      path : string;
+      query : (string * string) list;
+      cursor : (string * string) option;
+    }
       (** Following pages came back to a request already sent: the server
           gave back a cursor, page number or offset it was sent, or that of
           an earlier page. [path] and [query] are that request's, and
@@ -146,7 +153,8 @@ val pp_error : Format.formatter -> error -> unit
 
 (** The credentials sent with every request. *)
 type auth =
-  | Token of string  (** A bearer token, sent as [Authorization: Bearer token]. *)
+  | Token of string
+      (** A bearer token, sent as [Authorization: Bearer token]. *)
   | Headers of (string * string) list
       (** Credentials sent as request headers, such as Anthropic's
           [[("x-api-key", key); ("anthropic-version", "2023-06-01")]].
@@ -168,7 +176,13 @@ type http_request = {
 (** An HTTP request: its method in uppercase, its absolute URL with the
     query, its headers and its body. *)
 
-val to_http : base_url:string -> ?agent:string -> ?user_agent:string -> auth:auth -> 'a op -> http_request
+val to_http :
+  base_url:string ->
+  ?agent:string ->
+  ?user_agent:string ->
+  auth:auth ->
+  'a op ->
+  http_request
 (** [to_http ~base_url ~auth op] is the HTTP request of the operation [op]:
     [base_url], without its trailing slashes, followed by the operation's
     path and query.
@@ -196,7 +210,12 @@ val default_user_agent : string
 (** The library's part of the [User-Agent]: ["ocaml-openapi/VERSION (OCaml
     VERSION)"]. *)
 
-val of_http : ?headers:(string * string) list -> 'a op -> status:int -> string -> ('a, error) result
+val of_http :
+  ?headers:(string * string) list ->
+  'a op ->
+  status:int ->
+  string ->
+  ('a, error) result
 (** [of_http ~headers op ~status body] decodes the response to the
     operation [op] from its status, headers and body. A 2xx response is
     decoded as [op.response] says, and so is a 3xx when that response is
@@ -270,9 +289,12 @@ val follow_page :
     - Nothing else is retried. *)
 module Retry : sig
   type t = {
-    max_retries : int;  (** How many times a request is retried after the first attempt. *)
-    initial_delay : float;  (** The delay before the first retry with backoff, in seconds. *)
-    max_delay : float;  (** The longest delay between two attempts with backoff, in seconds. *)
+    max_retries : int;
+        (** How many times a request is retried after the first attempt. *)
+    initial_delay : float;
+        (** The delay before the first retry with backoff, in seconds. *)
+    max_delay : float;
+        (** The longest delay between two attempts with backoff, in seconds. *)
     max_retry_after : float;
         (** The longest wait the runner accepts, in seconds: for a delay
             the server asks for, with [Retry-After] or a rate limit's
@@ -325,6 +347,7 @@ module Retry : sig
 
   (** {2 The API's retry rules} *)
 
+  (** How a failed response is retried. *)
   type verdict =
     | Fail  (** Not retried. *)
     | Retry of { delay : float option; safe : bool }
@@ -332,7 +355,11 @@ module Retry : sig
             When [safe] is true, the request was not performed and is
             retried whatever its method. Otherwise, it is retried only if
             it is idempotent. *)
-    | Rate_limit of { delay : float option; reset : float option; minimum : float option }
+    | Rate_limit of {
+        delay : float option;
+        reset : float option;
+        minimum : float option;
+      }
         (** A rate limit, so the request was not performed. It is retried
             after [delay], the server's. Without one, the runner waits a
             minimum delay that doubles at each attempt: the policy's
@@ -341,10 +368,14 @@ module Retry : sig
             secondary limits call for 60 s. [reset] is when the limit
             resets, in seconds since the epoch. The runner reports the
             failure as a {!Rate_limited} error. *)
-  (** How a failed response is retried. *)
 
   type rules = {
-    classify : now:float -> status:int -> headers:(string * string) list -> string -> verdict;
+    classify :
+      now:float ->
+      status:int ->
+      headers:(string * string) list ->
+      string ->
+      verdict;
         (** The verdict on a response that {!of_http} rejects, from its
             status, headers and body: an error status, or a 2xx response
             that fails to decode. [now] is the current time, in seconds
@@ -379,7 +410,13 @@ module Retry : sig
           }
       ]} *)
 
-  val classify : ?conflict:bool -> now:float -> status:int -> headers:(string * string) list -> string -> verdict
+  val classify :
+    ?conflict:bool ->
+    now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict
   (** The default classification:
       - A 429 is a {!Rate_limit}. A 403 is not, since most APIs answer
         permission errors with it: see {!forbidden_rate_limits}. The delay
@@ -402,7 +439,11 @@ module Retry : sig
       - Anything else is {!Fail}. *)
 
   val forbidden_rate_limits :
-    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    (now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict) ->
     now:float ->
     status:int ->
     headers:(string * string) list ->
@@ -417,7 +458,11 @@ module Retry : sig
 
   val retry_error_codes :
     string list ->
-    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    (now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict) ->
     now:float ->
     status:int ->
     headers:(string * string) list ->
@@ -434,7 +479,11 @@ module Retry : sig
 
   val should_retry_header :
     string ->
-    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    (now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict) ->
     now:float ->
     status:int ->
     headers:(string * string) list ->
@@ -455,7 +504,11 @@ module Retry : sig
 
   val graphql_rate_limits :
     ?codes:string list ->
-    (now:float -> status:int -> headers:(string * string) list -> string -> verdict) ->
+    (now:float ->
+    status:int ->
+    headers:(string * string) list ->
+    string ->
+    verdict) ->
     now:float ->
     status:int ->
     headers:(string * string) list ->
@@ -496,7 +549,12 @@ module Retry : sig
   (** Whether a method is idempotent: true for [GET], [PUT] and [DELETE],
       false for [POST] and [PATCH]. *)
 
-  val prepare : ?rules:rules -> ?idempotent:bool -> 'a op -> http_request -> http_request * bool
+  val prepare :
+    ?rules:rules ->
+    ?idempotent:bool ->
+    'a op ->
+    http_request ->
+    http_request * bool
   (** [prepare op r] gets the request [r] of the operation [op], made by
       {!to_http}, ready for its first attempt. It returns the request to
       send at every attempt, with a new idempotency key if the rules take
@@ -520,14 +578,20 @@ module Retry : sig
       [rules] defaults to {!default_rules}. *)
 
   val failure :
-    ?rules:rules -> now:float -> headers:(string * string) list -> status:int -> string -> error * verdict
+    ?rules:rules ->
+    now:float ->
+    headers:(string * string) list ->
+    status:int ->
+    string ->
+    error * verdict
   (** [failure ~now ~headers ~status body] is the error for a response that
       failed, whatever the operation, and the rules' verdict. For a
       redirect, it is a {!constructor-Redirected} error, and for another
       2xx or 3xx status an {!constructor-Unexpected} error, both with the
       verdict {!Fail}. *)
 
-  val decide : t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option
+  val decide :
+    t -> rules -> idempotent:bool -> attempt:int -> verdict -> float option
   (** [decide policy rules ~idempotent ~attempt verdict] is the delay
       before the next attempt, after attempt number [attempt], counted from
       1, failed with [verdict]. It is [None] to give up: after the last
@@ -536,7 +600,13 @@ module Retry : sig
       minimum delay is longer than [max_retry_after]. *)
 
   val decide_within :
-    t -> rules -> idempotent:bool -> attempt:int -> time_left:float option -> verdict -> float option
+    t ->
+    rules ->
+    idempotent:bool ->
+    attempt:int ->
+    time_left:float option ->
+    verdict ->
+    float option
   (** [decide_within policy rules ~idempotent ~attempt ~time_left verdict]
       is {!decide}'s delay, if the next attempt then starts within
       [time_left], what is left of the call's [max_elapsed] ([None]
@@ -595,19 +665,37 @@ module Poll : sig
   (** The delay after request number [attempt] (from 1): exponential, with
       jitter (75% to 100% of it). *)
 
-  val timeout : ?deadline:float -> ?min_timeout:float -> started:float -> now:float -> float -> float
+  val timeout :
+    ?deadline:float ->
+    ?min_timeout:float ->
+    started:float ->
+    now:float ->
+    float ->
+    float
   (** [timeout ?deadline ~started ~now t] is the timeout of the next
       request: [t], but no more than the time left before [deadline]
       seconds after [started], nor less than [min_timeout] (1 s by
       default). *)
 
-  val retry : ?deadline:float -> ?min_timeout:float -> started:float -> now:float -> Retry.t -> Retry.t
+  val retry :
+    ?deadline:float ->
+    ?min_timeout:float ->
+    started:float ->
+    now:float ->
+    Retry.t ->
+    Retry.t
   (** [retry ?deadline ~started ~now r] is the retry policy of the next
       request: [r], whose time budget ({!Retry.field-max_elapsed}) is cut
       to the time left before the deadline, but not below [min_timeout],
       as {!timeout}. So no retry starts once the deadline has passed. *)
 
-  val failed : ?deadline:float -> started:float -> now:float -> path:string -> error -> error
+  val failed :
+    ?deadline:float ->
+    started:float ->
+    now:float ->
+    path:string ->
+    error ->
+    error
   (** [failed ?deadline ~started ~now ~path e] is the error of a poll
       whose request failed with [e]: {!constructor-Poll_timeout} if no
       response came ({!constructor-Transport}, such as the timeout that
@@ -655,7 +743,12 @@ module Poll : sig
   end
 
   val next :
-    ?deadline:float -> backoff -> started:float -> now:float -> attempt:int -> [ `Sleep of float | `Timeout of float ]
+    ?deadline:float ->
+    backoff ->
+    started:float ->
+    now:float ->
+    attempt:int ->
+    [ `Sleep of float | `Timeout of float ]
   (** After request number [attempt], whose answer said that the job is not
       done: [`Sleep d] to send it again after [d] seconds (no later than
       the deadline, so that the last request is made at the deadline), or
@@ -762,7 +855,12 @@ module Stream : sig
       they read the next piece of the body, which raises it then. *)
 
   val sse_json :
-    ?stop:string -> ?max_size:int -> ?too_long:(int -> exn) -> ?partial:[ `Give | `Fail ] -> 'a Jsont.t -> ('a, bool) t
+    ?stop:string ->
+    ?max_size:int ->
+    ?too_long:(int -> exn) ->
+    ?partial:[ `Give | `Fail ] ->
+    'a Jsont.t ->
+    ('a, bool) t
   (** [sse_json codec] is {!sse} with each event's data decoded with
       [codec]. An event whose data is empty or blank, which a lone
       [data:] line makes, is skipped. Data that does not decode raises
@@ -772,7 +870,8 @@ module Stream : sig
       of its own, can decode its events to a variant, and raise from
       [on_item] or from its result when the error comes. *)
 
-  val json_lines : ?max_size:int -> ?too_long:(int -> exn) -> 'a Jsont.t -> ('a, unit) t
+  val json_lines :
+    ?max_size:int -> ?too_long:(int -> exn) -> 'a Jsont.t -> ('a, unit) t
   (** [json_lines codec] cuts the body into lines, each decoded with
       [codec], as JSON Lines: a line may end with LF or CRLF, blank lines
       are skipped, and the last line need not end with a newline. A line
@@ -834,7 +933,11 @@ module Redirect : sig
       credentials. *)
 
   val next :
-    ?credentials:string list -> http_request -> status:int -> headers:(string * string) list -> http_request option
+    ?credentials:string list ->
+    http_request ->
+    status:int ->
+    headers:(string * string) list ->
+    http_request option
   (** [next r ~status ~headers] is the request that a response to [r]
       redirects to, or [None] if the response is not a redirect.
 
@@ -876,15 +979,23 @@ end
     waiting does not count in the timeout. *)
 module Pacing : sig
   type t = {
-    max_concurrent : int option;  (** The most requests in flight at once, or [None] for no limit. *)
-    max_concurrent_mutations : int option;  (** The most mutations in flight at once, or [None] for no limit. *)
-    mutation_interval : float;  (** The least time between the starts of two mutations, in seconds, or 0. *)
+    max_concurrent : int option;
+        (** The most requests in flight at once, or [None] for no limit. *)
+    max_concurrent_mutations : int option;
+        (** The most mutations in flight at once, or [None] for no limit. *)
+    mutation_interval : float;
+        (** The least time between the starts of two mutations, in seconds, or 0. *)
   }
 
   val none : t
   (** No limit. *)
 
-  val make : ?max_concurrent:int -> ?max_concurrent_mutations:int -> ?mutation_interval:float -> unit -> t
+  val make :
+    ?max_concurrent:int ->
+    ?max_concurrent_mutations:int ->
+    ?mutation_interval:float ->
+    unit ->
+    t
   (** [make ()] paces requests with the limits given, and no other.
       Raises [Invalid_argument] if a count is less than 1 or the interval
       is negative. *)
@@ -962,7 +1073,11 @@ module Cache : sig
   val prepare :
     t option ->
     http_request ->
-    http_request * (status:int -> headers:(string * string) list -> string -> (int * (string * string) list * string) * bool)
+    http_request
+    * (status:int ->
+      headers:(string * string) list ->
+      string ->
+      (int * (string * string) list * string) * bool)
   (** [prepare cache r] is the request to send, with the conditional
       headers when the cache has an answer, and a function that takes the
       response. That function stores what it may, and gives the response
@@ -992,14 +1107,25 @@ module Log : sig
             (** The response's rate-limit headers and request ids
                 ({!rate_limit_headers}), for example to slow down when
                 [x-ratelimit-remaining] runs low. *)
-        cached : bool;  (** Whether the response is a 304 answered from the client's cache ({!Cache}). *)
+        cached : bool;
+            (** Whether the response is a 304 answered from the client's cache ({!Cache}). *)
       }  (** A response received. *)
-    | Retry of { meth : string; url : string; attempt : int; delay : float; error : error }
-        (** A failed attempt, retried after [delay] seconds. *)
+    | Retry of {
+        meth : string;
+        url : string;
+        attempt : int;
+        delay : float;
+        error : error;
+      }  (** A failed attempt, retried after [delay] seconds. *)
     | Failure of { meth : string; url : string; attempt : int; error : error }
         (** A failure, after the last attempt. *)
-    | Redirect of { meth : string; url : string; attempt : int; status : int; location : string }
-        (** A redirect followed, to [location], an absolute URL. *)
+    | Redirect of {
+        meth : string;
+        url : string;
+        attempt : int;
+        status : int;
+        location : string;
+      }  (** A redirect followed, to [location], an absolute URL. *)
 
   val pp : Format.formatter -> event -> unit
   (** Prints an event on one line, for people. *)
@@ -1009,14 +1135,21 @@ module Log : sig
       default ["openapi"]. *)
 
   val from_env :
-    ?var:string -> ?name:string -> ?getenv:(string -> string option) -> unit -> (event -> unit) option
+    ?var:string ->
+    ?name:string ->
+    ?getenv:(string -> string option) ->
+    unit ->
+    (event -> unit) option
   (** [from_env ()] is the logger that an environment variable asks for,
       [OPENAPI_LOG] or [var]. With [debug], it prints every event on stderr
       ({!to_stderr}); with [info], only retries and failures. Otherwise,
       there is no logger. [getenv] reads the variable, by default with
       [Sys.getenv_opt]. *)
 
-  val resolver : (unit -> (event -> unit) option) -> (event -> unit) option -> (event -> unit) option
+  val resolver :
+    (unit -> (event -> unit) option) ->
+    (event -> unit) option ->
+    (event -> unit) option
   (** [resolver from_env] is a function that returns the logger it is
       given, and without one, the logger [from_env ()] gives. That logger
       is computed once, by the first call without a logger. *)
@@ -1050,7 +1183,8 @@ module Log : sig
   (** [map_url f e] is the event [e] with [f] applied to its URLs, a
       redirect's [location] included. *)
 
-  val redacting : string list -> (event -> unit) option -> (event -> unit) option
+  val redacting :
+    string list -> (event -> unit) option -> (event -> unit) option
   (** [redacting names log] is the logger [log], receiving events whose
       URLs are redacted ({!redact_url}), also when [names] is empty. *)
 end
@@ -1064,14 +1198,22 @@ module Config : sig
         (** A base URL for every request, which overrides the operations'
             own, [op.base_url]. Without it, a request goes to its
             operation's base URL, or else to the API's ({!API.base_url}). *)
-    timeout : float;  (** The timeout of each attempt, in seconds. The default is 60 s. *)
+    timeout : float;
+        (** The timeout of each attempt, in seconds. The default is 60 s. *)
     retry : Retry.t;  (** The retry policy, by default {!Retry.default}. *)
     log : (Log.event -> unit) option;
-    user_agent : string option;  (** An application's name and version, put before the library's in the [User-Agent], such as ["my-app/1.2"]. *)
+    user_agent : string option;
+        (** An application's name and version, put before the library's in the [User-Agent], such as ["my-app/1.2"]. *)
   }
 
   val make :
-    ?base_url:string -> ?timeout:float -> ?retry:Retry.t -> ?log:(Log.event -> unit) -> ?user_agent:string -> auth -> t
+    ?base_url:string ->
+    ?timeout:float ->
+    ?retry:Retry.t ->
+    ?log:(Log.event -> unit) ->
+    ?user_agent:string ->
+    auth ->
+    t
   (** [make auth] is the settings with the credentials [auth] and the
       values given. *)
 end
@@ -1178,7 +1320,8 @@ module Stream_reader (M : IO) : sig
       - [before ()], called by each {!next} that would read, is a failure
         to give instead, such as the call's deadline that has passed. *)
 
-  val of_result : ?on_fail:(exn -> exn) -> ?before:(unit -> exn option) -> 'r -> ('i, 'r) t
+  val of_result :
+    ?on_fail:(exn -> exn) -> ?before:(unit -> exn option) -> 'r -> ('i, 'r) t
   (** [of_result r] is a reader with no items and the result [r], for a
       response decoded whole. *)
 
@@ -1221,7 +1364,11 @@ module Stream_reader (M : IO) : sig
     retry:Retry.t ->
     sleep:(float -> unit M.t) ->
     now:(unit -> float) ->
-    attempt:(attempt:int -> time_left:float option -> ((unit -> string option M.t) -> 'b M.t) -> 'b M.t) ->
+    attempt:
+      (attempt:int ->
+      time_left:float option ->
+      ((unit -> string option M.t) -> 'b M.t) ->
+      'b M.t) ->
     (unit -> ('i, 'r) Stream.t) ->
     (('i, 'r) t -> 'b M.t) ->
     'b M.t
@@ -1382,7 +1529,8 @@ end
       end
     ]} *)
 module Env_api (Config : sig
-  val name : string  (** The prefix of the variables, such as ["GITHUB"]. *)
+  val name : string
+  (** The prefix of the variables, such as ["GITHUB"]. *)
 
   val base_url : string option
   (** The API's default base URL. *)
@@ -1394,7 +1542,8 @@ module Env_api (Config : sig
 
   val headers : (string * string) list
   (** The API's default headers ({!API.headers}). *)
-end) : API [@@warning "-67"]
+end) : API
+[@@warning "-67"]
 
 module Default_api : API
 (** The default API, which the runner modules use: credentials from
@@ -1406,7 +1555,8 @@ module Default_api : API
 (* The request with the headers of a credentials provider, which replace
    its headers of the same names but those named in [keep] (a call's).
    Raises [Invalid_argument] if a header is invalid. *)
-val add_credentials : keep:string list -> (string * string) list -> http_request -> http_request
+val add_credentials :
+  keep:string list -> (string * string) list -> http_request -> http_request
 
 (* The retry and redirect loop of the runners: attempts made by [once]
    (after [pace]), retried as {!Retry.decide} says, redirects followed
@@ -1436,7 +1586,8 @@ end) : sig
   val run :
     ?cache:Cache.t ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?provider:(?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
+    ?provider:
+      (?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
     ?keep:string list ->
     ?mutation:bool ->
     ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
@@ -1454,8 +1605,13 @@ end) : sig
     (attempt:int ->
     time_left:float option ->
     response:(status:int -> headers:(string * string) list -> unit) ->
-    received:(status:int -> headers:(string * string) list -> string -> int * (string * string) list * string) ->
-    redirect:(status:int -> headers:(string * string) list -> http_request option) ->
+    received:
+      (status:int ->
+      headers:(string * string) list ->
+      string ->
+      int * (string * string) list * string) ->
+    redirect:
+      (status:int -> headers:(string * string) list -> http_request option) ->
     http_request ->
     'a outcome M.t) ->
     'a M.t

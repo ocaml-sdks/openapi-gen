@@ -46,7 +46,10 @@ let resolve s =
         if c <> final_backslash then Buffer.add_char b c
         else (
           Buffer.add_char b '\\';
-          if i + 1 < n then match s.[i + 1] with '{' | '}' | '[' | ']' | '@' -> Buffer.add_char b ' ' | _ -> ()))
+          if i + 1 < n then
+            match s.[i + 1] with
+            | '{' | '}' | '[' | ']' | '@' -> Buffer.add_char b ' '
+            | _ -> ()))
       s;
     Buffer.contents b
 
@@ -92,15 +95,18 @@ let code_span s =
   Buffer.add_char b '[';
   String.iteri
     (fun i c ->
-      if (c = '[' || c = ']') && (unbalanced_close.(i) || unbalanced_open.(i) || after_backslash i) then
-        Buffer.add_char b '\\';
+      if
+        (c = '[' || c = ']')
+        && (unbalanced_close.(i) || unbalanced_open.(i) || after_backslash i)
+      then Buffer.add_char b '\\';
       Buffer.add_char b c)
     s;
   if n > 0 && s.[n - 1] = '\\' then Buffer.add_char b ' ';
   Buffer.add_char b ']';
   Buffer.contents b
 
-let is_blank s = String.for_all (function ' ' | '\n' | '\t' | '\r' -> true | _ -> false) s
+let is_blank s =
+  String.for_all (function ' ' | '\n' | '\t' | '\r' -> true | _ -> false) s
 
 (* Verbatim block: pick a delimiter not occurring in the text. *)
 let code_block lines =
@@ -128,7 +134,10 @@ type ctx = {
 
 let url_safe url =
   url <> ""
-  && not (String.exists (function '}' | ' ' | '\t' | '\n' | '\r' -> true | _ -> false) url)
+  && not
+       (String.exists
+          (function '}' | ' ' | '\t' | '\n' | '\r' -> true | _ -> false)
+          url)
 
 let rec inline ctx b (i : Inline.t) =
   match i with
@@ -136,7 +145,8 @@ let rec inline ctx b (i : Inline.t) =
   | Inline.Inlines (l, _) -> List.iter (inline ctx b) l
   | Inline.Break (br, _) -> (
       match Inline.Break.type' br with `Soft | `Hard -> Buffer.add_char b ' ')
-  | Inline.Code_span (c, _) -> Buffer.add_string b (code_span (Inline.Code_span.code c))
+  | Inline.Code_span (c, _) ->
+      Buffer.add_string b (code_span (Inline.Code_span.code c))
   | Inline.Emphasis (e, _) -> wrap ctx b "{e " (Inline.Emphasis.inline e)
   | Inline.Strong_emphasis (e, _) -> wrap ctx b "{b " (Inline.Emphasis.inline e)
   | Inline.Link (l, _) | Inline.Image (l, _) -> link ctx b l
@@ -149,9 +159,13 @@ let rec inline ctx b (i : Inline.t) =
         buf_add_escaped b url;
         Buffer.add_char b '}')
   | Inline.Raw_html (lines, _) ->
-      List.iter (fun l -> buf_add_escaped b (Block_line.tight_to_string l)) lines
-  | Inline.Ext_strikethrough (s, _) -> inline ctx b (Inline.Strikethrough.inline s)
-  | Inline.Ext_math_span (m, _) -> Buffer.add_string b (code_span (Inline.Math_span.tex m))
+      List.iter
+        (fun l -> buf_add_escaped b (Block_line.tight_to_string l))
+        lines
+  | Inline.Ext_strikethrough (s, _) ->
+      inline ctx b (Inline.Strikethrough.inline s)
+  | Inline.Ext_math_span (m, _) ->
+      Buffer.add_string b (code_span (Inline.Math_span.tex m))
   | _ -> ()
 
 and wrap ctx b opening i =
@@ -170,7 +184,8 @@ and link ctx b l =
     | `Inline (ld, _) -> Option.map fst (Link_definition.dest ld)
     | `Ref _ -> (
         match Inline.Link.reference_definition ctx.defs l with
-        | Some (Link_definition.Def (ld, _)) -> Option.map fst (Link_definition.dest ld)
+        | Some (Link_definition.Def (ld, _)) ->
+            Option.map fst (Link_definition.dest ld)
         | _ -> None)
   in
   let page_ref =
@@ -205,7 +220,9 @@ let rec block ctx (bl : Block.t) : string list =
       else
         (* Avoid odoc shorthand list markers at the start of a paragraph. *)
         let s =
-          if String.length s >= 2 && (s.[0] = '-' || s.[0] = '+') && s.[1] = ' ' then "\\" ^ s else s
+          if String.length s >= 2 && (s.[0] = '-' || s.[0] = '+') && s.[1] = ' '
+          then "\\" ^ s
+          else s
         in
         [ s ]
   | Block.Heading (h, _) -> (
@@ -213,23 +230,34 @@ let rec block ctx (bl : Block.t) : string list =
       if s = "" then []
       else
         match ctx.page with
-        | Some _ -> [ Printf.sprintf "{%d %s}" (min 5 (Block.Heading.level h - 1)) s ]
+        | Some _ ->
+            [ Printf.sprintf "{%d %s}" (min 5 (Block.Heading.level h - 1)) s ]
         | None -> [ "{b " ^ s ^ "}" ])
   | Block.Thematic_break _ -> []
-  | Block.Code_block (c, _) when ctx.page <> None && Block.Code_block.language_of_info_string (Option.value ~default:("", Meta.none) (Block.Code_block.info_string c) |> fst) |> Option.map fst = Some "ocaml" ->
+  | Block.Code_block (c, _)
+    when ctx.page <> None
+         && Block.Code_block.language_of_info_string
+              (Option.value ~default:("", Meta.none)
+                 (Block.Code_block.info_string c)
+              |> fst)
+            |> Option.map fst = Some "ocaml" ->
       let lines = List.map Block_line.to_string (Block.Code_block.code c) in
       let body = String.concat "\n" lines in
       let has_close =
         let m = String.length body in
-        let rec go i = i + 2 <= m && ((body.[i] = ']' && body.[i + 1] = '}') || go (i + 1)) in
+        let rec go i =
+          i + 2 <= m && ((body.[i] = ']' && body.[i + 1] = '}') || go (i + 1))
+        in
         go 0
       in
-      if has_close then [ code_block lines ] else [ "{@ocaml[\n" ^ body ^ "\n]}" ]
+      if has_close then [ code_block lines ]
+      else [ "{@ocaml[\n" ^ body ^ "\n]}" ]
   | Block.Code_block (c, _) | Block.Ext_math_block (c, _) ->
       [ code_block (List.map Block_line.to_string (Block.Code_block.code c)) ]
   | Block.Html_block (lines, _) ->
       let b = Buffer.create 64 in
-      buf_add_escaped b (String.concat " " (List.map Block_line.to_string lines));
+      buf_add_escaped b
+        (String.concat " " (List.map Block_line.to_string lines));
       let s = String.trim (Buffer.contents b) in
       if s = "" then [] else [ s ]
   | Block.Block_quote (q, _) -> (
@@ -241,31 +269,51 @@ let rec block ctx (bl : Block.t) : string list =
               (fun (kind, label) ->
                 let marker = "\\[!" ^ kind ^ "\\]" in
                 if String.starts_with ~prefix:marker first then
-                  Some ("{b " ^ label ^ ":} " ^ String.trim (String.sub first (String.length marker) (String.length first - String.length marker)))
+                  Some
+                    ("{b " ^ label ^ ":} "
+                    ^ String.trim
+                        (String.sub first (String.length marker)
+                           (String.length first - String.length marker)))
                 else None)
-              [ ("NOTE", "Note"); ("TIP", "Tip"); ("IMPORTANT", "Important"); ("WARNING", "Warning"); ("CAUTION", "Caution") ]
+              [
+                ("NOTE", "Note");
+                ("TIP", "Tip");
+                ("IMPORTANT", "Important");
+                ("WARNING", "Warning");
+                ("CAUTION", "Caution");
+              ]
           in
           match alert with Some a -> a :: rest | None -> first :: rest)
       | [] -> [])
   | Block.List (l, _) ->
       let tag =
-        match Block.List'.type' l with `Unordered _ -> "{ul" | `Ordered _ -> "{ol"
+        match Block.List'.type' l with
+        | `Unordered _ -> "{ul"
+        | `Ordered _ -> "{ol"
       in
       let items =
         List.map
           (fun (it, _) ->
-            "{- " ^ String.concat "\n\n" (block ctx (Block.List_item.block it)) ^ "}")
+            "{- "
+            ^ String.concat "\n\n" (block ctx (Block.List_item.block it))
+            ^ "}")
           (Block.List'.items l)
       in
       [ tag ^ "\n" ^ String.concat "\n" items ^ "}" ]
   | Block.Ext_table (t, _) when ctx.page <> None ->
-      let cells cs = "| " ^ String.concat " | " (List.map (fun (i, _) -> inline_to_string ctx i) cs) ^ " |" in
+      let cells cs =
+        "| "
+        ^ String.concat " | "
+            (List.map (fun (i, _) -> inline_to_string ctx i) cs)
+        ^ " |"
+      in
       let rows =
         List.map
           (fun (((row, _) : Block.Table.row node), _) ->
             match row with
             | `Data cs | `Header cs -> cells cs
-            | `Sep seps -> "|" ^ String.concat "|" (List.map (fun _ -> "---") seps) ^ "|")
+            | `Sep seps ->
+                "|" ^ String.concat "|" (List.map (fun _ -> "---") seps) ^ "|")
           (Block.Table.rows t)
       in
       [ "{t\n" ^ String.concat "\n" rows ^ "\n}" ]
@@ -309,7 +357,9 @@ let comment_safe s =
   let n = String.length s in
   let is_quoted_open i =
     let rec skip_id j =
-      if j < n && ((s.[j] >= 'a' && s.[j] <= 'z') || s.[j] = '_') then skip_id (j + 1) else j
+      if j < n && ((s.[j] >= 'a' && s.[j] <= 'z') || s.[j] = '_') then
+        skip_id (j + 1)
+      else j
     in
     let j = skip_id (i + 1) in
     j < n && s.[j] = '|'
@@ -317,9 +367,9 @@ let comment_safe s =
   let rec go i =
     i >= n - 1
     || (match (s.[i], s.[i + 1]) with
-        | '(', '*' | '*', ')' -> false
-        | '{', _ when is_quoted_open i -> false
-        | _ -> true)
+         | '(', '*' | '*', ')' -> false
+         | '{', _ when is_quoted_open i -> false
+         | _ -> true)
        && go (i + 1)
   in
   (* Quotes close the strings they open, a backslash escaping a character in
@@ -332,7 +382,12 @@ let comment_safe s =
       | '\\' when in_string -> strings (i + 2) in_string
       | _ -> strings (i + 1) in_string
   in
-  let contains sub = try ignore (Str.search_forward (Str.regexp_string sub) s 0); true with Not_found -> false in
+  let contains sub =
+    try
+      ignore (Str.search_forward (Str.regexp_string sub) s 0);
+      true
+    with Not_found -> false
+  in
   strings 0 false
   && (not (contains "'\"'" || contains "'\\\"'"))
   && go 0

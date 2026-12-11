@@ -1,0 +1,3 @@
+# Fixtures of openapi-gen-diff: two versions of a generated library.
+test/gen-diff/old/**
+test/gen-diff/new/**

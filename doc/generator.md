@@ -210,7 +210,12 @@ The specification says more about each one, and the types follow:
 
 <!-- $MDX file=json_examples.ml,part=note -->
 ```ocaml
-let note = { (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with body = Some None }
+let note =
+  {
+    (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with
+    body = Some None;
+  }
+
 let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 ```
 
@@ -812,10 +817,13 @@ of lists of objects.
 ```ocaml
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 
-let load file = Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
+let load file =
+  Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
 
 let generate_group ~spec ~group ~module_name =
-  let ir = Normalise.run ~strip_area:false ~profile ~spec ~group ~prefix:"" () in
+  let ir =
+    Normalise.run ~strip_area:false ~profile ~spec ~group ~prefix:"" ()
+  in
   let mli, ml = Emit.generate ~profile ~title:group ~group ir in
   write (module_name ^ ".mli") mli;
   write (module_name ^ ".ml") ml

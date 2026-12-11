@@ -3,10 +3,18 @@
     [openapi-lwt-cohttp] and [openapi-lwt-js]. A program links one of
     them. *)
 
-type response = { status : int; headers : (string * string) list; body : string }
+type response = {
+  status : int;
+  headers : (string * string) list;
+  body : string;
+}
 (** A response: its status, headers and body. *)
 
-val send : ?idempotent:bool -> ?decode:bool -> Openapi_runner.http_request -> (response, string) result Lwt.t
+val send :
+  ?idempotent:bool ->
+  ?decode:bool ->
+  Openapi_runner.http_request ->
+  (response, string) result Lwt.t
 (** [send r] sends the request [r], or returns [Error] with a message when
     no response came. [idempotent] says whether [r] may be sent twice, as
     the runner decides ({!Openapi_runner.Retry.prepare}). By default, that
@@ -30,7 +38,6 @@ val now : unit -> float
 
 (** {1 Streaming} *)
 
-(** A response whose body is streamed. *)
 type stream_response = {
   s_status : int;
   s_headers : (string * string) list;
@@ -41,6 +48,7 @@ type stream_response = {
           [chunks] may then end or fail, so a caller that aborts must not
           trust what it reads afterwards. *)
 }
+(** A response whose body is streamed. *)
 
 val send_stream :
   ?idempotent:bool ->

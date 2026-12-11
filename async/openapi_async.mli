@@ -102,7 +102,10 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     'a Openapi_runtime.op ->
@@ -158,7 +161,10 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     ?min_timeout:float ->
@@ -203,7 +209,10 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     ?count_pauses:bool ->
@@ -264,7 +273,10 @@ module type CALLS = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     ?count_pauses:bool ->
@@ -312,7 +324,10 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('acc -> ('r, 'i) page -> 'acc Deferred.t) ->
@@ -332,7 +347,10 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('r, 'i) page Openapi_runtime.op ->
@@ -348,7 +366,10 @@ module type PAGES = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     client ->
     ('r, 'i) page Openapi_runtime.op ->
@@ -372,9 +393,12 @@ module type S = sig
       or a rate limit. *)
 
   type retry = Openapi_runner.Retry.t = {
-    max_retries : int;  (** How many times a request is retried after the first attempt. *)
-    initial_delay : float;  (** The delay before the first retry with backoff, in seconds. *)
-    max_delay : float;  (** The longest delay between two attempts with backoff, in seconds. *)
+    max_retries : int;
+        (** How many times a request is retried after the first attempt. *)
+    initial_delay : float;
+        (** The delay before the first retry with backoff, in seconds. *)
+    max_delay : float;
+        (** The longest delay between two attempts with backoff, in seconds. *)
     max_retry_after : float;
         (** The longest wait the runner accepts, in seconds, for a delay
             the server asks for or for the minimum delay after a rate
@@ -425,7 +449,10 @@ module type S = sig
     (** A client: credentials and settings, its own pacing, and maybe a
         response cache. *)
 
-    type credentials = ?rejected:(string * string) list -> unit -> (string * string) list Deferred.t
+    type credentials =
+      ?rejected:(string * string) list ->
+      unit ->
+      (string * string) list Deferred.t
     (** A {b credentials provider}: a function that gives the headers that
         carry a client's credentials, such as
         [[("Authorization", "Bearer " ^ token)]], for credentials that
@@ -543,7 +570,12 @@ module type S = sig
         environment, pass [~getenv], a function that reads the
         variables. *)
 
-    val of_config : ?cache:Openapi_runner.Cache.t -> ?headers:(string * string) list -> ?credentials:credentials -> Openapi_runner.Config.t -> t
+    val of_config :
+      ?cache:Openapi_runner.Cache.t ->
+      ?headers:(string * string) list ->
+      ?credentials:credentials ->
+      Openapi_runner.Config.t ->
+      t
     (** [of_config config] is a client with these settings. *)
 
     val config : t -> Openapi_runner.Config.t
@@ -591,7 +623,10 @@ module type S = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     Client.t ->
     'a Openapi_runtime.op ->
@@ -608,8 +643,11 @@ module type S = sig
 
       {!Openapi_runtime.next_page} gives the request for the next page. *)
 
-  include PAGES with type client := Client.t and type ('r, 'i) page := 'i Openapi_runtime.page
   (** @inline *)
+  include
+    PAGES
+      with type client := Client.t
+       and type ('r, 'i) page := 'i Openapi_runtime.page
 
   (** {1 Streaming}
 
@@ -632,7 +670,10 @@ module type S = sig
     ?headers:(string * string) list ->
     ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+    ?verdict:
+      (Openapi_runner.error ->
+      Openapi_runner.Retry.verdict ->
+      Openapi_runner.Retry.verdict) ->
     ?credentials:bool ->
     ?deadline:float ->
     Client.t ->
@@ -709,10 +750,14 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      'a Deferred.t;  (** {!val-run} *)
+      'a Deferred.t;
+        (** {!val-run} *)
     exchange :
       'a.
       ?timeout:float ->
@@ -722,10 +767,14 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.op ->
-      Openapi_runtime.raw Deferred.t;  (** {!val-exchange} *)
+      Openapi_runtime.raw Deferred.t;
+        (** {!val-exchange} *)
     fold_pages :
       'a 'acc.
       ?timeout:float ->
@@ -735,12 +784,16 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ('acc -> 'a Openapi_runtime.page -> 'acc Deferred.t) ->
       'acc ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'acc Deferred.t;  (** {!val-fold_pages} *)
+      'acc Deferred.t;
+        (** {!val-fold_pages} *)
     all :
       'a.
       ?timeout:float ->
@@ -750,10 +803,14 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      'a list Deferred.t;  (** {!val-all} *)
+      'a list Deferred.t;
+        (** {!val-all} *)
     items :
       'a.
       ?timeout:float ->
@@ -763,10 +820,14 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       'a Openapi_runtime.page Openapi_runtime.op ->
-      ('a, exn) result Pipe.Reader.t;  (** {!val-items} *)
+      ('a, exn) result Pipe.Reader.t;
+        (** {!val-items} *)
     download :
       'a.
       ?timeout:float ->
@@ -776,11 +837,15 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       'a Openapi_runtime.op ->
-      download Deferred.t;  (** {!val-download} *)
+      download Deferred.t;
+        (** {!val-download} *)
     poll :
       'a 'b.
       ?timeout:float ->
@@ -790,7 +855,10 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       ?min_timeout:float ->
@@ -798,7 +866,8 @@ module type S = sig
       ?first:'a ->
       ('a -> 'b option) ->
       'a Openapi_runtime.op ->
-      'b Deferred.t;  (** {!val-poll} *)
+      'b Deferred.t;
+        (** {!val-poll} *)
     stream_with :
       'a 'i 'r.
       ?timeout:float ->
@@ -808,7 +877,10 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       ?count_pauses:bool ->
@@ -816,7 +888,8 @@ module type S = sig
       ?whole:('a -> 'r) ->
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->
-      'r Deferred.t;  (** {!val-stream_with} *)
+      'r Deferred.t;
+        (** {!val-stream_with} *)
     with_stream :
       'a 'i 'r 'b.
       ?timeout:float ->
@@ -826,7 +899,10 @@ module type S = sig
       ?headers:(string * string) list ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:(Openapi_runner.error -> Openapi_runner.Retry.verdict -> Openapi_runner.Retry.verdict) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
       ?credentials:bool ->
       ?deadline:float ->
       ?count_pauses:bool ->
@@ -834,7 +910,8 @@ module type S = sig
       (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
       'a Openapi_runtime.op ->
       (('i, 'r) reader -> 'b Deferred.t) ->
-      'b Deferred.t;  (** {!val-with_stream} *)
+      'b Deferred.t;
+        (** {!val-with_stream} *)
     upload :
       'a.
       ?timeout:float ->
@@ -845,7 +922,8 @@ module type S = sig
       ?credentials:bool ->
       string Pipe.Reader.t ->
       'a Openapi_runtime.op ->
-      'a Deferred.t;  (** {!val-upload} *)
+      'a Deferred.t;
+        (** {!val-upload} *)
   }
   (** The functions of a runner, bound to a client. *)
 
@@ -861,12 +939,14 @@ module type S = sig
   (** Async's deferreds. [fail e] raises [e] to the current monitor, and
       [catch] uses [Monitor.try_with ~extract_exn:true]. *)
 
-  module Runner : Openapi_runner.RUNNER with module Io = Io and type client = Client.t
   (** The runner as {!Openapi_runner.RUNNER}: its [run] gives an [Error]
       result instead of raising {!Error}. *)
+  module Runner :
+    Openapi_runner.RUNNER with module Io = Io and type client = Client.t
 end
 
-module Make (Api : Openapi_runner.API) : S [@@warning "-67"]
 (** [Make (Api)] is the runner for an API, from its [Api] module. *)
+module Make (Api : Openapi_runner.API) : S
+[@@warning "-67"]
 
 include S with type download := download

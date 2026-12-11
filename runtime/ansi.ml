@@ -9,10 +9,12 @@ let plain s =
   let n = String.length s in
   let rec go i =
     if i < n then
-      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then
+      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then (
         let j = ref (i + 2) in
-        while !j < n && not (s.[!j] >= '@' && s.[!j] <= '~') do incr j done;
-        go (!j + 1)
+        while !j < n && not (s.[!j] >= '@' && s.[!j] <= '~') do
+          incr j
+        done;
+        go (!j + 1))
       else (
         Buffer.add_char b s.[i];
         go (i + 1))
@@ -26,8 +28,15 @@ let json_error ((context, _, kind) : Jsont.Error.t) =
   let path =
     String.concat ""
       (List.map
-         (fun (_, (i : Jsont.Path.index)) -> match i with Mem (n, _) -> "." ^ n | Nth (k, _) -> Printf.sprintf "[%d]" k)
+         (fun (_, (i : Jsont.Path.index)) ->
+           match i with
+           | Mem (n, _) -> "." ^ n
+           | Nth (k, _) -> Printf.sprintf "[%d]" k)
          context)
   in
-  let msg = String.map (function '\n' -> ' ' | c -> c) (plain (Jsont.Error.kind_to_string kind)) in
+  let msg =
+    String.map
+      (function '\n' -> ' ' | c -> c)
+      (plain (Jsont.Error.kind_to_string kind))
+  in
   if path = "" then msg else Printf.sprintf "%s (at %s)" msg path

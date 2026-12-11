@@ -25,7 +25,12 @@ type error =
 exception Error of error
 (** Raised by this runtime's runners: {!Error}, {!exception-Error}. *)
 
-val classify : now:float -> status:int -> headers:(string * string) list -> string -> Retry.verdict
+val classify :
+  now:float ->
+  status:int ->
+  headers:(string * string) list ->
+  string ->
+  Retry.verdict
 (** {!Retry.val-classify}, for its API. *)
 
 module type RUNNER = sig

@@ -13,11 +13,15 @@ let () =
   let op =
     M.create
       ~body:
-        (M.Create_message_params.make ~model:"claude-haiku-5-5" ~max_tokens:64 ~stream:true
+        (M.Create_message_params.make ~model:"claude-haiku-5-5" ~max_tokens:64
+           ~stream:true
            ~messages:
              [
                M.Input_message_union.make
-                 ~role:(User (M.User_input_message.make ~content:(String "Say hello in five words.") ()))
+                 ~role:
+                   (User
+                      (M.User_input_message.make
+                         ~content:(String "Say hello in five words.") ()))
                  ();
              ]
            ())
@@ -31,13 +35,15 @@ let () =
     | Error err -> Printf.printf "%-20s decode error: %s\n" name err
     | Ok ev -> (
         match ev.type_ with
-        | Message_start s -> Printf.printf "%-20s %s (%s)\n" name s.message.id s.message.model
+        | Message_start s ->
+            Printf.printf "%-20s %s (%s)\n" name s.message.id s.message.model
         | Content_block_delta { delta = { type_ = Text_delta t }; _ } ->
             Buffer.add_string text t.text;
             Printf.printf "%-20s %S\n" name t.text
         | Message_delta d ->
             Printf.printf "%-20s stop_reason %s, %d output tokens\n" name
-              (Option.fold ~none:"null" ~some:M.Stop_reason.to_string d.delta.stop_reason)
+              (Option.fold ~none:"null" ~some:M.Stop_reason.to_string
+                 d.delta.stop_reason)
               d.usage.output_tokens
         | Other _ -> Printf.printf "%-20s (not in the union)\n" name
         | _ -> Printf.printf "%-20s\n" name)
@@ -48,8 +54,17 @@ let () =
          let* d = Anthropic.download client op in
          Printf.printf "HTTP %d, %s\n" d.status
            (Option.value ~default:"?"
-              (List.find_map (fun (k, v) -> if String.lowercase_ascii k = "content-type" then Some v else None) d.headers));
-         let* () = Lwt_stream.iter (fun chunk -> List.iter on_event (Openapi_runtime.Sse.feed p chunk)) d.body in
+              (List.find_map
+                 (fun (k, v) ->
+                   if String.lowercase_ascii k = "content-type" then Some v
+                   else None)
+                 d.headers));
+         let* () =
+           Lwt_stream.iter
+             (fun chunk ->
+               List.iter on_event (Openapi_runtime.Sse.feed p chunk))
+             d.body
+         in
          List.iter on_event (Openapi_runtime.Sse.finish p);
          Printf.printf "text: %S\n" (Buffer.contents text);
          Lwt.return_unit)

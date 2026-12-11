@@ -156,7 +156,14 @@ val load_string : string -> (string, string) result
 
 (**/**)
 
-type outcome = Ignored | Redirect of (Openapi_oauth2.code, Openapi_oauth2.error) result
+type outcome =
+  | Ignored
+  | Redirect of (Openapi_oauth2.code, Openapi_oauth2.error) result
 
-val handle : Openapi_oauth2.session -> port:int -> path:string -> string -> outcome * string
+val handle :
+  Openapi_oauth2.session ->
+  port:int ->
+  path:string ->
+  string ->
+  outcome * string
 (* What to do with a request's head, and the response to send. *)

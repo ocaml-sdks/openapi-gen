@@ -19,15 +19,26 @@ let () =
 
 let contains s sub =
   let n = String.length sub in
-  let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+  let rec go i =
+    i + n <= String.length s && (String.sub s i n = sub || go (i + 1))
+  in
   go 0
 
 let () =
   at_exit (fun () ->
-      match List.filter (fun m -> contains m "Bearer unused" || contains m {|"hits"|}) !logged with
+      match
+        List.filter
+          (fun m -> contains m "Bearer unused" || contains m {|"hits"|})
+          !logged
+      with
       | [] -> ()
       | m :: _ ->
-          Printf.eprintf "a log message carries the token or a response body: %s\n%!" m;
+          Printf.eprintf
+            "a log message carries the token or a response body: %s\n%!" m;
           exit 1)
 
-let () = print_string (Lwt_main.run (Check.run ~now:Unix.gettimeofday ~sleep:Lwt_unix.sleep ~base_url:Sys.argv.(1)))
+let () =
+  print_string
+    (Lwt_main.run
+       (Check.run ~now:Unix.gettimeofday ~sleep:Lwt_unix.sleep
+          ~base_url:Sys.argv.(1)))

@@ -4,12 +4,18 @@
 
 let write file s =
   match s with
-  | Ok s -> Out_channel.with_open_bin file (fun oc -> output_string oc (s ^ "\n"))
+  | Ok s ->
+      Out_channel.with_open_bin file (fun oc -> output_string oc (s ^ "\n"))
   | Error e -> failwith e
 
 [@@@part "note"]
 
-let note = { (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with body = Some None }
+let note =
+  {
+    (Notes_api.Note.make ~title:"Shopping" ~colour:Yellow ()) with
+    body = Some None;
+  }
+
 let note_json = Jsont_bytesrw.encode_string Notes_api.Note.jsont note
 
 [@@@part "patch"]

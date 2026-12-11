@@ -41,7 +41,10 @@ let error_message = function
 
 let parse_header line =
   match String.index_opt line ':' with
-  | Some i -> Some (String.trim (String.sub line 0 i), String.trim (String.sub line (i + 1) (String.length line - i - 1)))
+  | Some i ->
+      Some
+        ( String.trim (String.sub line 0 i),
+          String.trim (String.sub line (i + 1) (String.length line - i - 1)) )
   | None -> None
 
 let parse_status_code line =
@@ -55,7 +58,9 @@ let has_header name headers =
   List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
 
 (* Methods that may be sent twice (RFC 9110, 9.2.2). *)
-let idempotent_method = function "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" -> true | _ -> false
+let idempotent_method = function
+  | "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS" -> true
+  | _ -> false
 
 (* What the event loop gives for the next chunk of a request body. *)
 type chunk = Chunk of string | End | Failed
@@ -109,7 +114,12 @@ struct
     mutable blocked : bool;  (** Paused for want of acknowledgements. *)
   }
 
-  and command = Add of transfer | Cancel of transfer | Resume of transfer | Upload of transfer * chunk | Stop
+  and command =
+    | Add of transfer
+    | Cancel of transfer
+    | Resume of transfer
+    | Upload of transfer * chunk
+    | Stop
 
   and worker = {
     pid : int;
@@ -137,7 +147,10 @@ struct
       Mutex.unlock w.lock_w;
       if wake then
         try ignore (Unix.single_write w.wake_w (Bytes.make 1 '!') 0 1)
-        with Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
+        with
+        | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _)
+        ->
+          ()
     end
 
   (* The rest runs in the worker, but [start] and [abort]. *)
@@ -150,7 +163,8 @@ struct
     | jobs ->
         w.outbox <- [];
         let jobs = List.rev jobs in
-        Loop.post (fun () -> List.iter (fun f -> try f () with e -> Loop.error e) jobs)
+        Loop.post (fun () ->
+            List.iter (fun f -> try f () with e -> Loop.error e) jobs)
 
   let aborted_message = Curl.strerror Curl.CURLE_ABORTED_BY_CALLBACK
 
@@ -177,7 +191,10 @@ struct
 
   (* Tell libcurl the pause state of [t] (both directions at once). *)
   let set_pause t =
-    let dirs = (if t.send_paused then [ Curl.PAUSE_SEND ] else []) @ if t.recv_paused then [ Curl.PAUSE_RECV ] else [] in
+    let dirs =
+      (if t.send_paused then [ Curl.PAUSE_SEND ] else [])
+      @ if t.recv_paused then [ Curl.PAUSE_RECV ] else []
+    in
     try Curl.pause t.easy dirs with e -> kill t (error_message e)
 
   let resume_recv t =
@@ -217,7 +234,10 @@ struct
                    body fails, as with the other backends. *)
                 match u.length with
                 | Some l when u.taken > l ->
-                    t.failure <- Some (Printf.sprintf "upload body longer than its length (%d bytes)" l);
+                    t.failure <-
+                      Some
+                        (Printf.sprintf
+                           "upload body longer than its length (%d bytes)" l);
                     u.failed <- true
                 | _ -> ())
             | End -> (
@@ -226,7 +246,10 @@ struct
                    timeout. *)
                 match u.length with
                 | Some l when u.taken < l ->
-                    t.failure <- Some (Printf.sprintf "upload body shorter than its length (%d bytes)" l);
+                    t.failure <-
+                      Some
+                        (Printf.sprintf
+                           "upload body shorter than its length (%d bytes)" l);
                     u.failed <- true
                 | _ -> u.eof <- true)
             | Failed -> u.failed <- true);
@@ -260,7 +283,12 @@ struct
         | Some t ->
             Hashtbl.remove w.active easy;
             if code = Curl.CURLE_OK then finish t (Ok ())
-            else finish t (Error (match t.failure with Some m -> m | None -> Curl.strerror code))
+            else
+              finish t
+                (Error
+                   (match t.failure with
+                   | Some m -> m
+                   | None -> Curl.strerror code))
         | None -> ());
         reap w
 
@@ -280,14 +308,17 @@ struct
          (* The multi handle failed: fail every transfer rather than leave
             them hanging. *)
          let msg = error_message e in
-         List.iter (fun t -> kill t msg) (Hashtbl.fold (fun _ t l -> t :: l) w.active []);
+         List.iter
+           (fun t -> kill t msg)
+           (Hashtbl.fold (fun _ t l -> t :: l) w.active []);
          Thread.delay 0.05);
       flush w
     done
 
   let create_worker () =
     let mt = Curl.Multi.create () in
-    Curl.Multi.setopt mt (Curl.Multi.CURLMOPT_PIPELINING [ Curl.Multi.PIPE_MULTIPLEX ]);
+    Curl.Multi.setopt mt
+      (Curl.Multi.CURLMOPT_PIPELINING [ Curl.Multi.PIPE_MULTIPLEX ]);
     Curl.Multi.setopt mt (Curl.Multi.CURLMOPT_MAXCONNECTS max_idle_connections);
     let wake_r, wake_w = Unix.pipe ~cloexec:true () in
     Unix.set_nonblock wake_r;
@@ -345,7 +376,8 @@ struct
      runner's notion, Openapi_runner.Retry.prepare: by its method, the
      caller's or operation's say, an idempotency key, or rules that retry
      every method); by default, whether its method is idempotent. *)
-  let start ?upload ?idempotent ?(decode = false) ~on_head ~on_data ~on_done (r : Openapi_runner.http_request) =
+  let start ?upload ?idempotent ?(decode = false) ~on_head ~on_data ~on_done
+      (r : Openapi_runner.http_request) =
     let w = worker () in
     let easy = Curl.init () in
     let t =
@@ -356,7 +388,16 @@ struct
         upload =
           Option.map
             (fun (length, pull) ->
-              { length; pull; pending = ""; off = 0; taken = 0; eof = false; failed = false; requested = false })
+              {
+                length;
+                pull;
+                pending = "";
+                off = 0;
+                taken = 0;
+                eof = false;
+                failed = false;
+                requested = false;
+              })
             upload;
         on_head;
         on_done;
@@ -406,15 +447,21 @@ struct
          reused afterwards). So does a streamed body, which libcurl could
          not send again (no rewinding a stream: "Send failed since
          rewinding of the data stream failed"). *)
-      let idempotent = match idempotent with Some b -> b | None -> idempotent_method r.meth in
+      let idempotent =
+        match idempotent with Some b -> b | None -> idempotent_method r.meth
+      in
       if upload <> None || not idempotent then Curl.set_freshconnect easy true;
       (* A GET with a body stays a GET (set_postfields would make it a POST). *)
-      (match (r.meth, r.body) with "GET", None -> () | m, _ -> Curl.set_customrequest easy m);
+      (match (r.meth, r.body) with
+      | "GET", None -> ()
+      | m, _ -> Curl.set_customrequest easy m);
       let headers = List.map format_header r.headers in
       (match (t.upload, r.body) with
       | Some u, _ ->
           Curl.set_upload easy true;
-          Option.iter (fun n -> Curl.set_infilesizelarge easy (Int64.of_int n)) u.length;
+          Option.iter
+            (fun n -> Curl.set_infilesizelarge easy (Int64.of_int n))
+            u.length;
           Curl.set_readfunction2 easy (fun n ->
               if Atomic.get t.cancelled || u.failed then Curl.Abort
               else if u.off < String.length u.pending then begin
@@ -432,14 +479,18 @@ struct
                 t.send_paused <- true;
                 Curl.Pause
               end);
-          Curl.set_httpheader easy (if u.length = None then "Transfer-Encoding: chunked" :: headers else headers)
+          Curl.set_httpheader easy
+            (if u.length = None then "Transfer-Encoding: chunked" :: headers
+             else headers)
       | None, Some b ->
           Curl.set_postfields easy b;
           Curl.set_postfieldsize easy (String.length b);
           Curl.set_httpheader easy headers
       | None, None ->
           let headers =
-            if (r.meth = "POST" || r.meth = "PUT" || r.meth = "PATCH") && not (has_header "content-length" r.headers)
+            if
+              (r.meth = "POST" || r.meth = "PUT" || r.meth = "PATCH")
+              && not (has_header "content-length" r.headers)
             then "Content-Length: 0" :: headers
             else headers
           in
@@ -454,13 +505,14 @@ struct
             t.headers <- [];
             t.status <- parse_status_code l
           end
-          else if l = "" then begin
-            if t.status >= 200 && Curl.get_responsecode easy >= 200 then begin
+          else if l = "" then
+            begin if t.status >= 200 && Curl.get_responsecode easy >= 200 then begin
               let head = (t.status, List.rev t.headers) in
               emit w (fun () -> on_head head)
             end
-          end
-          else Option.iter (fun h -> t.headers <- h :: t.headers) (parse_header l);
+            end
+          else
+            Option.iter (fun h -> t.headers <- h :: t.headers) (parse_header l);
           String.length line);
       (* A chunk handed back with [Pause] comes again on resuming. *)
       Curl.set_writefunction2 easy (fun data ->
@@ -493,5 +545,6 @@ struct
 
   (* Stop [t] now (from the event loop); [on_done] then gets an error,
      unless it has already run. Idempotent. *)
-  let abort t = if not (Atomic.exchange t.cancelled true) then submit t.worker (Cancel t)
+  let abort t =
+    if not (Atomic.exchange t.cancelled true) then submit t.worker (Cancel t)
 end

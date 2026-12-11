@@ -2,6 +2,7 @@
    OpenAPI 3.1), components named with RFC 6901 and percent escapes, an
    x-zero-default member, and a form with named fields. *)
 module P = Gen_test_review.Pets
+
 module R = struct
   include Openapi_runtime
   include Openapi_runner
@@ -16,12 +17,29 @@ let () =
   in
   get {|{"name":"Rex"}|};
   get "null";
-  let owner = { (P.Owner_record.make ~count:0 ~pct:(P.Pct_name.make ~x:1 ()) ()) with pet = Some None } in
-  Printf.printf "owner: %s\n" (Result.get_ok (Jsont_bytesrw.encode_string P.Owner_record.jsont owner));
-  (match R.decode_json P.Owner_record.jsont {|{"count":null,"pets":[null,{"name":"Fido"}]}|} with
+  let owner =
+    {
+      (P.Owner_record.make ~count:0 ~pct:(P.Pct_name.make ~x:1 ()) ()) with
+      pet = Some None;
+    }
+  in
+  Printf.printf "owner: %s\n"
+    (Result.get_ok (Jsont_bytesrw.encode_string P.Owner_record.jsont owner));
+  (match
+     R.decode_json P.Owner_record.jsont
+       {|{"count":null,"pets":[null,{"name":"Fido"}]}|}
+   with
   | Ok o ->
       Printf.printf "decoded: count %d, pets [%s]\n" o.count
-        (String.concat "; " (List.map (function Some (p : P.Pet.t) -> p.name | None -> "null") (Option.value ~default:[] o.pets)))
+        (String.concat "; "
+           (List.map
+              (function Some (p : P.Pet.t) -> p.name | None -> "null")
+              (Option.value ~default:[] o.pets)))
   | Error e -> print_endline e);
-  let r = R.to_http ~base_url:"https://x" ~auth:(R.Headers []) (P.tag ~id:"1" ~body:(P.Tag_body.make ~note:"n" ~files:[ ("a", "1"); ("b", "2") ] ()) ()) in
+  let r =
+    R.to_http ~base_url:"https://x" ~auth:(R.Headers [])
+      (P.tag ~id:"1"
+         ~body:(P.Tag_body.make ~note:"n" ~files:[ ("a", "1"); ("b", "2") ] ())
+         ())
+  in
   Printf.printf "tag: %s\n" (Option.value ~default:"" r.body)

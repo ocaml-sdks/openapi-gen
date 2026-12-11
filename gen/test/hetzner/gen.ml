@@ -29,7 +29,10 @@ let write f s = Out_channel.with_open_bin f (fun oc -> output_string oc s)
 
 let () =
   let spec = Library.prepare (Yojson.Safe.from_file Sys.argv.(1)) in
-  let ir = Normalise.run ~strip_area:false ~profile ~spec ~group:"Servers" ~prefix:"" () in
+  let ir =
+    Normalise.run ~strip_area:false ~profile ~spec ~group:"Servers" ~prefix:""
+      ()
+  in
   let mli, ml = Emit.generate ~profile ~title:"servers" ~group:"Servers" ir in
   write "servers.mli" mli;
   write "servers.ml" ml;

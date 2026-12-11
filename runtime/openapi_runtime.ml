@@ -10,7 +10,8 @@ let rng () = Compat.get rng_key
 let check_header_value ~what v =
   String.iter
     (function
-      | '\r' | '\n' | '\000' -> invalid_arg (what ^ ": header value contains CR, LF or NUL")
+      | '\r' | '\n' | '\000' ->
+          invalid_arg (what ^ ": header value contains CR, LF or NUL")
       | _ -> ())
     v
 
@@ -20,7 +21,8 @@ let check_header_name ~what k =
     (fun c ->
       let code = Char.code c in
       if code <= 32 || code >= 127 || c = ':' then
-        invalid_arg (Printf.sprintf "%s: invalid character in header name %S" what k))
+        invalid_arg
+          (Printf.sprintf "%s: invalid character in header name %S" what k))
     k
 
 module Tagged = struct
@@ -30,7 +32,6 @@ module Tagged = struct
      strict LIFO order, and a single domain-local stack lets [protect]
      restore depth on any error without knowing which unions ran. *)
   let tags : string Stack.t Compat.key = Compat.new_key Stack.create
-
   let create ~name = { name }
   let push s = Stack.push s (Compat.get tags)
   let pop () = Option.value ~default:"" (Stack.pop_opt (Compat.get tags))
@@ -70,14 +71,17 @@ module Tagged = struct
     let tag = pop () in
     match j with
     | Jsont.Object (mems, meta) ->
-        Jsont.Object (((t.name, Jsont.Meta.none), Jsont.Json.string tag) :: mems, meta)
+        Jsont.Object
+          (((t.name, Jsont.Meta.none), Jsont.Json.string tag) :: mems, meta)
     | j -> j
 
   let encode_other t (j : Jsont.json) =
     match j with
     | Jsont.Object (mems, meta) ->
         let tag, rest = List.partition (fun ((n, _), _) -> n = t.name) mems in
-        (match tag with (_, Jsont.String (s, _)) :: _ -> push s | _ -> push "");
+        (match tag with
+        | (_, Jsont.String (s, _)) :: _ -> push s
+        | _ -> push "");
         Jsont.Object (rest, meta)
     | j ->
         push "";
@@ -85,7 +89,11 @@ module Tagged = struct
 end
 
 module Multipart = struct
-  type file = { filename : string option; content_type : string option; data : string }
+  type file = {
+    filename : string option;
+    content_type : string option;
+    data : string;
+  }
 
   let file ?filename ?content_type data = { filename; content_type; data }
 
@@ -95,10 +103,13 @@ module Multipart = struct
 
   let json name t v =
     match Tagged.protect (fun () -> Jsont_bytesrw.encode_string' t v) with
-    | Ok data -> (name, { filename = None; content_type = Some "application/json"; data })
-    | Error e -> invalid_arg ("Openapi_runtime.Multipart.json: " ^ Ansi.json_error e)
+    | Ok data ->
+        (name, { filename = None; content_type = Some "application/json"; data })
+    | Error e ->
+        invalid_arg ("Openapi_runtime.Multipart.json: " ^ Ansi.json_error e)
 
-  let by_filename name f = ((match f.filename with Some n -> n | None -> name), f)
+  let by_filename name f =
+    ((match f.filename with Some n -> n | None -> name), f)
 
   let contains ~sub s =
     let n = String.length sub and m = String.length s in
@@ -143,16 +154,23 @@ module Multipart = struct
   let encode parts =
     List.iter
       (fun (_, f) ->
-        Option.iter (check_header_value ~what:"Openapi_runtime.Multipart.encode") f.content_type)
+        Option.iter
+          (check_header_value ~what:"Openapi_runtime.Multipart.encode")
+          f.content_type)
       parts;
     let boundary = boundary parts in
     let b = Buffer.create 1024 in
     List.iter
       (fun (name, f) ->
-        Printf.bprintf b "--%s\r\nContent-Disposition: form-data; name=%s" boundary (quote name);
-        Option.iter (fun n -> Printf.bprintf b "; filename=%s" (quote n)) f.filename;
+        Printf.bprintf b "--%s\r\nContent-Disposition: form-data; name=%s"
+          boundary (quote name);
+        Option.iter
+          (fun n -> Printf.bprintf b "; filename=%s" (quote n))
+          f.filename;
         Buffer.add_string b "\r\n";
-        Option.iter (fun ct -> Printf.bprintf b "Content-Type: %s\r\n" ct) f.content_type;
+        Option.iter
+          (fun ct -> Printf.bprintf b "Content-Type: %s\r\n" ct)
+          f.content_type;
         Buffer.add_string b "\r\n";
         Buffer.add_string b f.data;
         Buffer.add_string b "\r\n")
@@ -166,6 +184,7 @@ type body =
   | Raw_body of { content_type : string; data : string }
   | Multipart_body of Multipart.part list
   | Form_body of (string * string) list
+
 type raw = { status : int; headers : (string * string) list; body : string }
 
 type page_info = {
@@ -195,7 +214,13 @@ type paging = {
   backward : (string * string) option;
 }
 
-let default_paging = { cursor_param = Some "cursor"; page_param = Some "page"; offset_param = None; backward = None }
+let default_paging =
+  {
+    cursor_param = Some "cursor";
+    page_param = Some "page";
+    offset_param = None;
+    backward = None;
+  }
 
 type 'a op = {
   meth : meth;
@@ -210,19 +235,33 @@ type 'a op = {
   mutation : bool option;
 }
 
-let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body ?(paging = default_paging) ?idempotent ?mutation ~response
-    () =
-  { meth; base_url; path; query; headers; body; response; paging; idempotent; mutation }
+let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body
+    ?(paging = default_paging) ?idempotent ?mutation ~response () =
+  {
+    meth;
+    base_url;
+    path;
+    query;
+    headers;
+    body;
+    response;
+    paging;
+    idempotent;
+    mutation;
+  }
 
 let request_base_url ?override ~default (op : _ op) =
-  match (override, op.base_url) with Some b, _ | None, Some b -> Some b | None, None -> default
+  match (override, op.base_url) with
+  | Some b, _ | None, Some b -> Some b
+  | None, None -> default
 
 let percent_encode ~slash s =
   let b = Buffer.create (String.length s) in
   String.iter
     (fun c ->
       match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char b c
+      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' ->
+          Buffer.add_char b c
       | '/' when slash -> Buffer.add_char b '/'
       | c -> Printf.bprintf b "%%%02X" (Char.code c))
     s;
@@ -233,21 +272,28 @@ let percent_encode ~slash s =
    and the Eio backend would send them raw, for the server to resolve. A
    parameter could otherwise climb out of its place in the template. *)
 let check_dot_segment ~what seg =
-  if seg = "." || seg = ".." then invalid_arg (Printf.sprintf "%s: %S is not a valid path segment" what seg)
+  if seg = "." || seg = ".." then
+    invalid_arg (Printf.sprintf "%s: %S is not a valid path segment" what seg)
 
 let path_segment s =
   check_dot_segment ~what:"Openapi_runtime.path_segment" s;
   percent_encode ~slash:false s
+
 (* RFC 3986's pchar and '/' kept, everything else ('%' too) encoded: as
    Google's Go client (Pub/Sub takes "%2B" literally). *)
 let path_reserved s =
-  List.iter (check_dot_segment ~what:"Openapi_runtime.path_reserved") (String.split_on_char '/' s);
+  List.iter
+    (check_dot_segment ~what:"Openapi_runtime.path_reserved")
+    (String.split_on_char '/' s);
   let b = Buffer.create (String.length s) in
   String.iter
     (fun c ->
       match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ','
-      | ';' | '=' | ':' | '@' | '/' ->
+      | 'A' .. 'Z'
+      | 'a' .. 'z'
+      | '0' .. '9'
+      | '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+'
+      | ',' | ';' | '=' | ':' | '@' | '/' ->
           Buffer.add_char b c
       | c -> Printf.bprintf b "%%%02X" (Char.code c))
     s;
@@ -256,14 +302,20 @@ let path_reserved s =
 (* Only the unreserved characters and '/' kept: Firestore reads '+' as a
    space and a final ":verb" as a method, and "%2B", "%3A" as '+', ':'. *)
 let path_strict s =
-  List.iter (check_dot_segment ~what:"Openapi_runtime.path_strict") (String.split_on_char '/' s);
+  List.iter
+    (check_dot_segment ~what:"Openapi_runtime.path_strict")
+    (String.split_on_char '/' s);
   percent_encode ~slash:true s
 
 module Query = struct
   let opt name f = function None -> [] | Some v -> [ (name, f v) ]
   let list name f l = List.map (fun v -> (name, f v)) l
   let opt_list name f = function None -> [] | Some l -> list name f l
-  let csv name f = function [] -> [] | l -> [ (name, String.concat "," (List.map f l)) ]
+
+  let csv name f = function
+    | [] -> []
+    | l -> [ (name, String.concat "," (List.map f l)) ]
+
   let opt_csv name f = function None -> [] | Some l -> csv name f l
 
   let float f =
@@ -279,7 +331,11 @@ module Query = struct
   (* deepObject: name[key]=v for object members, name[i]=v for array
      elements, recursively; null as an empty value. *)
   let deep name t v =
-    let j = match Tagged.protect (fun () -> Jsont.Json.encode' t v) with Ok j -> j | Error e -> invalid_arg (Ansi.json_error e) in
+    let j =
+      match Tagged.protect (fun () -> Jsont.Json.encode' t v) with
+      | Ok j -> j
+      | Error e -> invalid_arg (Ansi.json_error e)
+    in
     let rec go name (j : Jsont.json) acc =
       match j with
       | Jsont.Null _ -> (name, "") :: acc
@@ -287,8 +343,15 @@ module Query = struct
       | Jsont.Number (f, _) -> (name, float f) :: acc
       | Jsont.String (s, _) -> (name, s) :: acc
       | Jsont.Array (l, _) ->
-          List.fold_left (fun (i, acc) v -> (i + 1, go (Printf.sprintf "%s[%d]" name i) v acc)) (0, acc) l |> snd
-      | Jsont.Object (m, _) -> List.fold_left (fun acc ((k, _), v) -> go (Printf.sprintf "%s[%s]" name k) v acc) acc m
+          List.fold_left
+            (fun (i, acc) v ->
+              (i + 1, go (Printf.sprintf "%s[%d]" name i) v acc))
+            (0, acc) l
+          |> snd
+      | Jsont.Object (m, _) ->
+          List.fold_left
+            (fun acc ((k, _), v) -> go (Printf.sprintf "%s[%s]" name k) v acc)
+            acc m
     in
     List.rev (go name j [])
 
@@ -301,11 +364,12 @@ let lenient zero t =
     ~enc:Option.some (Jsont.option t)
 
 let plain = Ansi.plain
-
 let json_error = Ansi.json_error
 
 let decode_json codec s =
-  match Tagged.protect (fun () -> Jsont_bytesrw.decode_string' ~locs:false codec s) with
+  match
+    Tagged.protect (fun () -> Jsont_bytesrw.decode_string' ~locs:false codec s)
+  with
   | Ok v -> Ok v
   | Error e -> Error (json_error e)
 
@@ -314,10 +378,16 @@ let default_value codec json = Result.to_option (decode_json codec json)
 let default_exn codec json =
   match decode_json codec json with
   | Ok v -> v
-  | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.default_exn: the default %s does not decode: %s" json e)
+  | Error e ->
+      invalid_arg
+        (Printf.sprintf
+           "Openapi_runtime.default_exn: the default %s does not decode: %s"
+           json e)
 
 let nullable t =
-  Jsont.map ~kind:"nullable" ~dec:Option.some ~enc:(function Some v -> v | None -> None) (Jsont.option t)
+  Jsont.map ~kind:"nullable" ~dec:Option.some
+    ~enc:(function Some v -> v | None -> None)
+    (Jsont.option t)
 
 (* JSON merge patches (RFC 7396), built by the generated [patch]
    constructors and [patch_of] functions: JSON objects. *)
@@ -327,7 +397,10 @@ module Patch = struct
   let encode name c v =
     match Tagged.protect (fun () -> Jsont.Json.encode' c v) with
     | Ok j -> j
-    | Error e -> invalid_arg (Printf.sprintf "Openapi_runtime.Patch: %s: %s" name (Ansi.json_error e))
+    | Error e ->
+        invalid_arg
+          (Printf.sprintf "Openapi_runtime.Patch: %s: %s" name
+             (Ansi.json_error e))
 
   let value name c = function
     | None -> None
@@ -343,11 +416,17 @@ module Patch = struct
             Jsont.Json.object'
               (List.map
                  (fun (k, v) ->
-                   (Jsont.Json.name k, match v with None -> Jsont.Json.null () | Some v -> encode (name ^ "." ^ k) c v))
+                   ( Jsont.Json.name k,
+                     match v with
+                     | None -> Jsont.Json.null ()
+                     | Some v -> encode (name ^ "." ^ k) c v ))
                  (String_map.bindings m)) )
 
   let make members =
-    Jsont.Json.object' (List.filter_map (Option.map (fun (n, v) -> (Jsont.Json.name n, v))) members)
+    Jsont.Json.object'
+      (List.filter_map
+         (Option.map (fun (n, v) -> (Jsont.Json.name n, v)))
+         members)
 
   (* RFC 7396's patch generation: members equal in both left out, those
      [a] lacks null, two objects diffed member by member, anything else
@@ -355,18 +434,25 @@ module Patch = struct
   let rec diff_json (b : Jsont.json) (a : Jsont.json) =
     match (b, a) with
     | Object (bm, _), Object (am, meta) ->
-        let find n ms = List.find_map (fun ((n', _), v) -> if n' = n then Some v else None) ms in
+        let find n ms =
+          List.find_map (fun ((n', _), v) -> if n' = n then Some v else None) ms
+        in
         let changed =
           List.filter_map
             (fun (((n, _) as name), av) ->
               match find n bm with
               | Some bv when Jsont.Json.equal bv av -> None
-              | Some (Object _ as bv) when (match av with Object _ -> true | _ -> false) -> Some (name, diff_json bv av)
+              | Some (Object _ as bv)
+                when match av with Object _ -> true | _ -> false ->
+                  Some (name, diff_json bv av)
               | _ -> Some (name, av))
             am
         and removed =
           List.filter_map
-            (fun ((n, _), _) -> if find n am = None then Some (Jsont.Json.name n, Jsont.Json.null ()) else None)
+            (fun ((n, _), _) ->
+              if find n am = None then
+                Some (Jsont.Json.name n, Jsont.Json.null ())
+              else None)
             bm
         in
         Jsont.Object (changed @ removed, meta)
@@ -382,7 +468,13 @@ module Patch = struct
               (fun ((n, nm), v) ->
                 if List.mem [ n ] paths then None
                 else
-                  let sub = List.filter_map (function k :: (_ :: _ as rest) when k = n -> Some rest | _ -> None) paths in
+                  let sub =
+                    List.filter_map
+                      (function
+                        | k :: (_ :: _ as rest) when k = n -> Some rest
+                        | _ -> None)
+                      paths
+                  in
                   if sub = [] then Some ((n, nm), v)
                   else
                     match (v, drop sub v) with
@@ -396,10 +488,14 @@ module Patch = struct
     let obj what v =
       match encode what c v with
       | Object _ as j -> j
-      | _ -> invalid_arg ("Openapi_runtime.Patch.diff: " ^ what ^ " is not an object")
+      | _ ->
+          invalid_arg
+            ("Openapi_runtime.Patch.diff: " ^ what ^ " is not an object")
     in
     let a = obj "after" after in
-    let d = match before with None -> a | Some b -> diff_json (obj "before" b) a in
+    let d =
+      match before with None -> a | Some b -> diff_json (obj "before" b) a
+    in
     if omit = [] then d else drop omit d
 end
 
@@ -407,7 +503,6 @@ end
 let int64_string = Integers.int64_string
 let uint64_to_string = Integers.uint64_to_string
 let uint64_string = Integers.uint64_string
-
 let b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 let base64_encode s =
@@ -418,7 +513,8 @@ let base64_encode s =
     if i < n then (
       let x = (get i lsl 16) lor (get (i + 1) lsl 8) lor get (i + 2) in
       for k = 0 to 3 do
-        Buffer.add_char b (if i + k - 1 < n then b64.[(x lsr (18 - (6 * k))) land 63] else '=')
+        Buffer.add_char b
+          (if i + k - 1 < n then b64.[(x lsr (18 - (6 * k))) land 63] else '=')
       done;
       go (i + 3))
   in
@@ -451,7 +547,7 @@ let base64_decode s =
           if !pad > 2 then fail "Invalid base64: more than two '='"
       | c ->
           if !pad > 0 then fail "Invalid base64: '=' before the end";
-          acc := ((!acc lsl 6) lor value c) land 0xffffff;
+          acc := (!acc lsl 6) lor value c land 0xffffff;
           bits := !bits + 6;
           incr chars;
           if !bits >= 8 then (
@@ -459,11 +555,12 @@ let base64_decode s =
             Buffer.add_char b (Char.chr ((!acc lsr !bits) land 0xff))))
     s;
   if !chars mod 4 = 1 then fail "Invalid base64: a last group of one character";
-  if !pad > 0 && (!chars + !pad) mod 4 <> 0 then fail "Invalid base64: padding that does not complete the last group";
+  if !pad > 0 && (!chars + !pad) mod 4 <> 0 then
+    fail "Invalid base64: padding that does not complete the last group";
   Buffer.contents b
 
-let base64 = Jsont.map ~kind:"base64" ~dec:base64_decode ~enc:base64_encode Jsont.string
-
+let base64 =
+  Jsont.map ~kind:"base64" ~dec:base64_decode ~enc:base64_encode Jsont.string
 
 let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 
@@ -494,37 +591,59 @@ let parse_query q =
       if kv = "" then None
       else
         match String.index_opt kv '=' with
-        | Some k -> Some (pct_decode (String.sub kv 0 k), pct_decode (String.sub kv (k + 1) (String.length kv - k - 1)))
+        | Some k ->
+            Some
+              ( pct_decode (String.sub kv 0 k),
+                pct_decode (String.sub kv (k + 1) (String.length kv - k - 1)) )
         | None -> Some (pct_decode kv, ""))
     (String.split_on_char '&' q)
 
 (* The next page, by what the response says and what the operation
    accepts: a cursor, a page number, or an offset. *)
-let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false) ?url_param item =
+let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false)
+    ?url_param item =
   let dec (j : Jsont.json) =
     let mem_of j k =
-      match j with Jsont.Object (ms, _) -> List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms | _ -> None
+      match j with
+      | Jsont.Object (ms, _) ->
+          List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms
+      | _ -> None
     in
     let mem = mem_of j in
-    let raw_items = match mem items with Some (Jsont.Array (l, _)) -> l | _ -> [] in
+    let raw_items =
+      match mem items with Some (Jsont.Array (l, _)) -> l | _ -> []
+    in
     let list =
       match mem items with
       | None | Some (Jsont.Null _) -> []
-      | Some l -> ( match Jsont.Json.decode' (Jsont.list item) l with Ok v -> v | Error e -> raise (Jsont.Error e))
+      | Some l -> (
+          match Jsont.Json.decode' (Jsont.list item) l with
+          | Ok v -> v
+          | Error e -> raise (Jsont.Error e))
     in
     (* [more]: a member of the page. *)
-    let more = match Option.bind more mem with Some (Jsont.Bool (false, _)) -> false | _ -> true in
+    let more =
+      match Option.bind more mem with
+      | Some (Jsont.Bool (false, _)) -> false
+      | _ -> true
+    in
     (* The cursor: a member of the page, of an object in it ([next_in]),
        or of its last item. *)
     let mem k =
-      if in_last_item then match List.rev raw_items with last :: _ -> mem_of last k | [] -> None
+      if in_last_item then
+        match List.rev raw_items with last :: _ -> mem_of last k | [] -> None
       else
-        let rec down j = function [] -> mem_of j k | m :: rest -> Option.bind (mem_of j m) (fun j -> down j rest) in
+        let rec down j = function
+          | [] -> mem_of j k
+          | m :: rest -> Option.bind (mem_of j m) (fun j -> down j rest)
+        in
         down j next_in
     in
     (match j with
     | Jsont.Object _ | Jsont.Null _ -> ()
-    | _ -> Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S" items);
+    | _ ->
+        Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S"
+          items);
     (* A string or integer cursor (a page token or number). *)
     let cursor =
       match mem next with
@@ -535,18 +654,31 @@ let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false) ?
               (* The URL of the next page: its parameter [param]. *)
               match String.index_opt s '?' with
               | Some i -> (
-                  match List.assoc_opt param (parse_query (String.sub s (i + 1) (String.length s - i - 1))) with
+                  match
+                    List.assoc_opt param
+                      (parse_query
+                         (String.sub s (i + 1) (String.length s - i - 1)))
+                  with
                   | Some c when c <> "" -> Some c
                   | _ -> None)
               | None -> None))
-      | Some (Jsont.Number (f, _)) when more && Float.is_integer f -> Some (Printf.sprintf "%.0f" f)
+      | Some (Jsont.Number (f, _)) when more && Float.is_integer f ->
+          Some (Printf.sprintf "%.0f" f)
       | _ -> None
     in
     {
       items = list;
       info =
         Some
-          { page = None; per_page = None; count = Some (List.length list); total_count = None; total_pages = None; cursor; raw = j };
+          {
+            page = None;
+            per_page = None;
+            count = Some (List.length list);
+            total_count = None;
+            total_pages = None;
+            cursor;
+            raw = j;
+          };
     }
   in
   let enc p =
@@ -554,7 +686,8 @@ let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false) ?
     | Some { raw; _ } -> raw
     | None -> (
         match Jsont.Json.encode' (Jsont.list item) p.items with
-        | Ok l -> Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
+        | Ok l ->
+            Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
         | Error e -> raise (Jsont.Error e))
   in
   Jsont.map ~kind:"list page" ~dec ~enc Jsont.json
@@ -567,73 +700,114 @@ let next_page : type a. a page op -> a page -> a page op option =
       let query = parse_query q in
       if query = [] then None else Some { op with query }
   | Link_page _, _ -> None
-  | _ ->
-  match p.info with
-  | None -> None
-  | Some info when (match op.paging.backward with Some (param, _) -> List.mem_assoc param op.query | None -> false) -> (
-      (* Backward: [info.cursor] says whether there are more pages; the next
+  | _ -> (
+      match p.info with
+      | None -> None
+      | Some info
+        when match op.paging.backward with
+             | Some (param, _) -> List.mem_assoc param op.query
+             | None -> false -> (
+          (* Backward: [info.cursor] says whether there are more pages; the next
          one starts before this one's first item. *)
-      let param, member = Option.get op.paging.backward in
-      let first =
-        match info.raw with
-        | Jsont.Object (m, _) -> (
-            match List.find_map (fun ((n, _), v) -> if n = member then Some v else None) m with
-            | Some (Jsont.String (s, _)) when s <> "" -> Some s
-            | _ -> None)
-        | _ -> None
-      in
-      match (info.cursor, first) with
-      | Some _, Some first ->
-          Some { op with query = set_query param first op.query }
-      | _ -> None)
-  | Some info -> (
-      let n_items = List.length p.items in
-      let next_cursor =
-        match (op.paging.cursor_param, info.cursor) with
-        | Some param, Some c -> Some (param, c)
-        | _ -> None
-      in
-      (* A page number: more pages by the totals, or (no totals) a full
-         page. *)
-      let more_pages =
-        match info with
-        | { page = Some n; total_pages = Some t; _ } -> Some (n < t)
-        | { page = Some n; per_page = Some pp; total_count = Some tc; _ } when pp > 0 -> Some (n * pp < tc)
-        | { page = Some _; per_page = Some pp; _ } when pp > 0 -> Some (n_items > 0 && n_items >= pp)
-        | _ -> None
-      in
-      let total name =
-        match info.raw with
-        | Jsont.Object (m, _) -> (
-            match List.find_map (fun ((n, _), v) -> if n = name then Some v else None) m with
-            | Some (Jsont.Number (f, _)) -> Some (Float.to_int f)
-            | _ -> None)
-        | _ -> None
-      in
-      match (next_cursor, op.paging, more_pages) with
-      | Some (param, c), _, _ -> Some { op with query = set_query param c op.query }
-      | None, { page_param = Some param; _ }, Some true ->
-          let n = Option.value info.page ~default:1 in
-          Some { op with query = set_query param (string_of_int (n + 1)) op.query }
-      | None, { offset_param = Some param; _ }, _ -> (
-          let offset = Option.value (Option.bind (List.assoc_opt param op.query) int_of_string_opt) ~default:0 in
-          let next = offset + n_items in
-          match (total "total", n_items) with
-          | Some t, _ when next < t && n_items > 0 -> Some { op with query = set_query param (string_of_int next) op.query }
+          let param, member = Option.get op.paging.backward in
+          let first =
+            match info.raw with
+            | Jsont.Object (m, _) -> (
+                match
+                  List.find_map
+                    (fun ((n, _), v) -> if n = member then Some v else None)
+                    m
+                with
+                | Some (Jsont.String (s, _)) when s <> "" -> Some s
+                | _ -> None)
+            | _ -> None
+          in
+          match (info.cursor, first) with
+          | Some _, Some first ->
+              Some { op with query = set_query param first op.query }
           | _ -> None)
-      | None, _, _ ->
-          (* More pages, but no way to ask for them in the query (e.g. a
+      | Some info -> (
+          let n_items = List.length p.items in
+          let next_cursor =
+            match (op.paging.cursor_param, info.cursor) with
+            | Some param, Some c -> Some (param, c)
+            | _ -> None
+          in
+          (* A page number: more pages by the totals, or (no totals) a full
+         page. *)
+          let more_pages =
+            match info with
+            | { page = Some n; total_pages = Some t; _ } -> Some (n < t)
+            | { page = Some n; per_page = Some pp; total_count = Some tc; _ }
+              when pp > 0 ->
+                Some (n * pp < tc)
+            | { page = Some _; per_page = Some pp; _ } when pp > 0 ->
+                Some (n_items > 0 && n_items >= pp)
+            | _ -> None
+          in
+          let total name =
+            match info.raw with
+            | Jsont.Object (m, _) -> (
+                match
+                  List.find_map
+                    (fun ((n, _), v) -> if n = name then Some v else None)
+                    m
+                with
+                | Some (Jsont.Number (f, _)) -> Some (Float.to_int f)
+                | _ -> None)
+            | _ -> None
+          in
+          match (next_cursor, op.paging, more_pages) with
+          | Some (param, c), _, _ ->
+              Some { op with query = set_query param c op.query }
+          | None, { page_param = Some param; _ }, Some true ->
+              let n = Option.value info.page ~default:1 in
+              Some
+                {
+                  op with
+                  query = set_query param (string_of_int (n + 1)) op.query;
+                }
+          | None, { offset_param = Some param; _ }, _ -> (
+              let offset =
+                Option.value
+                  (Option.bind
+                     (List.assoc_opt param op.query)
+                     int_of_string_opt)
+                  ~default:0
+              in
+              let next = offset + n_items in
+              match (total "total", n_items) with
+              | Some t, _ when next < t && n_items > 0 ->
+                  Some
+                    {
+                      op with
+                      query = set_query param (string_of_int next) op.query;
+                    }
+              | _ -> None)
+          | None, _, _ ->
+              (* More pages, but no way to ask for them in the query (e.g. a
              search paginated in its request body): say so, rather than
              stop at the first page or repeat it. *)
-          let cursor_left = info.cursor <> None && op.paging.cursor_param = None in
-          if cursor_left || (more_pages = Some true && op.paging.page_param = None) then
-            invalid_arg
-              (Printf.sprintf
-                 "Openapi_runtime.next_page: %s %s has more pages, which its query parameters cannot select (set \
-                  the page in the request instead)"
-                 (match op.meth with `GET -> "GET" | `POST -> "POST" | `PUT -> "PUT" | `PATCH -> "PATCH" | `DELETE -> "DELETE")
-                 op.path)
-          else None)
+              let cursor_left =
+                info.cursor <> None && op.paging.cursor_param = None
+              in
+              if
+                cursor_left
+                || (more_pages = Some true && op.paging.page_param = None)
+              then
+                invalid_arg
+                  (Printf.sprintf
+                     "Openapi_runtime.next_page: %s %s has more pages, which \
+                      its query parameters cannot select (set the page in the \
+                      request instead)"
+                     (match op.meth with
+                     | `GET -> "GET"
+                     | `POST -> "POST"
+                     | `PUT -> "PUT"
+                     | `PATCH -> "PATCH"
+                     | `DELETE -> "DELETE")
+                     op.path)
+              else None))
 
 module Untagged = struct
   type kind =
@@ -646,6 +820,7 @@ module Untagged = struct
     | Bool
     | Array
     | Any
+
   type 'a case = Case : kind * 'b Jsont.t * ('b -> 'a) -> 'a case
 
   let case kind codec f = Case (kind, codec, f)
@@ -656,30 +831,47 @@ module Untagged = struct
     | Jsont.Object (mems, _), Object (known, required) ->
         let names = List.map (fun ((n, _), _) -> n) mems in
         let has_required = List.for_all (fun r -> List.mem r names) required in
-        let overlap = List.length (List.filter (fun n -> List.mem n known) names) in
+        let overlap =
+          List.length (List.filter (fun n -> List.mem n known) names)
+        in
         let exact = has_required && overlap = List.length names in
-        Some ((if exact then 3000000 else if has_required then 2000000 else 0) + overlap)
+        Some
+          ((if exact then 3000000 else if has_required then 2000000 else 0)
+          + overlap)
     | Jsont.Object _, Any_object -> Some 1000000
-    | Jsont.String (s, _), Enum values -> if List.mem s values then Some 1000001 else None
-    | Jsont.Number (f, _), Integer -> if Float.is_integer f then Some 1000001 else None
-    | Jsont.String _, String | Jsont.Number _, Number | Jsont.Bool _, Bool | Jsont.Array _, Array -> Some 1000000
+    | Jsont.String (s, _), Enum values ->
+        if List.mem s values then Some 1000001 else None
+    | Jsont.Number (f, _), Integer ->
+        if Float.is_integer f then Some 1000001 else None
+    | Jsont.String _, String
+    | Jsont.Number _, Number
+    | Jsont.Bool _, Bool
+    | Jsont.Array _, Array ->
+        Some 1000000
     | _, Any -> Some 1
     | _ -> None
 
   let decode ~other cases j =
     let candidates =
-      List.stable_sort (fun (a, _) (b, _) -> compare b a)
-        (List.filter_map (fun c -> Option.map (fun s -> (s, c)) (score j c)) cases)
+      List.stable_sort
+        (fun (a, _) (b, _) -> compare b a)
+        (List.filter_map
+           (fun c -> Option.map (fun s -> (s, c)) (score j c))
+           cases)
     in
     let rec try_ = function
       | [] -> other j
       | (_, Case (_, codec, f)) :: rest -> (
-          match Tagged.protect (fun () -> Jsont.Json.decode codec j) with Ok v -> f v | Error _ -> try_ rest)
+          match Tagged.protect (fun () -> Jsont.Json.decode codec j) with
+          | Ok v -> f v
+          | Error _ -> try_ rest)
     in
     try_ candidates
 
   let encode codec v =
-    match Tagged.protect (fun () -> Jsont.Json.encode' codec v) with Ok j -> j | Error e -> invalid_arg (Ansi.json_error e)
+    match Tagged.protect (fun () -> Jsont.Json.encode' codec v) with
+    | Ok j -> j
+    | Error e -> invalid_arg (Ansi.json_error e)
 end
 
 (* Dates and times: see Dates. *)
@@ -707,7 +899,8 @@ module Sse = struct
   type parser = {
     line : Buffer.t;
     mutable data : string list;
-    mutable size : int;  (** the bytes of [data], with a newline after each line *)
+    mutable size : int;
+        (** the bytes of [data], with a newline after each line *)
     mutable event : string option;
     mutable id : string option;
     mutable pending_cr : bool;
@@ -716,14 +909,29 @@ module Sse = struct
 
   let pending p = p.size + Buffer.length p.line
 
-  let parser () = { line = Buffer.create 256; data = []; size = 0; event = None; id = None; pending_cr = false; started = false }
+  let parser () =
+    {
+      line = Buffer.create 256;
+      data = [];
+      size = 0;
+      event = None;
+      id = None;
+      pending_cr = false;
+      started = false;
+    }
 
   (* A blank line ends an event; one without data is dropped. *)
   let dispatch p out =
     let out =
       match p.data with
       | [] -> out
-      | lines -> { event = p.event; data = String.concat "\n" (List.rev lines); id = p.id } :: out
+      | lines ->
+          {
+            event = p.event;
+            data = String.concat "\n" (List.rev lines);
+            id = p.id;
+          }
+          :: out
     in
     p.data <- [];
     p.size <- 0;
@@ -738,8 +946,12 @@ module Sse = struct
         match String.index_opt line ':' with
         | None -> (line, "")
         | Some i ->
-            let start = if i + 1 < String.length line && line.[i + 1] = ' ' then i + 2 else i + 1 in
-            (String.sub line 0 i, String.sub line start (String.length line - start))
+            let start =
+              if i + 1 < String.length line && line.[i + 1] = ' ' then i + 2
+              else i + 1
+            in
+            ( String.sub line 0 i,
+              String.sub line start (String.length line - start) )
       in
       (match field with
       | "data" ->
@@ -759,49 +971,57 @@ module Sse = struct
       let bom = "\xEF\xBB\xBF" in
       let bytes = Buffer.contents p.line ^ bytes in
       Buffer.clear p.line;
-      if String.length bytes < 3 && String.starts_with ~prefix:bytes bom then
+      if String.length bytes < 3 && String.starts_with ~prefix:bytes bom then (
         (* A strict prefix of a BOM: too short to tell, keep it for the
            next chunk. *)
-        (Buffer.add_string p.line bytes; [])
+        Buffer.add_string p.line bytes;
+        [])
       else (
         p.started <- true;
-        let bytes = if String.starts_with ~prefix:bom bytes then String.sub bytes 3 (String.length bytes - 3) else bytes in
+        let bytes =
+          if String.starts_with ~prefix:bom bytes then
+            String.sub bytes 3 (String.length bytes - 3)
+          else bytes
+        in
         feed p bytes))
     else
-    let len = String.length bytes in
-    let take seg_start i = if i > seg_start then Buffer.add_substring p.line bytes seg_start (i - seg_start) in
-    let line () =
-      let l = Buffer.contents p.line in
-      Buffer.clear p.line;
-      l
-    in
-    let rec scan i seg_start out =
-      if i >= len then (
-        take seg_start i;
-        out)
-      else
-        match bytes.[i] with
-        | '\n' ->
-            take seg_start i;
-            scan (i + 1) (i + 1) (handle_line p (line ()) out)
-        | '\r' ->
-            take seg_start i;
-            let out = handle_line p (line ()) out in
-            if i + 1 < len then
-              let next = if bytes.[i + 1] = '\n' then i + 2 else i + 1 in
-              scan next next out
-            else (
-              p.pending_cr <- true;
-              out)
-        | _ -> scan (i + 1) seg_start out
-    in
-    let start =
-      if p.pending_cr then (
-        p.pending_cr <- false;
-        if len > 0 && bytes.[0] = '\n' then 1 else 0)
-      else 0
-    in
-    List.rev (scan start start [])
+      let len = String.length bytes in
+      let take seg_start i =
+        if i > seg_start then
+          Buffer.add_substring p.line bytes seg_start (i - seg_start)
+      in
+      let line () =
+        let l = Buffer.contents p.line in
+        Buffer.clear p.line;
+        l
+      in
+      let rec scan i seg_start out =
+        if i >= len then (
+          take seg_start i;
+          out)
+        else
+          match bytes.[i] with
+          | '\n' ->
+              take seg_start i;
+              scan (i + 1) (i + 1) (handle_line p (line ()) out)
+          | '\r' ->
+              take seg_start i;
+              let out = handle_line p (line ()) out in
+              if i + 1 < len then
+                let next = if bytes.[i + 1] = '\n' then i + 2 else i + 1 in
+                scan next next out
+              else (
+                p.pending_cr <- true;
+                out)
+          | _ -> scan (i + 1) seg_start out
+      in
+      let start =
+        if p.pending_cr then (
+          p.pending_cr <- false;
+          if len > 0 && bytes.[0] = '\n' then 1 else 0)
+        else 0
+      in
+      List.rev (scan start start [])
 
   let finish p =
     let out =
@@ -823,7 +1043,14 @@ let add_headers headers (op : _ op) =
   | [] -> op
   | hs ->
       let names = List.map (fun (k, _) -> String.lowercase_ascii k) hs in
-      { op with headers = List.filter (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names)) op.headers @ hs }
+      {
+        op with
+        headers =
+          List.filter
+            (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names))
+            op.headers
+          @ hs;
+      }
 
 (* For Openapi_runner: the response cache's lock. *)
 

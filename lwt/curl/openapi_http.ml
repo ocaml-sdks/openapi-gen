@@ -9,7 +9,12 @@
    conduit fails at startup with [Invalid_argument "Failed to set protocol
    version"] (savonet/ocaml-ssl#188, fixed by #189). *)
 
-type response = { status : int; headers : (string * string) list; body : string }
+type response = {
+  status : int;
+  headers : (string * string) list;
+  body : string;
+}
+
 type stream_response = {
   s_status : int;
   s_headers : (string * string) list;
@@ -88,7 +93,11 @@ let send_stream ?idempotent ?body (r : Openapi_runner.http_request) =
           fun k ->
             let rec next () =
               Lwt.bind
-                (Lwt.pick [ Lwt.map (fun x -> `Item x) (Lwt_stream.get chunks); aborted_item ])
+                (Lwt.pick
+                   [
+                     Lwt.map (fun x -> `Item x) (Lwt_stream.get chunks);
+                     aborted_item;
+                   ])
                 (function
                   | `Aborted -> Lwt.return ()
                   | `Item (Some "") -> next ()
@@ -106,7 +115,9 @@ let send_stream ?idempotent ?body (r : Openapi_runner.http_request) =
     (* A pull still waiting on the body (the response came first) stops. *)
     if Lwt.is_sleeping aborted then Lwt.wakeup_later abort_w ();
     if !head_sent then begin
-      (match res with Error m when not !stopped -> push (Some (Error m)) | _ -> ());
+      (match res with
+      | Error m when not !stopped -> push (Some (Error m))
+      | _ -> ());
       push None
     end
     else begin
@@ -114,7 +125,11 @@ let send_stream ?idempotent ?body (r : Openapi_runner.http_request) =
       push None
     end
   in
-  t := Some (Curl_transfer.start ?upload ?idempotent ~on_head:(fun h -> send_head (Ok h)) ~on_data ~on_done r);
+  t :=
+    Some
+      (Curl_transfer.start ?upload ?idempotent
+         ~on_head:(fun h -> send_head (Ok h))
+         ~on_data ~on_done r);
   if !stopped then Option.iter Curl_transfer.abort !t;
   Lwt.map
     (function

@@ -16,9 +16,14 @@ let env_name ~(profile : Profile.t) library =
   | None ->
       let l = String.lowercase_ascii library in
       let l =
-        if String.ends_with ~suffix:"_api" l && String.length l > 4 then String.sub l 0 (String.length l - 4) else l
+        if String.ends_with ~suffix:"_api" l && String.length l > 4 then
+          String.sub l 0 (String.length l - 4)
+        else l
       in
-      String.uppercase_ascii (String.map (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> '_') l)
+      String.uppercase_ascii
+        (String.map
+           (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> '_')
+           l)
 
 (* The first server's URL, with its variables' defaults (as they are: a
    backslash in one is not Str's escape); only an absolute one. *)
@@ -28,17 +33,24 @@ let base_url spec =
       match str "url" s with
       | None -> None
       | Some u ->
-          let vars = match member "variables" s with Some (`Assoc l) -> l | _ -> [] in
+          let vars =
+            match member "variables" s with Some (`Assoc l) -> l | _ -> []
+          in
           let u =
             List.fold_left
               (fun u (k, v) ->
                 match str "default" v with
-                | Some d -> Str.global_substitute (Str.regexp_string ("{" ^ k ^ "}")) (fun _ -> d) u
+                | Some d ->
+                    Str.global_substitute
+                      (Str.regexp_string ("{" ^ k ^ "}"))
+                      (fun _ -> d)
+                      u
                 | None -> u)
               u vars
           in
           if
-            (String.starts_with ~prefix:"https://" u || String.starts_with ~prefix:"http://" u)
+            (String.starts_with ~prefix:"https://" u
+            || String.starts_with ~prefix:"http://" u)
             && not (String.contains u '{')
           then Some u
           else None)
@@ -49,11 +61,14 @@ let base_url spec =
    the order of the specification's [security]. *)
 let from_schemes ~name spec =
   let schemes =
-    match Option.bind (member "components" spec) (member "securitySchemes") with Some (`Assoc l) -> l | _ -> []
+    match Option.bind (member "components" spec) (member "securitySchemes") with
+    | Some (`Assoc l) -> l
+    | _ -> []
   in
   let requirements =
     match member "security" spec with
-    | Some (`List l) -> List.filter_map (function `Assoc [ (k, _) ] -> Some k | _ -> None) l
+    | Some (`List l) ->
+        List.filter_map (function `Assoc [ (k, _) ] -> Some k | _ -> None) l
     | _ -> List.map fst schemes
   in
   let credential k =
@@ -61,7 +76,9 @@ let from_schemes ~name spec =
     | None -> None
     | Some s -> (
         match (str "type" s, str "scheme" s, str "in" s, str "name" s) with
-        | Some "http", Some sc, _, _ when String.lowercase_ascii sc = "bearer" -> Some ("TOKEN", Bearer)
+        | Some "http", Some sc, _, _ when String.lowercase_ascii sc = "bearer"
+          ->
+            Some ("TOKEN", Bearer)
         | Some ("oauth2" | "openIdConnect"), _, _, _ -> Some ("TOKEN", Bearer)
         | Some "apiKey", _, Some "header", Some h -> Some ("API_KEY", Header h)
         | _ -> None)
@@ -74,8 +91,15 @@ let from_schemes ~name spec =
           if List.exists (fun (_, c') -> c' = c) acc then acc
           else
             let var = name ^ "_" ^ suffix in
-            let safe = String.map (function ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9') as c -> Char.uppercase_ascii c | _ -> '_') in
-            let var = if List.mem_assoc var acc then name ^ "_" ^ safe k else var in
+            let safe =
+              String.map (function
+                | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9') as c ->
+                    Char.uppercase_ascii c
+                | _ -> '_')
+            in
+            let var =
+              if List.mem_assoc var acc then name ^ "_" ^ safe k else var
+            in
             acc @ [ (var, c) ])
     [] requirements
 
@@ -89,7 +113,9 @@ let credentials ~(profile : Profile.t) ~name spec =
       | [], _ -> [ (name ^ "_TOKEN", Bearer) ]
       | c, _ -> c)
 
-let describe = function Bearer -> "a bearer token" | Header h -> "the [" ^ h ^ "] header"
+let describe = function
+  | Bearer -> "a bearer token"
+  | Header h -> "the [" ^ h ^ "] header"
 
 let list = function [] -> "[]" | l -> "[ " ^ String.concat "; " l ^ " ]"
 
@@ -107,25 +133,40 @@ let generate ~(profile : Profile.t) ~spec ~library =
       \    Its base URL: %s. From the environment: its credentials (%s), base\n\
       \    URL ([%s_BASE_URL]) and logs ([%s_LOG]).%s *)\n\n\
        include %s.API\n"
-      profile.generator (String.capitalize_ascii profile.api) modname
-      (match base with Some u -> "[" ^ u ^ "]" | None -> "none (runners need a [base_url])")
+      profile.generator
+      (String.capitalize_ascii profile.api)
+      modname
+      (match base with
+      | Some u -> "[" ^ u ^ "]"
+      | None -> "none (runners need a [base_url])")
       (match creds with
       | [] -> "none"
-      | _ -> String.concat "; or " (List.map (fun (v, c) -> Printf.sprintf "[%s], %s" v (describe c)) creds))
+      | _ ->
+          String.concat "; or "
+            (List.map
+               (fun (v, c) -> Printf.sprintf "[%s], %s" v (describe c))
+               creds))
       name name
       ((match profile.client_headers with
-      | [] -> ""
-      | hs ->
-          " Every request has "
-          ^ String.concat ", " (List.map (fun (k, v) -> Printf.sprintf "[%s: %s]" k v) hs)
-          ^ ", unless the credentials or the operation set it.")
+         | [] -> ""
+         | hs ->
+             " Every request has "
+             ^ String.concat ", "
+                 (List.map (fun (k, v) -> Printf.sprintf "[%s: %s]" k v) hs)
+             ^ ", unless the credentials or the operation set it.")
       ^ (match profile.retry_rules with
         | None -> ""
-        | Some e -> Printf.sprintf "\n\n    Its retry rules ([retry_rules]): [%s]." e)
-      ^ (match profile.pacing with None -> "" | Some e -> Printf.sprintf "\n\n    Its pacing ([pacing]): [%s]." e)
-      ^ match profile.timeout with
+        | Some e ->
+            Printf.sprintf "\n\n    Its retry rules ([retry_rules]): [%s]." e)
+      ^ (match profile.pacing with
         | None -> ""
-        | Some t -> Printf.sprintf "\n\n    The default timeout of each attempt ([timeout]): %g s." t)
+        | Some e -> Printf.sprintf "\n\n    Its pacing ([pacing]): [%s]." e)
+      ^
+      match profile.timeout with
+      | None -> ""
+      | Some t ->
+          Printf.sprintf
+            "\n\n    The default timeout of each attempt ([timeout]): %g s." t)
       rt
   in
   let cred (v, c) =
@@ -141,22 +182,31 @@ let generate ~(profile : Profile.t) ~spec ~library =
       \  let base_url = %s\n\
       \  let credentials = %s\n\
       \  let headers = %s\n\
-       end)\n%s"
+       end)\n\
+       %s"
       profile.generator rt name
       (match base with Some u -> Printf.sprintf "Some %S" u | None -> "None")
       (list (List.map cred creds))
-      (list (List.map (fun (k, v) -> Printf.sprintf "(%S, %S)" k v) profile.client_headers))
+      (list
+         (List.map
+            (fun (k, v) -> Printf.sprintf "(%S, %S)" k v)
+            profile.client_headers))
       ((match profile.retry_rules with
-       | None -> ""
-       | Some e -> Printf.sprintf "\nlet retry_rules = %s.(%s)\n" rt e)
-      ^ (match profile.pacing with None -> "" | Some e -> Printf.sprintf "\nlet pacing = %s.(%s)\n" rt e)
-      ^ match profile.timeout with
+         | None -> ""
+         | Some e -> Printf.sprintf "\nlet retry_rules = %s.(%s)\n" rt e)
+      ^ (match profile.pacing with
         | None -> ""
-        | Some t ->
-            Printf.sprintf
-              "\nlet timeout = %s\n\n\
-               let config_from_env ?getenv ?(timeout = timeout) ?retry ?log ?user_agent () =\n\
-              \  config_from_env ?getenv ~timeout ?retry ?log ?user_agent ()\n"
-              (Float.to_string t))
+        | Some e -> Printf.sprintf "\nlet pacing = %s.(%s)\n" rt e)
+      ^
+      match profile.timeout with
+      | None -> ""
+      | Some t ->
+          Printf.sprintf
+            "\n\
+             let timeout = %s\n\n\
+             let config_from_env ?getenv ?(timeout = timeout) ?retry ?log \
+             ?user_agent () =\n\
+            \  config_from_env ?getenv ~timeout ?retry ?log ?user_agent ()\n"
+            (Float.to_string t))
   in
   (mli, ml)

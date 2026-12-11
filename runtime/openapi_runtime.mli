@@ -20,8 +20,9 @@
     module for its generated code, and define errors of its own without
     shadowing any. *)
 
-module String_map : Map.S with type key = string and type 'a t = 'a Map.Make(String).t
 (** Maps with string keys, for JSON objects used as maps. *)
+module String_map :
+  Map.S with type key = string and type 'a t = 'a Map.Make(String).t
 
 type meth = [ `GET | `POST | `PUT | `PATCH | `DELETE ]
 (** The methods of operations. *)
@@ -87,7 +88,8 @@ type page_info = {
   count : int option;  (** The number of items on this page. *)
   total_count : int option;  (** The number of items in the list. *)
   total_pages : int option;  (** The number of pages. *)
-  cursor : string option;  (** The cursor of the next page, if the response gives one. *)
+  cursor : string option;
+      (** The cursor of the next page, if the response gives one. *)
   raw : Jsont.json;
       (** The JSON value that the page's information comes from: the
           whole response, or for an API that wraps its responses in an
@@ -127,9 +129,12 @@ type 'a response =
           holds, and [info.raw] is the body. *)
 
 type paging = {
-  cursor_param : string option;  (** The query parameter that takes a cursor, such as [cursor] or [page_token]. *)
-  page_param : string option;  (** The query parameter that takes a page number. *)
-  offset_param : string option;  (** The query parameter that takes an offset. *)
+  cursor_param : string option;
+      (** The query parameter that takes a cursor, such as [cursor] or [page_token]. *)
+  page_param : string option;
+      (** The query parameter that takes a page number. *)
+  offset_param : string option;
+      (** The query parameter that takes an offset. *)
   backward : (string * string) option;
       (** [Some (param, member)] says that a request with [param] in its
           query pages backward, and that the next page's request sets
@@ -154,7 +159,8 @@ type 'a op = {
           ({!request_base_url}). *)
   path : string;  (** The absolute path, percent-encoded already. *)
   query : (string * string) list;  (** The query parameters, before encoding. *)
-  headers : (string * string) list;  (** Request headers, such as header parameters. *)
+  headers : (string * string) list;
+      (** Request headers, such as header parameters. *)
   body : body option;
   response : 'a response;  (** How to decode the response. *)
   paging : paging;  (** How to select the pages of a paginated list. *)
@@ -193,7 +199,8 @@ val make :
 (** [make ~meth ~path ~response ()] is an operation. [paging] defaults to
     {!default_paging}. *)
 
-val request_base_url : ?override:string -> default:string option -> 'a op -> string option
+val request_base_url :
+  ?override:string -> default:string option -> 'a op -> string option
 (** [request_base_url ~override ~default op] is the base URL of the request
     of [op]: [override], given to the runner or the client; else the
     operation's own; else [default], the API's. *)
@@ -241,13 +248,15 @@ module Query : sig
   val list : string -> ('a -> string) -> 'a list -> (string * string) list
   (** [list name f l] is one parameter [name] for each element of [l]. *)
 
-  val opt_list : string -> ('a -> string) -> 'a list option -> (string * string) list
+  val opt_list :
+    string -> ('a -> string) -> 'a list option -> (string * string) list
 
   val csv : string -> ('a -> string) -> 'a list -> (string * string) list
   (** [csv name f l] is one parameter [name] whose value is the elements of
       [l], separated by commas, or nothing when [l] is empty. *)
 
-  val opt_csv : string -> ('a -> string) -> 'a list option -> (string * string) list
+  val opt_csv :
+    string -> ('a -> string) -> 'a list option -> (string * string) list
 
   val float : float -> string
   (** A number as text: without a fraction when it is an integer, else
@@ -480,7 +489,8 @@ module Patch : sig
       [Some (Some v)]. Raises [Invalid_argument] if [v] cannot be
       encoded. *)
 
-  val map : string -> 'a Jsont.t -> 'a option String_map.t option option -> member
+  val map :
+    string -> 'a Jsont.t -> 'a option String_map.t option option -> member
   (** [map name codec x] is the member [name] for a map, as {!value}. In a
       map [Some (Some m)], each entry is set by [Some v], or removed by
       [None], sent as [null]. The other entries stay as they are. *)
@@ -489,7 +499,8 @@ module Patch : sig
   (** [make members] is the JSON object of the members not left out, in
       order. *)
 
-  val diff : ?omit:string list list -> 'a Jsont.t -> ?before:'a -> 'a -> Jsont.json
+  val diff :
+    ?omit:string list list -> 'a Jsont.t -> ?before:'a -> 'a -> Jsont.json
   (** [diff codec ~before after] is the merge patch that turns [before]
       into [after], both encoded with [codec]. A member equal in both is
       left out, where [Jsont.Json.equal] compares numbers as floats. A
@@ -749,5 +760,8 @@ val rng : unit -> Random.State.t
 
 val check_header_value : what:string -> string -> unit
 val check_header_name : what:string -> string -> unit
-val set_query : string -> string -> (string * string) list -> (string * string) list
+
+val set_query :
+  string -> string -> (string * string) list -> (string * string) list
+
 val pct_decode : string -> string

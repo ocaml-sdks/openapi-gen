@@ -10,7 +10,8 @@ module O = Openapi_oauth2
 module L = Openapi_oauth2_loopback
 
 let client =
-  O.client ~authorization_endpoint:"https://example.com/authorize" ~token_endpoint:"https://example.com/token" "CLIENT"
+  O.client ~authorization_endpoint:"https://example.com/authorize"
+    ~token_endpoint:"https://example.com/token" "CLIENT"
 
 (* On Unix a descriptor is its number. *)
 let number (fd : Unix.file_descr) : int = Obj.magic fd
@@ -27,7 +28,8 @@ let exchange port raw =
   Fun.protect
     ~finally:(fun () -> Unix.close fd)
     (fun () ->
-      (try ignore (Unix.write_substring fd raw 0 (String.length raw)) with Unix.Unix_error _ -> ());
+      (try ignore (Unix.write_substring fd raw 0 (String.length raw))
+       with Unix.Unix_error _ -> ());
       let b = Buffer.create 512 and chunk = Bytes.create 1024 in
       let rec read () =
         match Unix.read fd chunk 0 1024 with
@@ -39,12 +41,17 @@ let exchange port raw =
       in
       read ();
       let r = Buffer.contents b in
-      match String.index_opt r '\r' with Some i -> String.sub r 0 i | None -> r)
+      match String.index_opt r '\r' with
+      | Some i -> String.sub r 0 i
+      | None -> r)
 
 let state s =
   let q = List.nth (String.split_on_char '?' (O.url s)) 1 in
   List.find_map
-    (fun kv -> match String.split_on_char '=' kv with [ "state"; v ] -> Some v | _ -> None)
+    (fun kv ->
+      match String.split_on_char '=' kv with
+      | [ "state"; v ] -> Some v
+      | _ -> None)
     (String.split_on_char '&' q)
   |> Option.get
 
@@ -76,7 +83,9 @@ let () =
   let browser () =
     ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigpipe ]);
     let idle = connect port in
-    let req target = Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" target port in
+    let req target =
+      Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" target port
+    in
     let r1 = exchange port (req "/favicon.ico") in
     let r2 = exchange port (req ("/?state=" ^ state s ^ "&code=4/0Atest")) in
     Unix.close idle;
@@ -94,6 +103,7 @@ let () =
   let t0 = Unix.gettimeofday () in
   let r = result (fun () -> L.wait ~timeout:0.3 l s) in
   L.close l;
-  Printf.printf "nothing: %s (within 2 s: %b)\n" r (Unix.gettimeofday () -. t0 < 2.);
+  Printf.printf "nothing: %s (within 2 s: %b)\n" r
+    (Unix.gettimeofday () -. t0 < 2.);
   List.iter Unix.close !held;
   Unix.close null

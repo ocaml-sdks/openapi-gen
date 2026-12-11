@@ -23,10 +23,13 @@ let profile =
 
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 
-let load file = Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
+let load file =
+  Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
 
 let generate_group ~spec ~group ~module_name =
-  let ir = Normalise.run ~strip_area:false ~profile ~spec ~group ~prefix:"" () in
+  let ir =
+    Normalise.run ~strip_area:false ~profile ~spec ~group ~prefix:"" ()
+  in
   let mli, ml = Emit.generate ~profile ~title:group ~group ir in
   write (module_name ^ ".mli") mli;
   write (module_name ^ ".ml") ml

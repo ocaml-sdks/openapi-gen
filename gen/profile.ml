@@ -7,12 +7,15 @@
 
 type json = Yojson.Safe.t
 
-let member k (j : json) = match j with `Assoc l -> List.assoc_opt k l | _ -> None
+let member k (j : json) =
+  match j with `Assoc l -> List.assoc_opt k l | _ -> None
+
 let str k j = match member k j with Some (`String s) -> Some s | _ -> None
 
 let strings k j =
   match member k j with
-  | Some (`List l) -> List.filter_map (function `String s -> Some s | _ -> None) l
+  | Some (`List l) ->
+      List.filter_map (function `String s -> Some s | _ -> None) l
   | _ -> []
 
 (* Responses wrapped in an envelope, from which operations return one
@@ -24,7 +27,8 @@ type envelope = {
       (** Whether a response object, given a test for its members, is an
           envelope. *)
   result : string;  (** The member holding the result. *)
-  page_info : string;  (** With a list result, the member that makes it a page. *)
+  page_info : string;
+      (** With a list result, the member that makes it a page. *)
   empty_delete_is_unit : bool;
       (** A DELETE whose result is an object without members returns [unit]
           (checked on the API: the result is [null] or [{}]). *)
@@ -63,8 +67,10 @@ type list_pages = {
 type scalar = {
   ocaml : string;  (** The OCaml type. *)
   codec : string;  (** Its JSON codec. *)
-  to_text : string;  (** A function to its text form, for query and path parameters. *)
-  zero : string option;  (** What an absent required member decodes to, if anything. *)
+  to_text : string;
+      (** A function to its text form, for query and path parameters. *)
+  zero : string option;
+      (** What an absent required member decodes to, if anything. *)
 }
 
 (* An operation, as [merge_patch] sees it. *)
@@ -89,23 +95,22 @@ type credential =
   | Bearer  (** a bearer token *)
   | Header of string  (** the value of this header (an API key) *)
 
-(** What the generator knows about an API. A profile should start from
-   {!default} or another profile, as [{ Profile.default with api = ... }]:
-   fields are added with defaults that keep the generated code as it was,
-   and a profile that lists every field would stop compiling. *)
 type t = {
   runtime : string;  (** The module the generated code calls. *)
-  runtime_library : string;  (** Its library (public name), for generated dune files. *)
+  runtime_library : string;
+      (** Its library (public name), for generated dune files. *)
   libraries : string list;
       (** Other libraries the generated code uses (public names), for
           generated dune files, such as those of its [retry_rules]. *)
-  generator : string;  (** The generator's name, in the headers of generated files. *)
+  generator : string;
+      (** The generator's name, in the headers of generated files. *)
   api : string;  (** The API's name, in the headers: "the Cloudflare API". *)
   spec : string;  (** Where the specification comes from, in the headers. *)
   group : path:string -> json -> string option;
       (** An operation's group (one module per group), from its path and
           its operation object. *)
-  method_name : group:string -> path:string -> methods:string list -> json -> string option;
+  method_name :
+    group:string -> path:string -> methods:string list -> json -> string option;
       (** An operation's function name, from its group, its path, the
           methods its path has, and its operation object. *)
   envelope : envelope option;
@@ -215,6 +220,10 @@ type t = {
           ([content_type_merge_patch]): the request body can be
           [application/merge-patch+json]. *)
 }
+(** What the generator knows about an API. A profile should start from
+   {!default} or another profile, as [{ Profile.default with api = ... }]:
+   fields are added with defaults that keep the generated code as it was,
+   and a profile that lists every field would stop compiling. *)
 
 (* OpenAPI's [date-time] and [date] strings, as Ptime values (see
    Openapi_runtime.date_time): without a zero value, so that members of
@@ -230,7 +239,13 @@ let date_formats_in ~runtime ~typ ~format =
           zero = None;
         }
   | "string", "date" ->
-      Some { ocaml = "Ptime.date"; codec = runtime ^ ".date"; to_text = runtime ^ ".date_to_string"; zero = None }
+      Some
+        {
+          ocaml = "Ptime.date";
+          codec = runtime ^ ".date";
+          to_text = runtime ^ ".date_to_string";
+          zero = None;
+        }
   | _ -> None
 
 let date_formats = date_formats_in ~runtime:"Openapi_runtime"
@@ -266,7 +281,9 @@ let integer_formats = integer_formats_in ~runtime:"Openapi_runtime"
    has Openapi_runtime's (Gcloud_runtime, Cloudflare_runtime include it);
    the others in Openapi_runtime. *)
 let standard_formats_in ~runtime ~typ ~format =
-  match date_formats_in ~runtime ~typ ~format with Some s -> Some s | None -> integer_formats_in ~runtime ~typ ~format
+  match date_formats_in ~runtime ~typ ~format with
+  | Some s -> Some s
+  | None -> integer_formats_in ~runtime ~typ ~format
 
 let standard_formats = standard_formats_in ~runtime:"Openapi_runtime"
 
@@ -287,21 +304,38 @@ let words id =
       match c with
       | '_' | '-' | '/' | '.' | ' ' -> flush ()
       | c ->
-          if c >= 'A' && c <= 'Z' && i > 0 && (let p = id.[i - 1] in (p >= 'a' && p <= 'z') || (p >= '0' && p <= '9')) then
-            flush ();
+          if
+            c >= 'A' && c <= 'Z' && i > 0
+            &&
+            let p = id.[i - 1] in
+            (p >= 'a' && p <= 'z') || (p >= '0' && p <= '9')
+          then flush ();
           Buffer.add_char b c)
     id;
   flush ();
   List.rev !acc
 
-let version w = String.length w >= 2 && w.[0] = 'v' && String.for_all (fun c -> c >= '0' && c <= '9') (String.sub w 1 (String.length w - 1))
-let split_query p = match String.index_opt p '?' with Some i -> (String.sub p 0 i, String.sub p (i + 1) (String.length p - i - 1)) | None -> (p, "")
+let version w =
+  String.length w >= 2
+  && w.[0] = 'v'
+  && String.for_all
+       (fun c -> c >= '0' && c <= '9')
+       (String.sub w 1 (String.length w - 1))
+
+let split_query p =
+  match String.index_opt p '?' with
+  | Some i -> (String.sub p 0 i, String.sub p (i + 1) (String.length p - i - 1))
+  | None -> (p, "")
 
 (* The literal segments of a path, after its version segment if it has one
    (/api/v1/users/{id}: users). *)
 let path_segments path =
   let segs = List.filter (( <> ) "") (String.split_on_char '/' path) in
-  let rec after_version = function [] -> None | s :: rest when version s -> Some rest | _ :: rest -> after_version rest in
+  let rec after_version = function
+    | [] -> None
+    | s :: rest when version s -> Some rest
+    | _ :: rest -> after_version rest
+  in
   let segs = match after_version segs with Some rest -> rest | None -> segs in
   List.filter (fun s -> s.[0] <> '{') segs
 
@@ -324,26 +358,59 @@ let path_group spec_path =
   in
   String.concat "_" (prefix @ [ segment ])
 
-let singular w = if String.length w > 1 && w.[String.length w - 1] = 's' then String.sub w 0 (String.length w - 1) else w
+let singular w =
+  if String.length w > 1 && w.[String.length w - 1] = 's' then
+    String.sub w 0 (String.length w - 1)
+  else w
+
 let same g w = w = g || w = singular g || singular w = singular g
 
 (* An identifier's words without its group's: the group's leading words
    (beta), then a run of all its other words (memory store), once. Nothing
    is dropped when nothing would be left. *)
 let without_group group ws =
-  let rec lead gs ws = match (gs, ws) with g :: gs', w :: ws' when same g w -> lead gs' ws' | _ -> (gs, ws) in
+  let rec lead gs ws =
+    match (gs, ws) with
+    | g :: gs', w :: ws' when same g w -> lead gs' ws'
+    | _ -> (gs, ws)
+  in
   let gs, rest = lead (words group) ws in
   let rec run gs ws =
     (* Remove the first occurrence of the run [gs] in [ws]. *)
-    let rec prefix gs ws = match (gs, ws) with [], ws -> Some ws | g :: gs', w :: ws' when same g w -> prefix gs' ws' | _ -> None in
+    let rec prefix gs ws =
+      match (gs, ws) with
+      | [], ws -> Some ws
+      | g :: gs', w :: ws' when same g w -> prefix gs' ws'
+      | _ -> None
+    in
     match ws with
     | [] -> None
-    | w :: ws' -> ( match prefix gs ws with Some after -> Some after | None -> Option.map (fun r -> w :: r) (run gs ws'))
+    | w :: ws' -> (
+        match prefix gs ws with
+        | Some after -> Some after
+        | None -> Option.map (fun r -> w :: r) (run gs ws'))
   in
-  let rest = if gs = [] then rest else match run gs rest with Some r -> r | None -> rest in
+  let rest =
+    if gs = [] then rest
+    else match run gs rest with Some r -> r | None -> rest
+  in
   if rest = [] then ws else rest
 
-let verbs = [ "create"; "get"; "list"; "update"; "delete"; "remove"; "add"; "set"; "put"; "patch"; "post"; "retrieve" ]
+let verbs =
+  [
+    "create";
+    "get";
+    "list";
+    "update";
+    "delete";
+    "remove";
+    "add";
+    "set";
+    "put";
+    "patch";
+    "post";
+    "retrieve";
+  ]
 
 (* A name from an operationId, within its group.
    - The group's words are dropped (see [without_group]): messages_post in
@@ -369,32 +436,61 @@ let verbs = [ "create"; "get"; "list"; "update"; "delete"; "remove"; "add"; "set
 let verb_path_name ~path ~methods ws =
   let path, _ = split_query path in
   let segs = List.filter (( <> ) "") (String.split_on_char '/' path) in
-  let rec after_version = function [] -> None | s :: rest when version s -> Some rest | _ :: rest -> after_version rest in
+  let rec after_version = function
+    | [] -> None
+    | s :: rest when version s -> Some rest
+    | _ :: rest -> after_version rest
+  in
   let segs = match after_version segs with Some rest -> rest | None -> segs in
   let is_param s = String.length s > 1 && s.[0] = '{' in
-  let strip s = if is_param s then String.sub s 1 (String.length s - 2) else s in
+  let strip s =
+    if is_param s then String.sub s 1 (String.length s - 2) else s
+  in
   match ws with
   | (("get" | "post" | "put" | "patch" | "delete") as meth) :: rest
     when segs <> [] && rest = List.concat_map (fun s -> words (strip s)) segs ->
       let item = is_param (List.nth segs (List.length segs - 1)) in
       (* The literal segments after the group's (the first). *)
       let literal = List.filter (fun s -> not (is_param s)) (List.tl segs) in
-      let one s = String.concat "_" (match List.rev (words s) with w :: r -> List.rev (singular w :: r) | [] -> []) in
-      let plural s = match List.rev (words s) with w :: _ -> String.length w > 1 && w.[String.length w - 1] = 's' | [] -> false in
-      let on_item r = match meth with "get" -> "get" ^ r | "delete" -> "delete" ^ r | "put" -> "replace" ^ r | _ -> "update" ^ r in
+      let one s =
+        String.concat "_"
+          (match List.rev (words s) with
+          | w :: r -> List.rev (singular w :: r)
+          | [] -> [])
+      in
+      let plural s =
+        match List.rev (words s) with
+        | w :: _ -> String.length w > 1 && w.[String.length w - 1] = 's'
+        | [] -> false
+      in
+      let on_item r =
+        match meth with
+        | "get" -> "get" ^ r
+        | "delete" -> "delete" ^ r
+        | "put" -> "replace" ^ r
+        | _ -> "update" ^ r
+      in
       let name =
         match List.rev literal with
-        | [] -> if item then on_item "" else ( match meth with "get" -> "list" | "post" -> "create" | m -> m)
+        | [] -> (
+            if item then on_item ""
+            else match meth with "get" -> "list" | "post" -> "create" | m -> m)
         | r :: _ when item -> on_item ("_" ^ one r)
         | r :: _ when plural r -> (
-            match meth with "get" -> "list_" ^ String.concat "_" (words r) | "post" -> "create_" ^ one r | m -> m ^ "_" ^ one r)
+            match meth with
+            | "get" -> "list_" ^ String.concat "_" (words r)
+            | "post" -> "create_" ^ one r
+            | m -> m ^ "_" ^ one r)
         | r :: before when List.mem "get" methods && List.length methods > 1 ->
             (* A resource of its own (one per parent). *)
-            on_item ("_" ^ (match before with b :: _ -> one b ^ "_" | [] -> "") ^ String.concat "_" (words r))
-        | r :: before ->
+            on_item
+              ("_"
+              ^ (match before with b :: _ -> one b ^ "_" | [] -> "")
+              ^ String.concat "_" (words r))
+        | r :: before -> (
             (* An action, on the resource before it if any. *)
             let action = String.concat "_" (words r) in
-            (match before with b :: _ -> action ^ "_" ^ one b | [] -> action)
+            match before with b :: _ -> action ^ "_" ^ one b | [] -> action)
       in
       Some name
   | _ -> None
@@ -402,25 +498,33 @@ let verb_path_name ~path ~methods ws =
 let operation_name ~group ~path ~methods o =
   match str "operationId" o with
   | None -> None
-  | Some id when verb_path_name ~path ~methods (words id) <> None -> verb_path_name ~path ~methods (words id)
+  | Some id when verb_path_name ~path ~methods (words id) <> None ->
+      verb_path_name ~path ~methods (words id)
   | Some id ->
       let ws = words id in
       let rec before_version = function
         | [] -> None
-        | w :: (_ :: _) when version w -> Some []
+        | w :: _ :: _ when version w -> Some []
         | w :: ws -> Option.map (fun l -> w :: l) (before_version ws)
       in
       let name =
         match (String.contains id '_', before_version ws) with
-        | true, Some (_ :: _ as fn) -> String.concat "_" (without_group group fn)
+        | true, Some (_ :: _ as fn) ->
+            String.concat "_" (without_group group fn)
         | _ -> (
             let rest = without_group group ws in
             let path, _ = split_query path in
-            let ends_param = match List.rev (String.split_on_char '/' path) with s :: _ -> String.length s > 0 && s.[0] = '{' | [] -> false in
+            let ends_param =
+              match List.rev (String.split_on_char '/' path) with
+              | s :: _ -> String.length s > 0 && s.[0] = '{'
+              | [] -> false
+            in
             match List.rev rest with
-            | "post" :: (_ :: _ as before) when not (List.mem (List.hd rest) verbs) ->
+            | "post" :: (_ :: _ as before)
+              when not (List.mem (List.hd rest) verbs) ->
                 let before = List.rev before in
-                if (not ends_param) && List.mem "get" methods then String.concat "_" before ^ "_create"
+                if (not ends_param) && List.mem "get" methods then
+                  String.concat "_" before ^ "_create"
                 else String.concat "_" before
             | [ "post" ] -> "create"
             | _ -> String.concat "_" rest)
@@ -439,7 +543,8 @@ let path_scope ~name path =
 (* The default rule for merge patches: the request body can be
    [application/merge-patch+json] (Cloudflare's Workers declare it next
    to [application/json]). *)
-let content_type_merge_patch o = List.mem "application/merge-patch+json" o.content_types
+let content_type_merge_patch o =
+  List.mem "application/merge-patch+json" o.content_types
 
 (* The URL of an operation's own server, when its [servers] give one
    without variables (GitHub's uploads.github.com). *)
@@ -447,7 +552,10 @@ let operation_server ~spec:_ o =
   match member "servers" o with
   | Some (`List (s :: _)) -> (
       match str "url" s with
-      | Some u when (String.starts_with ~prefix:"https://" u || String.starts_with ~prefix:"http://" u) && not (String.contains u '{') ->
+      | Some u
+        when (String.starts_with ~prefix:"https://" u
+             || String.starts_with ~prefix:"http://" u)
+             && not (String.contains u '{') ->
           Some u
       | _ -> None)
   | _ -> None
@@ -463,14 +571,28 @@ let default =
     generator = "openapi-gen";
     api = "the API";
     spec = "its OpenAPI specification";
-    group = (fun ~path o -> match strings "tags" o with t :: _ -> Some t | [] -> Some (path_group path));
+    group =
+      (fun ~path o ->
+        match strings "tags" o with
+        | t :: _ -> Some t
+        | [] -> Some (path_group path));
     method_name = operation_name;
     envelope = None;
     (* {data, next_page} with a page token, and {data, has_more, first_id,
        last_id} with after_id, as in Anthropic's specification. *)
     pages =
       [
-        { items = "data"; next = "next_page"; more = None; param = "page"; backward = None; in_last_item = false; next_url = false; any_items = false; next_in = [] };
+        {
+          items = "data";
+          next = "next_page";
+          more = None;
+          param = "page";
+          backward = None;
+          in_last_item = false;
+          next_url = false;
+          any_items = false;
+          next_in = [];
+        };
         {
           items = "data";
           next = "last_id";
@@ -484,7 +606,17 @@ let default =
         };
         (* {data, has_more} with starting_after the last item's id, as in
            Stripe's specification. *)
-        { items = "data"; next = "id"; more = Some "has_more"; param = "starting_after"; backward = None; in_last_item = true; next_url = false; any_items = false; next_in = [] };
+        {
+          items = "data";
+          next = "id";
+          more = Some "has_more";
+          param = "starting_after";
+          backward = None;
+          in_last_item = true;
+          next_url = false;
+          any_items = false;
+          next_in = [];
+        };
       ];
     link_pages = [ "after"; "page"; "cursor" ];
     extra_schemas = (fun _ -> []);
@@ -526,10 +658,24 @@ let stripe =
     credentials = Some [ ("STRIPE_API_KEY", Bearer) ];
     pages =
       default.pages
-      @ [ { items = "data"; next = "next_page_url"; more = None; param = "page"; backward = None; in_last_item = false; next_url = true; any_items = false; next_in = [] } ];
+      @ [
+          {
+            items = "data";
+            next = "next_page_url";
+            more = None;
+            param = "page";
+            backward = None;
+            in_last_item = false;
+            next_url = true;
+            any_items = false;
+            next_in = [];
+          };
+        ];
     retry_rules =
       Some
-        "{ Retry.default_rules with classify = Retry.should_retry_header \"Stripe-Should-Retry\" (Retry.classify ~conflict:true); idempotency_key = Some \"Idempotency-Key\" }";
+        "{ Retry.default_rules with classify = Retry.should_retry_header \
+         \"Stripe-Should-Retry\" (Retry.classify ~conflict:true); \
+         idempotency_key = Some \"Idempotency-Key\" }";
     timeout = Some 80.;
   }
 

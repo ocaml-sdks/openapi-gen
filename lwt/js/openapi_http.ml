@@ -4,20 +4,29 @@
 open Js_of_ocaml
 open Js_of_ocaml_lwt
 
-type response = { status : int; headers : (string * string) list; body : string }
+type response = {
+  status : int;
+  headers : (string * string) list;
+  body : string;
+}
 
 let headers_of (h : Fetch.headers Js.t) =
   let l = ref [] in
-  h##forEach (Js.wrap_callback (fun v k _ -> l := (Js.to_string k, Js.to_string v) :: !l));
+  h##forEach
+    (Js.wrap_callback (fun v k _ -> l := (Js.to_string k, Js.to_string v) :: !l));
   List.rev !l
 
 let js_error_message err =
   let a = Promise.error_to_any err in
-  if Js.Unsafe.equals a Js.null || Js.Unsafe.equals a Js.undefined then "fetch failed"
-  else if Js.to_string (Js.typeof a) = "string" then Js.to_string (Js.Unsafe.coerce a)
+  if Js.Unsafe.equals a Js.null || Js.Unsafe.equals a Js.undefined then
+    "fetch failed"
+  else if Js.to_string (Js.typeof a) = "string" then
+    Js.to_string (Js.Unsafe.coerce a)
   else
     let m = Js.Unsafe.get a "message" in
-    if Js.to_string (Js.typeof m) = "string" then Js.to_string (Js.Unsafe.coerce m) else "fetch failed"
+    if Js.to_string (Js.typeof m) = "string" then
+      Js.to_string (Js.Unsafe.coerce m)
+    else "fetch failed"
 
 let make_abort_controller () =
   let ctor = Js.Unsafe.get Js.Unsafe.global "AbortController" in
@@ -26,10 +35,12 @@ let make_abort_controller () =
 
 let abort_controller = function
   | None -> ()
-  | Some c -> (try ignore (Js.Unsafe.meth_call c "abort" [||]) with _ -> ())
+  | Some c -> ( try ignore (Js.Unsafe.meth_call c "abort" [||]) with _ -> ())
 
 let with_abort ?(ctrl = make_abort_controller ()) init f =
-  Option.iter (fun c -> Js.Unsafe.set init "signal" (Js.Unsafe.get c "signal")) ctrl;
+  Option.iter
+    (fun c -> Js.Unsafe.set init "signal" (Js.Unsafe.get c "signal"))
+    ctrl;
   let p, w = Lwt.task () in
   Lwt.on_cancel p (fun () -> abort_controller ctrl);
   Lwt.async (fun () ->
@@ -38,7 +49,8 @@ let with_abort ?(ctrl = make_abort_controller ()) init f =
            (fun () -> Lwt.map (fun v -> `Ok v) (f ()))
            (function
              | Lwt.Canceled -> Lwt.return `Canceled
-             | Promise.Rejected err -> Lwt.return (`Ok (Error (js_error_message err)))
+             | Promise.Rejected err ->
+                 Lwt.return (`Ok (Error (js_error_message err)))
              | e -> Lwt.return (`Ok (Error (Printexc.to_string e)))))
         (fun r ->
           (if Lwt.state p = Lwt.Sleep then
@@ -55,10 +67,13 @@ let with_abort ?(ctrl = make_abort_controller ()) init f =
    With [redirect: "manual"], browsers hide redirects: an opaque response
    of status 0 (node and Workers give the 3xx itself, which the runner
    follows). *)
-let opaque_redirect resp = Js.to_string (Js.Unsafe.get resp "type") = "opaqueredirect"
+let opaque_redirect resp =
+  Js.to_string (Js.Unsafe.get resp "type") = "opaqueredirect"
 
 let opaque_redirect_error =
-  Error "fetch: a redirect, hidden by the browser (opaqueredirect); it cannot be followed"
+  Error
+    "fetch: a redirect, hidden by the browser (opaqueredirect); it cannot be \
+     followed"
 
 let send ?idempotent:_ ?decode:_ (r : Openapi_runner.http_request) =
   let init = Fetch.empty_request_init () in
@@ -68,16 +83,25 @@ let send ?idempotent:_ ?decode:_ (r : Openapi_runner.http_request) =
   (* Bodies are bytes: going through JS strings (Js.string, .text()) would
      decode them as UTF-8 and corrupt binary data. *)
   Option.iter
-    (fun b -> init##.body := Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
+    (fun b ->
+      init##.body :=
+        Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
     r.body;
   with_abort init (fun () ->
-      Lwt.bind (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)) (fun resp ->
+      Lwt.bind
+        (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init))
+        (fun resp ->
           if opaque_redirect resp then Lwt.return opaque_redirect_error
           else
-          Lwt.map
-            (fun buf ->
-              Ok { status = resp##.status; headers = headers_of resp##.headers; body = Typed_array.String.of_arrayBuffer buf })
-            (Promise.to_lwt resp##arrayBuffer)))
+            Lwt.map
+              (fun buf ->
+                Ok
+                  {
+                    status = resp##.status;
+                    headers = headers_of resp##.headers;
+                    body = Typed_array.String.of_arrayBuffer buf;
+                  })
+              (Promise.to_lwt resp##arrayBuffer)))
 
 let sleep = Js_of_ocaml_lwt.Lwt_js.sleep
 
@@ -100,12 +124,16 @@ let readable_of_lwt_stream (s : string Lwt_stream.t) =
               | Some c ->
                   ignore
                     (Js.Unsafe.meth_call controller "enqueue"
-                       [| Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string c)) |])
+                       [|
+                         Js.Unsafe.inject
+                           (Typed_array.Bytes.to_uint8Array (Bytes.of_string c));
+                       |])
               | None -> ignore (Js.Unsafe.meth_call controller "close" [||]))
             (Lwt_stream.get s)))
   in
   let cancel _reason = cancelled := true in
-  Js.Unsafe.new_obj (Js.Unsafe.get Js.Unsafe.global "ReadableStream")
+  Js.Unsafe.new_obj
+    (Js.Unsafe.get Js.Unsafe.global "ReadableStream")
     [|
       Js.Unsafe.inject
         (Js.Unsafe.obj
@@ -117,10 +145,13 @@ let readable_of_lwt_stream (s : string Lwt_stream.t) =
 
 (* An Lwt stream from a JS ReadableStream, read on demand. *)
 let lwt_stream_of_readable rs =
-  if Js.Unsafe.equals rs Js.null || Js.Unsafe.equals rs Js.undefined then Lwt_stream.of_list []
+  if Js.Unsafe.equals rs Js.null || Js.Unsafe.equals rs Js.undefined then
+    Lwt_stream.of_list []
   else
     let reader = Js.Unsafe.meth_call rs "getReader" [||] in
-    let release () = try ignore (Js.Unsafe.meth_call reader "releaseLock" [||]) with _ -> () in
+    let release () =
+      try ignore (Js.Unsafe.meth_call reader "releaseLock" [||]) with _ -> ()
+    in
     Lwt_stream.from (fun () ->
         Lwt.catch
           (fun () ->
@@ -129,8 +160,12 @@ let lwt_stream_of_readable rs =
                 if Js.to_bool (Js.Unsafe.get r "done") then (
                   release ();
                   None)
-                else Some (Typed_array.String.of_uint8Array (Js.Unsafe.coerce (Js.Unsafe.get r "value"))))
-              (Promise.to_lwt (Promise.of_any (Js.Unsafe.meth_call reader "read" [||]))))
+                else
+                  Some
+                    (Typed_array.String.of_uint8Array
+                       (Js.Unsafe.coerce (Js.Unsafe.get r "value"))))
+              (Promise.to_lwt
+                 (Promise.of_any (Js.Unsafe.meth_call reader "read" [||]))))
           (function
             | Lwt.Canceled ->
                 release ();
@@ -152,7 +187,9 @@ let send_stream ?idempotent:_ ?body (r : Openapi_runner.http_request) =
         match length with
         | Some n ->
             ("Content-Length", string_of_int n)
-            :: List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-length") r.headers
+            :: List.filter
+                 (fun (k, _) -> String.lowercase_ascii k <> "content-length")
+                 r.headers
         | None -> r.headers
       in
       init##.headers := Fetch.headers_of_list headers;
@@ -162,7 +199,10 @@ let send_stream ?idempotent:_ ?body (r : Openapi_runner.http_request) =
   | None ->
       init##.headers := Fetch.headers_of_list r.headers;
       Option.iter
-        (fun b -> init##.body := Js.Unsafe.inject (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
+        (fun b ->
+          init##.body :=
+            Js.Unsafe.inject
+              (Typed_array.Bytes.to_uint8Array (Bytes.of_string b)))
         r.body);
   (* The controller also aborts the response body: its reads then fail. *)
   let ctrl = make_abort_controller () in
@@ -171,14 +211,16 @@ let send_stream ?idempotent:_ ?body (r : Openapi_runner.http_request) =
         (fun resp ->
           if opaque_redirect resp then opaque_redirect_error
           else
-          Ok
-            {
-              s_status = resp##.status;
-              s_headers = headers_of resp##.headers;
-              chunks = lwt_stream_of_readable (Js.Unsafe.get resp "body");
-              abort = (fun () -> abort_controller ctrl);
-            })
+            Ok
+              {
+                s_status = resp##.status;
+                s_headers = headers_of resp##.headers;
+                chunks = lwt_stream_of_readable (Js.Unsafe.get resp "body");
+                abort = (fun () -> abort_controller ctrl);
+              })
         (Promise.to_lwt (Fetch.fetch_with_init (Js.string r.url) init)))
 
 let now () =
-  Js.to_float (Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global "Date") "now" [||]) /. 1000.
+  Js.to_float
+    (Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global "Date") "now" [||])
+  /. 1000.

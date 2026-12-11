@@ -16,7 +16,10 @@ let () =
          let* pages =
            Anthropic.fold_pages client
              (fun n (p : Models.Model_info.t Openapi_runtime.page) ->
-               List.iter (fun (m : Models.Model_info.t) -> Printf.printf "%-28s %s\n" m.id m.display_name) p.items;
+               List.iter
+                 (fun (m : Models.Model_info.t) ->
+                   Printf.printf "%-28s %s\n" m.id m.display_name)
+                 p.items;
                Lwt.return (n + 1))
              0 (Models.list ~limit:2 ())
          in
@@ -24,10 +27,15 @@ let () =
          (* An error, as Anthropic reports it. *)
          Lwt.catch
            (fun () ->
-             let* _ = Anthropic.run client (Models.get ~model_id:"no-such-model" ()) in
+             let* _ =
+               Anthropic.run client (Models.get ~model_id:"no-such-model" ())
+             in
              Lwt.return (print_endline "no-such-model: found?!"))
            (function
-             | Openapi_lwt.Error e -> Lwt.return (Format.printf "no-such-model: %a@." Openapi_runner.pp_error e)
+             | Openapi_lwt.Error e ->
+                 Lwt.return
+                   (Format.printf "no-such-model: %a@." Openapi_runner.pp_error
+                      e)
              | e -> Lwt.fail e))
        (function
          | Openapi_lwt.Error e ->
