@@ -612,6 +612,9 @@ Retry.failure without ~now:
     HTTP 429: slow down (rate limited)
   Retry-After: 5: rate limit, delay 5, reset -
     HTTP 429: slow down (rate limited; retry after 5s)
+  GitHub's rules, a 403 at the limit: rate limit, delay -, reset 1792567680, minimum -
+  GraphQL, RATE_LIMITED: rate limit, delay -, reset 1792567680, minimum -
+  GraphQL, a secondary limit: rate limit, delay -, reset -, minimum 60
 Retry.retryable:
   default: 200 false, 404 false, 408 true, 409 false, 429 true, 500 true, 503 true
   409 retried: 200 false, 404 false, 408 true, 409 true, 429 true, 500 true, 503 true

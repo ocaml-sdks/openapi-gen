@@ -379,7 +379,10 @@ module Retry : sig
         (** The verdict on a response that {!of_http} rejects, from its
             status, headers and body: an error status, or a 2xx response
             that fails to decode. [now] is the current time, in seconds
-            since the epoch. *)
+            since the epoch, or [nan] when the caller has no clock
+            ({!decode}): times computed from it are then [nan], which
+            {!decode} leaves out, and the verdict should not depend on
+            it otherwise. *)
     rate_limit_delay : float;
         (** The minimum delay after a rate limit for which neither the
             server nor the verdict gives a delay, in seconds. It doubles at

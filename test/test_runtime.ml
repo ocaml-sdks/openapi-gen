@@ -2864,6 +2864,40 @@ let () =
   show "a reset in seconds from now"
     [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "60") ];
   show "Retry-After: 5" [ ("Retry-After", "5") ];
+  (* Through decode, as the runners do: a 2xx is classified when it fails
+     to decode, as a GraphQL answer with only errors. *)
+  let show_rules name rules status headers body =
+    let opt = function Some f -> Printf.sprintf "%.0f" f | None -> "-" in
+    let op =
+      R.make ~meth:`POST ~path:"/graphql" ~response:(R.Json Jsont.int) ()
+    in
+    match R.Retry.decode ~rules ~headers op ~status body with
+    | `Error (_, R.Retry.Rate_limit { delay; reset; minimum }) ->
+        Printf.printf "  %s: rate limit, delay %s, reset %s, minimum %s\n" name
+          (opt delay) (opt reset) (opt minimum)
+    | `Error (_, R.Retry.Retry _) -> Printf.printf "  %s: retry\n" name
+    | `Error (_, R.Retry.Fail) -> Printf.printf "  %s: fail\n" name
+    | `Ok _ -> Printf.printf "  %s: ok?!\n" name
+  in
+  let exhausted =
+    [ ("x-ratelimit-remaining", "0"); ("x-ratelimit-reset", "1792567680") ]
+  in
+  show_rules "GitHub's rules, a 403 at the limit" R.Retry.github_rules 403
+    exhausted {|{"message": "API rate limit exceeded"}|};
+  show_rules "GraphQL, RATE_LIMITED"
+    {
+      R.Retry.default_rules with
+      classify = R.Retry.graphql_rate_limits R.Retry.default_rules.classify;
+    }
+    200 exhausted {|{"errors": [{"type": "RATE_LIMITED", "message": "limit"}]}|};
+  show_rules "GraphQL, a secondary limit"
+    {
+      R.Retry.default_rules with
+      classify = R.Retry.graphql_rate_limits R.Retry.default_rules.classify;
+    }
+    200
+    [ ("x-ratelimit-remaining", "10") ]
+    {|{"errors": [{"message": "You have exceeded a secondary rate limit."}]}|};
   print_endline "Retry.retryable:";
   List.iter
     (fun (name, rules) ->
