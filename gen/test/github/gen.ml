@@ -56,8 +56,23 @@ let () =
   List.iter
     (fun c ->
       Printf.bprintf b "%s: %s\n" c
-        (match r.schema_module c with Some m -> m | None -> "none"))
-    [ "webhook-issues-opened"; "issue"; "simple-user"; "no-such-schema" ];
+        (match r.schema_module c with
+        | Some m ->
+            (* The main module has it. *)
+            let defined =
+              List.exists
+                (fun l -> String.starts_with ~prefix:("module " ^ m ^ " = ") l)
+                (String.split_on_char '\n' main)
+            in
+            if defined then m else m ^ ", not in the main module!"
+        | None -> "none"))
+    [
+      "webhook-issues-opened";
+      "issue";
+      "simple-user";
+      "nullable-simple-user";
+      "no-such-schema";
+    ];
   String.split_on_char '\n' main
   |> List.filter (fun l -> String.starts_with ~prefix:"module Webhook" l)
   |> List.iter (fun l -> Printf.bprintf b "%s\n" l);

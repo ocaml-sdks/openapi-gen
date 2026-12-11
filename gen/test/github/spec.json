@@ -961,6 +961,9 @@
           },
           "sender": {
             "$ref": "#/components/schemas/simple-user"
+          },
+          "assignee": {
+            "$ref": "#/components/schemas/nullable-simple-user"
           }
         },
         "required": [
@@ -1016,6 +1019,15 @@
         "required": [
           "login"
         ]
+      },
+      "nullable-simple-user": {
+        "title": "Simple User",
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/simple-user"
+          }
+        ],
+        "nullable": true
       }
     }
   },

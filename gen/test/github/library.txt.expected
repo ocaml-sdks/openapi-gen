@@ -2,5 +2,6 @@ files: api.ml api.mli dune github_api.ml repos.ml repos.mli schemas_d9f6d092.ml 
 webhook-issues-opened: Webhook_issues_opened
 issue: Issue
 simple-user: Simple_user
+nullable-simple-user: Nullable_simple_user
 no-such-schema: none
 module Webhook_issues_opened = Schemas_webhooks.Webhook_issues_opened
