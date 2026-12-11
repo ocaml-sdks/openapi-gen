@@ -1,3 +1,8 @@
+bodies in the log:
+  request GET: -
+  response 200: {"data":["-"],"next":"A"}
+  request POST: name=x%20y
+  response 200: {"data":["-"],"next":"A"}
 stream, events up to [DONE]                        items 1 2, sum 3, stopped true
 stream, a whole answer (~whole)                    items none, sum 42, stopped false
 stream, events, with ~whole                        items 1 2, sum 3, stopped true

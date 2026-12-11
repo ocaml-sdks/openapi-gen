@@ -502,6 +502,7 @@ no credentials: Openapi_runner.Env_api.config_from_env: set ANTHROPIC_API_KEY
 OPENAPI_LOG=-: false
 OPENAPI_LOG=debug: true
 OPENAPI_LOG=info: true
+OPENAPI_LOG=trace: true
 OPENAPI_LOG=DEBUG: true
 OPENAPI_LOG=off: false
 GITHUB_LOG=debug: true
@@ -512,6 +513,22 @@ GET https://api.example.com/v1/things: 304 in 0.123s, cached response
 GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed out after 2s), retrying in 0.50s
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
 GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
+== Log bodies
+  json: {"name": "café",\n "tab": "a\\tb"}
+  crlf: a\r\nb\tc\\d
+  empty: 
+  binary: 10 bytes of binary data
+  escape: 10 bytes of binary data
+  latin-1: 4 bytes of binary data
+  cut between characters: aaaaaaaaaaé... (4098 bytes, 4096 shown)
+  limit 5: abcd... (9 bytes, 4 shown)
+  limit 0: ... (3 bytes, 0 shown)
+  result: {"id": 1}
+    PUT https://api.example.com/v1/things/1 | {"name": "x"}
+    PUT https://api.example.com/v1/things/1: 503 in 0.000s | busy
+    PUT https://api.example.com/v1/things/1: attempt 1 failed (transport error: 503), retrying in 0.00s | -
+    PUT https://api.example.com/v1/things/1 (attempt 2) | {"name": "x"}
+    PUT https://api.example.com/v1/things/1: 200 in 0.000s | {"id": 1}
 == Log redaction
   https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=ADPycdt_secret
     https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=REDACTED
@@ -534,7 +551,7 @@ GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
   no names: https://h/?key=k, https://REDACTED@h/x
   PUT https://h/u?upload_id=REDACTED: 308, to https://h/u?upload_id=REDACTED
   PUT https://h/u?upload_id=REDACTED&x=y: failed after 1 attempt: transport error: reset
-  GET https://REDACTED@h/x?key=k
+  GET https://REDACTED@h/x?key=k, body kept
 exists:
   204: true
   200: true

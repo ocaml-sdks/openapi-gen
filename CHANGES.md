@@ -133,7 +133,9 @@ runners do.
     (`~mutation:false`), as a GraphQL query does.
   - **Conditional requests**, with an LRU cache of responses with an
     `ETag` or `Last-Modified`.
-  - **Logs**, with secrets removed from URLs.
+  - **Logs**, with secrets removed from URLs. Request and response
+    events carry their bodies, which only the `trace` level prints, cut
+    at 4 KB: they may hold secrets, so it is for debugging only.
   - `Env_api`, an API configured by environment variables: the token,
     `NAME_BASE_URL` and `NAME_LOG`.
 

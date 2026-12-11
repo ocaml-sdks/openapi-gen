@@ -178,7 +178,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
       match r with
       | Stdlib.Error e -> Lwt.return (L.Failed (e, R.Retry.transport))
       | Ok { Openapi_http.status; headers; body } -> (
-          response ~status ~headers;
+          response ~status ~headers ~body:(Some body);
           match redirect ~status ~headers with
           | Some next -> Lwt.return (L.Redirect (status, next))
           | None ->
@@ -417,7 +417,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
               Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
           | Ok { Openapi_http.s_status; s_headers; chunks; abort }
             when s_status >= 200 && s_status < 300 ->
-              response ~status:s_status ~headers:s_headers;
+              response ~status:s_status ~headers:s_headers ~body:None;
               let body, close =
                 watched ~idle:timeout ?deadline ?only_reads ~abort
                   (transport_errors chunks)
@@ -433,7 +433,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
               | Some next ->
                   (* A redirect's body is not needed. *)
                   abort ();
-                  response ~status:s_status ~headers:s_headers;
+                  response ~status:s_status ~headers:s_headers ~body:None;
                   Lwt.return (L.Redirect (s_status, next))
               | None -> (
                   (* An error's body, up to what the error keeps. *)
@@ -446,7 +446,8 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
                   | Stdlib.Error (`Error e) ->
                       Lwt.return (L.Failed (e, R.Retry.transport))
                   | Ok body ->
-                      response ~status:s_status ~headers:s_headers;
+                      response ~status:s_status ~headers:s_headers
+                        ~body:(Some body);
                       let e, verdict =
                         R.Retry.failure ~rules ~now:(Openapi_http.now ())
                           ~headers:s_headers ~status:s_status body
@@ -529,7 +530,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
         Lwt.wrap (fun () ->
             R.add_credentials ~keep:(List.map fst headers) provided request)
   in
-  report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
+  report log (fun () -> R.Log.Request { meth; url; attempt = 1; body = None });
   let started = Openapi_http.now () in
   let fail error =
     report log (fun () -> R.Log.Failure { meth; url; attempt = 1; error });
@@ -581,6 +582,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
                   duration = Openapi_http.now () -. started;
                   headers = R.rate_limit_headers s_headers;
                   cached = false;
+                  body = Some body;
                 });
           on_response ~status:s_status ~headers:s_headers;
           match

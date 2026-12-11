@@ -30,11 +30,53 @@ let stream_case name f =
       Printf.printf "%-50s Status %d\n%!" name status
   | exception Failure m -> Printf.printf "%-50s Failure %s\n%!" name m
 
+let pages path =
+  R.make ~meth:`GET ~path
+    ~paging:
+      {
+        R.default_paging with
+        cursor_param = Some "cursor";
+        page_param = None;
+        offset_param = None;
+      }
+    ~response:
+      (R.Json (R.list_page_jsont ~items:"data" ~next:"next" Jsont.string))
+    ()
+
+let log_seen = ref []
+
+(* The log's events carry the bodies: the request's, and the response's,
+   decoded for [run], as received for [exchange]. *)
+let log_body (e : R.Log.event) =
+  let body = function Some b -> b | None -> "-" in
+  match e with
+  | Request { meth; body = b; _ } ->
+      log_seen := Printf.sprintf "  request %s: %s" meth (body b) :: !log_seen
+  | Response { status; body = b; _ } ->
+      log_seen :=
+        Printf.sprintf "  response %d: %s" status (body b) :: !log_seen
+  | Retry _ | Failure _ | Redirect _ -> ()
+
+let print_log_seen () =
+  print_endline "bodies in the log:";
+  List.iter print_endline (List.rev !log_seen)
+
+let form_op =
+  R.make ~meth:`POST ~path:"/pages/end"
+    ~body:(R.Form_body [ ("name", "x y") ])
+    ~response:R.Text ()
+
 let () =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let conn = Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock () in
   let c = Openapi_eio.Client.make ~base_url (R.Token "unused") conn in
+  (let c =
+     Openapi_eio.Client.make ~base_url ~log:log_body (R.Token "unused") conn
+   in
+   ignore (Openapi_eio.run c (pages "/pages/end"));
+   ignore (Openapi_eio.exchange c form_op);
+   print_log_seen ());
   let sleep = Eio.Time.sleep clock in
   stream_case "stream, events up to [DONE]" (fun on_item ->
       sum

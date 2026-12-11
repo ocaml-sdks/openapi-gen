@@ -771,6 +771,36 @@ let pages_cases () =
   in
   pages_case "items, A, B, A" (fun () -> items (pages "/pages/cycle"))
 
+let log_seen = ref []
+
+(* The log's events carry the bodies: the request's, and the response's,
+   decoded for [run], as received for [exchange]. *)
+let log_body (e : R.Log.event) =
+  let body = function Some b -> b | None -> "-" in
+  match e with
+  | Request { meth; body = b; _ } ->
+      log_seen := Printf.sprintf "  request %s: %s" meth (body b) :: !log_seen
+  | Response { status; body = b; _ } ->
+      log_seen :=
+        Printf.sprintf "  response %d: %s" status (body b) :: !log_seen
+  | Retry _ | Failure _ | Redirect _ -> ()
+
+let print_log_seen () =
+  print_endline "bodies in the log:";
+  List.iter print_endline (List.rev !log_seen)
+
+let form_op =
+  R.make ~meth:`POST ~path:"/pages/end"
+    ~body:(R.Form_body [ ("name", "x y") ])
+    ~response:R.Text ()
+
+let log_cases () =
+  let c = Openapi_lwt.Client.make ~base_url ~log:log_body auth in
+  let* _ = Openapi_lwt.run c (pages "/pages/end") in
+  let* _ = Openapi_lwt.exchange c form_op in
+  print_log_seen ();
+  Lwt.return ()
+
 let () =
   Lwt_main.run
     (let* () =
@@ -921,6 +951,7 @@ let () =
                 (op `PUT)))
      in
      let* () = pages_cases () in
+     let* () = log_cases () in
      let* () = poll_cases () in
      let* () = stream_cases () in
      with_stream_cases ())

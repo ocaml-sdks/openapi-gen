@@ -23,13 +23,19 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 - **Connections that each host gets right.** The libcurl backends pool
   connections and send concurrent requests over one HTTP/2 connection;
   the cohttp and Eio backends open a connection for each request, and no
-  backend lets a client choose per host. What is left, after the design
+  backend caps the connections to a host. What is left, after the design
   notes in [dev/notes/http-transport.md](dev/notes/http-transport.md):
   - a pool for Eio: a thread that drives libcurl's multi interface, as
     the notes propose, or `httpun` and `h2` for a backend without C;
-  - policies per host: HTTP/2 for Cloudflare's REST API and Google's
-    APIs, pools of HTTP/1.1 connections for R2 and S3, which refuse
-    HTTP/2 (Cloudflare's TODO waits for these);
+  - a cap on the connections to a host, for a pool of HTTP/1.1
+    connections such as R2's or S3's, shared by the program's clients.
+    Waiting for a place must not count in an attempt's timeout, a
+    cancelled request must give its place back, and a streamed response
+    must keep it until its end. Choosing the HTTP version per host is
+    not needed: libcurl already negotiates it by ALPN. On 2026-12-11,
+    `api.cloudflare.com` and `storage.googleapis.com` accepted HTTP/2,
+    while R2's S3 endpoint and S3 chose HTTP/1.1, whose connections
+    libcurl keeps for reuse;
   - idle HTTP/2 connections pinged or closed before a load balancer drops
     them;
   - HTTP/3 as an option, where libcurl has it.
@@ -62,11 +68,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   and channel free of what is Google's or gRPC's where that is cheap;
   the `h2` fixes go upstream; the transport moves here as a new backend,
   and gcloud's gRPC depends on it; then HTTP/1.1 and the pool.
-- **Bodies in the logs**: a `trace` level (`NAME_LOG=trace`) that also
-  prints the request and response bodies, cut at a few KB, for debugging.
-  Bodies may hold secrets (Stripe's `client_secret`, OAuth tokens), so it
-  is an opt-in documented as unsafe for production logs; request headers
-  stay out, as today.
 ## openapi-oauth2
 
 - **What the gcloud SDK's switch may need later**: a credentials provider

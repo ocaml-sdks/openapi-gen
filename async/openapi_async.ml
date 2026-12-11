@@ -253,7 +253,7 @@ let need_base_url base_url op =
   | Some u -> u
   | None -> invalid_arg "Openapi_async: no base URL (pass ~base_url)"
 
-let response log ~meth ~url ~attempt ~started ~status ~headers =
+let response log ~meth ~url ~attempt ~started ~status ~headers ~body =
   report log (fun () ->
       R.Log.Response
         {
@@ -264,6 +264,7 @@ let response log ~meth ~url ~attempt ~started ~status ~headers =
           duration = now () -. started;
           headers = R.rate_limit_headers headers;
           cached = false;
+          body;
         })
 
 (* An operation's request, as sent at every attempt (with its idempotency
@@ -392,7 +393,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
       Deferred.map (send ~idempotent ~timeout request) ~f:(function
         | Error e -> L.Failed (e, R.Retry.transport)
         | Ok (status, headers, body) -> (
-            response ~status ~headers;
+            response ~status ~headers ~body:(Some body);
             match redirect ~status ~headers with
             | Some next -> L.Redirect (status, next)
             | None ->
@@ -476,7 +477,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
           match h with
           | Error e -> return (L.Failed (e, R.Retry.transport))
           | Ok (status, headers) when status >= 200 && status < 300 ->
-              response ~status ~headers;
+              response ~status ~headers ~body:None;
               t.only_reads <- only_reads;
               watch ?deadline t ~idle:timeout;
               (* Out of the pacing, which the response's headers end. *)
@@ -499,7 +500,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
               | Some next ->
                   (* A redirect's body is not needed. *)
                   abort_with t (R.Transport "download closed");
-                  response ~status ~headers;
+                  response ~status ~headers ~body:None;
                   return (L.Redirect (status, next))
               | None -> (
                   (* An error's body, up to what the error keeps. *)
@@ -509,7 +510,7 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
                   match body_res with
                   | Error e -> return (L.Failed (e, R.Retry.transport))
                   | Ok body ->
-                      response ~status ~headers;
+                      response ~status ~headers ~body:(Some body);
                       let e, verdict =
                         R.Retry.failure ~rules ~now:(now ()) ~headers ~status
                           body
@@ -607,7 +608,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
   (* The provider's headers, asked for once the pacing allows the request.
      A 401 is not retried: the body, a stream, cannot be sent again. *)
   with_provided ?provider ~headers request @@ fun request ->
-  report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
+  report log (fun () -> R.Log.Request { meth; url; attempt = 1; body = None });
   let started = now () in
   let fail error =
     report log (fun () -> R.Log.Failure { meth; url; attempt = 1; error });
@@ -634,7 +635,8 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
       match body with
       | Error e -> fail e
       | Ok body -> (
-          response log ~meth ~url ~attempt:1 ~started ~status ~headers;
+          response log ~meth ~url ~attempt:1 ~started ~status ~headers
+            ~body:(Some body);
           on_response ~status ~headers;
           match
             R.Retry.decode ~rules ~now:(now ()) ~headers op ~status body

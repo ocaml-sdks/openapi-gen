@@ -1111,8 +1111,13 @@ end
     they keep the rate-limit headers and request ids only. *)
 module Log : sig
   type event =
-    | Request of { meth : string; url : string; attempt : int }
-        (** A request about to be sent, where [attempt] counts from 1. *)
+    | Request of {
+        meth : string;
+        url : string;
+        attempt : int;
+        body : string option;
+            (** The body, unless there is none or it is streamed. *)
+      }  (** A request about to be sent, where [attempt] counts from 1. *)
     | Response of {
         meth : string;
         url : string;
@@ -1125,6 +1130,11 @@ module Log : sig
                 [x-ratelimit-remaining] runs low. *)
         cached : bool;
             (** Whether the response is a 304 answered from the client's cache ({!Cache}). *)
+        body : string option;
+            (** The body as received: decompressed where the backend
+                decompresses it, and, for a 304 answered from the cache,
+                the 304's. A streamed response has none, unless it is an
+                error, whose body is read up to what the error keeps. *)
       }  (** A response received. *)
     | Retry of {
         meth : string;
@@ -1144,11 +1154,31 @@ module Log : sig
       }  (** A redirect followed, to [location], an absolute URL. *)
 
   val pp : Format.formatter -> event -> unit
-  (** Prints an event on one line, for people. *)
+  (** Prints an event on one line, for people, without its body. *)
 
-  val to_stderr : ?name:string -> event -> unit
+  (** {2 Bodies}
+
+      Request and response events carry their bodies, which may hold
+      secrets: an OAuth token request's client secret, the tokens of its
+      response, Stripe's [client_secret]. Only the [trace] level of
+      {!from_env} prints them: it is for debugging, not for production
+      logs. A logger of one's own that keeps bodies should be just as
+      careful. *)
+
+  val body : event -> string option
+  (** The body of a request or response event. *)
+
+  val pp_body : ?limit:int -> Format.formatter -> string -> unit
+  (** Prints a body on one line, for people. Text is cut at [limit] bytes
+      (4096 by default) between two characters, with its length then,
+      and its tabs, line breaks and backslashes escaped. Anything else,
+      bytes that are not UTF-8 or other control characters, is printed
+      as its length only. *)
+
+  val to_stderr : ?name:string -> ?bodies:bool -> event -> unit
   (** [to_stderr e] prints [e] on stderr, after [name] in brackets, by
-      default ["openapi"]. *)
+      default ["openapi"]. With [bodies] ([false] by default), a body
+      that is not empty follows on a line of its own ({!pp_body}). *)
 
   val from_env :
     ?var:string ->
@@ -1158,8 +1188,9 @@ module Log : sig
     (event -> unit) option
   (** [from_env ()] is the logger that an environment variable asks for,
       [OPENAPI_LOG] or [var]. With [debug], it prints every event on stderr
-      ({!to_stderr}); with [info], only retries and failures. Otherwise,
-      there is no logger. [getenv] reads the variable, by default with
+      ({!to_stderr}); with [trace], every event and its body, cut at
+      4 KB, which may hold secrets; with [info], only retries and
+      failures. Otherwise, there is no logger. [getenv] reads the variable, by default with
       [Sys.getenv_opt]. *)
 
   val resolver :
@@ -1583,7 +1614,9 @@ val add_credentials :
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
    the GET's). [verdict], a call's, changes the verdict on each failure
-   before it is decided. *)
+   before it is decided. [once] reports a response with [response], with
+   its body when it has it whole (for the log's [trace] level), or with
+   [received], which also answers from the cache. *)
 module Loop (M : sig
   type 'a t
 
@@ -1620,7 +1653,11 @@ end) : sig
     http_request ->
     (attempt:int ->
     time_left:float option ->
-    response:(status:int -> headers:(string * string) list -> unit) ->
+    response:
+      (status:int ->
+      headers:(string * string) list ->
+      body:string option ->
+      unit) ->
     received:
       (status:int ->
       headers:(string * string) list ->

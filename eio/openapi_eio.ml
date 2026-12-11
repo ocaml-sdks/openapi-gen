@@ -140,7 +140,7 @@ let need_base_url base_url op =
   | Some u -> u
   | None -> invalid_arg "Openapi_eio: no base URL (pass ~base_url)"
 
-let response log ~meth ~url ~attempt ~duration ~status ~headers =
+let response log ~meth ~url ~attempt ~duration ~status ~headers ~body =
   report log (fun () ->
       R.Log.Response
         {
@@ -151,6 +151,7 @@ let response log ~meth ~url ~attempt ~duration ~status ~headers =
           duration;
           headers = R.rate_limit_headers headers;
           cached = false;
+          body;
         })
 
 (* An operation's request, as sent at every attempt (with its idempotency
@@ -771,7 +772,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
       match send_once t ~sw ~timeout request with
       | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
       | Ok (status, headers, body) -> (
-          response ~status ~headers;
+          response ~status ~headers ~body:(Some body);
           match redirect ~status ~headers with
           | Some next -> `Outcome (L.Redirect (status, next))
           | None ->
@@ -862,7 +863,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
         | Ok (resp, body) -> (
             let s = resp_status resp and hs = resp_headers resp in
             if s >= 200 && s < 300 then (
-              response ~status:s ~headers:hs;
+              response ~status:s ~headers:hs ~body:None;
               committed := true;
               (* The pacing slots are given back once the response comes, as
                the other runners' downloads do. *)
@@ -891,7 +892,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
               | Some next ->
                   (* A redirect's body is not needed: the connection is
                    closed with the attempt's switch. *)
-                  response ~status:s ~headers:hs;
+                  response ~status:s ~headers:hs ~body:None;
                   `Outcome (L.Redirect (s, next))
               | None -> (
                   (* An error's body, up to what the error keeps. *)
@@ -903,7 +904,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
                   with
                   | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
                   | Ok body ->
-                      response ~status:s ~headers:hs;
+                      response ~status:s ~headers:hs ~body:(Some body);
                       let e, verdict =
                         R.Retry.failure ~rules ~now:(Eio.Time.now t.clock)
                           ~headers:hs ~status:s body
@@ -936,7 +937,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
     | None -> request
     | Some f -> R.add_credentials ~keep:(List.map fst headers) (f ()) request
   in
-  report log (fun () -> R.Log.Request { meth; url; attempt = 1 });
+  report log (fun () -> R.Log.Request { meth; url; attempt = 1; body = None });
   let started = Eio.Time.now t.clock in
   let fail error =
     report log (fun () -> R.Log.Failure { meth; url; attempt = 1; error });
@@ -981,7 +982,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
   | Ok (status, headers, body) -> (
       response log ~meth ~url ~attempt:1
         ~duration:(Eio.Time.now t.clock -. started)
-        ~status ~headers;
+        ~status ~headers ~body:(Some body);
       on_response ~status ~headers;
       match
         R.Retry.decode ~rules ~now:(Eio.Time.now t.clock) ~headers op ~status

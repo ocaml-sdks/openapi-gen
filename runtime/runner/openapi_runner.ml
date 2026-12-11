@@ -1725,7 +1725,12 @@ end
 
 module Log = struct
   type event =
-    | Request of { meth : string; url : string; attempt : int }
+    | Request of {
+        meth : string;
+        url : string;
+        attempt : int;
+        body : string option;
+      }
     | Response of {
         meth : string;
         url : string;
@@ -1734,6 +1739,7 @@ module Log = struct
         duration : float;
         headers : (string * string) list;
         cached : bool;
+        body : string option;
       }
     | Retry of {
         meth : string;
@@ -1754,7 +1760,7 @@ module Log = struct
   let pp ppf = function
     | Redirect { meth; url; status; location; _ } ->
         Format.fprintf ppf "%s %s: %d, to %s" meth url status location
-    | Request { meth; url; attempt } ->
+    | Request { meth; url; attempt; _ } ->
         Format.fprintf ppf "%s %s%s" meth url
           (if attempt > 1 then Printf.sprintf " (attempt %d)" attempt else "")
     | Response { meth; url; status; duration; cached; _ } ->
@@ -1769,18 +1775,66 @@ module Log = struct
           (if attempt > 1 then "s" else "")
           pp_error error
 
-  let to_stderr ?(name = "openapi") e =
-    prerr_endline (Format.asprintf "[%s] %a" name pp e)
+  let body = function
+    | Request { body; _ } | Response { body; _ } -> body
+    | Retry _ | Failure _ | Redirect _ -> None
+
+  (* Printable as text: valid UTF-8, without control characters other
+     than tabs and line breaks (no terminal escapes). *)
+  let is_text s =
+    String.is_valid_utf_8 s
+    && String.for_all
+         (fun c ->
+           (c >= ' ' && c <> '\x7f') || c = '\n' || c = '\r' || c = '\t')
+         s
+
+  let pp_body ?(limit = 4096) ppf body =
+    let n = String.length body in
+    (* The longest prefix of at most [limit] bytes that ends between two
+       characters. *)
+    let cut =
+      if n <= limit then n
+      else
+        let rec back k =
+          if k > 0 && Char.code body.[k] land 0xC0 = 0x80 then back (k - 1)
+          else k
+        in
+        back (max 0 limit)
+    in
+    let shown = String.sub body 0 cut in
+    if not (is_text shown) then Format.fprintf ppf "%d bytes of binary data" n
+    else begin
+      let b = Buffer.create (cut + 8) in
+      String.iter
+        (function
+          | '\n' -> Buffer.add_string b "\\n"
+          | '\r' -> Buffer.add_string b "\\r"
+          | '\t' -> Buffer.add_string b "\\t"
+          | '\\' -> Buffer.add_string b "\\\\"
+          | c -> Buffer.add_char b c)
+        shown;
+      Format.pp_print_string ppf (Buffer.contents b);
+      if cut < n then Format.fprintf ppf "... (%d bytes, %d shown)" n cut
+    end
+
+  let to_stderr ?(name = "openapi") ?(bodies = false) e =
+    prerr_endline (Format.asprintf "[%s] %a" name pp e);
+    match body e with
+    | Some b when bodies && b <> "" ->
+        prerr_endline
+          (Format.asprintf "[%s]   body: %a" name (pp_body ?limit:None) b)
+    | _ -> ()
 
   let from_env ?(var = "OPENAPI_LOG") ?name ?(getenv = Sys.getenv_opt) () =
     match
       Option.map (fun s -> String.lowercase_ascii (String.trim s)) (getenv var)
     with
-    | Some "debug" -> Some (to_stderr ?name)
+    | Some "trace" -> Some (to_stderr ?name ~bodies:true)
+    | Some "debug" -> Some (to_stderr ?name ?bodies:None)
     | Some "info" ->
         Some
           (function
-          | (Retry _ | Failure _) as e -> to_stderr ?name e
+          | (Retry _ | Failure _) as e -> to_stderr ?name ?bodies:None e
           | Request _ | Response _ | Redirect _ -> ())
     | _ -> None
 
@@ -2167,9 +2221,10 @@ struct
         with_provider @@ fun headers ->
         let request = add_credentials ~keep headers request in
         provided := headers;
-        report log (fun () -> Log.Request { meth; url; attempt });
+        report log (fun () ->
+            Log.Request { meth; url; attempt; body = request.body });
         let started = now () in
-        let report_response ~cached ~status ~headers =
+        let report_response ~cached ~status ~headers ~body =
           status_seen := Some status;
           report log (fun () ->
               Log.Response
@@ -2181,18 +2236,19 @@ struct
                   duration = now () -. started;
                   headers = rate_limit_headers headers;
                   cached;
+                  body;
                 });
           on_response ~status ~headers
         in
-        let response ~status ~headers =
-          report_response ~cached:false ~status ~headers
+        let response ~status ~headers ~body =
+          report_response ~cached:false ~status ~headers ~body
         in
         (* Validators go in the request sent, not in [request] (redirects,
            retries). *)
         let sent, from_cache = Cache.prepare cache request in
         let received ~status ~headers body =
           let effective, cached = from_cache ~status ~headers body in
-          report_response ~cached ~status ~headers;
+          report_response ~cached ~status ~headers ~body:(Some body);
           effective
         in
         once ~attempt ~time_left:(time_left ()) ~response ~received ~redirect

@@ -880,7 +880,7 @@ let loop () =
   let redirect_to status location ~response ~received:_ ~redirect
       (_ : R.http_request) =
     let headers = [ ("Location", location) ] in
-    response ~status ~headers;
+    response ~status ~headers ~body:None;
     match redirect ~status ~headers with
     | Some next -> L.Redirect (status, next)
     | None -> L.Done "not followed"
@@ -889,7 +889,7 @@ let loop () =
     L.Failed (R.Transport "connection reset", R.Retry.transport)
   in
   let ok ~response ~received:_ ~redirect:_ (r : R.http_request) =
-    response ~status:200 ~headers:[];
+    response ~status:200 ~headers:[] ~body:None;
     L.Done (r.meth ^ " " ^ r.url)
   in
   let post =
@@ -1031,10 +1031,10 @@ let credentials () =
   (* A server that accepts the token t2 only. *)
   let server ~response ~received:_ ~redirect:_ (r : R.http_request) =
     if auth r = "Bearer t2" then (
-      response ~status:200 ~headers:[];
+      response ~status:200 ~headers:[] ~body:None;
       L.Done (Printf.sprintf "%s with %s" r.meth (headers r)))
     else (
-      response ~status:401 ~headers:[];
+      response ~status:401 ~headers:[] ~body:None;
       L.Failed
         ( fst
             (R.Retry.failure ~now:0. ~headers:[] ~status:401
@@ -1042,7 +1042,7 @@ let credentials () =
           R.Retry.Fail ))
   in
   let reject ~response ~received:_ ~redirect:_ (_ : R.http_request) =
-    response ~status:401 ~headers:[];
+    response ~status:401 ~headers:[] ~body:None;
     L.Failed
       ( fst
           (R.Retry.failure ~now:0. ~headers:[] ~status:401
@@ -1052,23 +1052,23 @@ let credentials () =
   (* As [exchange]: any status is an answer. *)
   let answer ~response ~received:_ ~redirect:_ (r : R.http_request) =
     let status = if auth r = "Bearer t2" then 200 else 401 in
-    response ~status ~headers:[];
+    response ~status ~headers:[] ~body:None;
     L.Done (Printf.sprintf "%d with %s" status (auth r))
   in
   let unavailable ~response ~received:_ ~redirect:_ (_ : R.http_request) =
-    response ~status:503 ~headers:[];
+    response ~status:503 ~headers:[] ~body:None;
     L.Failed (R.Transport "503", R.Retry.transport)
   in
   let redirect_to location ~response ~received:_ ~redirect (_ : R.http_request)
       =
     let headers = [ ("Location", location) ] in
-    response ~status:302 ~headers;
+    response ~status:302 ~headers ~body:None;
     match redirect ~status:302 ~headers with
     | Some next -> L.Redirect (302, next)
     | None -> L.Done "not followed"
   in
   let seen ~response ~received:_ ~redirect:_ (r : R.http_request) =
-    response ~status:200 ~headers:[];
+    response ~status:200 ~headers:[] ~body:None;
     L.Done (Printf.sprintf "%s with [%s]" r.url (headers r))
   in
   let post =
@@ -1352,7 +1352,7 @@ let pacing_by_operation () =
       | `Redirect (status, location) :: rest -> (
           script := rest;
           let headers = [ ("Location", location) ] in
-          response ~status ~headers;
+          response ~status ~headers ~body:None;
           match redirect ~status ~headers with
           | Some next -> L.Redirect (status, next)
           | None -> L.Done "not followed")
@@ -1632,7 +1632,9 @@ let config () =
 
 let log () =
   print_endline "== Log";
-  let levels = [ None; Some "debug"; Some "info"; Some "DEBUG"; Some "off" ] in
+  let levels =
+    [ None; Some "debug"; Some "info"; Some "trace"; Some "DEBUG"; Some "off" ]
+  in
   List.iter
     (fun level ->
       let vars =
@@ -1651,8 +1653,8 @@ let log () =
   List.iter
     (fun e -> Format.printf "%a@." R.Log.pp e)
     [
-      R.Log.Request { meth; url; attempt = 1 };
-      R.Log.Request { meth; url; attempt = 2 };
+      R.Log.Request { meth; url; attempt = 1; body = Some "{}" };
+      R.Log.Request { meth; url; attempt = 2; body = None };
       R.Log.Response
         {
           meth;
@@ -1662,6 +1664,7 @@ let log () =
           duration = 0.1234;
           headers = [];
           cached = false;
+          body = Some "{\"id\": 1}";
         };
       R.Log.Response
         {
@@ -1672,6 +1675,7 @@ let log () =
           duration = 0.1234;
           headers = [];
           cached = true;
+          body = Some "";
         };
       R.Log.Retry { meth; url; attempt = 1; delay = 0.5; error };
       R.Log.Failure { meth; url; attempt = 3; error };
@@ -1684,6 +1688,75 @@ let log () =
           location = "https://api.example.com/v2/things";
         };
     ]
+
+(* Bodies, printed by the trace level only. *)
+let log_bodies () =
+  print_endline "== Log bodies";
+  let show b = Format.asprintf "%a" (R.Log.pp_body ?limit:None) b in
+  List.iter
+    (fun (name, b) -> Printf.printf "  %s: %s\n" name (show b))
+    [
+      ("json", "{\"name\": \"caf\xc3\xa9\",\n \"tab\": \"a\\tb\"}");
+      ("crlf", "a\r\nb\tc\\d");
+      ("empty", "");
+      ("binary", "\x89PNG\r\n\x1a\n\x00\x00");
+      ("escape", "red: \x1b[31m");
+      ("latin-1", "caf\xe9");
+    ];
+  let long = String.make 4094 'a' ^ "\xc3\xa9\xc3\xa9" in
+  Printf.printf "  cut between characters: %s\n"
+    (let s = show long in
+     String.sub s (String.length s - 40) 40);
+  Printf.printf "  limit 5: %s\n"
+    (Format.asprintf "%a" (R.Log.pp_body ~limit:5) "abcd\xc3\xa9fgh");
+  Printf.printf "  limit 0: %s\n"
+    (Format.asprintf "%a" (R.Log.pp_body ~limit:0) "abc");
+  (* The loop's events carry the request's body and the response's. *)
+  let events = ref [] in
+  let log e =
+    events :=
+      Format.asprintf "%a | %s" R.Log.pp e
+        (match R.Log.body e with Some b -> show b | None -> "-")
+      :: !events
+  in
+  let script =
+    ref
+      [
+        (fun ~response ~received:_ ~redirect:_ ->
+          response ~status:503 ~headers:[] ~body:(Some "busy");
+          L.Failed (R.Transport "503", R.Retry.transport));
+        (fun ~response:_ ~received ~redirect:_ ->
+          let _, _, body = received ~status:200 ~headers:[] "{\"id\": 1}" in
+          L.Done body);
+      ]
+  in
+  let once ~attempt:_ ~time_left:_ ~response ~received ~redirect
+      (_ : R.http_request) =
+    match !script with
+    | [] -> L.Done "out of script"
+    | step :: rest ->
+        script := rest;
+        step ~response ~received ~redirect
+  in
+  let result =
+    L.run ~log:(Some log)
+      ~retry:(R.Retry.make ~initial_delay:0. ())
+      ~rules:R.Retry.default_rules ~idempotent:true
+      ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+      ~follow:true ~credentials:[]
+      ~now:(fun () -> 0.)
+      ~sleep:ignore
+      ~pace:(fun ~mutation:_ f -> f ())
+      {
+        R.meth = "PUT";
+        url = "https://api.example.com/v1/things/1";
+        headers = [ ("Authorization", "Bearer secret") ];
+        body = Some "{\"name\": \"x\"}";
+      }
+      once
+  in
+  Printf.printf "  result: %s\n" result;
+  List.iter (Printf.printf "    %s\n") (List.rev !events)
 
 (* Secrets out of logged URLs. *)
 let redact () =
@@ -1735,9 +1808,19 @@ let redact () =
     (fun f ->
       f
         (R.Log.Request
-           { meth = "GET"; url = "https://u:p@h/x?key=k"; attempt = 1 }))
+           {
+             meth = "GET";
+             url = "https://u:p@h/x?key=k";
+             attempt = 1;
+             body = Some "kept";
+           }))
     (R.Log.redacting []
-       (Some (fun e -> seen := Format.asprintf "%a" R.Log.pp e :: !seen)));
+       (Some
+          (fun e ->
+            seen :=
+              Format.asprintf "%a, body %s" R.Log.pp e
+                (Option.value ~default:"none" (R.Log.body e))
+              :: !seen)));
   List.iter (Printf.printf "  %s\n") (List.rev !seen)
 
 (* decode_json: error messages on one line, with the path of the value. *)
@@ -2327,6 +2410,7 @@ let () =
   errors ();
   config ();
   log ();
+  log_bodies ();
   redact ();
   exists ()
 

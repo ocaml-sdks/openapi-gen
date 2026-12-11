@@ -364,6 +364,24 @@ stderr, or `NOTES_LOG=info` to see only retries and failures. To handle
 the events yourself, pass `~log`, a function that receives
 `Openapi_runner.Log.event`s, to `Client.make`.
 
+`NOTES_LOG=trace` also prints the bodies of requests and responses, the
+first 4 KB of each, on a line after the event:
+
+```
+[notes] POST https://api.example.com/v1/notes
+[notes]   body: {"title":"Shopping"}
+[notes] POST https://api.example.com/v1/notes: 200 in 0.084s
+[notes]   body: {"id":"n_42","title":"Shopping","created_at":"2026-12-11T10:00:00Z"}
+```
+
+Bodies hold whatever the API exchanges, secrets included: the client
+secret of an OAuth token request and the tokens of its answer, or a
+payment's client secret. Use `trace` to debug, never in production
+logs. Streamed bodies are not printed, except an error's, and binary
+ones are shown as their length. The events that `~log` receives carry
+the bodies too, in their `body` field, for a logger of your own: it
+should be just as careful with them.
+
 The runners' log events never contain request headers, so they never
 contain credentials sent in headers. In URLs, the values of query parameters that usually
 hold secrets, such as `key`, `access_token` or `signature`, are replaced

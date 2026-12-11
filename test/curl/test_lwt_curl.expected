@@ -22,6 +22,11 @@ all, A, B, end                                     -, A, B
 all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
 items, A, B, end                                   -, A, B
 items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+bodies in the log:
+  request GET: -
+  response 200: {"data":["-"],"next":"A"}
+  request POST: name=x%20y
+  response 200: {"data":["-"],"next":"A"}
 poll, done at the third request                    done at request 3
 poll, a deadline (0.2 s, delays of 10 s)           Poll_timeout /jobs/lwt/never, after the deadline: true
 poll of a bound client, done-2                     done at request 2
