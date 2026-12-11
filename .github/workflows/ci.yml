@@ -68,6 +68,25 @@ jobs:
           ./checks/robust/native_eio.exe ./checks/robust/native_async.exe
       - run: checks/robust/run.sh native native_cohttp native_eio native_async
 
+  macos:
+    # The packages' tests on macOS, the loopback servers of
+    # openapi-oauth2-loopback's tests included (their SIGPIPE part runs
+    # on Linux only). The release profile: no mdx, no documentation.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: >
+          opam install --deps-only --with-test ./openapi-runtime.opam
+          ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
+          ./openapi-eio.opam ./openapi-async.opam ./openapi-gen.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
+      - run: >
+          opam exec -- dune build
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-gen,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
+          @install @runtest
+
   js:
     # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
     runs-on: ubuntu-24.04
