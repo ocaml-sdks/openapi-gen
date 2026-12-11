@@ -7,10 +7,34 @@
 (library
  (name front_end)
  (wrapped false)
- (modules front_end both other oauth_user)
+ (modules front_end both other oauth_user converted)
  (libraries openapi_runtime openapi_runner openapi-oauth2))
 
 (env
  (_
   (odoc
    (warnings fatal))))
+
+; converted.mli: descriptions in Markdown converted by Markdown_odoc
+; (gen_converted.ml), so that odoc checks them too.
+
+(executable
+ (name gen_converted)
+ (modules gen_converted)
+ (libraries openapi_gen))
+
+(rule
+ (with-stdout-to
+  converted.mli
+  (run ./gen_converted.exe mli)))
+
+(rule
+ (with-stdout-to
+  converted.ml
+  (run ./gen_converted.exe)))
+
+(rule
+ (alias runtest)
+ (package openapi-gen)
+ (action
+  (diff converted.mli.expected converted.mli)))

@@ -91,10 +91,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   with arguments): the emitter of a variant chosen by a string, with its
   decoder, can be shared, while how each API names, finds and signs its
   events stays in its front end.
-- **A code span that ends with a backslash** gives an odoc warning in
-  the documentation that `Markdown_odoc` converts (seen in Google's
-  descriptions). The fix may change Cloudflare's generated
-  documentation.
 
 ## Repository
 

@@ -1,0 +1,18 @@
+(** A code span of a backslash alone: [\ ]. *)
+val case_0 : unit
+
+(** A code span that ends with one: [customerAuthToken\ ], then text. *)
+val case_1 : unit
+
+(** In a link: {{:https://example.com} [C:\ ]}, and in {b bold [x\ ]}. *)
+val case_2 : unit
+
+(** Brackets after backslashes: [a\\[], [b\\]], [c\[\ ], [d\]\ ]. *)
+val case_3 : unit
+
+(** Two: [\\ ], and [a regex \d+\ ]. *)
+val case_4 : unit
+
+(** Plain text that ends with one: C:\ *)
+val case_5 : unit
+
