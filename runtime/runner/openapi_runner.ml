@@ -1810,7 +1810,6 @@ module Log = struct
           | '\n' -> Buffer.add_string b "\\n"
           | '\r' -> Buffer.add_string b "\\r"
           | '\t' -> Buffer.add_string b "\\t"
-          | '\\' -> Buffer.add_string b "\\\\"
           | c -> Buffer.add_char b c)
         shown;
       Format.pp_print_string ppf (Buffer.contents b);

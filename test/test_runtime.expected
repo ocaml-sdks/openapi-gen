@@ -514,8 +514,8 @@ GET https://api.example.com/v1/things: attempt 1 failed (transport error: timed 
 GET https://api.example.com/v1/things: failed after 3 attempts: transport error: timed out after 2s
 GET https://api.example.com/v1/things: 301, to https://api.example.com/v2/things
 == Log bodies
-  json: {"name": "café",\n "tab": "a\\tb"}
-  crlf: a\r\nb\tc\\d
+  json: {"name": "café",\n "tab": "a\tb"}
+  crlf: a\r\nb\tc\d
   empty: 
   binary: 10 bytes of binary data
   escape: 10 bytes of binary data

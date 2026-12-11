@@ -1171,7 +1171,8 @@ module Log : sig
   val pp_body : ?limit:int -> Format.formatter -> string -> unit
   (** Prints a body on one line, for people. Text is cut at [limit] bytes
       (4096 by default) between two characters, with its length then,
-      and its tabs, line breaks and backslashes escaped. Anything else,
+      and its tabs and line breaks escaped, as [\t], [\n] and [\r]:
+      a compact JSON body stays valid JSON. Anything else,
       bytes that are not UTF-8 or other control characters, is printed
       as its length only. *)
 
