@@ -82,11 +82,6 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   worse; unlike `refresh`, where a retry with a rotated refresh token can
   make a server revoke the whole grant. Signing a new JWT for each try
   would need the retries in the provider rather than in the runner.
-- **The JWT-bearer grant's client**: `jwt_bearer` and `jwt_credentials`
-  take a `client` but use only its token endpoint and clock; its id,
-  which `client` requires, is never sent, since the JWT is the
-  credential. A signature without it, `?now ~token_endpoint`, would be
-  cleaner, for both functions together.
 
 ## Generator
 

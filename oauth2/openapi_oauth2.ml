@@ -919,8 +919,9 @@ module type S = sig
   val jwt_bearer :
     ?retry:bool ->
     ?scope:string list ->
+    ?now:(unit -> Ptime.t) ->
     http ->
-    client ->
+    token_endpoint:string ->
     assertion:string ->
     (token, error) result io
 
@@ -956,8 +957,9 @@ module type S = sig
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
+    ?now:(unit -> Ptime.t) ->
     http ->
-    client ->
+    token_endpoint:string ->
     assertion:(Ptime.t -> (string, string) result io) ->
     credentials
 end
@@ -1066,8 +1068,13 @@ struct
     in
     loop d.interval
 
-  let jwt_bearer ?(retry = true) ?(scope = []) http client ~assertion =
+  (* The JWT is the credential: the client's id is never sent. *)
+  let jwt_client ?now token_endpoint = client ?now ~token_endpoint ""
+
+  let jwt_bearer ?(retry = true) ?(scope = []) ?now http ~token_endpoint
+      ~assertion =
     check_scope "jwt_bearer" scope;
+    let client = jwt_client ?now token_endpoint in
     token client http
       (request ~client_auth:false ~idempotent:retry client client.token_endpoint
          ([
@@ -1220,8 +1227,9 @@ struct
         | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
         | Ok t -> R.Io.return t)
 
-  let jwt_credentials ?(margin = 300.) ?(headers = headers) ?retry ?scope http
-      client ~assertion : credentials =
+  let jwt_credentials ?(margin = 300.) ?(headers = headers) ?retry ?scope ?now
+      http ~token_endpoint ~assertion : credentials =
+    let client = jwt_client ?now token_endpoint in
     fetching ~margin ~headers client (fun () ->
         let* a = assertion (client.now ()) in
         match a with
@@ -1230,7 +1238,9 @@ struct
               (Openapi_runner.Error
                  (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
         | Ok assertion -> (
-            let* r = jwt_bearer ?retry ?scope http client ~assertion in
+            let* r =
+              jwt_bearer ?retry ?scope ?now http ~token_endpoint ~assertion
+            in
             match r with
             | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
             | Ok t -> R.Io.return t))

@@ -453,16 +453,20 @@ module type S = sig
   val jwt_bearer :
     ?retry:bool ->
     ?scope:string list ->
+    ?now:(unit -> Ptime.t) ->
     http ->
-    client ->
+    token_endpoint:string ->
     assertion:string ->
     (token, error) result io
-  (** [jwt_bearer http client ~assertion] is a token for [assertion], a JWT
-      that the program signed with its private key: the JWT-bearer grant
-      (RFC 7523), as Google's service accounts use it. [openapi-jwt]
-      signs one with RS256. The JWT is the program's credential: the
-      request sends no [client_id] nor secret, so [client]'s id is not
-      used, only its token endpoint and clock.
+  (** [jwt_bearer http ~token_endpoint ~assertion] is a token for
+      [assertion], a JWT that the program signed with its private key,
+      from the server whose token endpoint is [token_endpoint]: the
+      JWT-bearer grant (RFC 7523), as Google's service accounts use it.
+      [openapi-jwt] signs one with RS256. The JWT is the program's
+      credential: the request sends no [client_id] nor secret. [now] is
+      the clock from which the token's expiry is computed, as
+      {!val-client}'s, and [token_endpoint] must be a URL that
+      {!val-client} takes, or [Invalid_argument] is raised.
 
       The request is retried by default after a network error or a 5xx:
       Google accepts the same JWT again until it expires. RFC 7523 lets a
@@ -554,11 +558,12 @@ module type S = sig
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
+    ?now:(unit -> Ptime.t) ->
     http ->
-    client ->
+    token_endpoint:string ->
     assertion:(Ptime.t -> (string, string) result io) ->
     credentials
-  (** [jwt_credentials http client ~assertion] gives tokens of the
+  (** [jwt_credentials http ~token_endpoint ~assertion] gives tokens of the
       JWT-bearer grant ({!val-jwt_bearer}) as bearer tokens, for a program that
       acts for itself, such as a Google service account. It gets the first
       token when a request first needs one, and a new one [margin] seconds
@@ -567,8 +572,8 @@ module type S = sig
       {!val-grant_credentials}'s.
 
       Each new token comes from a new JWT: [assertion now] makes it, signed,
-      [now] being the time of [client]'s clock, from which its [iat] and
-      [exp] claims are computed. It may call a key service: it runs under
+      [now] being the time of the clock [now], the system's by default,
+      from which its [iat] and [exp] claims are computed. It may call a key service: it runs under
       the provider's lock, which an exception does not leave locked. With
       [retry], as {!val-jwt_bearer}'s ([true] by default), the runner sends the
       same JWT again after a network error or a 5xx; the next token, not

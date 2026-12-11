@@ -470,10 +470,7 @@ let () =
   verbose := true;
 
   section "The JWT-bearer grant: no client_id nor secret, retried by default:";
-  let service =
-    O.client ~client_secret:"UNSENT" ~now
-      ~token_endpoint:"https://oauth2.googleapis.com/token" "unsent-client-id"
-  in
+  let token_endpoint = "https://oauth2.googleapis.com/token" in
   script :=
     [
       ( 200,
@@ -483,7 +480,7 @@ let () =
   pp_result pp_token
     (M.jwt_bearer
        ~scope:[ "https://www.googleapis.com/auth/cloud-platform" ]
-       () service ~assertion:"h.c.s");
+       ~now () ~token_endpoint ~assertion:"h.c.s");
   Printf.printf "  may be sent again: %s\n"
     (match !last_idempotent with Some b -> string_of_bool b | None -> "-");
   script :=
@@ -492,7 +489,7 @@ let () =
         {|{"access_token":"ya29.SA","expires_in":3599,"token_type":"Bearer"}|}
       );
     ];
-  ignore (M.jwt_bearer ~retry:false () service ~assertion:"h.c.s");
+  ignore (M.jwt_bearer ~retry:false ~now () ~token_endpoint ~assertion:"h.c.s");
   Printf.printf "  with ~retry:false: %s\n"
     (match !last_idempotent with Some b -> string_of_bool b | None -> "-");
   script :=
@@ -501,7 +498,7 @@ let () =
         {|{"error":"invalid_grant","error_description":"Invalid JWT Signature."}|}
       );
     ];
-  pp_result pp_token (M.jwt_bearer () service ~assertion:"h.c.s");
+  pp_result pp_token (M.jwt_bearer ~now () ~token_endpoint ~assertion:"h.c.s");
 
   section "Tokens saved and read back:";
   (script := [ (200, token_answer) ];
@@ -591,11 +588,8 @@ let () =
                  (Jsont.Json.number (Ptime.to_float_s now));
              ])
   in
-  let service =
-    O.client ~now ~token_endpoint:"https://oauth2.googleapis.com/token"
-      "unsent-client-id"
-  in
-  let creds = M.jwt_credentials () service ~assertion in
+  let token_endpoint = "https://oauth2.googleapis.com/token" in
+  let creds = M.jwt_credentials ~now () ~token_endpoint ~assertion in
   let answer tok =
     script :=
       [
@@ -641,7 +635,7 @@ let () =
   answer "ya29.FOUR";
   try_ "the next request tries again" (fun () ->
       creds ~rejected:[ ("Authorization", "Bearer ya29.THREE") ] ());
-  let first = M.jwt_credentials () service ~assertion in
+  let first = M.jwt_credentials ~now () ~token_endpoint ~assertion in
   answer "ya29.FIVE";
   try_ "no token yet, a token rejected" (fun () ->
       first ~rejected:[ ("Authorization", "Bearer ya29.FOUR") ] ());
