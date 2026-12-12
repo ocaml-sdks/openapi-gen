@@ -142,17 +142,21 @@ jobs:
           $originalPath = $env:PATH
           $noMsysPath = ($env:PATH -split ';' |
             Where-Object { $_ -notlike '*\msys64\mingw64*' }) -join ';'
-          $noMsysPath = "$(opam var bin);$noMsysPath"
+          $opambin = (opam var bin).Trim()
+          $noMsysPath = "$opambin;$noMsysPath"
+          $objinfo = Join-Path $opambin "ocamlobjinfo.opt.exe"
+          $dune = Join-Path $opambin "dune.exe"
           Write-Host "PATH override: $noMsysPath"
-          opam exec "--setenv=PATH=$noMsysPath" -- cmd /c set Path
+          $env:PATH = $noMsysPath
+          cmd /c set Path
           if ($generated) {
             Push-Location $generated.DirectoryName
-            opam exec "--setenv=PATH=$noMsysPath" -- ocamlobjinfo.opt.exe -no-approx -no-code ".\$($generated.Name)"
+            & $objinfo -no-approx -no-code ".\$($generated.Name)"
             $noMsysObjinfoCode = $LASTEXITCODE
             Pop-Location
             Write-Host "Relative ocamlobjinfo exit code without MSYS2 mingw64: $noMsysObjinfoCode"
           }
-          opam exec "--setenv=PATH=$noMsysPath" -- dune build --build-dir _build-no-msys --sandbox none -p openapi-lwt-cohttp '@install'
+          & $dune build --build-dir _build-no-msys --sandbox none -p openapi-lwt-cohttp '@install'
           $noMsysBuildCode = $LASTEXITCODE
           Write-Host "Build exit code without MSYS2 mingw64: $noMsysBuildCode"
           $env:PATH = $originalPath
