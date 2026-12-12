@@ -81,7 +81,7 @@ type ('i, 'r) reader = {
 
     Every SDK built on openapi-gen calls operations the same way: the
     client comes first, then the operation, and the settings of a call
-    are the client's ({!S.Client.with_}). [CALLS] and [PAGES] state it. A
+    are the client's ({!Openapi_lwt.S.Client.with_}). [CALLS] and [PAGES] state it. A
     runner's {!S} includes both, and an SDK with a client of its own can
     check that its functions follow them:
     {[
@@ -104,7 +104,7 @@ module type CALLS = sig
 
       The client gives the call's settings: its timeout, its retry
       policy, its headers, whether to follow redirects and send
-      credentials, and its callbacks. {!S.Client.with_} makes a client
+      credentials, and its callbacks. {!Openapi_lwt.S.Client.with_} makes a client
       with other settings, which shares the pacing, the cache and the
       credentials of the first one. The operation says whether its
       request may be sent again after a failure that may have been
@@ -177,7 +177,7 @@ module type CALLS = sig
       Within each attempt, the body is read until the decoder gives its
       first item, or ends. A failure before then, such as a body that
       breaks off or an error event that the decoder raises, is retried
-      only if the client's [verdict] says so ({!S.Client.with_}): its
+      only if the client's [verdict] says so ({!Openapi_lwt.S.Client.with_}): its
       verdict is [Fail] by default. Once an
       item has been given, a failure fails [stream_with] and is not
       retried, and the body is closed: a body that breaks off is a
