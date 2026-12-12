@@ -110,5 +110,8 @@ jobs:
             Write-Host "Testing ocamlobjinfo on generated object $($generated.FullName)"
             opam exec -- ocamlobjinfo.opt.exe -no-approx -no-code $generated.FullName
             Write-Host "ocamlobjinfo exit code: $LASTEXITCODE"
+            Write-Host "Testing generated object through dune exec"
+            opam exec -- dune exec -- ocamlobjinfo.opt.exe -no-approx -no-code $generated.FullName
+            Write-Host "dune exec exit code: $LASTEXITCODE"
           }
           exit $buildCode
