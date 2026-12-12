@@ -647,36 +647,9 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
 module type CALLS = sig
   type client
 
-  val run :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
-    client ->
-    'a Openapi_runtime.op ->
-    'a Deferred.t
+  val run : client -> 'a Openapi_runtime.op -> 'a Deferred.t
 
   val poll :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
     ?deadline:float ->
     ?min_timeout:float ->
     ?backoff:Openapi_runner.Poll.backoff ->
@@ -687,18 +660,6 @@ module type CALLS = sig
     'b Deferred.t
 
   val stream_with :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
     ?deadline:float ->
     ?count_pauses:bool ->
     ?on_item:('i -> unit Deferred.t) ->
@@ -709,18 +670,6 @@ module type CALLS = sig
     'r Deferred.t
 
   val with_stream :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
     ?deadline:float ->
     ?count_pauses:bool ->
     ?whole:('a -> 'r) ->
@@ -736,57 +685,16 @@ module type PAGES = sig
   type ('r, 'i) page
 
   val fold_pages :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
     client ->
     ('acc -> ('r, 'i) page -> 'acc Deferred.t) ->
     'acc ->
     ('r, 'i) page Openapi_runtime.op ->
     'acc Deferred.t
 
-  val all :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
-    client ->
-    ('r, 'i) page Openapi_runtime.op ->
-    'i list Deferred.t
+  val all : client -> ('r, 'i) page Openapi_runtime.op -> 'i list Deferred.t
 
   val items :
-    ?timeout:float ->
-    ?retry:Openapi_runner.Retry.t ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
-    client ->
-    ('r, 'i) page Openapi_runtime.op ->
-    ('i, exn) result Pipe.Reader.t
+    client -> ('r, 'i) page Openapi_runtime.op -> ('i, exn) result Pipe.Reader.t
 end
 
 module type S = sig
@@ -849,26 +757,27 @@ module type S = sig
     val with_credentials : t -> credentials -> t
     val with_base_url : t -> string option -> t
     val headers : t -> (string * string) list
+
+    val with_ :
+      ?timeout:float ->
+      ?retry:retry ->
+      ?headers:(string * string) list ->
+      ?follow_redirects:bool ->
+      ?credentials:bool ->
+      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
+      ?verdict:
+        (Openapi_runner.error ->
+        Openapi_runner.Retry.verdict ->
+        Openapi_runner.Retry.verdict) ->
+      t ->
+      t
   end
 
   include CALLS with type client := Client.t
 
   val exchange :
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
-    Client.t ->
-    'a Openapi_runtime.op ->
-    Openapi_runtime.raw Deferred.t
+    Client.t -> 'a Openapi_runtime.op -> Openapi_runtime.raw Deferred.t
 
   include
     PAGES
@@ -883,213 +792,15 @@ module type S = sig
   }
 
   val download :
-    ?timeout:float ->
-    ?retry:retry ->
-    ?idempotent:bool ->
-    ?follow_redirects:bool ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-    ?verdict:
-      (Openapi_runner.error ->
-      Openapi_runner.Retry.verdict ->
-      Openapi_runner.Retry.verdict) ->
-    ?credentials:bool ->
-    ?deadline:float ->
-    Client.t ->
-    'a Openapi_runtime.op ->
-    download Deferred.t
+    ?deadline:float -> Client.t -> 'a Openapi_runtime.op -> download Deferred.t
 
   val upload :
-    ?timeout:float ->
     ?content_type:string ->
     ?length:int ->
-    ?headers:(string * string) list ->
-    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-    ?credentials:bool ->
     Client.t ->
     string Pipe.Reader.t ->
     'a Openapi_runtime.op ->
     'a Deferred.t
-
-  type bound = {
-    client : Client.t;
-    run :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      'a Openapi_runtime.op ->
-      'a Deferred.t;
-    exchange :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      'a Openapi_runtime.op ->
-      Openapi_runtime.raw Deferred.t;
-    fold_pages :
-      'a 'acc.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ('acc -> 'a Openapi_runtime.page -> 'acc Deferred.t) ->
-      'acc ->
-      'a Openapi_runtime.page Openapi_runtime.op ->
-      'acc Deferred.t;
-    all :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      'a Openapi_runtime.page Openapi_runtime.op ->
-      'a list Deferred.t;
-    items :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      'a Openapi_runtime.page Openapi_runtime.op ->
-      ('a, exn) result Pipe.Reader.t;
-    download :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      'a Openapi_runtime.op ->
-      download Deferred.t;
-    poll :
-      'a 'b.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?min_timeout:float ->
-      ?backoff:Openapi_runner.Poll.backoff ->
-      ?first:'a ->
-      ('a -> 'b option) ->
-      'a Openapi_runtime.op ->
-      'b Deferred.t;
-    stream_with :
-      'a 'i 'r.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?count_pauses:bool ->
-      ?on_item:('i -> unit Deferred.t) ->
-      ?whole:('a -> 'r) ->
-      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
-      'a Openapi_runtime.op ->
-      'r Deferred.t;
-    with_stream :
-      'a 'i 'r 'b.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?count_pauses:bool ->
-      ?whole:('a -> 'r) ->
-      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
-      'a Openapi_runtime.op ->
-      (('i, 'r) reader -> 'b Deferred.t) ->
-      'b Deferred.t;
-    upload :
-      'a.
-      ?timeout:float ->
-      ?content_type:string ->
-      ?length:int ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?credentials:bool ->
-      string Pipe.Reader.t ->
-      'a Openapi_runtime.op ->
-      'a Deferred.t;
-  }
-
-  val bound : Client.t -> bound
 
   module Io : Openapi_runner.IO with type 'a t = 'a Deferred.t
 
@@ -1145,6 +856,7 @@ module Make (A : R.API) = struct
       cache : R.Cache.t option;
       headers : (string * string) list;
       provider : credentials option;
+      call : R.Call.t; (* The settings of its calls, which [with_] changes. *)
     }
 
     (* A Content-Type or User-Agent would replace the body's or the
@@ -1162,6 +874,7 @@ module Make (A : R.API) = struct
         cache;
         headers = client_headers headers;
         provider = credentials;
+        call = R.Call.default;
       }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
@@ -1191,81 +904,82 @@ module Make (A : R.API) = struct
 
     type nonrec credentials = credentials
 
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?credentials
+        ?on_response ?on_retry ?verdict c =
+      {
+        c with
+        config =
+          {
+            c.config with
+            timeout = Option.value timeout ~default:c.config.timeout;
+            retry = Option.value retry ~default:c.config.retry;
+          };
+        call =
+          R.Call.derive ?headers ?follow_redirects ?credentials ?on_response
+            ?on_retry ?verdict c.call;
+      }
+
     (* The operation with the client's headers, which replace its own
-       (and a call's replace them). *)
+       (and those of [with_] replace them). *)
     let client_op c op = api_op (R.add_headers c.headers op)
-    let timeout c t = Option.value t ~default:c.config.timeout
-    let retry c r = Option.value r ~default:c.config.retry
 
     (* The credentials of a call: none at all with [~credentials:false]. *)
-    let auth c credentials =
-      auth_of (if credentials then c.config.auth else R.Headers [])
+    let auth c =
+      auth_of (if c.call.credentials then c.config.auth else R.Headers [])
 
-    let provider c credentials = if credentials then c.provider else None
+    let provider c = if c.call.credentials then c.provider else None
   end
 
-  let run ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?(credentials = true) (c : Client.t) op =
-    run_with_log
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers
-      ?on_response ?cache:c.cache ?on_retry ?verdict ~limiter:c.limiter ~rules
+  let run (c : Client.t) op =
+    run_with_log ?provider:(Client.provider c) ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ~retry:c.config.retry
+      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
+      ?on_response:c.call.on_response ?cache:c.cache ?on_retry:c.call.on_retry
+      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
+      ~auth:(Client.auth c) (Client.client_op c op)
+
+  let exchange (c : Client.t) op =
+    exchange_with_log ?provider:(Client.provider c) ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ~retry:c.config.retry
+      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
+      ?on_response:c.call.on_response ?on_retry:c.call.on_retry
+      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
+      ~auth:(Client.auth c) (Client.client_op c op)
+
+  let fold_pages (c : Client.t) f acc op =
+    fold_pages_with_log ?provider:(Client.provider c)
+      ?base_url:c.config.base_url ~timeout:c.config.timeout
+      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
+      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
+      ?cache:c.cache ?on_retry:c.call.on_retry ?verdict:c.call.verdict
+      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?user_agent:c.config.user_agent ~auth:(Client.auth c) f acc
       (Client.client_op c op)
 
-  let exchange ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?(credentials = true) (c : Client.t) op =
-    exchange_with_log
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ~limiter:c.limiter ~rules
+  let all (c : Client.t) op =
+    all_with_log ?provider:(Client.provider c) ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ~retry:c.config.retry
+      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
+      ?on_response:c.call.on_response ?cache:c.cache ?on_retry:c.call.on_retry
+      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
-      (Client.client_op c op)
-
-  let fold_pages ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?(credentials = true) (c : Client.t) f acc
-      op =
-    fold_pages_with_log
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers
-      ?on_response ?cache:c.cache ?on_retry ?verdict ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
-      f acc (Client.client_op c op)
-
-  let all ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?(credentials = true) (c : Client.t) op =
-    all_with_log
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers
-      ?on_response ?cache:c.cache ?on_retry ?verdict ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
-      (Client.client_op c op)
+      ~auth:(Client.auth c) (Client.client_op c op)
 
   (* [download], with its deadline made. *)
-  let download_until ?timeout:t ?retry:r ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?(credentials = true) ?deadline
-      ?only_reads ~ready (c : Client.t) op =
-    download_ready ~ready ?only_reads
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t)
-      ~retry:(Client.retry c r) ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?deadline ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
+  let download_until ?deadline ?only_reads ~ready (c : Client.t) op =
+    download_ready ~ready ?only_reads ?provider:(Client.provider c)
+      ?base_url:c.config.base_url ~timeout:c.config.timeout
+      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
+      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
+      ?on_retry:c.call.on_retry ?verdict:c.call.verdict ?deadline
+      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?user_agent:c.config.user_agent ~auth:(Client.auth c)
       (Client.client_op c op)
 
-  let download ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline c op =
-    download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials
+  let download ?deadline c op =
+    download_until
       ?deadline:(R.Deadline.make ~now:(now ()) ~path:op.R.path deadline)
       ~ready:(fun ~reading:_ d -> return (L.Done d))
       c op
@@ -1280,9 +994,7 @@ module Make (A : R.API) = struct
       headers
 
   (* [with_stream], with its deadline made. *)
-  let with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline
-      ?(count_pauses = false) ?whole c make op f =
+  let with_stream_until ?deadline ?(count_pauses = false) ?whole c make op f =
     let deadline_failed e =
       match e with
       | R.Error e -> R.Error (R.Deadline.failed deadline ~now:(now ()) e)
@@ -1305,8 +1017,7 @@ module Make (A : R.API) = struct
           Some (Error (R.Deadline.error dl ~now:t))
       | _ -> None
     in
-    download_until ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline ~only_reads:true
+    download_until ?deadline ~only_reads:true
       ~ready:(fun ~reading d ->
         stream_ready ~event_stream ?whole ~on_fail ~before
           ~on_item:(fun () -> last := now ())
@@ -1358,7 +1069,7 @@ module Make (A : R.API) = struct
         >>= fun st ->
         reader := Some st;
         if count_pauses then (
-          let idle = Client.timeout c timeout in
+          let idle = c.Client.config.timeout in
           last := now ();
           let rec watch () =
             if not (Reader.active st) then return ()
@@ -1383,17 +1094,13 @@ module Make (A : R.API) = struct
         in
         f { next; result })
 
-  let with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses
-      ?whole c make op f =
-    with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials
+  let with_stream ?deadline ?count_pauses ?whole c make op f =
+    with_stream_until
       ?deadline:(R.Deadline.make ~now:(now ()) ~path:op.R.path deadline)
       ?count_pauses ?whole c make op f
 
-  let stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses
-      ?(on_item = fun _ -> return ()) ?whole c make op =
+  let stream_with ?deadline ?count_pauses ?(on_item = fun _ -> return ()) ?whole
+      c make op =
     let deadline = R.Deadline.make ~now:(now ()) ~path:op.R.path deadline in
     (* No item once the deadline has passed: an [on_item] cannot be
        cancelled, but the next one is not called. *)
@@ -1404,9 +1111,7 @@ module Make (A : R.API) = struct
           raise (Error (R.Deadline.error d ~now))
       | _ -> on_item i
     in
-    with_stream_until ?timeout ?retry ?idempotent ?follow_redirects ?headers
-      ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses
-      ?whole c make op (fun r ->
+    with_stream_until ?deadline ?count_pauses ?whole c make op (fun r ->
         let rec loop () =
           r.next () >>= function
           | Some i -> on_item i >>= loop
@@ -1414,15 +1119,13 @@ module Make (A : R.API) = struct
         in
         loop ())
 
-  let upload ?timeout:t ?content_type ?length ?headers ?on_response
-      ?(credentials = true) (c : Client.t) chunks op =
-    upload_with_log
-      ?provider:(Client.provider c credentials)
-      ?base_url:c.config.base_url ~timeout:(Client.timeout c t) ?content_type
-      ?length ?headers ?on_response ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c credentials)
-      chunks (Client.client_op c op)
+  let upload ?content_type ?length (c : Client.t) chunks op =
+    upload_with_log ?provider:(Client.provider c) ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ?content_type ?length
+      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
+      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?user_agent:c.config.user_agent ~auth:(Client.auth c) chunks
+      (Client.client_op c op)
 
   module P = R.Poll.Make (struct
     type 'a t = 'a Deferred.t
@@ -1437,27 +1140,21 @@ module Make (A : R.API) = struct
         | Stdlib.Error e -> h e)
   end)
 
-  let poll ?timeout:t ?retry ?idempotent ?follow_redirects ?headers ?on_response
-      ?on_retry ?verdict ?credentials ?deadline ?min_timeout ?backoff ?first
-      (c : Client.t) ready op =
+  let poll ?deadline ?min_timeout ?backoff ?first (c : Client.t) ready op =
     P.poll ~sleep ~now ?deadline ?min_timeout ?backoff ?first ~path:op.R.path
       ready ~send:(fun ~timeout ~retry:cut ->
         run
-          ~timeout:(timeout (Client.timeout c t))
-          ~retry:(cut (Client.retry c retry))
-          ?idempotent ?follow_redirects ?headers ?on_response ?on_retry ?verdict
-          ?credentials c op)
+          (Client.with_ ~timeout:(timeout c.config.timeout)
+             ~retry:(cut c.config.retry) c)
+          op)
 
   (* Each item is written once the one before has been read, so the next
      page is requested once the last item of a page has been read. *)
-  let items ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response
-      ?on_retry ?verdict ?credentials c op =
+  let items c op =
     let r, w = Pipe.create () in
     let rec page sent op =
       Deferred.bind
-        (Monitor.try_with ~extract_exn:true (fun () ->
-             run ?timeout ?retry ?idempotent ?follow_redirects ?headers
-               ?on_response ?on_retry ?verdict ?credentials c op))
+        (Monitor.try_with ~extract_exn:true (fun () -> run c op))
         ~f:(function
           | Stdlib.Error e ->
               Deferred.map (Pipe.write_if_open w (Stdlib.Error e)) ~f:(fun () ->
@@ -1481,329 +1178,6 @@ module Make (A : R.API) = struct
     in
     don't_wait_for (page (R.first_page op) op);
     r
-
-  type bound = {
-    client : Client.t;
-    run :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      'a R.op ->
-      'a Deferred.t;
-    exchange :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      'a R.op ->
-      R.raw Deferred.t;
-    fold_pages :
-      'a 'acc.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      ('acc -> 'a R.page -> 'acc Deferred.t) ->
-      'acc ->
-      'a R.page R.op ->
-      'acc Deferred.t;
-    all :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      'a R.page R.op ->
-      'a list Deferred.t;
-    items :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      'a R.page R.op ->
-      ('a, exn) result Pipe.Reader.t;
-    download :
-      'a.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> R.error -> unit) ->
-      ?verdict:(R.error -> R.Retry.verdict -> R.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      'a R.op ->
-      download Deferred.t;
-    poll :
-      'a 'b.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?min_timeout:float ->
-      ?backoff:Openapi_runner.Poll.backoff ->
-      ?first:'a ->
-      ('a -> 'b option) ->
-      'a Openapi_runtime.op ->
-      'b Deferred.t;
-    stream_with :
-      'a 'i 'r.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?count_pauses:bool ->
-      ?on_item:('i -> unit Deferred.t) ->
-      ?whole:('a -> 'r) ->
-      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
-      'a Openapi_runtime.op ->
-      'r Deferred.t;
-    with_stream :
-      'a 'i 'r 'b.
-      ?timeout:float ->
-      ?retry:retry ->
-      ?idempotent:bool ->
-      ?follow_redirects:bool ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
-      ?verdict:
-        (Openapi_runner.error ->
-        Openapi_runner.Retry.verdict ->
-        Openapi_runner.Retry.verdict) ->
-      ?credentials:bool ->
-      ?deadline:float ->
-      ?count_pauses:bool ->
-      ?whole:('a -> 'r) ->
-      (unit -> ('i, 'r) Openapi_runner.Stream.t) ->
-      'a Openapi_runtime.op ->
-      (('i, 'r) reader -> 'b Deferred.t) ->
-      'b Deferred.t;
-    upload :
-      'a.
-      ?timeout:float ->
-      ?content_type:string ->
-      ?length:int ->
-      ?headers:(string * string) list ->
-      ?on_response:(status:int -> headers:(string * string) list -> unit) ->
-      ?credentials:bool ->
-      string Pipe.Reader.t ->
-      'a R.op ->
-      'a Deferred.t;
-  }
-
-  let bound c =
-    {
-      client = c;
-      run =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          op
-        ->
-          run ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials c op);
-      exchange =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          op
-        ->
-          exchange ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials c op);
-      fold_pages =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          f
-          acc
-          op
-        ->
-          fold_pages ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials c f acc op);
-      all =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          op
-        ->
-          all ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials c op);
-      items =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          op
-        ->
-          items ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials c op);
-      download =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          ?deadline
-          op
-        ->
-          download ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials ?deadline c op);
-      poll =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          ?deadline
-          ?min_timeout
-          ?backoff
-          ?first
-          ready
-          op
-        ->
-          poll ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials ?deadline ?min_timeout
-            ?backoff ?first c ready op);
-      stream_with =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          ?deadline
-          ?count_pauses
-          ?on_item
-          ?whole
-          make
-          op
-        ->
-          stream_with ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses
-            ?on_item ?whole c make op);
-      with_stream =
-        (fun ?timeout
-          ?retry
-          ?idempotent
-          ?follow_redirects
-          ?headers
-          ?on_response
-          ?on_retry
-          ?verdict
-          ?credentials
-          ?deadline
-          ?count_pauses
-          ?whole
-          make
-          op
-          f
-        ->
-          with_stream ?timeout ?retry ?idempotent ?follow_redirects ?headers
-            ?on_response ?on_retry ?verdict ?credentials ?deadline ?count_pauses
-            ?whole c make op f);
-      upload =
-        (fun ?timeout
-          ?content_type
-          ?length
-          ?headers
-          ?on_response
-          ?credentials
-          chunks
-          op
-        ->
-          upload ?timeout ?content_type ?length ?headers ?on_response
-            ?credentials c chunks op);
-    }
 
   (* For code written once for every runner. *)
 

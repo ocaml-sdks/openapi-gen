@@ -1038,6 +1038,8 @@ end
 
 (* Per-call headers. *)
 
+let with_idempotent b (op : _ op) = { op with idempotent = Some b }
+
 let add_headers headers (op : _ op) =
   match headers with
   | [] -> op

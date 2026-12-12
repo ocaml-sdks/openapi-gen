@@ -65,14 +65,25 @@ takes them from the specification's security schemes or from the
 profile. See [the generator's guide](generator.md#the-api-module).
 
 A client can be copied with other settings. The copy shares the
-client's pacing and response cache, so that the two never send more
-requests together than the API allows. `Client.with_auth` gives it other
-credentials, and `Client.with_base_url` another base URL, or none. With
-none, each request goes to its operation's own base URL, or else to the
-API's. This lets a client send an operation made for a URL that a
-server returned, such as the session URI of a resumable upload, with
-the same headers and credentials. `Client.headers` gives the headers
-that a client adds to its requests.
+client's pacing, its response cache and its credentials provider, so
+that the two never send more requests together than the API allows, and
+use the same tokens. `Client.with_` changes how the copy sends requests:
+its timeout and retry policy, extra headers, whether it follows
+redirects and sends credentials, and functions called on each response
+and before each retry. The sections below show each of them. For one
+long request:
+
+```ocaml
+let export client = Notes_lwt.run (Notes_lwt.Client.with_ ~timeout:600. client) (Notes_api.Notes.list ())
+```
+
+`Client.with_auth` gives the copy other credentials, and
+`Client.with_base_url` another base URL, or none. With none, each
+request goes to its operation's own base URL, or else to the API's.
+This lets a client send an operation made for a URL that a server
+returned, such as the session URI of a resumable upload, with the same
+headers and credentials. `Client.headers` gives the headers that a
+client adds to its requests.
 
 ### Credentials that expire
 
@@ -124,8 +135,8 @@ and retries used before the 401 are not given back.
 The first time, requests that start together still fetch a token each.
 To avoid that, a provider can share a fetch in progress between them.
 The provider's headers replace headers of the same names from the
-client's credentials, the operation or the client's `?headers`, but a
-call's `?headers` win over them. They are not sent after a redirect to
+client's credentials, the operation or the client's `?headers`, but
+those given to `Client.with_` win over them. They are not sent after a redirect to
 another origin. If the provider raises an exception, the call fails with
 that exception, without a retry.
 
@@ -139,11 +150,11 @@ client, such as one made for the token endpoint.
 rather than send its body again, since the body is a stream that cannot
 be read twice.
 
-A call with `~credentials:false` sends no credentials at all, neither the
-client's nor the provider's. This is for a URL that carries its own
-authorization, such as a signed URL or the session URI of a resumable
-upload. The client's `?headers` are still sent, since they are not
-credentials. Put a header that must not reach such a URL in the client's
+A client made with `Client.with_ ~credentials:false` sends no
+credentials at all, neither the client's nor the provider's. This is for
+a URL that carries its own authorization, such as a signed URL or the
+session URI of a resumable upload. Headers given to `Client.make` or
+`Client.with_` are still sent, since they are not credentials. Put a header that must not reach such a URL in the client's
 `auth` or in the provider's headers.
 
 ## Lists that span several pages
@@ -259,20 +270,27 @@ otherwise. Anthropic's waits 10 minutes, since a message can take that
 long.
 
 A client's `?timeout`, in seconds, and `?retry` apply to all its
-requests, and every runner function takes them too, for one call.
+requests, and `Client.with_` gives a copy other ones.
 `Openapi_runner.Retry.make` builds a retry policy, and
 `Notes_lwt.no_retry` turns retries off:
 
 ```ocaml
 let patient = Openapi_runner.Retry.make ~max_retries:5 ~max_delay:30. ()
 
-let all_notes client = Notes_lwt.all ~timeout:120. ~retry:patient client (Notes_api.Notes.list ())
+let all_notes client =
+  Notes_lwt.all (Notes_lwt.Client.with_ ~timeout:120. ~retry:patient client) (Notes_api.Notes.list ())
 ```
 
-`?idempotent` says whether a request may be sent again after a failure
-where the server may have performed it. `~idempotent:true` lets a `POST` that is
-safe to repeat be retried, and `~idempotent:false` keeps a `PUT` from
-being sent twice.
+An operation says whether its request may be sent again after a failure
+where the server may have performed it. By default, the method and the
+API decide. `Openapi_runtime.with_idempotent true op` lets a `POST` that
+is safe to repeat be retried, and `with_idempotent false` keeps a `PUT`
+from being sent twice.
+
+For finer control, `Client.with_ ~verdict` decides how each failure is
+retried. It gets the error and the API's verdict, and returns the
+verdict to apply, such as `Openapi_runner.Retry.Fail` to give up at
+once. The retry policy still limits the number of retries.
 
 Each API's `Api` module holds its **retry rules**, which the profile
 sets:
@@ -298,7 +316,7 @@ Only `http` and `https` locations are followed.
 that only answer with one, such as GitHub's downloads. For those, the
 result is the redirect itself, and its `Location` is the answer.
 `download` follows them too, `exchange` does not, and `upload` never
-does. `?follow_redirects` changes the default. A redirect that is not
+does. `Client.with_ ~follow_redirects` changes the default. A redirect that is not
 followed fails with a `Redirected` error, which gives the status and the
 `Location` header as the server sent it. `exchange` is the exception,
 since it returns any response.
@@ -333,21 +351,30 @@ waiting does not count in the timeout.
 
 ## Headers and responses
 
-Every runner function takes `?headers`, which replace the headers of the
-same names that the operation and the client would send. With GitHub,
-`~headers:[ ("Accept", "application/vnd.github.raw") ]` asks for a
-file's raw contents.
+Headers given to `Client.with_` replace those of the same names that
+the operation and the client would send. With GitHub,
+`Client.with_ ~headers:[ ("Accept", "application/vnd.github.raw") ]`
+asks for a file's raw contents.
 
-`?on_response` sees the status and headers of every response. GitHub
-asks clients that poll its notifications or events to wait as long as
-`X-Poll-Interval` says, which `Openapi_runner.poll_interval` reads:
+`Client.with_ ~on_response` sees the status and headers of every
+response. GitHub asks clients that poll its notifications or events to
+wait as long as `X-Poll-Interval` says, which
+`Openapi_runner.poll_interval` reads:
 
 ```ocaml
 let list_with_interval client =
   let interval = ref None in
   let on_response ~status:_ ~headers = interval := Openapi_runner.poll_interval headers in
-  Lwt.map (fun notes -> (notes, !interval)) (Notes_lwt.run ~on_response client (Notes_api.Notes.list ()))
+  Lwt.map
+    (fun notes -> (notes, !interval))
+    (Notes_lwt.run (Notes_lwt.Client.with_ ~on_response client) (Notes_api.Notes.list ()))
 ```
+
+Such functions add up rather than replace each other. A copy of a
+client that has an `on_response` calls both: the client's first, then
+its own. Code that watches responses for its own needs thus keeps the
+caller's. `on_retry`, called before each retry, and `verdict` work the
+same way.
 
 **Conditional requests.** A client made with a cache sends
 `If-None-Match` or `If-Modified-Since` with a `GET` that it has a stored
@@ -479,38 +506,13 @@ Errors are raised to the current monitor. Catch them with
 `Error` if a page cannot be fetched. Closing the pipe stops the
 requests.
 
-## Bound clients
-
-Code that runs many operations with one client repeats the client at
-each call. Defining `let run = Notes_lwt.run client` does not help,
-because the resulting function loses its optional arguments and works
-at one type only. `bound` binds the functions to a client once, in a
-record:
-
-```ocaml
-let rename_all client ~title =
-  let open Lwt.Syntax in
-  let notes = Notes_lwt.bound client in
-  let* all = notes.all (Notes_api.Notes.list ()) in
-  Lwt_list.iter_s
-    (fun (n : Notes_api.Note.t) ->
-      Lwt.map ignore (notes.run ~timeout:10. (Notes_api.Notes.update ~note_id:n.id ~body:{ n with title } ())))
-    all
-```
-
-Its fields, `run`, `exchange`, `fold_pages`, `all`, `items`, `download`
-and `upload`, take the same arguments as the runner's functions, minus
-the client, and `notes.client` is the client. You cannot pass
-`notes.run` itself to another function, though. The compiler rejects
-`List.map notes.run ops`, so write `List.map (fun op -> notes.run op)
-ops` instead.
-
 ## SDKs with a client of their own
 
 An SDK can wrap a runner in a client of its own, to hold settings that
 the API needs, such as Google Cloud's project and location. Its functions
 should still read like the runners': the client first, then the
-operation, with the same optional arguments in the same order. Each
+operation. The settings of a call belong to the client, which the SDK
+can copy with other settings, as `Client.with_` does. Each
 runner states that convention in two signatures: `CALLS`, for `run`, and
 `PAGES`, for `fold_pages`, `all` and `items`, over the SDK's own type of
 pages. A test in the SDK checks that its functions follow them, so that a

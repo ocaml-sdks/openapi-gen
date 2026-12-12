@@ -245,9 +245,10 @@ let stream_cases () =
           (stream_op "/stream/sse")
         >>| sum)
   in
-  stream_case "stream of a bound client" (fun on_item ->
-      (Openapi_async.bound c).stream_with ~on_item (summed sse)
-        (stream_op "/stream/sse")
+  stream_case "stream of a derived client" (fun on_item ->
+      Openapi_async.stream_with ~on_item
+        (Openapi_async.Client.with_ ~timeout:5. c)
+        (summed sse) (stream_op "/stream/sse")
       >>| sum)
 
 let poll_cases () =
@@ -271,11 +272,13 @@ let poll_cases () =
   | Error e -> Printf.printf "poll, a deadline: %s\n%!" (Printexc.to_string e)
   | Ok n -> Printf.printf "poll, a deadline: done?! %d\n%!" n);
   let* n =
-    (Openapi_async.bound c).poll ~backoff:quick ready
-      (job "/jobs/async/bound/done-2")
+    Openapi_async.poll ~backoff:quick
+      (Openapi_async.Client.with_ ~timeout:5. c)
+      ready
+      (job "/jobs/async/derived/done-2")
   in
-  Printf.printf "%-50s done at request %d\n%!" "poll of a bound client, done-2"
-    n;
+  Printf.printf "%-50s done at request %d\n%!"
+    "poll of a derived client, done-2" n;
   let* n =
     Openapi_async.poll ~first:(0, true) c ready (job "/jobs/async/unused")
   in
@@ -288,8 +291,9 @@ let poll_cases () =
     "poll, an answer in hand, then done-2" n;
   let* r =
     Monitor.try_with ~extract_exn:true (fun () ->
-        Openapi_async.poll ~retry:Openapi_async.no_retry ~deadline:0.3
-          ~min_timeout:0.1 c ready (job "/jobs/async/slow"))
+        Openapi_async.poll ~deadline:0.3 ~min_timeout:0.1
+          (Openapi_async.Client.with_ ~retry:Openapi_async.no_retry c)
+          ready (job "/jobs/async/slow"))
   in
   (match r with
   | Error (R.Error (R.Poll_timeout { path; _ })) ->
@@ -464,7 +468,9 @@ let with_stream_cases () =
     let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
     let* r =
       try_ (fun () ->
-          Openapi_async.with_stream ~retry:quick ?verdict c sse op all)
+          Openapi_async.with_stream
+            (Openapi_async.Client.with_ ~retry:quick ?verdict c)
+            sse op all)
     in
     let* hits = ask ("/hits/" ^ Filename.basename path) in
     line name (Printf.sprintf "%s, requests: %s" r hits)
@@ -496,7 +502,8 @@ let with_stream_cases () =
   let* () =
     let* r =
       try_ (fun () ->
-          Openapi_async.stream_with ~retry:quick ~verdict:unexpected c
+          Openapi_async.stream_with
+            (Openapi_async.Client.with_ ~retry:quick ~verdict:unexpected c)
             (summed sse)
             (stream_op "/flaky/async-r6-1")
           >>| fun (s, _) -> Printf.sprintf "sum %d" s)
@@ -508,9 +515,10 @@ let with_stream_cases () =
   let* () =
     let* r =
       try_ (fun () ->
-          Openapi_async.run ~retry:quick
-            ~verdict:(fun _ _ -> R.Retry.Fail)
-            c
+          Openapi_async.run
+            (Openapi_async.Client.with_ ~retry:quick
+               ~verdict:(fun _ _ -> R.Retry.Fail)
+               c)
             (R.make ~meth:`GET ~path:"/flaky503/async-r7-1" ~response:R.Text ())
           >>| fun _ -> "succeeded?!")
     in
@@ -548,8 +556,8 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.with_stream ~timeout:0.3 c sse
-          (stream_op "/slow/async-p1") (fun r ->
+        Openapi_async.with_stream (Openapi_async.Client.with_ ~timeout:0.3 c)
+          sse (stream_op "/slow/async-p1") (fun r ->
             let* a = r.next () in
             let* () = sleep 0.6 in
             let* b = r.next () in
@@ -563,7 +571,8 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse
+        Openapi_async.with_stream ~count_pauses:true
+          (Openapi_async.Client.with_ ~timeout:0.3 c) sse
           (stream_op "/slow/async-p2") (fun r ->
             r.next () >>= fun _ ->
             sleep 0.6 >>= fun () ->
@@ -574,13 +583,15 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse
-          (stream_op "/stream/sse") all)
+        Openapi_async.with_stream ~count_pauses:true
+          (Openapi_async.Client.with_ ~timeout:0.3 c)
+          sse (stream_op "/stream/sse") all)
     >>= line "  with ~count_pauses:true, without pauses"
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.with_stream ~timeout:0.3 ~count_pauses:true c sse
+        Openapi_async.with_stream ~count_pauses:true
+          (Openapi_async.Client.with_ ~timeout:0.3 c) sse
           (stream_op "/slow/async-p3") (fun r ->
             let rec go acc k =
               if k = 0 then
@@ -596,25 +607,27 @@ let with_stream_cases () =
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.stream_with ~timeout:0.3 ~count_pauses:true
+        Openapi_async.stream_with ~count_pauses:true
           ~on_item:(fun _ -> sleep 0.6)
-          c (summed sse) (stream_op "/stream/sse")
+          (Openapi_async.Client.with_ ~timeout:0.3 c)
+          (summed sse) (stream_op "/stream/sse")
         >>| fun (s, _) -> Printf.sprintf "sum %d?!" s)
     >>= line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.stream_with ~timeout:0.3
+        Openapi_async.stream_with
           ~on_item:(fun _ -> sleep 0.6)
-          c (summed sse) (stream_op "/stream/sse")
+          (Openapi_async.Client.with_ ~timeout:0.3 c)
+          (summed sse) (stream_op "/stream/sse")
         >>| fun (s, _) -> Printf.sprintf "sum %d" s)
     >>= line "stream_with ~timeout:0.3, an on_item of 0.6 s"
   in
   let* () =
     try_ (fun () ->
-        Openapi_async.with_stream ~timeout:0.3
+        Openapi_async.with_stream
           ~whole:(fun n -> n)
-          c
+          (Openapi_async.Client.with_ ~timeout:0.3 c)
           (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
           (stream_op "/holdwhole/async")
           (fun r ->
@@ -624,7 +637,8 @@ let with_stream_cases () =
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r =
       try_ (fun () ->
-          Openapi_async.with_stream ~retry:quick ?deadline ?timeout ?verdict c
+          Openapi_async.with_stream ?deadline
+            (Openapi_async.Client.with_ ~retry:quick ?timeout ?verdict c)
             sse (stream_op path) all)
     in
     let* hits = ask ("/hits/" ^ Filename.basename path) in
@@ -647,8 +661,10 @@ let with_stream_cases () =
       ()
   in
   try_ (fun () ->
-      (Openapi_async.bound c).with_stream sse (stream_op "/stream/sse") all)
-  >>= line "with_stream of a bound client"
+      Openapi_async.with_stream
+        (Openapi_async.Client.with_ ~timeout:5. c)
+        sse (stream_op "/stream/sse") all)
+  >>= line "with_stream of a derived client"
 
 let log_seen = ref []
 
@@ -694,10 +710,10 @@ let main () =
           (op `GET))
   in
   let* () =
-    case "GET, ~idempotent:false" (fun () ->
-        Openapi_async.exchange ~idempotent:false
+    case "GET, with_idempotent false" (fun () ->
+        Openapi_async.exchange
           (Openapi_async.Client.make ~base_url auth)
-          (op `GET))
+          (Openapi_runtime.with_idempotent false (op `GET)))
   in
   let* () =
     case "POST" (fun () ->
@@ -724,10 +740,10 @@ let main () =
           (op `DELETE))
   in
   let* () =
-    case "POST, ~idempotent:true" (fun () ->
-        Openapi_async.exchange ~idempotent:true
+    case "POST, with_idempotent true" (fun () ->
+        Openapi_async.exchange
           (Openapi_async.Client.make ~base_url auth)
-          (op `POST))
+          (Openapi_runtime.with_idempotent true (op `POST)))
   in
   let* () =
     case "POST, an idempotent operation" (fun () ->
@@ -736,10 +752,10 @@ let main () =
           (op ~idempotent:true `POST))
   in
   let* () =
-    case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
-        Openapi_async.exchange ~idempotent:false
+    case "POST, with_idempotent false (on an idempotent op)" (fun () ->
+        Openapi_async.exchange
           (Openapi_async.Client.make ~base_url auth)
-          (op ~idempotent:true `POST))
+          (Openapi_runtime.with_idempotent false (op ~idempotent:true `POST)))
   in
   let* () =
     case "POST, an idempotency key (Stripe's rules)" (fun () ->

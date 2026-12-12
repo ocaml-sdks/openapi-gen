@@ -10,7 +10,7 @@ stream, JSON Lines                                 items 1 2 3, sum 6
 stream, data that does not decode                  Unexpected, status 200
 stream, a 404                                      Status 404
 stream, on_item fails                              Failure on_item
-stream of a bound client                           items 1 2, sum 3, stopped true
+stream of a derived client                         items 1 2, sum 3, stopped true
 stream_with, cancelled                             cancelled, the connection closed
 stream_with, cancelled, on_item waiting            cancelled, the connection closed
 stream_with ~deadline, during the body             Deadline, no item after it, the connection closed
@@ -44,4 +44,4 @@ with_stream ~deadline, before the first item       Deadline, requests: 1
 with_stream ~timeout, before the first item        Transport, requests: 1
   with a verdict that retries it                   Transport, requests: 3
 with_stream, cancelled before the first item       cancelled, the connection closed
-with_stream of a bound client                      items 1 2, then None again, stopped true
+with_stream of a derived client                    items 1 2, then None again, stopped true

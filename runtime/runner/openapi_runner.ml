@@ -2617,3 +2617,58 @@ let check_upload_length = function
   | Some n when n < 0 ->
       invalid_arg (Printf.sprintf "upload: negative length (%d)" n)
   | _ -> ()
+
+module Call = struct
+  type t = {
+    headers : (string * string) list;
+    follow_redirects : bool option;
+    credentials : bool;
+    on_response : (status:int -> headers:(string * string) list -> unit) option;
+    on_retry : (attempt:int -> delay:float -> error -> unit) option;
+    verdict : (error -> Retry.verdict -> Retry.verdict) option;
+  }
+
+  let default =
+    {
+      headers = [];
+      follow_redirects = None;
+      credentials = true;
+      on_response = None;
+      on_retry = None;
+      verdict = None;
+    }
+
+  let then_ both old f =
+    match (old, f) with
+    | None, f | f, None -> f
+    | Some old, Some f -> Some (both old f)
+
+  let derive ?(headers = []) ?follow_redirects ?credentials ?on_response
+      ?on_retry ?verdict c =
+    let names = List.map (fun (k, _) -> String.lowercase_ascii k) headers in
+    {
+      headers =
+        List.filter
+          (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names))
+          c.headers
+        @ headers;
+      follow_redirects =
+        (match follow_redirects with None -> c.follow_redirects | f -> f);
+      credentials = Option.value credentials ~default:c.credentials;
+      on_response =
+        then_
+          (fun f g ~status ~headers ->
+            f ~status ~headers;
+            g ~status ~headers)
+          c.on_response on_response;
+      on_retry =
+        then_
+          (fun f g ~attempt ~delay e ->
+            f ~attempt ~delay e;
+            g ~attempt ~delay e)
+          c.on_retry on_retry;
+      verdict = then_ (fun f g e v -> g e (f e v)) c.verdict verdict;
+    }
+
+  let headers c = match c.headers with [] -> None | hs -> Some hs
+end

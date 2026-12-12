@@ -113,10 +113,11 @@ let () =
         (Openapi_eio.stream_with
            ~on_item:(fun _ -> failwith "on_item")
            c (summed sse) (stream_op "/stream/sse")));
-  stream_case "stream of a bound client" (fun on_item ->
+  stream_case "stream of a derived client" (fun on_item ->
       sum
-        ((Openapi_eio.bound c).stream_with ~on_item (summed sse)
-           (stream_op "/stream/sse")));
+        (Openapi_eio.stream_with ~on_item
+           (Openapi_eio.Client.with_ ~timeout:5. c)
+           (summed sse) (stream_op "/stream/sse")));
   let ask path =
     (Openapi_eio.exchange c (R.make ~meth:`GET ~path ~response:R.Text ())).body
   in
@@ -283,7 +284,9 @@ let () =
     let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
     let r =
       try_ (fun () ->
-          Openapi_eio.with_stream ~retry:quick ?verdict c sse op all)
+          Openapi_eio.with_stream
+            (Openapi_eio.Client.with_ ~retry:quick ?verdict c)
+            sse op all)
     in
     line name
       (Printf.sprintf "%s, requests: %s" r
@@ -305,7 +308,8 @@ let () =
   let r =
     try_ (fun () ->
         let s, _ =
-          Openapi_eio.stream_with ~retry:quick ~verdict:unexpected c
+          Openapi_eio.stream_with
+            (Openapi_eio.Client.with_ ~retry:quick ~verdict:unexpected c)
             (summed sse)
             (stream_op "/flaky/eio-r6-1")
         in
@@ -316,9 +320,10 @@ let () =
   let r =
     try_ (fun () ->
         ignore
-          (Openapi_eio.run ~retry:quick
-             ~verdict:(fun _ _ -> R.Retry.Fail)
-             c
+          (Openapi_eio.run
+             (Openapi_eio.Client.with_ ~retry:quick
+                ~verdict:(fun _ _ -> R.Retry.Fail)
+                c)
              (R.make ~meth:`GET ~path:"/flaky503/eio-r7-1" ~response:R.Text ()));
         "succeeded?!")
   in
@@ -368,8 +373,8 @@ let () =
        (closed "eio-w5"));
   line "with_stream ~timeout:0.3, 0.6 s between two items"
     (try_ (fun () ->
-         Openapi_eio.with_stream ~timeout:0.3 c sse (stream_op "/slow/eio-p1")
-           (fun r ->
+         Openapi_eio.with_stream (Openapi_eio.Client.with_ ~timeout:0.3 c)
+           sse (stream_op "/slow/eio-p1") (fun r ->
              let a = r.next () in
              sleep 0.6;
              let b = r.next () in
@@ -380,8 +385,9 @@ let () =
                      [ a; b ])))));
   line "  with ~count_pauses:true"
     (try_ (fun () ->
-         Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse
-           (stream_op "/slow/eio-p2") (fun r ->
+         Openapi_eio.with_stream ~count_pauses:true
+           (Openapi_eio.Client.with_ ~timeout:0.3 c)
+           sse (stream_op "/slow/eio-p2") (fun r ->
              ignore (r.next ());
              sleep 0.6;
              match r.next () with
@@ -389,12 +395,14 @@ let () =
              | None -> "none?!")));
   line "  with ~count_pauses:true, without pauses"
     (try_ (fun () ->
-         Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse
-           (stream_op "/stream/sse") all));
+         Openapi_eio.with_stream ~count_pauses:true
+           (Openapi_eio.Client.with_ ~timeout:0.3 c)
+           sse (stream_op "/stream/sse") all));
   line "  with ~count_pauses:true, 0.5 s of items read as they come"
     (try_ (fun () ->
-         Openapi_eio.with_stream ~timeout:0.3 ~count_pauses:true c sse
-           (stream_op "/slow/eio-p3") (fun r ->
+         Openapi_eio.with_stream ~count_pauses:true
+           (Openapi_eio.Client.with_ ~timeout:0.3 c)
+           sse (stream_op "/slow/eio-p3") (fun r ->
              let rec go acc k =
                if k = 0 then
                  Printf.sprintf "items %s" (String.concat " " (List.rev acc))
@@ -407,24 +415,26 @@ let () =
   line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s"
     (try_ (fun () ->
          let s, _ =
-           Openapi_eio.stream_with ~timeout:0.3 ~count_pauses:true
+           Openapi_eio.stream_with ~count_pauses:true
              ~on_item:(fun _ -> sleep 0.6)
-             c (summed sse) (stream_op "/stream/sse")
+             (Openapi_eio.Client.with_ ~timeout:0.3 c)
+             (summed sse) (stream_op "/stream/sse")
          in
          Printf.sprintf "sum %d?!" s));
   line "stream_with ~timeout:0.3, an on_item of 0.6 s"
     (try_ (fun () ->
          let s, _ =
-           Openapi_eio.stream_with ~timeout:0.3
+           Openapi_eio.stream_with
              ~on_item:(fun _ -> sleep 0.6)
-             c (summed sse) (stream_op "/stream/sse")
+             (Openapi_eio.Client.with_ ~timeout:0.3 c)
+             (summed sse) (stream_op "/stream/sse")
          in
          Printf.sprintf "sum %d" s));
   line "with_stream ~timeout:0.3 ~whole, a body held 1 s"
     (try_ (fun () ->
-         Openapi_eio.with_stream ~timeout:0.3
+         Openapi_eio.with_stream
            ~whole:(fun n -> n)
-           c
+           (Openapi_eio.Client.with_ ~timeout:0.3 c)
            (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
            (stream_op "/holdwhole/eio")
            (fun r ->
@@ -433,8 +443,9 @@ let () =
   let stalled name path ?deadline ?timeout ?verdict () =
     let r =
       try_ (fun () ->
-          Openapi_eio.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse
-            (stream_op path) all)
+          Openapi_eio.with_stream ?deadline
+            (Openapi_eio.Client.with_ ~retry:quick ?timeout ?verdict c)
+            sse (stream_op path) all)
     in
     line name
       (Printf.sprintf "%s, requests: %s" r
@@ -462,6 +473,8 @@ let () =
   sleep 1.;
   line "with_stream, cancelled before the first item"
     (r ^ ", " ^ closed "eio-s4");
-  line "with_stream of a bound client"
+  line "with_stream of a derived client"
     (try_ (fun () ->
-         (Openapi_eio.bound c).with_stream sse (stream_op "/stream/sse") all))
+         Openapi_eio.with_stream
+           (Openapi_eio.Client.with_ ~timeout:5. c)
+           sse (stream_op "/stream/sse") all))

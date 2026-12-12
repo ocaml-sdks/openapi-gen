@@ -61,6 +61,15 @@ let pages l =
   if l = [ 1; 2 ] then "ok, 2 pages"
   else "error: " ^ String.concat "," (List.map string_of_int l)
 
+(* The two pages of a client derived twice, each with an [on_response]:
+   [seen], the calls in order, must be both callbacks, the first one's
+   first, for each page. *)
+let callbacks l seen =
+  match pages l with
+  | "ok, 2 pages" when seen = [ "a"; "b"; "a"; "b" ] ->
+      "ok, both callbacks, in order"
+  | p -> Printf.sprintf "error: %s, callbacks %s" p (String.concat " " seen)
+
 (* Two GETs of /etag through a cache: the second a 304, answered with the
    first's body, its X-Poll-Interval seen by the hook. *)
 let conditional a b poll =

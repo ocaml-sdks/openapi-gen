@@ -725,13 +725,23 @@ module Sse : sig
       on one line, as {!decode_json}. *)
 end
 
+(** {1 Retries} *)
+
+val with_idempotent : bool -> 'a op -> 'a op
+(** [with_idempotent b op] is [op], said to be idempotent or not: whether
+    its request may be sent again after a failure that may have been
+    performed, such as a 5xx, a 408 or a network error. It replaces the
+    default, by method and API ({!Openapi_runner.Retry.prepare}): a search
+    sent with [POST], for example, is safe to repeat. *)
+
 (** {1 Per-call headers} *)
 
 val add_headers : (string * string) list -> 'a op -> 'a op
-(** [add_headers hs op] is [op] with the headers [hs], a call's
-    [?headers], which replace the operation's headers of the same names,
-    in any case. A call's [Authorization] thus replaces the client's
-    credentials, and a call's [Accept] the API's default one.
+(** [add_headers hs op] is [op] with the headers [hs], such as those
+    that a runner's [Client.with_] gives, which replace the operation's
+    headers of the same names, in any case. Such an [Authorization] thus
+    replaces the client's credentials, and such an [Accept] the API's
+    default one.
     {!Openapi_runner.to_http} lists the precedence of all the headers of a
     request. *)
 

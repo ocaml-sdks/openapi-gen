@@ -78,7 +78,7 @@ let quick = { R.Poll.initial = 0.01; multiplier = 1.; max_delay = 0.01 }
 let ready (n, d) = if d then Some n else None
 
 (* Streams: events up to [DONE], a whole answer with ~whole, JSON Lines,
-   data that does not decode, a 404, an on_item that fails, a bound
+   data that does not decode, a 404, an on_item that fails, a derived
    client. *)
 let n_codec =
   Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish)
@@ -295,10 +295,11 @@ let stream_cases () =
           (Openapi_lwt.stream_with ~deadline:5. ~on_item c (summed sse)
              (stream_op "/stream/sse")))
   in
-  stream_case "stream of a bound client" (fun on_item ->
+  stream_case "stream of a derived client" (fun on_item ->
       Lwt.map sum
-        ((Openapi_lwt.bound c).stream_with ~on_item (summed sse)
-           (stream_op "/stream/sse")))
+        (Openapi_lwt.stream_with ~on_item
+           (Openapi_lwt.Client.with_ ~timeout:5. c)
+           (summed sse) (stream_op "/stream/sse")))
 
 (* with_stream: the items read as wanted, to the end or stopping early (the
    server sees the connection closed), [None] then [None] again, [result]
@@ -433,7 +434,9 @@ let with_stream_cases () =
     let op = R.make ~meth ~path ~response:(R.Json n_codec) () in
     let* r =
       try_ (fun () ->
-          Openapi_lwt.with_stream ~retry:quick ?verdict c sse op all)
+          Openapi_lwt.with_stream
+            (Openapi_lwt.Client.with_ ~retry:quick ?verdict c)
+            sse op all)
     in
     let* hits = ask ("/hits/" ^ Filename.basename path) in
     line name (Printf.sprintf "%s, requests: %s" r hits)
@@ -466,7 +469,8 @@ let with_stream_cases () =
       try_ (fun () ->
           Lwt.map
             (fun (s, _) -> Printf.sprintf "sum %d" s)
-            (Openapi_lwt.stream_with ~retry:quick ~verdict:unexpected c
+            (Openapi_lwt.stream_with
+               (Openapi_lwt.Client.with_ ~retry:quick ~verdict:unexpected c)
                (summed sse)
                (stream_op "/flaky/lwt-r6-1")))
     in
@@ -479,9 +483,10 @@ let with_stream_cases () =
       try_ (fun () ->
           Lwt.map
             (fun _ -> "succeeded?!")
-            (Openapi_lwt.run ~retry:quick
-               ~verdict:(fun _ _ -> R.Retry.Fail)
-               c
+            (Openapi_lwt.run
+               (Openapi_lwt.Client.with_ ~retry:quick
+                  ~verdict:(fun _ _ -> R.Retry.Fail)
+                  c)
                (R.make ~meth:`GET ~path:"/flaky503/lwt-r7-1" ~response:R.Text ())))
     in
     let* hits = ask "/hits/lwt-r7-1" in
@@ -525,8 +530,8 @@ let with_stream_cases () =
   let* () =
     Lwt.bind
       (try_ (fun () ->
-           Openapi_lwt.with_stream ~timeout:0.3 c sse (stream_op "/slow/lwt-p1")
-             (fun r ->
+           Openapi_lwt.with_stream (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+             sse (stream_op "/slow/lwt-p1") (fun r ->
                let* a = r.next () in
                let* () = Lwt_unix.sleep 0.6 in
                let* b = r.next () in
@@ -542,8 +547,9 @@ let with_stream_cases () =
   let* () =
     Lwt.bind
       (try_ (fun () ->
-           Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse
-             (stream_op "/slow/lwt-p2") (fun r ->
+           Openapi_lwt.with_stream ~count_pauses:true
+             (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+             sse (stream_op "/slow/lwt-p2") (fun r ->
                let* _ = r.next () in
                let* () = Lwt_unix.sleep 0.6 in
                let* b = r.next () in
@@ -556,15 +562,17 @@ let with_stream_cases () =
   let* () =
     Lwt.bind
       (try_ (fun () ->
-           Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse
-             (stream_op "/stream/sse") all))
+           Openapi_lwt.with_stream ~count_pauses:true
+             (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+             sse (stream_op "/stream/sse") all))
       (line "  with ~count_pauses:true, without pauses")
   in
   let* () =
     Lwt.bind
       (try_ (fun () ->
-           Openapi_lwt.with_stream ~timeout:0.3 ~count_pauses:true c sse
-             (stream_op "/slow/lwt-p3") (fun r ->
+           Openapi_lwt.with_stream ~count_pauses:true
+             (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+             sse (stream_op "/slow/lwt-p3") (fun r ->
                let rec go acc k =
                  if k = 0 then
                    Lwt.return
@@ -583,9 +591,10 @@ let with_stream_cases () =
       (try_ (fun () ->
            Lwt.map
              (fun (s, _) -> Printf.sprintf "sum %d?!" s)
-             (Openapi_lwt.stream_with ~timeout:0.3 ~count_pauses:true
+             (Openapi_lwt.stream_with ~count_pauses:true
                 ~on_item:(fun _ -> Lwt_unix.sleep 0.6)
-                c (summed sse) (stream_op "/stream/sse"))))
+                (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+                (summed sse) (stream_op "/stream/sse"))))
       (line "stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s")
   in
   let* () =
@@ -593,18 +602,19 @@ let with_stream_cases () =
       (try_ (fun () ->
            Lwt.map
              (fun (s, _) -> Printf.sprintf "sum %d" s)
-             (Openapi_lwt.stream_with ~timeout:0.3
+             (Openapi_lwt.stream_with
                 ~on_item:(fun _ -> Lwt_unix.sleep 0.6)
-                c (summed sse) (stream_op "/stream/sse"))))
+                (Openapi_lwt.Client.with_ ~timeout:0.3 c)
+                (summed sse) (stream_op "/stream/sse"))))
       (line "stream_with ~timeout:0.3, an on_item of 0.6 s")
   in
   (* A whole answer's body, held after its headers, is a wait for the body. *)
   let* () =
     Lwt.bind
       (try_ (fun () ->
-           Openapi_lwt.with_stream ~timeout:0.3
+           Openapi_lwt.with_stream
              ~whole:(fun n -> n)
-             c
+             (Openapi_lwt.Client.with_ ~timeout:0.3 c)
              (fun () -> R.Stream.map (fun _ -> 0) (sse ()))
              (stream_op "/holdwhole/lwt")
              (fun r ->
@@ -617,8 +627,9 @@ let with_stream_cases () =
   let stalled name path ?deadline ?timeout ?verdict () =
     let* r =
       try_ (fun () ->
-          Openapi_lwt.with_stream ~retry:quick ?deadline ?timeout ?verdict c sse
-            (stream_op path) all)
+          Openapi_lwt.with_stream ?deadline
+            (Openapi_lwt.Client.with_ ~retry:quick ?timeout ?verdict c)
+            sse (stream_op path) all)
     in
     let* hits = ask ("/hits/" ^ Filename.basename path) in
     line name (Printf.sprintf "%s, requests: %s" r hits)
@@ -653,8 +664,10 @@ let with_stream_cases () =
   in
   Lwt.bind
     (try_ (fun () ->
-         (Openapi_lwt.bound c).with_stream sse (stream_op "/stream/sse") all))
-    (line "with_stream of a bound client")
+         Openapi_lwt.with_stream
+           (Openapi_lwt.Client.with_ ~timeout:5. c)
+           sse (stream_op "/stream/sse") all))
+    (line "with_stream of a derived client")
 
 let poll_cases () =
   let c = Openapi_lwt.Client.make ~base_url auth in
@@ -680,11 +693,13 @@ let poll_cases () =
         | e -> Lwt.fail e)
   in
   let* n =
-    (Openapi_lwt.bound c).poll ~backoff:quick ready
-      (job "/jobs/lwt/bound/done-2")
+    Openapi_lwt.poll ~backoff:quick
+      (Openapi_lwt.Client.with_ ~timeout:5. c)
+      ready
+      (job "/jobs/lwt/derived/done-2")
   in
-  Printf.printf "%-50s done at request %d\n%!" "poll of a bound client, done-2"
-    n;
+  Printf.printf "%-50s done at request %d\n%!"
+    "poll of a derived client, done-2" n;
   let* n = Openapi_lwt.poll ~first:(0, true) c ready (job "/jobs/lwt/unused") in
   Printf.printf "%-50s %d requests\n%!" "poll, an answer in hand, done" n;
   let* n =
@@ -697,8 +712,9 @@ let poll_cases () =
     Lwt.catch
       (fun () ->
         let* n =
-          Openapi_lwt.poll ~retry:Openapi_lwt.no_retry ~deadline:0.3
-            ~min_timeout:0.1 c ready (job "/jobs/lwt/slow")
+          Openapi_lwt.poll ~deadline:0.3 ~min_timeout:0.1
+            (Openapi_lwt.Client.with_ ~retry:Openapi_lwt.no_retry c)
+            ready (job "/jobs/lwt/slow")
         in
         Printf.printf "%-50s done?! %d\n%!" "poll, a request past the deadline"
           n;
@@ -816,10 +832,10 @@ let () =
              (op `GET))
      in
      let* () =
-       case "GET, ~idempotent:false" (fun () ->
-           Openapi_lwt.exchange ~idempotent:false
+       case "GET, with_idempotent false" (fun () ->
+           Openapi_lwt.exchange
              (Openapi_lwt.Client.make ~base_url auth)
-             (op `GET))
+             (Openapi_runtime.with_idempotent false (op `GET)))
      in
      let* () =
        case "POST" (fun () ->
@@ -846,10 +862,10 @@ let () =
              (op `DELETE))
      in
      let* () =
-       case "POST, ~idempotent:true" (fun () ->
-           Openapi_lwt.exchange ~idempotent:true
+       case "POST, with_idempotent true" (fun () ->
+           Openapi_lwt.exchange
              (Openapi_lwt.Client.make ~base_url auth)
-             (op `POST))
+             (Openapi_runtime.with_idempotent true (op `POST)))
      in
      let* () =
        case "POST, an idempotent operation" (fun () ->
@@ -858,10 +874,10 @@ let () =
              (op ~idempotent:true `POST))
      in
      let* () =
-       case "POST, ~idempotent:false (on an idempotent op)" (fun () ->
-           Openapi_lwt.exchange ~idempotent:false
+       case "POST, with_idempotent false (on an idempotent op)" (fun () ->
+           Openapi_lwt.exchange
              (Openapi_lwt.Client.make ~base_url auth)
-             (op ~idempotent:true `POST))
+             (Openapi_runtime.with_idempotent false (op ~idempotent:true `POST)))
      in
      let* () =
        case "POST, an idempotency key (Stripe's rules)" (fun () ->

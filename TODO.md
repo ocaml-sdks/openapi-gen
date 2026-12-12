@@ -11,8 +11,9 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   built and tested on its own, with only its declared dependencies (in
   the release profile). CI checks the lower bounds, in both
   repositories, and runs the tests on macOS, which found that
-  `openapi-oauth2-loopback` died of SIGPIPE there. Left: tagging and
-  submitting.
+  `openapi-oauth2-loopback` died of SIGPIPE there. Since then, the
+  settings of a call moved into the client (`Client.with_`), so the
+  checks must run again. Left: that, tagging and submitting.
 
 ## Runners
 

@@ -1,13 +1,13 @@
 GET                                                a new connection
 GET                                                a reused connection
-GET, ~idempotent:false                             a new connection
+GET, with_idempotent false                         a new connection
 POST                                               a new connection
 PATCH                                              a new connection
 PUT                                                a reused connection
 DELETE                                             a reused connection
-POST, ~idempotent:true                             a reused connection
+POST, with_idempotent true                         a reused connection
 POST, an idempotent operation                      a reused connection
-POST, ~idempotent:false (on an idempotent op)      a new connection
+POST, with_idempotent false (on an idempotent op)  a new connection
 POST, an idempotency key (Stripe's rules)          a reused connection
 POST, every method retried (Cloudflare's rules)    a reused connection
 PUT, streamed body                                 a new connection
@@ -29,7 +29,7 @@ bodies in the log:
   response 200: {"data":["-"],"next":"A"}
 poll, done at the third request                    done at request 3
 poll, a deadline (0.2 s, delays of 10 s)           Poll_timeout /jobs/lwt/never, after the deadline: true
-poll of a bound client, done-2                     done at request 2
+poll of a derived client, done-2                   done at request 2
 poll, an answer in hand, done                      0 requests
 poll, an answer in hand, then done-2               done at request 2
 poll, a request past the deadline (2 s, 0.3 s)     Poll_timeout /jobs/lwt/slow
@@ -51,7 +51,7 @@ stream_with ~deadline, before the headers          Deadline, requests: 1
 download ~deadline, its body                       Deadline
 download ~deadline, before the headers             Deadline, requests: 1
 stream_with ~deadline, ended in time               items 1 2, sum 3, stopped true
-stream of a bound client                           items 1 2, sum 3, stopped true
+stream of a derived client                         items 1 2, sum 3, stopped true
 with_stream, read to the end                       items 1 2, then None again, stopped true
 with_stream, a whole answer (~whole)               no item, result 42
 with_stream, result before the end                 Invalid_argument
@@ -77,4 +77,4 @@ with_stream ~deadline, before the first item       Deadline, requests: 1
 with_stream ~timeout, before the first item        Transport, requests: 1
   with a verdict that retries it                   Transport, requests: 3
 with_stream, cancelled before the first item       Canceled, the connection closed
-with_stream of a bound client                      items 1 2, then None again, stopped true
+with_stream of a derived client                    items 1 2, then None again, stopped true

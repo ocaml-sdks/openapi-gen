@@ -89,7 +89,7 @@ let run ~now ~sleep ~base_url =
     let op =
       R.make ~meth
         ~path:(path ^ "/" ^ id)
-        ~headers ~response:(R.Json hits_jsont) ()
+        ~headers ?idempotent ~response:(R.Json hits_jsont) ()
     in
     let retries = ref [] in
     let on_retry ~attempt ~delay e =
@@ -106,25 +106,30 @@ let run ~now ~sleep ~base_url =
             (fun h -> Printf.sprintf "ok, server saw %d request(s)" h)
             (match api with
             | _ when via_client ->
-                Openapi_lwt.run ?idempotent ~on_retry
-                  (Openapi_lwt.Client.from_env ~getenv:(getenv base_url)
-                     ?timeout ?retry ?user_agent ())
+                Openapi_lwt.run
+                  (Openapi_lwt.Client.with_ ~on_retry
+                     (Openapi_lwt.Client.from_env ~getenv:(getenv base_url)
+                        ?timeout ?retry ?user_agent ()))
                   op
             | `Default ->
-                Openapi_lwt.run ?timeout ?retry ?idempotent ~on_retry
-                  (Openapi_lwt.Client.make ~base_url ?user_agent auth)
+                Openapi_lwt.run
+                  (Openapi_lwt.Client.with_ ?timeout ?retry ~on_retry
+                     (Openapi_lwt.Client.make ~base_url ?user_agent auth))
                   op
             | `Github ->
-                Github.run ?timeout ?retry ?idempotent ~on_retry
-                  (Github.Client.make ~base_url ?user_agent auth)
+                Github.run
+                  (Github.Client.with_ ?timeout ?retry ~on_retry
+                     (Github.Client.make ~base_url ?user_agent auth))
                   op
             | `Stripe ->
-                Stripe.run ?timeout ?retry ?idempotent ~on_retry
-                  (Stripe.Client.make ~base_url ?user_agent auth)
+                Stripe.run
+                  (Stripe.Client.with_ ?timeout ?retry ~on_retry
+                     (Stripe.Client.make ~base_url ?user_agent auth))
                   op
             | `Cloudflare ->
-                Cloudflare.run ?timeout ?retry ?idempotent ~on_retry
-                  (Cloudflare.Client.make ~base_url ?user_agent auth)
+                Cloudflare.run
+                  (Cloudflare.Client.with_ ?timeout ?retry ~on_retry
+                     (Cloudflare.Client.make ~base_url ?user_agent auth))
                   op))
         (function
           | Openapi_lwt.Error e ->
@@ -214,8 +219,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "stalled 2xx body, timeout 1s" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:1.
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:1.
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/stall")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -223,8 +229,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "stalled error body, timeout 1s" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:1. ~retry:Openapi_lwt.no_retry
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:1. ~retry:Openapi_lwt.no_retry
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/stallerr")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -232,8 +239,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "download unread past its timeout" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:1.
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:1.
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/big")
         in
         let* () = sleep 2.5 in
@@ -253,16 +261,18 @@ let run ~now ~sleep ~base_url =
     scase "upload of 2.5s, progressing, timeout 1s" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.upload ~timeout:1.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.upload
+             (Openapi_lwt.Client.with_ ~timeout:1.
+                (Openapi_lwt.Client.make ~base_url auth))
              (chunks ~every:0.5 ~n:5) upload_op))
   in
   let* () =
     scase "upload stalling, timeout 1s" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.upload ~timeout:1.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.upload
+             (Openapi_lwt.Client.with_ ~timeout:1.
+                (Openapi_lwt.Client.make ~base_url auth))
              (chunks ~every:3. ~n:2) upload_op))
   in
   let* () =
@@ -272,8 +282,9 @@ let run ~now ~sleep ~base_url =
         in
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.upload ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.upload
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              big
              (R.make ~meth:`PUT ~path:("/early/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
@@ -282,8 +293,9 @@ let run ~now ~sleep ~base_url =
     scase "request body, accepted" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`PUT ~path:("/upload/" ^ id)
                 ~body:
                   (R.Raw_body
@@ -297,8 +309,9 @@ let run ~now ~sleep ~base_url =
     scase "request body answered early (401)" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`PUT ~path:("/early/" ^ id)
                 ~body:
                   (R.Raw_body
@@ -312,8 +325,9 @@ let run ~now ~sleep ~base_url =
     scase "request body with Content-Range" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`PUT ~path:("/range/" ^ id)
                 ~headers:[ ("Content-Range", "bytes 100-1333/5000") ]
                 ~body:
@@ -328,8 +342,9 @@ let run ~now ~sleep ~base_url =
     scase "upload with Content-Range" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.upload ~timeout:5. ~length:5000
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.upload ~length:5000
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (chunks ~every:0. ~n:5)
              (R.make ~meth:`PUT ~path:("/range/" ^ id)
                 ~headers:[ ("Content-Range", "bytes 0-4999/8000") ]
@@ -346,15 +361,17 @@ let run ~now ~sleep ~base_url =
         end) in
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (M.upload ~timeout:5. (M.Client.make auth) (chunks ~every:0. ~n:3)
-             upload_op))
+          (M.upload
+             (M.Client.with_ ~timeout:5. (M.Client.make auth))
+             (chunks ~every:0. ~n:3) upload_op))
   in
   let* () =
     scase "exchange: 400 as a response" (fun () ->
         Lwt.map
           (fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status)
-          (Openapi_lwt.exchange ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.exchange
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/bad")))
   in
   let* () =
@@ -366,16 +383,18 @@ let run ~now ~sleep ~base_url =
         in
         Lwt.map
           (fun _ -> Check_headers.rate_limit_headers !seen)
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url ~log auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url ~log auth))
              (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont)
                 ())))
   in
   let* () =
     scase "download, secondary limit, retried" (fun () ->
         let* d =
-          Github.download ~timeout:5.
-            (Github.Client.make ~base_url auth)
+          Github.download
+            (Github.Client.with_ ~timeout:5.
+               (Github.Client.make ~base_url auth))
             (raw "/secondary/download")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -391,8 +410,9 @@ let run ~now ~sleep ~base_url =
     scase "POST 303, then a GET" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`POST ~path:("/r303/" ^ id) ~body
                 ~response:(R.Json hits_jsont) ())))
   in
@@ -400,8 +420,9 @@ let run ~now ~sleep ~base_url =
     scase "POST 307, the body sent again" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`POST ~path:("/r307/" ^ id) ~body
                 ~response:(R.Json hits_jsont) ())))
   in
@@ -410,15 +431,17 @@ let run ~now ~sleep ~base_url =
     scase "302 for a Raw op, not followed" (fun () ->
         Lwt.map
           (fun (r : R.raw) -> Printf.sprintf "ok, status %d" r.status)
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())))
   in
   let* () =
     scase "download through a 302" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5.
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5.
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/dl302")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -428,16 +451,18 @@ let run ~now ~sleep ~base_url =
     scase "301, redirects off" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_lwt.run ~follow_redirects:false ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~follow_redirects:false ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`GET ~path:("/r301/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
   in
   let* () =
     scase "download, redirects off" (fun () ->
         let* d =
-          Openapi_lwt.download ~follow_redirects:false ~timeout:5.
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~follow_redirects:false ~timeout:5.
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/dl302")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -446,8 +471,9 @@ let run ~now ~sleep ~base_url =
     scase "upload answered with a 307" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Openapi_lwt.upload ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.upload
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (Lwt_stream.of_list [ String.make 1234 'b' ])
              (R.make ~meth:`PUT ~path:("/r307/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
@@ -495,7 +521,8 @@ let run ~now ~sleep ~base_url =
         let* peaks =
           Lwt_list.map_p
             (fun _ ->
-              Paced.run ~timeout:5. paced_client
+              Paced.run
+                (Paced.Client.with_ ~timeout:5. paced_client)
                 (R.make ~meth:`GET ~path:("/inflight/" ^ id)
                    ~response:(R.Json hits_jsont) ()))
             [ 1; 2; 3; 4 ]
@@ -509,12 +536,17 @@ let run ~now ~sleep ~base_url =
     scase "unread downloads, 1 at a time" (fun () ->
         let* _ds =
           Lwt_list.map_s
-            (fun _ -> Serial.download ~timeout:5. serial_client (raw "/big"))
+            (fun _ ->
+              Serial.download
+                (Serial.Client.with_ ~timeout:5. serial_client)
+                (raw "/big"))
             [ 1; 2 ]
         in
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Serial.run ~timeout:5. ~retry:Openapi_lwt.no_retry serial_client
+          (Serial.run
+             (Serial.Client.with_ ~timeout:5. ~retry:Openapi_lwt.no_retry
+                serial_client)
              (R.make ~meth:`GET ~path:("/x/serial/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
   in
@@ -522,7 +554,8 @@ let run ~now ~sleep ~base_url =
     scase "paced upload answered early (401)" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d bytes")
-          (Serial.upload ~timeout:5. serial_client
+          (Serial.upload
+             (Serial.Client.with_ ~timeout:5. serial_client)
              (Lwt_stream.of_list
                 (List.init 32 (fun _ -> String.make 65536 'u')))
              (R.make ~meth:`PUT ~path:("/early/serial/" ^ id)
@@ -532,7 +565,8 @@ let run ~now ~sleep ~base_url =
     scase "then a paced request" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Serial.run ~timeout:5. serial_client
+          (Serial.run
+             (Serial.Client.with_ ~timeout:5. serial_client)
              (R.make ~meth:`GET ~path:("/x/serial2/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
   in
@@ -542,22 +576,25 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "truncated chunked body, run" (fun () ->
         Lwt.map bytes
-          (Openapi_lwt.run ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/truncchunked/run")))
   in
   let* () =
     scase "short body, run" (fun () ->
         Lwt.map bytes
-          (Openapi_lwt.run ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/truncshort/run")))
   in
   let* () =
     scase "truncated chunked body, download" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5. ~retry:once
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/truncchunked/download")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -565,8 +602,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "short body, download" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5. ~retry:once
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/truncshort/download")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -575,15 +613,17 @@ let run ~now ~sleep ~base_url =
     scase "truncated chunked body, exchange" (fun () ->
         Lwt.map
           (fun (r : R.raw) -> bytes r.body)
-          (Openapi_lwt.exchange ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.exchange
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/truncchunked/exchange")))
   in
   let* () =
     scase "truncated body after a POST" (fun () ->
         Lwt.map bytes
-          (Openapi_lwt.run ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`POST
                 ~path:("/truncchunked/post/" ^ id)
                 ~body:
@@ -593,8 +633,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "truncated once, then retried" (fun () ->
         Lwt.map bytes
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/trunconce")))
   in
   let* () =
@@ -606,8 +647,9 @@ let run ~now ~sleep ~base_url =
         in
         Lwt.map
           (fun _ -> Check_headers.redacted !urls)
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url ~log auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url ~log auth))
              (R.make ~meth:`GET ~path:("/x/key/" ^ id)
                 ~query:[ ("key", "secret"); ("a", "b") ]
                 ~response:(R.Json hits_jsont) ())))
@@ -624,7 +666,11 @@ let run ~now ~sleep ~base_url =
         let poll = ref None in
         let on_response ~status:_ ~headers = poll := R.poll_interval headers in
         let* a = Openapi_lwt.run c (etag_op "/etag") in
-        let* b = Openapi_lwt.run ~on_response c (etag_op "/etag") in
+        let* b =
+          Openapi_lwt.run
+            (Openapi_lwt.Client.with_ ~on_response c)
+            (etag_op "/etag")
+        in
         Lwt.return (Check_headers.conditional a b !poll))
   in
   let* () =
@@ -643,17 +689,19 @@ let run ~now ~sleep ~base_url =
     scase "per-call Accept header" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_lwt.run ~timeout:5.
-             ~headers:[ ("Accept", "application/vnd.github.raw") ]
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                ~headers:[ ("Accept", "application/vnd.github.raw") ]
+                (Openapi_lwt.Client.make ~base_url auth))
              (etag_op "/accept")))
   in
   let* () =
     scase "download with a per-call Accept" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5.
-            ~headers:[ ("Accept", "application/vnd.github.raw") ]
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5.
+               ~headers:[ ("Accept", "application/vnd.github.raw") ]
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/accept/download")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
@@ -662,8 +710,9 @@ let run ~now ~sleep ~base_url =
     scase "request target sent as built" (fun () ->
         Lwt.map
           (Check_headers.same_target id)
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (Check_headers.target_op id)))
   in
   (* Review fixes: schemes, header values, upload sources, Link headers,
@@ -675,10 +724,11 @@ let run ~now ~sleep ~base_url =
           (fun (r : R.raw) ->
             Printf.sprintf "ok, status %d, %d bytes" r.status
               (String.length r.body))
-          (Openapi_lwt.exchange ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make
-                ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust")
-                auth)
+          (Openapi_lwt.exchange
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make
+                   ~base_url:("file://" ^ Sys.getcwd () ^ "/checks/robust")
+                   auth))
              (raw_op "/outcomes.expected")))
   in
   let* () =
@@ -689,16 +739,19 @@ let run ~now ~sleep ~base_url =
             else
               Printf.sprintf "error: status %d, %d bytes" r.status
                 (String.length r.body))
-          (Openapi_lwt.exchange ~follow_redirects:true ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.exchange
+             (Openapi_lwt.Client.with_ ~follow_redirects:true ~timeout:5.
+                ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (raw "/tofile")))
   in
   let* () =
     scase "run, redirect to file://" (fun () ->
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_lwt.run ~timeout:5. ~retry:once
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`GET ~path:("/tofile/" ^ id)
                 ~response:(R.Json hits_jsont) ())))
   in
@@ -708,9 +761,9 @@ let run ~now ~sleep ~base_url =
           (fun () ->
             Lwt.map
               (Printf.sprintf "error: sent, server saw %d bytes")
-              (Openapi_lwt.upload ~timeout:5.
-                 ~content_type:"text/plain\r\nX-Injected: 1"
-                 (Openapi_lwt.Client.make ~base_url auth)
+              (Openapi_lwt.upload ~content_type:"text/plain\r\nX-Injected: 1"
+                 (Openapi_lwt.Client.with_ ~timeout:5.
+                    (Openapi_lwt.Client.make ~base_url auth))
                  (Lwt_stream.of_list [ "abc" ])
                  (R.make ~meth:`PUT ~path:("/upload/ct/" ^ id)
                     ~response:(R.Json hits_jsont) ())))
@@ -724,8 +777,9 @@ let run ~now ~sleep ~base_url =
           (fun () ->
             Lwt.map
               (Printf.sprintf "error: server saw %d bytes")
-              (Openapi_lwt.upload ~timeout:5. ~length
-                 (Openapi_lwt.Client.make ~base_url auth)
+              (Openapi_lwt.upload ~length
+                 (Openapi_lwt.Client.with_ ~timeout:5.
+                    (Openapi_lwt.Client.make ~base_url auth))
                  chunks
                  (R.make ~meth:`PUT ~path:(path ^ id)
                     ~response:(R.Json hits_jsont) ())))
@@ -759,31 +813,41 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "Link headers: two lines, REL=NEXT" (fun () ->
         Lwt.map Check_headers.pages
-          (Openapi_lwt.all ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.all
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url auth))
              (Check_headers.links_op id)))
   in
   let* () =
     scase "items, two pages" (fun () ->
         Lwt.map Check_headers.pages
           (Lwt_seq.to_list
-             (Openapi_lwt.items ~timeout:5.
-                (Openapi_lwt.Client.make ~base_url auth)
+             (Openapi_lwt.items
+                (Openapi_lwt.Client.with_ ~timeout:5.
+                   (Openapi_lwt.Client.make ~base_url auth))
                 (Check_headers.links_op id))))
   in
   let* () =
-    scase "a bound client's all" (fun () ->
-        let c = Openapi_lwt.bound (Openapi_lwt.Client.make ~base_url auth) in
-        Lwt.map Check_headers.pages
-          (c.all ~timeout:5. (Check_headers.links_op id)))
+    scase "a derived client's callbacks" (fun () ->
+        let seen = ref [] in
+        let note s ~status:_ ~headers:_ = seen := s :: !seen in
+        let c =
+          Openapi_lwt.Client.with_ ~on_response:(note "b")
+            (Openapi_lwt.Client.with_ ~timeout:5. ~on_response:(note "a")
+               (Openapi_lwt.Client.make ~base_url auth))
+        in
+        Lwt.map
+          (fun l -> Check_headers.callbacks l (List.rev !seen))
+          (Openapi_lwt.all c (Check_headers.links_op id)))
   in
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   let* () =
     scase "URL with a fragment, not sent" (fun () ->
         Lwt.map Check_headers.fragment_target
-          (Openapi_lwt.run ~timeout:5.
-             (Openapi_lwt.Client.make ~base_url:(base_url ^ "#frag") auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5.
+                (Openapi_lwt.Client.make ~base_url:(base_url ^ "#frag") auth))
              (Check_headers.target_op id)))
   in
   let* () =
@@ -792,8 +856,9 @@ let run ~now ~sleep ~base_url =
           (fun () ->
             Lwt.map
               (Printf.sprintf "error: sent, server saw %d bytes")
-              (Openapi_lwt.upload ~timeout:5. ~length:(-1)
-                 (Openapi_lwt.Client.make ~base_url auth)
+              (Openapi_lwt.upload ~length:(-1)
+                 (Openapi_lwt.Client.with_ ~timeout:5.
+                    (Openapi_lwt.Client.make ~base_url auth))
                  (Lwt_stream.of_list [ "abc" ])
                  upload_op))
           (function
@@ -812,8 +877,9 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "download, body answered early (401)" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5. ~retry:once
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5. ~retry:once
+               (Openapi_lwt.Client.make ~base_url auth))
             (R.make ~meth:`PUT ~path:("/early/download/" ^ id)
                ~body:
                  (R.Raw_body
@@ -828,27 +894,34 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "download, 400, long body stalled" (fun () ->
         http_status 400 (fun () ->
-            Openapi_lwt.download ~timeout:1. ~retry:once
-              (Openapi_lwt.Client.make ~base_url auth)
+            Openapi_lwt.download
+              (Openapi_lwt.Client.with_ ~timeout:1. ~retry:once
+                 (Openapi_lwt.Client.make ~base_url auth))
               (raw "/stallbig")))
   in
   let* () =
     scase "download, 302, its body stalled" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:1. ~retry:once
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:1. ~retry:once
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/stall302")
         in
         Lwt.map (Printf.sprintf "ok, %d bytes") (read_all d))
   in
   let* () =
     scase "a paced download frees its slot" (fun () ->
-        let* d = Serial.download ~timeout:5. serial_client (raw "/big") in
+        let* d =
+          Serial.download
+            (Serial.Client.with_ ~timeout:5. serial_client)
+            (raw "/big")
+        in
         let* r =
           Lwt.pick
             [
               Lwt.map Option.some
-                (Serial.run ~timeout:5. serial_client
+                (Serial.run
+                   (Serial.Client.with_ ~timeout:5. serial_client)
                    (R.make ~meth:`GET ~path:("/x/serialdl/" ^ id)
                       ~response:(R.Json hits_jsont) ()));
               Lwt.map (fun () -> None) (sleep 2.);
@@ -870,7 +943,11 @@ let run ~now ~sleep ~base_url =
         let op = raw "/whoami" in
         let* a = Openapi_lwt.run c op in
         let* b = Openapi_lwt.run c (R.add_headers [ ("X-Client", "op") ] op) in
-        let* d = Openapi_lwt.run ~headers:[ ("X-Client", "call") ] c op in
+        let* d =
+          Openapi_lwt.run
+            (Openapi_lwt.Client.with_ ~headers:[ ("X-Client", "call") ] c)
+            op
+        in
         let* e =
           Openapi_lwt.run (Openapi_lwt.Client.with_auth c (R.Token "b")) op
         in
@@ -939,7 +1016,9 @@ let run ~now ~sleep ~base_url =
         in
         Lwt.map
           (fun s -> "ok, " ^ s)
-          (Openapi_lwt.run ~credentials:false c (raw "/creds/no")))
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~credentials:false c)
+             (raw "/creds/no")))
   in
   let* () =
     scase "provider: upload 401, not sent again" (fun () ->
@@ -953,8 +1032,9 @@ let run ~now ~sleep ~base_url =
         let headers = ref [] in
         let on_response ~status:_ ~headers:h = headers := h in
         let* s =
-          Openapi_lwt.run ~timeout:5. ~on_response
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.run
+            (Openapi_lwt.Client.with_ ~timeout:5. ~on_response
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/gzip/run")
         in
         Lwt.return (Check_headers.decoded (String.length s) !headers))
@@ -962,9 +1042,10 @@ let run ~now ~sleep ~base_url =
   let* () =
     scase "compressed body, download" (fun () ->
         let* d =
-          Openapi_lwt.download ~timeout:5.
-            ~headers:[ ("Accept-Encoding", "gzip") ]
-            (Openapi_lwt.Client.make ~base_url auth)
+          Openapi_lwt.download
+            (Openapi_lwt.Client.with_ ~timeout:5.
+               ~headers:[ ("Accept-Encoding", "gzip") ]
+               (Openapi_lwt.Client.make ~base_url auth))
             (raw "/gzip/download")
         in
         let* body = Lwt.map (String.concat "") (Lwt_stream.to_list d.body) in
@@ -980,16 +1061,18 @@ let run ~now ~sleep ~base_url =
         let* _ds =
           Lwt_list.map_p
             (fun _ ->
-              Openapi_lwt.download ~timeout:5.
-                (Openapi_lwt.Client.make ~base_url auth)
+              Openapi_lwt.download
+                (Openapi_lwt.Client.with_ ~timeout:5.
+                   (Openapi_lwt.Client.make ~base_url auth))
                 (raw "/big"))
             [ 1; 2; 3; 4; 5; 6 ]
         in
         let* () = sleep 0.5 in
         Lwt.map
           (Printf.sprintf "ok, server saw %d request(s)")
-          (Openapi_lwt.run ~timeout:5. ~retry:Openapi_lwt.no_retry
-             (Openapi_lwt.Client.make ~base_url auth)
+          (Openapi_lwt.run
+             (Openapi_lwt.Client.with_ ~timeout:5. ~retry:Openapi_lwt.no_retry
+                (Openapi_lwt.Client.make ~base_url auth))
              (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont)
                 ())))
   in

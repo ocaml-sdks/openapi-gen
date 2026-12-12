@@ -189,8 +189,8 @@ val to_http :
 
     A header replaces the headers of the same name, in any case, that come
     after it in this list:
-    + the operation's headers: its header parameters, and a call's
-      [?headers], which replace those of the same names
+    + the operation's headers: its header parameters, and those given to
+      a runner's [Client.with_], which replace those of the same names
       ({!Openapi_runtime.add_headers});
     + the credentials [auth], with the API's default headers that they do
       not set ({!with_headers});
@@ -263,8 +263,8 @@ val follow_page :
 (** How the runners retry failed requests.
 
     When an attempt fails, the API's {b retry rules} ({!Retry.type-rules})
-    classify the failure, and a call's [~verdict], if any, may change that
-    verdict. The client's {b retry policy} ({!Retry.type-t}) and the
+    classify the failure, and the client's [verdict], if any (a runner's
+    [Client.with_]), may change that verdict. The client's {b retry policy} ({!Retry.type-t}) and the
     request's idempotency then decide whether to try again, and when. A request is {b idempotent} when sending it twice has the same
     effect as sending it once. With the default rules:
 
@@ -920,8 +920,8 @@ end
     [Raw]: such an operation only answers with a redirect, whose
     [Location] is the answer, as GitHub's downloads do. [exchange] does
     not follow them, and [upload] never does, since its body is a stream
-    that cannot be sent again. All but [upload] take [?follow_redirects]
-    to change the default. A redirect that is not followed fails with a
+    that cannot be sent again. A runner's [Client.with_ ~follow_redirects]
+    changes the default, but for [upload]. A redirect that is not followed fails with a
     {!constructor-Redirected} error, with the [Location] it gave.
 
     With [openapi-lwt-js] in a browser, fetch hides redirects, which then
@@ -1039,8 +1039,8 @@ end
 val poll_interval : (string * string) list -> float option
 (** [poll_interval headers] is GitHub's [X-Poll-Interval], in seconds,
     from a response's headers: how long to wait before polling for
-    notifications or events again. The runners' [?on_response] gives a
-    response's headers. *)
+    notifications or events again. A runner's [Client.with_ ~on_response]
+    gives a response's headers. *)
 
 (** A response cache, for conditional requests.
 
@@ -1475,7 +1475,7 @@ module type API = sig
 
   val headers : (string * string) list
   (** Headers sent with every request, such as an API version, unless the
-      credentials, the operation or a call's [?headers] set them
+      credentials, the operation or a runner's [Client.with_] set them
       ({!Openapi_runner.with_headers}). A [Content-Type] or [User-Agent]
       here is ignored: the body's and the computed one are sent instead.
       The API's part of the latter is {!user_agent}. *)
@@ -1601,7 +1601,8 @@ module Default_api : API
 (**/**)
 
 (* The request with the headers of a credentials provider, which replace
-   its headers of the same names but those named in [keep] (a call's).
+   its headers of the same names but those named in [keep] (those of
+   the runner's [Client.with_]).
    Raises [Invalid_argument] if a header is invalid. *)
 val add_credentials :
   keep:string list -> (string * string) list -> http_request -> http_request
@@ -1614,7 +1615,7 @@ val add_credentials :
    rejected headers, and the request sent again at once, one time.
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
-   the GET's). [verdict], a call's, changes the verdict on each failure
+   the GET's). [verdict], the client's, changes the verdict on each failure
    before it is decided. [once] reports a response with [response], with
    its body when it has it whole (for the log's [trace] level), or with
    [received], which also answers from the cache. *)
@@ -1683,3 +1684,36 @@ val check_upload_length : int option -> unit
 (* What errors keep of a body, 64 KiB: what a download reads of an error
    response. *)
 val max_error_body : int
+
+(* A client's settings for each of its calls, which the runners'
+   [Client.with_] changes: headers that replace those of the same names
+   (also a credentials provider's), whether to follow redirects (by
+   default, as the call does) and to send credentials, and callbacks.
+   [derive] replaces the headers of the same names, keeps the others, and
+   adds callbacks to those already there: the old one is called first, and
+   a new [verdict] changes the old one's verdict. *)
+module Call : sig
+  type t = {
+    headers : (string * string) list;
+    follow_redirects : bool option;
+    credentials : bool;
+    on_response : (status:int -> headers:(string * string) list -> unit) option;
+    on_retry : (attempt:int -> delay:float -> error -> unit) option;
+    verdict : (error -> Retry.verdict -> Retry.verdict) option;
+  }
+
+  val default : t
+
+  val derive :
+    ?headers:(string * string) list ->
+    ?follow_redirects:bool ->
+    ?credentials:bool ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
+    ?on_retry:(attempt:int -> delay:float -> error -> unit) ->
+    ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
+    t ->
+    t
+
+  (* The headers, or [None] when there are none. *)
+  val headers : t -> (string * string) list option
+end

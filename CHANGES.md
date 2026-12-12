@@ -146,9 +146,9 @@ runners do.
   js_of_ocaml and wasm_of_ocaml. `openapi-eio`, natively. `openapi-async`,
   with libcurl.
 - `run`, `fold_pages`, `all`, `items`, `download`, `upload` and
-  `exchange`, with streamed request and response bodies, and per-call
-  headers, response callbacks and redirect settings. Each takes a client
-  first, then the operation. `items` gives the items of a paginated list
+  `exchange`, with streamed request and response bodies. Each takes a
+  client first, then the operation, and the client holds the settings
+  of the call. `items` gives the items of a paginated list
   as they are needed: an `Lwt_seq`, a `Seq` with Eio, a pipe with Async.
 - A retry policy can give a call a time budget, `max_elapsed`: no retry
   starts once it has passed, and each attempt's timeout is cut to the
@@ -167,7 +167,7 @@ runners do.
   sends one request: an SDK that sends its requests itself polls with
   it, with `?no_response` to say which of its exceptions mean that no
   response came, so that they end a poll past its deadline with
-  `Poll_timeout`. `poll` is part of `CALLS`, and of bound clients.
+  `Poll_timeout`. `poll` is part of `CALLS`.
 - `stream_with` reads a response as it comes, with a decoder
   (`Openapi_runner.Stream`) that cuts the body into items, given to
   `~on_item` as they come, and builds a result from them: server-sent
@@ -175,8 +175,7 @@ runners do.
   `[DONE]` (`Stream.sse_json`), or JSON Lines (`Stream.json_lines`), or
   an SDK's own decoder, such as one that rebuilds a message from its
   pieces. With `~whole`, a response that is not `text/event-stream` is
-  decoded at once instead. `stream_with` is part of `CALLS`, and of bound
-  clients.
+  decoded at once instead. `stream_with` is part of `CALLS`.
   An event or a line longer than `~max_size` (16 MiB) fails, with the
   program's own exception if it gives `~too_long`, and when one fails,
   the items before it are given first. With `~partial:`Fail`, a body
@@ -191,7 +190,7 @@ runners do.
 - `with_stream` reads a stream's items as they are wanted, rather than
   giving them as they come: `f` gets a reader whose `next ()` gives the
   next item, and the connection is closed once `f` is done, read to the
-  end or not. It is part of `CALLS`, and of bound clients. Its
+  end or not. It is part of `CALLS`. Its
   `timeout`, as `stream_with`'s, bounds the waits for the body, not the
   time that the reader takes between two items; with
   `~count_pauses:true`, that time counts too, as in `download`.
@@ -208,10 +207,13 @@ runners do.
   Google's resumable uploads: `Retry.failure` and `Retry.decode` take
   `?now`, and without it leave out the times that need it, and
   `Retry.retryable` says whether the API's rules retry a status.
-- Every call that retries takes a `~verdict`, which changes how the
-  call's failures are retried: it gets the error and the API's verdict,
-  and gives the verdict to apply, such as to retry a `503` of a `POST`
-  that did nothing, or never to retry a timeout.
+- A client's `verdict` (`Client.with_ ~verdict`) changes how its
+  failures are retried: it gets the error and the API's verdict, and
+  gives the verdict to apply, such as to retry a `503` of a `POST` that
+  did nothing, or never to retry a timeout.
+- `Openapi_runtime.with_idempotent` says whether an operation's request
+  may be sent again after a failure that may have been performed, such
+  as a search sent with `POST`.
 - `download` and `stream_with` take a `~deadline`, a time limit for the
   whole call: its retries, the wait for the response, and the body. Once
   it passes, the connection is closed, no more items are given, and the
@@ -222,9 +224,12 @@ runners do.
   `Client.with_auth` gives the same client other credentials, for tokens
   that expire, and `Client.with_base_url` another base URL, or none, for
   URLs that a server gives. `Client.headers` gives a client's headers.
-- `bound client` binds the functions to a client, in a record whose
-  fields keep their optional arguments: `let gh = bound client in gh.run
-  op`.
+- `Client.with_` copies a client with other settings for its calls: a
+  timeout, a retry policy, headers, whether to follow redirects and send
+  credentials, and functions called on each response and before each
+  retry, which add to the client's own. The copy shares the client's
+  pacing, cache and credentials provider:
+  `run (Client.with_ ~timeout:600. client) op`.
 - The signatures `CALLS` and `PAGES` state the calling convention that
   SDKs share, so that an SDK with a client of its own can check that its
   functions follow it.
