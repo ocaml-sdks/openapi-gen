@@ -92,10 +92,14 @@ jobs:
           }
           Write-Host "`nTesting ocamlobjinfo.opt.exe inside opam exec"
           opam exec -- ocamlobjinfo.opt.exe -version
-          Write-Host "`nTesting ocamlobjinfo.opt.exe through dune exec"
-          opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
       - name: Build package
         shell: pwsh
         run: |
           opam install --deps-only --with-test ./openapi-lwt-cohttp.opam
+          Write-Host "Testing ocamlobjinfo on a compiled object"
+          $cmo = Get-ChildItem (opam var prefix).Trim() -Recurse -Filter '*.cmo' |
+            Select-Object -First 1
+          opam exec -- ocamlobjinfo.opt.exe -no-approx -no-code $cmo.FullName
+          Write-Host "Testing ocamlobjinfo through dune exec"
+          opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
           opam exec -- dune build -p openapi-lwt-cohttp '@install'
