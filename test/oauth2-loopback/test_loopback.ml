@@ -568,8 +568,11 @@ let resets () =
   Unix.close idle;
   L.close l;
   Printf.printf "  no descriptor left open: %b\n" (fd_count () = before);
-  (* The redirect, then a reset: authorize still returns the code. *)
+  (* The redirect, then a reset once the listener has answered it:
+     authorize still returns the code. The browser waits for the answer
+     because Windows drops what was not read yet when a reset comes. *)
   let before = fd_count () in
+  let browser = ref None in
   let r =
     outcome (fun () ->
         L.authorize ~timeout:5.
@@ -579,10 +582,15 @@ let resets () =
             send_all c
               (redirect_request ~port
                  ~state:(List.assoc "state" (query_of url)));
-            reset c;
-            Unix.sleepf 0.1)
+            browser :=
+              Some
+                (browser_thread (fun () ->
+                     (try ignore (Unix.read c (Bytes.create 1) 0 1)
+                      with Unix.Unix_error _ -> ());
+                     reset c)))
           ~scope:[ "openid" ] client)
   in
+  Option.iter Thread.join !browser;
   Printf.printf "the redirect then a reset: %s\n" r;
   Printf.printf "  no descriptor left open: %b\n" (fd_count () = before)
 
