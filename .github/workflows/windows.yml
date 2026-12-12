@@ -31,6 +31,10 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
+      # Strawberry Perl's pkg-config, a Perl script, comes first in PATH
+      # and fails in opam's Cygwin, where bytesrw looks for zlib with it.
+      - run: Remove-Item C:\Strawberry\perl\bin\pkg-config* -Force
+        shell: pwsh
       - run: opam install --deps-only --with-test ./${{ matrix.package }}.opam
       - run: opam exec -- dune build -p ${{ matrix.package }} @install
       - run: opam exec -- dune build -p ${{ matrix.package }} @runtest
