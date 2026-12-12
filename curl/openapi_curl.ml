@@ -315,12 +315,36 @@ struct
       flush w
     done
 
+  (* The worker's wake-up channel: a pipe, except on Windows, where
+     [Unix.set_nonblock] and libcurl's poll take sockets only. There, two
+     connected sockets on 127.0.0.1, checked to be each other's peer, so
+     that another program that connects first is not taken for ours. *)
+  let wake_channel () =
+    if not Sys.win32 then Unix.pipe ~cloexec:true ()
+    else
+      let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Fun.protect
+        ~finally:(fun () -> Unix.close l)
+        (fun () ->
+          Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+          Unix.listen l 1;
+          let w = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+          Unix.connect w (Unix.getsockname l);
+          let r, peer = Unix.accept ~cloexec:true l in
+          if peer <> Unix.getsockname w then (
+            Unix.close r;
+            Unix.close w;
+            failwith "Openapi_curl: another program connected to the worker")
+          else (
+            Unix.setsockopt w Unix.TCP_NODELAY true;
+            (r, w)))
+
   let create_worker () =
     let mt = Curl.Multi.create () in
     Curl.Multi.setopt mt
       (Curl.Multi.CURLMOPT_PIPELINING [ Curl.Multi.PIPE_MULTIPLEX ]);
     Curl.Multi.setopt mt (Curl.Multi.CURLMOPT_MAXCONNECTS max_idle_connections);
-    let wake_r, wake_w = Unix.pipe ~cloexec:true () in
+    let wake_r, wake_w = wake_channel () in
     Unix.set_nonblock wake_r;
     Unix.set_nonblock wake_w;
     let w =
