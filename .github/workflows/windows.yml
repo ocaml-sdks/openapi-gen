@@ -103,3 +103,12 @@ jobs:
           Write-Host "Testing ocamlobjinfo through dune exec"
           opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
           opam exec -- dune build -p openapi-lwt-cohttp '@install'
+          $buildCode = $LASTEXITCODE
+          $generated = Get-ChildItem _build -Recurse -Filter 'openapi_lwt.cmo' |
+            Select-Object -First 1
+          if ($generated) {
+            Write-Host "Testing ocamlobjinfo on generated object $($generated.FullName)"
+            opam exec -- ocamlobjinfo.opt.exe -no-approx -no-code $generated.FullName
+            Write-Host "ocamlobjinfo exit code: $LASTEXITCODE"
+          }
+          exit $buildCode
