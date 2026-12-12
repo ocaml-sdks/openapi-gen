@@ -104,6 +104,20 @@ jobs:
            (action
             (with-stdout-to %{targets}
              (run cmd /c set))))
+          (rule
+           (alias sandboxed-objinfo-version)
+           (targets sandboxed-objinfo-version.txt)
+           (deps (sandbox always))
+           (action
+            (with-stdout-to %{targets}
+             (run %{bin:ocamlobjinfo.opt.exe} -version))))
+          (rule
+           (alias sandboxed-objinfo)
+           (targets sandboxed-objinfo.txt)
+           (deps input.cmo (sandbox always))
+           (action
+            (with-stdout-to %{targets}
+             (run %{bin:ocamlobjinfo.opt.exe} -no-approx -no-code input.cmo))))
           '@ | Set-Content -Encoding ascii diagnostics/dune
           Write-Host "Environment seen by a Dune action"
           opam exec -- dune build @dump-action-env
@@ -137,6 +151,13 @@ jobs:
             $relativeCode = $LASTEXITCODE
             Pop-Location
             Write-Host "Relative invocation exit code: $relativeCode"
+            Copy-Item $generated.FullName diagnostics/input.cmo -Force
+            Write-Host "Testing ocamlobjinfo from an explicit sandboxed Dune action"
+            opam exec -- dune build '@sandboxed-objinfo-version' '@sandboxed-objinfo'
+            Write-Host "Sandboxed ocamlobjinfo version output:"
+            Get-Content _build/default/diagnostics/sandboxed-objinfo-version.txt
+            Write-Host "Sandboxed ocamlobjinfo object output:"
+            Get-Content _build/default/diagnostics/sandboxed-objinfo.txt
           }
           Write-Host "Testing ocamlobjinfo with controlled DLL PATH order"
           $originalPath = $env:PATH
