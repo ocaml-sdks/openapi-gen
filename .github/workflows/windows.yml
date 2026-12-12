@@ -138,14 +138,47 @@ jobs:
             Pop-Location
             Write-Host "Relative invocation exit code: $relativeCode"
           }
-          Write-Host "Testing with only the MSYS2 mingw64 PATH entry removed"
+          Write-Host "Testing ocamlobjinfo with controlled DLL PATH order"
           $originalPath = $env:PATH
-          $noMsysPath = ($env:PATH -split ';' |
-            Where-Object { $_ -notlike '*\msys64\mingw64*' }) -join ';'
           $opambin = (opam var bin).Trim()
-          $noMsysPath = "$opambin;$noMsysPath"
           $objinfo = Join-Path $opambin "ocamlobjinfo.opt.exe"
           $dune = Join-Path $opambin "dune.exe"
+          $dllDirs = @(
+            @{ Name = "msys2"; Dir = "C:\msys64\mingw64\bin" },
+            @{ Name = "strawberry"; Dir = "C:\Strawberry\c\bin" },
+            @{ Name = "git-ucrt64"; Dir = "C:\Program Files\Git\ucrt64\bin" },
+            @{ Name = "zstd"; Dir = "C:\tools\zstd\dll" },
+            @{ Name = "none"; Dir = $null }
+          )
+          $candidatePatterns = '*\msys64\mingw64*', '*\Strawberry\c\bin*',
+            '*\Git\ucrt64\bin*', '*\tools\zstd\dll*'
+          $pathRest = ($originalPath -split ';' |
+            Where-Object {
+              $entry = $_
+              -not ($candidatePatterns | Where-Object { $entry -like $_ })
+            }) -join ';'
+          foreach ($dllDir in $dllDirs) {
+            $env:PATH = if ($dllDir.Dir) {
+              "$opambin;$($dllDir.Dir);$pathRest"
+            } else {
+              "$opambin;$pathRest"
+            }
+            Write-Host "`nPATH variant: $($dllDir.Name)"
+            cmd /c where libzstd.dll
+            & $objinfo -version
+            Write-Host "Version exit code: $LASTEXITCODE"
+            if ($generated) {
+              Push-Location $generated.DirectoryName
+              & $objinfo -no-approx -no-code ".\$($generated.Name)"
+              $variantCode = $LASTEXITCODE
+              Pop-Location
+              Write-Host "Object-info exit code: $variantCode"
+            }
+          }
+          Write-Host "Testing with only the MSYS2 mingw64 PATH entry removed"
+          $noMsysPath = ($originalPath -split ';' |
+            Where-Object { $_ -notlike '*\msys64\mingw64*' }) -join ';'
+          $noMsysPath = "$opambin;$noMsysPath"
           Write-Host "PATH override: $noMsysPath"
           $env:PATH = $noMsysPath
           cmd /c set Path
