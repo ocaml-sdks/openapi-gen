@@ -1,9 +1,12 @@
 # Each package on Windows, on its own: its dependencies installed by opam,
-# then its build and tests. A trial, on the windows branch.
+# then its build and tests, as opam-repository's CI does. Not
+# openapi-async: Jane Street's core does not build on Windows. Not
+# openapi-eio under 4.14: Eio needs OCaml 5.
 name: Windows
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -14,7 +17,6 @@ jobs:
         ocaml: ["4.14", "5.4"]
         exclude:
           - { ocaml: "4.14", package: openapi-eio }
-          - { ocaml: "4.14", package: openapi-async }
         package:
           - openapi-runtime
           - openapi-gen
@@ -23,7 +25,6 @@ jobs:
           - openapi-lwt-cohttp
           - openapi-lwt-js
           - openapi-eio
-          - openapi-async
           - openapi-oauth2
           - openapi-oauth2-loopback
           - openapi-jwt
