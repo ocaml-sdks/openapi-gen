@@ -158,6 +158,21 @@ jobs:
             Get-Content _build/default/diagnostics/sandboxed-objinfo-version.txt
             Write-Host "Sandboxed ocamlobjinfo object output:"
             Get-Content _build/default/diagnostics/sandboxed-objinfo.txt
+            Write-Host "Testing the exact nested object-info path from lwt/cohttp"
+            $exactObject = "lwt/cohttp/.openapi_lwt_cohttp.objs/byte/openapi_lwt.cmo"
+            New-Item -ItemType Directory -Force (Split-Path $exactObject) | Out-Null
+            Copy-Item $generated.FullName $exactObject -Force
+            @'
+          (rule
+           (targets diagnostic-exact-objinfo.txt)
+           (deps .openapi_lwt_cohttp.objs/byte/openapi_lwt.cmo (sandbox always))
+           (action
+            (with-stdout-to %{targets}
+             (run %{bin:ocamlobjinfo.opt.exe} -no-approx -no-code
+              .openapi_lwt_cohttp.objs/byte/openapi_lwt.cmo))))
+          '@ | Add-Content -Encoding ascii lwt/cohttp/dune
+            opam exec -- dune build lwt/cohttp/diagnostic-exact-objinfo.txt
+            Get-Content _build/default/lwt/cohttp/diagnostic-exact-objinfo.txt
           }
           Write-Host "Testing ocamlobjinfo with controlled DLL PATH order"
           $originalPath = $env:PATH
