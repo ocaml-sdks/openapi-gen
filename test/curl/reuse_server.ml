@@ -268,8 +268,9 @@ let serve n fd =
 
 (* [start ()] starts the server, on a port of its own: its base URL. *)
 let start () =
-  (* An answer written after the client gave up must not kill the test. *)
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (* An answer written after the client gave up must not kill the test.
+     Windows has no SIGPIPE: the write fails with an error. *)
+  if not Sys.win32 then Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let sock = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));

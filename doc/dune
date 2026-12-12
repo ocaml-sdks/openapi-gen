@@ -20,7 +20,7 @@
   (progn
    (with-stdout-to notes_api.log
     (run %{exe:../gen/main.exe} default notes.json lib notes_api))
-   (system "for f in lib/*.ml*; do mv $f .; done; mv lib/dune notes_api.dune"))))
+   (run %{exe:../gen/test/flatten/flatten.exe} lib --dune notes_api.dune))))
 
 (library
  (name notes_api)

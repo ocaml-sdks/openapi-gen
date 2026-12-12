@@ -14,6 +14,21 @@
    (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
    (diff test_loopback.expected test_loopback.output))))
 
+; Its files and open_browser, on Unix only: modes, symbolic links, FIFOs,
+; and a shell script as the browser.
+
+(rule
+ (alias runtest)
+ (package openapi-oauth2-loopback)
+ (enabled_if
+  (<> %{os_type} Win32))
+ (action
+  (progn
+   (with-stdout-to
+    test_loopback_unix.output
+    (run %{exe:test_loopback.exe} unix))
+   (diff test_loopback_unix.expected test_loopback_unix.output))))
+
 ; Its SIGPIPE section, on Linux only: it relies on Linux's EPIPE for a
 ; write after a reset in CLOSE_WAIT, where macOS may answer ECONNRESET.
 
@@ -32,7 +47,8 @@
 ; The listener above descriptor 1024 (select's FD_SETSIZE): 1100
 ; descriptors open, under a soft limit of at least 2048 (raised here when
 ; the hard limit allows; skipped otherwise, with a message on stderr and
-; the expected output, so that the diff passes).
+; the expected output, so that the diff passes). Not on Windows, where
+; the limit is not select's and the rule's shell is cmd.exe.
 
 (executable
  (name test_loopback_fds)
@@ -42,6 +58,8 @@
 (rule
  (alias runtest)
  (package openapi-oauth2-loopback)
+ (enabled_if
+  (<> %{os_type} Win32))
  (action
   (progn
    (with-stdout-to

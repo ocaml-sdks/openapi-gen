@@ -49,7 +49,7 @@ let modules root =
     let entries = Sys.readdir dir |> Array.to_list |> List.sort compare in
     List.concat_map
       (fun e ->
-        let r = if rel = "" then e else Filename.concat rel e in
+        let r = if rel = "" then e else rel ^ "/" ^ e in
         if Sys.is_directory (Filename.concat dir e) then
           if e = "_build" || e.[0] = '.' then [] else walk r
         else if

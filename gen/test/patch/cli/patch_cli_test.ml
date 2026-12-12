@@ -20,7 +20,7 @@ let body what op =
    that [last] accepts. *)
 let section f first last =
   let lines =
-    String.split_on_char '\n' (In_channel.with_open_bin f In_channel.input_all)
+    String.split_on_char '\n' (In_channel.with_open_text f In_channel.input_all)
   in
   let rec drop = function
     | [] -> []

@@ -135,10 +135,12 @@ val open_browser : ?allowed:string list -> string -> (unit, string) result
 val save : string -> Openapi_oauth2.token -> (unit, string) result
 (** [save path token] writes [token] to the file [path], in JSON
     ({!Openapi_oauth2.token_jsont}), readable and writable by its owner
-    only. It writes a new file in the same directory, then renames it over
-    [path], so that a reader never sees half a file, and an existing file
-    with other permissions is replaced. Errors name the path, never the
-    token. *)
+    only. On Windows, this library cannot restrict the file to its owner:
+    it gets the permissions of its directory, so keep it in a directory
+    of the user's own, such as one under [%LOCALAPPDATA%]. It writes a
+    new file in the same directory, then renames it over [path], so that
+    a reader never sees half a file, and an existing file with other
+    permissions is replaced. Errors name the path, never the token. *)
 
 val load : string -> (Openapi_oauth2.token, string) result
 (** [load path] reads a token that {!save} wrote. The file must be a

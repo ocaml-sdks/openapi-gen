@@ -11,6 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        ocaml: ["4.14", "5.4"]
+        exclude:
+          - { ocaml: "4.14", package: openapi-eio }
+          - { ocaml: "4.14", package: openapi-async }
         package:
           - openapi-runtime
           - openapi-gen
@@ -30,11 +34,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: "5.4"
+          ocaml-compiler: ${{ matrix.ocaml }}
       # Strawberry Perl's pkg-config, a Perl script, comes first in PATH
       # and fails in opam's Cygwin, where bytesrw looks for zlib with it.
       - run: Remove-Item C:\Strawberry\perl\bin\pkg-config* -Force
         shell: pwsh
       - run: opam install --deps-only --with-test ./${{ matrix.package }}.opam
-      - run: opam exec -- dune build -p ${{ matrix.package }} @install
-      - run: opam exec -- dune build -p ${{ matrix.package }} @runtest
+      # Quoted: in PowerShell, @name is a splat, and expands to nothing.
+      - run: opam exec -- dune build -p ${{ matrix.package }} '@install'
+      - run: opam exec -- dune build -p ${{ matrix.package }} '@runtest'

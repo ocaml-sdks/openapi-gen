@@ -1,0 +1,50 @@
+A token saved and read back:
+  mode 600
+  the same back: true
+  token.json: not a saved token
+  .: not a regular file
+== the credential file
+save over a 0644 file: mode 600
+load back: the same: true
+save over a link: a link still: false, its target untouched: true, mode 600
+save in a missing directory: PATH/no/such/dir: No such file or directory
+save_string over a 0644 file: mode 600
+load_string back: the same: true
+save_string in a missing directory: PATH/no/such/dir: No such file or directory
+files left: data link.json other token.json
+load, a directory: error: PATH: not a regular file (within 0.5 s: true)
+load_string, a directory: error: PATH: not a regular file (within 0.5 s: true)
+load, a missing file: error: PATH: No such file or directory (within 0.5 s: true)
+load_string, a missing file: error: PATH: No such file or directory (within 0.5 s: true)
+load, a FIFO: error: PATH: not a regular file (within 0.5 s: true)
+load_string, a FIFO: error: PATH: not a regular file (within 0.5 s: true)
+load, 100 kB: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load_string, 100 kB: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load, 64 KiB exactly: error: PATH: not a saved token (within 0.5 s: true)
+load_string, 64 KiB exactly: loaded (within 0.5 s: true)
+load, 64 KiB and a byte: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load_string, 64 KiB and a byte: error: PATH: larger than 65536 bytes (within 0.5 s: true)
+load, unreadable: error: PATH: Permission denied (within 0.5 s: true)
+load_string, unreadable: error: PATH: Permission denied (within 0.5 s: true)
+load, a JSON object that is not a token: error: PATH: not a saved token (within 0.5 s: true)
+load_string, a JSON object that is not a token: loaded (within 0.5 s: true)
+load, not JSON: error: PATH: not a saved token (within 0.5 s: true)
+load_string, not JSON: loaded (within 0.5 s: true)
+== open_browser (with a fake xdg-open: nothing is opened)
+returning at once: Ok (within 3 s: true; the URL as its only argument: true)
+failing: exited with 3 (within 3 s: true; the URL as its only argument: true)
+running on: Ok (within 3 s: true; the URL as its only argument: true)
+the command, once exited, reaped: true (children running 0, zombies 0)
+xdg-open a directory earlier in PATH: Ok (within 3 s: true; the URL as its only argument: true)
+xdg-open not executable earlier in PATH: Ok (within 3 s: true; the URL as its only argument: true)
+file:: Openapi_oauth2_loopback.open_browser: not an https URL (the command called: false)
+http:: Openapi_oauth2_loopback.open_browser: not an https URL (the command called: false)
+a space: Openapi_oauth2_loopback.open_browser: not a URL (the command called: false)
+a newline: Openapi_oauth2_loopback.open_browser: not a URL (the command called: false)
+allowed, the authorization URL: opened (the command called: true)
+allowed, with a fragment: opened (the command called: true)
+allowed, another host: Openapi_oauth2_loopback.open_browser: not an allowed URL (the command called: false)
+allowed, a host that extends it: Openapi_oauth2_loopback.open_browser: not an allowed URL (the command called: false)
+allowed, a path that extends it: Openapi_oauth2_loopback.open_browser: not an allowed URL (the command called: false)
+allowed, another path: Openapi_oauth2_loopback.open_browser: not an allowed URL (the command called: false)
+no command: no xdg-open or open: open the URL yourself

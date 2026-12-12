@@ -1,0 +1,5 @@
+; The tests' rules move what the generator wrote in a directory with
+; this program rather than a shell loop: dune runs [system] with cmd.exe
+; on Windows.
+(executable
+ (name flatten))

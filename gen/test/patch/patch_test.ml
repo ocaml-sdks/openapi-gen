@@ -32,7 +32,7 @@ let body what op =
    starting with [last]. *)
 let section f first last =
   let lines =
-    String.split_on_char '\n' (In_channel.with_open_bin f In_channel.input_all)
+    String.split_on_char '\n' (In_channel.with_open_text f In_channel.input_all)
   in
   let rec drop = function
     | [] -> []
@@ -53,7 +53,7 @@ let time s =
 
 let () =
   print_endline "== report";
-  print_string (In_channel.with_open_bin "gen.log" In_channel.input_all);
+  print_string (In_channel.with_open_text "gen.log" In_channel.input_all);
   print_endline "== interfaces";
   section "schemas_widgets.mli" "module Widget : sig" "end";
   section "widgets.mli" "val patch :" "  Schemas_widgets";

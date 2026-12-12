@@ -20,7 +20,7 @@ let body what op =
    starting with [after], to the next one starting with [last]. *)
 let section ?(after = "") f first last =
   let lines =
-    String.split_on_char '\n' (In_channel.with_open_bin f In_channel.input_all)
+    String.split_on_char '\n' (In_channel.with_open_text f In_channel.input_all)
   in
   let rec drop prefix = function
     | [] -> []

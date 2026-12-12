@@ -18,7 +18,7 @@
   (progn
    (with-stdout-to gen.log
     (run %{exe:../../../main.exe} --chunk 1 default ../spec.json lib patch_cli_api))
-   (system "for f in lib/*.ml*; do mv $f .; done; rm lib/dune"))))
+   (run %{exe:../../flatten/flatten.exe} lib))))
 
 (rule
  (targets widgets_group.ml widgets_group.mli gadgets_group.ml gadgets_group.mli widgets_forced.ml widgets_forced.mli)

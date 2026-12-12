@@ -12,7 +12,7 @@
   (progn
    (with-stdout-to gen.log
     (run %{exe:../../main.exe} --chunk 1 default spec.json lib shared_test_api))
-   (system "for f in lib/*.ml*; do mv $f .; done; mv lib/dune shared.dune"))))
+   (run %{exe:../flatten/flatten.exe} lib --dune shared.dune))))
 
 (rule
  (alias runtest)

@@ -81,7 +81,8 @@ let () =
   let s = O.start ~random:L.random ~redirect_uri:(L.redirect_uri l) client in
   let log = ref [] in
   let browser () =
-    ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigpipe ]);
+    (try ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigpipe ])
+     with Invalid_argument _ -> ());
     let idle = connect port in
     let req target =
       Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" target port

@@ -37,7 +37,7 @@
   (progn
    (with-stdout-to lib.log
     (run %{exe:../../main.exe} stripe spec.json lib names_lib))
-   (system "mv lib/names_lib.ml names_lib.txt && rm -r lib"))))
+   (run %{exe:../flatten/flatten.exe} lib --only names_lib.ml names_lib.txt))))
 
 (rule
  (alias runtest)

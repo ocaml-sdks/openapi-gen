@@ -181,7 +181,10 @@ let redirect () =
   | _ -> ()
   | exception Invalid_argument m -> Printf.printf "  %s\n" m);
   L.close l;
+  ()
 
+(* A token saved and read back: on Unix only, for its mode. *)
+let saved () =
   print_endline "A token saved and read back:";
   let token : O.token =
     {
@@ -271,10 +274,14 @@ let port_of_url url =
 
 (* The browser's side. Its threads block SIGPIPE, as a browser would not
    die of it: the test's own writes are not what is tested. *)
+let block_sigpipe () =
+  try ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigpipe ])
+  with Invalid_argument _ -> (* Windows: no signals to block *) ()
+
 let browser_thread f =
   Thread.create
     (fun () ->
-      ignore (Thread.sigmask Unix.SIG_BLOCK [ Sys.sigpipe ]);
+      block_sigpipe ();
       f ())
     ()
 
@@ -1224,18 +1231,23 @@ let browser () =
   Unix.putenv "PATH" (Option.value ~default:"" old_path);
   rm_dir d
 
-(* [sigpipe] apart, which test_loopback_sigpipe.expected holds: it relies
-   on how Linux reports a reset in CLOSE_WAIT, and the dune file runs it
-   on Linux only. *)
+(* Three parts, which the dune file runs apart: [sigpipe], which
+   test_loopback_sigpipe.expected holds, relies on how Linux reports a
+   reset in CLOSE_WAIT, and runs on Linux only; [unix], which
+   test_loopback_unix.expected holds, needs files' modes, symbolic links,
+   FIFOs and a shell for its fake browser, and does not run on Windows;
+   the rest runs everywhere. *)
 let () =
   match Sys.argv with
   | [| _; "sigpipe" |] -> sigpipe ()
+  | [| _; "unix" |] ->
+      saved ();
+      files ();
+      browser ()
   | _ ->
       redirect ();
       handle ();
       listener ();
       resets ();
       cancel ();
-      authorize ();
-      files ();
-      browser ()
+      authorize ()
