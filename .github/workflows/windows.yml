@@ -104,6 +104,10 @@ jobs:
           opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
           opam exec -- dune build -p openapi-lwt-cohttp '@install'
           $buildCode = $LASTEXITCODE
+          Write-Host "Testing the same build without Dune action sandboxing"
+          opam exec -- dune build --build-dir _build-nosandbox --sandbox none -p openapi-lwt-cohttp '@install'
+          $nosandboxBuildCode = $LASTEXITCODE
+          Write-Host "Unsandboxed build exit code: $nosandboxBuildCode"
           $generated = Get-ChildItem _build -Recurse -Filter 'openapi_lwt.cmo' |
             Select-Object -First 1
           if ($generated) {
