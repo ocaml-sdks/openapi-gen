@@ -66,7 +66,21 @@ jobs:
           $objinfo = Join-Path $opambin "ocamlobjinfo.opt.exe"
           Write-Host "ocamlobjinfo.opt.exe: $objinfo"
           & $objinfo -version
-          C:\msys64\usr\bin\ldd.exe $objinfo
+          foreach ($tool in @("ocamlc.opt.exe", "ocamlopt.opt.exe", "ocamlobjinfo.opt.exe")) {
+            $path = Join-Path $opambin $tool
+            Write-Host "`nDLL dependencies for $tool"
+            C:\msys64\usr\bin\ldd.exe $path
+          }
+          $env:PATH = ($env:PATH -split ';' |
+            Where-Object { $_ -notlike '*Strawberry*' }) -join ';'
+          Write-Host "`nPATH after removing Strawberry:"
+          $env:PATH -split ';' | ForEach-Object { Write-Host $_ }
+          foreach ($tool in @("ocamlc.opt.exe", "ocamlopt.opt.exe", "ocamlobjinfo.opt.exe")) {
+            $path = Join-Path $opambin $tool
+            Write-Host "`nTesting $tool without Strawberry"
+            & $path -version
+            Write-Host "Exit code: $LASTEXITCODE"
+          }
       - name: Build package
         shell: pwsh
         run: |
