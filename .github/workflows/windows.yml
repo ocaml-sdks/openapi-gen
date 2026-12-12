@@ -44,3 +44,27 @@ jobs:
       # Quoted: in PowerShell, @name is a splat, and expands to nothing.
       - run: opam exec -- dune build -p ${{ matrix.package }} '@install'
       - run: opam exec -- dune build -p ${{ matrix.package }} '@runtest'
+
+  diagnose-msys2:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5"
+          windows-environment: msys2
+      - name: Inspect toolchain
+        shell: pwsh
+        run: |
+          $env:PATH -split ';' | ForEach-Object { Write-Host $_ }
+          opam switch invariant
+          opam exec -- ocamlc.exe -version
+          where.exe ocamlobjinfo.opt.exe
+          opam exec -- ocamlobjinfo.opt.exe -version
+          $objinfo = (Get-Command ocamlobjinfo.opt.exe).Source
+          C:\msys64\usr\bin\ldd.exe $objinfo
+      - name: Build package
+        shell: pwsh
+        run: |
+          opam install --deps-only --with-test ./openapi-lwt-cohttp.opam
+          opam exec -- dune build -p openapi-lwt-cohttp '@install'
