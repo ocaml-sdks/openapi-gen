@@ -59,9 +59,13 @@ jobs:
           $env:PATH -split ';' | ForEach-Object { Write-Host $_ }
           opam switch invariant
           opam exec -- ocamlc.exe -version
-          where.exe ocamlobjinfo.opt.exe
           opam exec -- ocamlobjinfo.opt.exe -version
-          $objinfo = (Get-Command ocamlobjinfo.opt.exe).Source
+          $opambin = (opam var bin).Trim()
+          Write-Host "opam bin: $opambin"
+          Get-ChildItem "$opambin\ocamlobjinfo*"
+          $objinfo = Join-Path $opambin "ocamlobjinfo.opt.exe"
+          Write-Host "ocamlobjinfo.opt.exe: $objinfo"
+          & $objinfo -version
           C:\msys64\usr\bin\ldd.exe $objinfo
       - name: Build package
         shell: pwsh
