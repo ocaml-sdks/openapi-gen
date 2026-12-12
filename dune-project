@@ -83,7 +83,7 @@
 (package
  (name openapi-jwt-webcrypto)
  (synopsis "RS256 signatures for the JSON Web Tokens of openapi-oauth2, with WebCrypto (js_of_ocaml / wasm_of_ocaml)")
- (description "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) through the WebCrypto API of Node.js, Deno, browsers and Cloudflare Workers, as Lwt promises: openapi-jwt's counterpart for js_of_ocaml and wasm_of_ocaml, with the same signatures (js_of_ocaml >= 6.5.0: Js_of_ocaml.Crypto).")
+ (description "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) through the standard WebCrypto API, as Lwt promises: openapi-jwt's counterpart for js_of_ocaml and wasm_of_ocaml, with the same signatures (js_of_ocaml >= 6.5.0: Js_of_ocaml.Crypto).")
  (tags (openapi jwt oauth2 webcrypto))
  (depends (ocaml (>= 4.14)) dune (openapi-runtime (= :version)) (jsont (>= 0.4.0)) (lwt (>= 5.7.0)) (js_of_ocaml (>= 6.5.0)) (js_of_ocaml-ppx (>= 6.5.0)) (js_of_ocaml-lwt (>= 6.5.0)) (openapi-oauth2 (and (= :version) :with-test))))
 

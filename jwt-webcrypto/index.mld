@@ -4,8 +4,8 @@ openapi-jwt-webcrypto signs the JSON Web Tokens that
 {{:https://ocaml-sdks.github.io/openapi-gen/openapi-oauth2/index.html}openapi-oauth2}
 writes, with RS256 and an RSA private key, in programs compiled with
 js_of_ocaml or wasm_of_ocaml. It does what openapi-jwt does natively, with
-the WebCrypto API of Node.js, Deno, browsers and Cloudflare Workers, and
-gives the same signatures. WebCrypto signs asynchronously, so the
+the standard WebCrypto API, and gives the same signatures. Its tests run
+under Node.js. WebCrypto signs asynchronously, so the
 signatures come as Lwt promises.
 
 {!modules: Openapi_jwt_webcrypto}

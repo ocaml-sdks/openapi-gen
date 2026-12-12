@@ -3,7 +3,7 @@ opam-version: "2.0"
 synopsis:
   "RS256 signatures for the JSON Web Tokens of openapi-oauth2, with WebCrypto (js_of_ocaml / wasm_of_ocaml)"
 description:
-  "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) through the WebCrypto API of Node.js, Deno, browsers and Cloudflare Workers, as Lwt promises: openapi-jwt's counterpart for js_of_ocaml and wasm_of_ocaml, with the same signatures (js_of_ocaml >= 6.5.0: Js_of_ocaml.Crypto)."
+  "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) through the standard WebCrypto API, as Lwt promises: openapi-jwt's counterpart for js_of_ocaml and wasm_of_ocaml, with the same signatures (js_of_ocaml >= 6.5.0: Js_of_ocaml.Crypto)."
 maintainer: ["Jérôme Vouillon <jerome.vouillon@gmail.com>"]
 authors: ["Jérôme Vouillon"]
 license: "ISC"

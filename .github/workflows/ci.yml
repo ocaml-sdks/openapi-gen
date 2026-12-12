@@ -99,6 +99,18 @@ jobs:
           ocaml-compiler: "5.4"
       - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-jwt-webcrypto.opam
       - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,openapi-oauth2,openapi-jwt-webcrypto @install
+      # Binaryen: wasm_of_ocaml needs version 119 or later, and Ubuntu 24.04
+      # has 108. The release goes first in PATH, before the one that
+      # conf-binaryen installs with apt.
+      - run: |
+          v=version_134.a
+          f=binaryen-$v-x86_64-linux.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/WebAssembly/binaryen/releases/download/$v/$f"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-$v/bin" >> "$GITHUB_PATH"
+      - run: opam install wasm_of_ocaml-compiler
+      # The WebCrypto signer, with js_of_ocaml and wasm_of_ocaml.
       - run: opam exec -- dune build @test/jwt-webcrypto/runtest
       # The robustness checks with fetch, in node.
       - run: opam exec -- dune build ./checks/robust/node.bc.js
@@ -131,7 +143,7 @@ jobs:
   lower-bounds:
     # The oldest versions the opam files allow (as opam-repository's
     # lower-bounds check): the packages must build, and their tests pass,
-    # with them. Two legs, at the lowest OCaml of each set: the Lwt side
+    # with them. At the lowest OCaml of each set: the Lwt side
     # on 4.14, Eio and Async on 5.1 (kept apart: conduit-lwt-unix 6.1.0,
     # openapi-lwt-cohttp's lowest, conflicts with the tls >= 0.16 that
     # openapi-eio needs).
@@ -140,7 +152,11 @@ jobs:
       matrix:
         include:
           - ocaml: "4.14"
-            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
+            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
+          # Apart: its js_of_ocaml (>= 6.5.0) would raise openapi-lwt-js's
+          # lowest (6.4.0) above.
+          - ocaml: "4.14"
+            packages: openapi-runtime,openapi-oauth2,openapi-jwt-webcrypto
           - ocaml: "5.1"
             packages: openapi-runtime,openapi-eio,openapi-async
     runs-on: ubuntu-24.04

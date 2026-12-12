@@ -9,7 +9,9 @@
 (rule
  (alias runtest)
  (package openapi-jwt-webcrypto)
- (enabled_if (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (enabled_if
+  (and %{bin-available:node} %{bin-available:js_of_ocaml}
+   %{lib-available:js_of_ocaml-lwt}))
  (deps (glob_files ../jwt/*.pem))
  (action
   (progn
@@ -20,7 +22,9 @@
 (rule
  (alias runtest)
  (package openapi-jwt-webcrypto)
- (enabled_if (and %{bin-available:node} %{bin-available:wasm_of_ocaml}))
+ (enabled_if
+  (and %{bin-available:node} %{bin-available:wasm_of_ocaml}
+   %{lib-available:js_of_ocaml-lwt}))
  (deps (glob_files ../jwt/*.pem) test_jwt_webcrypto.bc.wasm.assets)
  (action
   (progn

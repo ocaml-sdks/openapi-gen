@@ -1,8 +1,8 @@
 (** RS256 signatures for JSON Web Tokens with WebCrypto: RSASSA-PKCS1-v1_5
     with SHA-256 (RFC 7518, 3.3), from an RSA private key, in programs
-    compiled with js_of_ocaml or wasm_of_ocaml and run by Node.js, Deno, a
-    browser or a Cloudflare Worker. It is openapi-jwt's counterpart, and
-    gives the same signatures: RS256 is deterministic.
+    compiled with js_of_ocaml or wasm_of_ocaml, with the standard WebCrypto
+    API ([crypto.subtle]); its tests run under Node.js. It is openapi-jwt's
+    counterpart, and gives the same signatures: RS256 is deterministic.
 
     WebCrypto signs asynchronously, so the signature is an Lwt promise,
     and a JWT is written in two steps, with [Openapi_oauth2.Jwt.input] and
