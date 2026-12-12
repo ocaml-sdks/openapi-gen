@@ -1,7 +1,7 @@
-(** OAuth 2.0 user access tokens, for the clients of every runner.
+(** OAuth 2.0 access tokens, for the clients of every runner.
 
     An application that acts for a user, rather than with a key of its
-    own, gets an access token from the user's account: the user signs in
+    own, gets an access token from the user's account. The user signs in
     on the server's site and allows the application. This library does
     the client's part of three ways of getting there:
 
@@ -32,11 +32,11 @@
     That client must have no credentials of its own and no base URL. Its
     credentials would be sent to the authorization server along with the
     request, and a base URL would replace the server's, so that the client
-    secret would go to the API's host. A client made for the purpose does:
-    [Client.make (Openapi_runner.Headers [])].
+    secret would go to the API's host. A client made for these requests
+    will do: [Client.make (Openapi_runner.Headers [])].
 
-    A server may answer an error with a 400 or 401 status, as the RFC
-    says, or with a 200, as GitHub does: all give {!Refused}. So does the
+    A server may answer an error with a 400 or 401 status, as RFC 6749
+    says, or with a 200, as GitHub does. Both give {!Refused}. So does the
     error object of Google's other credential endpoints (IAM Credentials,
     STS), [{"error": {"code": ..., "status": ..., "message": ...}}].
 
@@ -95,7 +95,8 @@ val authorization_endpoint : client -> string option
 type token = {
   access_token : string;
   token_type : string;
-      (** [bearer], in any case, for the tokens that {!headers} sends. *)
+      (** Always [bearer], in upper or lower case, since this library
+          refuses the other types. *)
   expires_at : Ptime.t option;
       (** When the access token expires, if the server said. *)
   refresh_token : string option;
@@ -110,8 +111,9 @@ type token = {
           which servers such as Google's give with the [openid] scope.
           This library does not check its signature. *)
 }
-(** An access token, as a token endpoint gives it. Times are computed from
-    the durations of the response ([expires_in]) when it came. *)
+(** An access token, as a token endpoint gives it. Its times are computed
+    from the durations in the response ([expires_in]), counted from when
+    the response came. *)
 
 val headers : token -> (string * string) list
 (** [headers t] is [[("Authorization", "Bearer " ^ t.access_token)]]: the
@@ -150,9 +152,9 @@ module Jwt : sig
   val input :
     ?alg:string -> ?kid:string -> Jsont.json -> (string, string) result
   (** [input claims] is what a JWT's signature covers: its header and
-      [claims], each in base64url, separated by a dot. With {!signed}, it
-      is {!encode} for a signer that must be waited for, such as
-      WebCrypto's ([openapi-jwt-webcrypto]) or a key service:
+      [claims], each in base64url, separated by a dot. Together with
+      {!signed}, it replaces {!encode} when the signer must be waited for,
+      as WebCrypto's ([openapi-jwt-webcrypto]) or a key service must:
       {[
         let encode_lwt sign claims =
           match Openapi_oauth2.Jwt.input claims with
@@ -171,8 +173,9 @@ module Jwt : sig
 
   val claims : string -> (Jsont.json, string) result
   (** [claims jwt] is the claims of [jwt], a JSON object, {e without
-      checking its signature}: for a token that the program received
-      itself from its issuer, to read when it expires, for one. *)
+      checking its signature}. Use it only on a token that the program
+      received itself from its issuer, for example to read when it
+      expires. *)
 
   val expiry : string -> (Ptime.t, string) result
   (** [expiry jwt] is when [jwt] expires, its claim [exp], read as
@@ -182,6 +185,7 @@ module Jwt : sig
   (** Bytes in base64url without padding, as JWTs write their parts. *)
 
   val base64url_decode : string -> (string, string) result
+  (** The bytes of base64url, with or without padding. *)
 end
 
 (** {1 ID tokens}
@@ -219,11 +223,13 @@ module Id_token : sig
     claims ->
     (unit, string) result
   (** [check ~issuers ~client_id ~now c] checks what can be checked without
-      the signature: that the issuer is one of [issuers] (Google's are
-      [https://accounts.google.com] and [accounts.google.com]), that the
-      token is for [client_id], and was given to it ([azp]) when it says
-      to whom, as it must when it is for several clients, that it has not expired at [now] ({!val-now}),
-      and, if given, the [nonce].
+      the signature:
+      - the issuer is one of [issuers] (Google's are
+        [https://accounts.google.com] and [accounts.google.com]);
+      - the token is for [client_id], and was given to it ([azp]) when it
+        says to whom, as it must when it is for several clients;
+      - it has not expired at [now];
+      - its [nonce] is [nonce], if given.
 
       This is enough only for an ID token that the program received itself
       from the issuer's token endpoint, over TLS, in exchange for its
@@ -256,9 +262,10 @@ type error =
 
           A redirect with an [error] parameter gives it too, without
           [status] or [endpoint]: its text comes from whoever sent the
-          browser there. So this library makes all three printable ASCII
-          and cuts them, at 64 characters for [error] and 200 for the
-          others, whether they come from the server or from a redirect. *)
+          browser there. So this library keeps only their printable ASCII
+          characters, and shortens them to 64 characters for [error] and
+          200 for the others, whether they come from the server or from a
+          redirect. *)
   | Failed of { error : Openapi_runner.error; endpoint : string }
       (** The request to [endpoint] failed without such an answer: a
           network error, or a response that is neither a token nor an
@@ -302,10 +309,10 @@ module Pkce : sig
 end
 
 type session
-(** One authorization of the web flow: the client, the redirect URI, and
-    two random values that only the program knows, the [state], which
-    tells this authorization's redirect from another one, and the PKCE
-    verifier, which makes the code useless to whoever steals it. *)
+(** One authorization of the web flow. It holds the client, the redirect
+    URI, and two random values that only the program knows. The [state]
+    tells this authorization's redirect from any other request, and the
+    PKCE verifier makes the code useless to whoever steals it. *)
 
 val start :
   random:(int -> string) ->
@@ -316,9 +323,9 @@ val start :
   session
 (** [start ~random ~redirect_uri client] is a new authorization, whose
     redirect comes back to [redirect_uri]. [random] is as
-    {!Pkce.verifier}'s. [scope] is the scopes to ask for; with none, the
-    default, the URL has no [scope] and the server grants its default
-    ones: GitHub Apps take none, their permissions are the app's.
+    {!Pkce.verifier}'s. [scope] lists the scopes to ask for. Without it,
+    the URL has no [scope], and the server grants its default scopes.
+    GitHub Apps take no scopes, since their permissions are the app's.
     [params] are other parameters of the authorization URL, such as
     GitHub's [login] or [prompt].
 
@@ -348,12 +355,13 @@ val code_scope : code -> string option
 
 val redirect : session -> string -> (code, error) result option
 (** [redirect session query] reads the query of a request to the redirect
-    URI, without its [?]. It is [None] when the query has no [state], or
-    not the session's, compared in constant time, or several: not this
+    URI, without its [?]. It is [None] when the request is not this
     session's redirect, which any web page that the user visits could
-    send. Otherwise it is [Ok] with the code, or an error: {!Refused} for
-    an [error] parameter, {!Invalid} for a missing [code], or for [code]
-    or [error] given twice. *)
+    send: the query has no [state], several, or another one than the
+    session's (compared in constant time). Otherwise it is [Ok] with the
+    code, or an error. The error is {!Refused} for an [error] parameter,
+    and {!Invalid} for a missing [code], or for [code] or [error] given
+    twice. *)
 
 (** {1 The device flow} *)
 
@@ -426,12 +434,13 @@ module type S = sig
   val exchange : http -> session -> code -> (token, error) result io
   (** [exchange http session code] exchanges the code of the session's
       redirect for a token, with the PKCE verifier, and the client secret
-      if the client has one. A code works once. The token's [scope] is the response's, or else
-      the redirect's ({!Openapi_oauth2.code_scope}). *)
+      if the client has one. A code works once. The token's [scope] is the
+      response's, or else the redirect's ({!Openapi_oauth2.code_scope}). *)
 
   val device : ?scope:string list -> http -> client -> (device, error) result io
-  (** [device http client] asks for a device authorization: show
-      {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri} to the user, then {!val-poll}.
+  (** [device http client] asks for a device authorization. Show
+      {!Openapi_oauth2.user_code} and {!Openapi_oauth2.verification_uri}
+      to the user, then call {!val-poll}.
       [scope] is the scopes to ask for. The request carries the client
       secret, if the client has one, as RFC 8628 asks of confidential
       clients. *)
@@ -464,8 +473,9 @@ module type S = sig
       with its refresh token. A server may give a new refresh token, as
       GitHub does, and the old one then no longer works: save the new
       token before anything else. Without a new refresh token, the new
-      token keeps the old one, and without scopes, the old ones. An error is {!Openapi_oauth2.constructor-Invalid} if [token] has no
-      refresh token.
+      token keeps the old one, and without scopes, the old ones. The result
+      is {!Openapi_oauth2.constructor-Invalid} if [token] has no refresh
+      token.
 
       With [~retry:true], the runner retries the request after a network
       error or a 5xx, as it retries the requests that can be sent twice.
@@ -486,11 +496,13 @@ module type S = sig
       [assertion], a JWT that the program signed with its private key,
       from the server whose token endpoint is [token_endpoint]: the
       JWT-bearer grant (RFC 7523), as Google's service accounts use it.
-      [openapi-jwt] signs one with RS256. The JWT is the program's
-      credential: the request sends no [client_id] nor secret. [now] is
-      the clock from which the token's expiry is computed, as
-      {!Openapi_oauth2.val-client}'s, and [token_endpoint] must be a URL that
-      {!Openapi_oauth2.val-client} takes, or [Invalid_argument] is raised.
+      [openapi-jwt] signs such a JWT with RS256 in native programs, and
+      [openapi-jwt-webcrypto] in JavaScript and WebAssembly. The JWT is the
+      program's credential, so the request sends neither a [client_id] nor
+      a secret. [now] is the clock from which the token's expiry is
+      computed, as {!Openapi_oauth2.val-client}'s. [token_endpoint] must
+      be a URL that {!Openapi_oauth2.val-client} takes, or
+      [Invalid_argument] is raised.
 
       The request is retried by default after a network error or a 5xx:
       Google accepts the same JWT again until it expires. RFC 7523 lets a
@@ -527,12 +539,13 @@ module type S = sig
     token ->
     credentials
   (** [credentials http client token] gives the access token of [token]
-      as a bearer token, and refreshes it with [http] {!val-refresh} until
-      [margin] seconds (5 minutes by default) before it expires, or when
-      the server rejects it, with [retry] as {!val-refresh}'s. It refreshes
-      one at a time: requests that need the token meanwhile wait for it. [on_refresh t] is called with
-      each new token before the requests that wait get it, to save it:
-      the refresh token that it replaces no longer works.
+      as a bearer token. It refreshes the token with {!val-refresh},
+      through [http], [margin] seconds (5 minutes by default) before it
+      expires, or when the server rejects it, with [retry] as
+      {!val-refresh}'s. It refreshes one at a time, and requests that need
+      the token meanwhile wait for it. [on_refresh t] is called with each
+      new token, before the waiting requests get it, to save it, since the
+      refresh token that it replaces no longer works.
 
       [http] must be another client than the one that the provider serves,
       made apart from it, without credentials and without a base URL (see
@@ -540,8 +553,9 @@ module type S = sig
 
       A token without a refresh token is never refreshed: when the server
       rejects it, the request fails with the 401. When the refresh fails,
-      the provider fails with {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}),
-      and so does the request that wanted the token. The next request
+      the provider fails with {!Openapi_runner.Error}
+      ({!Openapi_oauth2.runner_error}), and so does the request that wanted
+      the token. The next request
       tries again. When [on_refresh] fails, the request fails with its
       exception, and the provider keeps the new token.
 
@@ -588,20 +602,22 @@ module type S = sig
     assertion:(Ptime.t -> (string, string) result io) ->
     credentials
   (** [jwt_credentials http ~token_endpoint ~assertion] gives tokens of the
-      JWT-bearer grant ({!val-jwt_bearer}) as bearer tokens, for a program that
-      acts for itself, such as a Google service account. It gets the first
+      JWT-bearer grant ({!val-jwt_bearer}) as bearer tokens, for a program
+      that acts for itself, such as a Google service account. It gets the first
       token when a request first needs one, and a new one [margin] seconds
       (5 minutes by default) before the token expires, or when the server
       rejects it. One at a time, as {!val-credentials}. [headers] is as
       {!val-grant_credentials}'s.
 
-      Each new token comes from a new JWT: [assertion now] makes it, signed,
-      [now] being the time of the clock [now], the system's by default,
-      from which its [iat] and [exp] claims are computed. It may call a key service: it runs under
-      the provider's lock, which an exception does not leave locked. With
-      [retry], as {!val-jwt_bearer}'s ([true] by default), the runner sends the
-      same JWT again after a network error or a 5xx; the next token, not
-      the next try, has a new JWT.
+      Each new token comes from a new JWT, which [assertion t] writes and
+      signs. [t] is the current time by the clock [now], the system's by
+      default, and the JWT's [iat] and [exp] claims are computed from it.
+      Since [assertion] returns a promise, it may sign with WebCrypto
+      ([openapi-jwt-webcrypto]) or call a key service. It runs under the
+      provider's lock, which an exception does not leave locked. With
+      [retry], as {!val-jwt_bearer}'s ([true] by default), the runner
+      sends the same JWT again after a network error or a 5xx. Only the
+      next token gets a new JWT.
 
       [http] is a client apart, as {!val-credentials} needs. When the
       signing fails, the request that wanted the token fails with
