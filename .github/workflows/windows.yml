@@ -72,12 +72,19 @@ jobs:
             C:\msys64\usr\bin\ldd.exe $path
           }
           $env:PATH = ($env:PATH -split ';' |
-            Where-Object { $_ -notlike '*Strawberry*' }) -join ';'
-          Write-Host "`nPATH after removing Strawberry:"
+            Where-Object {
+              $_ -notlike '*Strawberry*' -and
+              $_ -notlike '*mingw64*'
+            }) -join ';'
+          Write-Host "`nPATH after removing Strawberry and mingw64:"
           $env:PATH -split ';' | ForEach-Object { Write-Host $_ }
+          Write-Host "`nCandidate libzstd.dll files:"
+          Get-ChildItem C:\tools\zstd,C:\msys64,C:\mingw64 -Filter libzstd.dll -Recurse -ErrorAction SilentlyContinue
           foreach ($tool in @("ocamlc.opt.exe", "ocamlopt.opt.exe", "ocamlobjinfo.opt.exe")) {
             $path = Join-Path $opambin $tool
-            Write-Host "`nTesting $tool without Strawberry"
+            Write-Host "`nDLL dependencies for $tool after pruning"
+            C:\msys64\usr\bin\ldd.exe $path
+            Write-Host "Testing $tool after pruning"
             & $path -version
             Write-Host "Exit code: $LASTEXITCODE"
           }
