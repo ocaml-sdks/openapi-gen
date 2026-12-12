@@ -1,0 +1,36 @@
+# Each package on Windows, on its own: its dependencies installed by opam,
+# then its build and tests. A trial, on the windows branch.
+name: Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - openapi-runtime
+          - openapi-gen
+          - openapi-lwt
+          - openapi-lwt-curl
+          - openapi-lwt-cohttp
+          - openapi-lwt-js
+          - openapi-eio
+          - openapi-async
+          - openapi-oauth2
+          - openapi-oauth2-loopback
+          - openapi-jwt
+          - openapi-jwt-webcrypto
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: opam install --deps-only --with-test ./${{ matrix.package }}.opam
+      - run: opam exec -- dune build -p ${{ matrix.package }} @install
+      - run: opam exec -- dune build -p ${{ matrix.package }} @runtest
