@@ -82,7 +82,7 @@ let unix_seconds =
       | Some t -> t
       | None ->
           Jsont.Error.msg Jsont.Meta.none
-            (Printf.sprintf "%.15g is not a time in seconds since 1970" f))
+            (Integers.number_text f ^ " is not a time in seconds since 1970"))
     Jsont.number
 
 let date_time =

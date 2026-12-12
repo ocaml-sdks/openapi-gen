@@ -4,10 +4,31 @@
 
 let fail fmt = Printf.ksprintf (fun e -> Jsont.Error.msg Jsont.Meta.none e) fmt
 
+(* An exponent with two digits at least, as C99 writes it: Windows' C
+   library, under OCaml 4.14, writes three (1e+030). *)
+let c99_exponent s =
+  match String.index_opt s 'e' with
+  | None -> s
+  | Some i ->
+      let sign_end =
+        if i + 1 < String.length s && (s.[i + 1] = '+' || s.[i + 1] = '-') then
+          i + 2
+        else i + 1
+      in
+      let digits = String.sub s sign_end (String.length s - sign_end) in
+      let rec strip d =
+        if String.length d > 2 && d.[0] = '0' then
+          strip (String.sub d 1 (String.length d - 1))
+        else d
+      in
+      String.sub s 0 sign_end ^ strip digits
+
 (* A number as written: the shortest form that reads back the same. *)
 let number_text f =
   let short = Printf.sprintf "%.15g" f in
-  if float_of_string_opt short = Some f then short else Printf.sprintf "%.17g" f
+  c99_exponent
+    (if float_of_string_opt short = Some f then short
+     else Printf.sprintf "%.17g" f)
 
 (* A decimal integer, with an optional sign: no other syntax (hex,
    underscores), unlike Int64.of_string. *)
@@ -151,7 +172,7 @@ let unix_time =
          ~dec:(fun f ->
            match unix_time_of_float f with
            | Some t -> t
-           | None -> fail "%.17g is not a Unix time" f)
+           | None -> fail "%s is not a Unix time" (number_text f))
          Jsont.number)
     ~dec_string:
       (Jsont.map ~kind

@@ -320,7 +320,7 @@ module Query = struct
 
   let float f =
     if Float.is_integer f && Float.abs f < 1e15 then Printf.sprintf "%.0f" f
-    else Printf.sprintf "%.17g" f
+    else Integers.c99_exponent (Printf.sprintf "%.17g" f)
 
   (* Rare: object-valued query parameters, sent as compact JSON text. *)
   let json t v =
