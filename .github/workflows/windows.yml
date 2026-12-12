@@ -140,17 +140,19 @@ jobs:
           }
           Write-Host "Testing with only the MSYS2 mingw64 PATH entry removed"
           $originalPath = $env:PATH
-          $env:PATH = ($env:PATH -split ';' |
+          $noMsysPath = ($env:PATH -split ';' |
             Where-Object { $_ -notlike '*\msys64\mingw64*' }) -join ';'
-          opam exec -- cmd /c set Path
+          $noMsysPath = "$(opam var bin);$noMsysPath"
+          Write-Host "PATH override: $noMsysPath"
+          opam exec "--setenv=PATH=$noMsysPath" -- cmd /c set Path
           if ($generated) {
             Push-Location $generated.DirectoryName
-            opam exec -- ocamlobjinfo.opt.exe -no-approx -no-code ".\$($generated.Name)"
+            opam exec "--setenv=PATH=$noMsysPath" -- ocamlobjinfo.opt.exe -no-approx -no-code ".\$($generated.Name)"
             $noMsysObjinfoCode = $LASTEXITCODE
             Pop-Location
             Write-Host "Relative ocamlobjinfo exit code without MSYS2 mingw64: $noMsysObjinfoCode"
           }
-          opam exec -- dune build --build-dir _build-no-msys --sandbox none -p openapi-lwt-cohttp '@install'
+          opam exec "--setenv=PATH=$noMsysPath" -- dune build --build-dir _build-no-msys --sandbox none -p openapi-lwt-cohttp '@install'
           $noMsysBuildCode = $LASTEXITCODE
           Write-Host "Build exit code without MSYS2 mingw64: $noMsysBuildCode"
           $env:PATH = $originalPath
