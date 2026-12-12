@@ -78,6 +78,8 @@ jobs:
             }) -join ';'
           Write-Host "`nPATH after removing Strawberry and mingw64:"
           $env:PATH -split ';' | ForEach-Object { Write-Host $_ }
+          Write-Host "`nPATH inside opam exec:"
+          opam exec -- cmd /c set PATH
           Write-Host "`nCandidate libzstd.dll files:"
           Get-ChildItem C:\tools\zstd,C:\msys64,C:\mingw64 -Filter libzstd.dll -Recurse -ErrorAction SilentlyContinue
           foreach ($tool in @("ocamlc.opt.exe", "ocamlopt.opt.exe", "ocamlobjinfo.opt.exe")) {
@@ -88,6 +90,10 @@ jobs:
             & $path -version
             Write-Host "Exit code: $LASTEXITCODE"
           }
+          Write-Host "`nTesting ocamlobjinfo.opt.exe inside opam exec"
+          opam exec -- ocamlobjinfo.opt.exe -version
+          Write-Host "`nTesting ocamlobjinfo.opt.exe through dune exec"
+          opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
       - name: Build package
         shell: pwsh
         run: |
