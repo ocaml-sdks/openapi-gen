@@ -96,6 +96,20 @@ jobs:
         shell: pwsh
         run: |
           opam install --deps-only --with-test ./openapi-lwt-cohttp.opam
+          New-Item -ItemType Directory -Force diagnostics | Out-Null
+          @'
+          (rule
+           (alias dump-action-env)
+           (targets action-env.txt)
+           (action
+            (with-stdout-to %{targets}
+             (run cmd /c set))))
+          '@ | Set-Content -Encoding ascii diagnostics/dune
+          Write-Host "Environment seen by a Dune action"
+          opam exec -- dune build @dump-action-env
+          Get-Content _build/default/diagnostics/action-env.txt
+          Write-Host "libzstd.dll found through the action PATH"
+          opam exec -- cmd /c where libzstd.dll
           Write-Host "Testing ocamlobjinfo on a compiled object"
           $cmo = Get-ChildItem (opam var prefix).Trim() -Recurse -Filter '*.cmo' |
             Select-Object -First 1
@@ -104,7 +118,7 @@ jobs:
           opam exec -- dune exec -- ocamlobjinfo.opt.exe -version
           opam exec -- dune build -p openapi-lwt-cohttp '@install'
           $buildCode = $LASTEXITCODE
-          Write-Host "Testing the same build without Dune action sandboxing"
+          Write-Host "Testing the build with --sandbox none (object-info rules may require sandboxing)"
           opam exec -- dune build --build-dir _build-nosandbox --sandbox none -p openapi-lwt-cohttp '@install'
           $nosandboxBuildCode = $LASTEXITCODE
           Write-Host "Unsandboxed build exit code: $nosandboxBuildCode"
