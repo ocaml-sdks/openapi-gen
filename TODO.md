@@ -6,14 +6,12 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Release
 
-- **Release 0.1.0**, with graphql-gen's packages. Checked on 2026-12-11:
-  `opam lint` and `dune-release lint` of every package, and each package
-  built and tested on its own, with only its declared dependencies (in
-  the release profile). CI checks the lower bounds, in both
-  repositories, and runs the tests on macOS, which found that
-  `openapi-oauth2-loopback` died of SIGPIPE there. Since then, the
-  settings of a call moved into the client (`Client.with_`), so the
-  checks must run again. Left: that, tagging and submitting.
+- **Release 0.1.0**, with graphql-gen's packages. Checked again on
+  2026-12-12, after the settings of a call moved into the client and
+  `openapi-jwt-webcrypto` was added: `opam lint` and `dune-release lint`
+  of every package, and, in CI, in both repositories, each package
+  installed by opam on its own, the lower bounds, and the tests on Linux
+  and macOS. Left: tagging and submitting.
 
 ## Runners
 
