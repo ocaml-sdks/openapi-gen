@@ -117,5 +117,11 @@ jobs:
             Write-Host "Testing generated object through dune exec"
             opam exec -- dune exec -- ocamlobjinfo.opt.exe -no-approx -no-code $generated.FullName
             Write-Host "dune exec exit code: $LASTEXITCODE"
+            Write-Host "Testing generated object with a relative path"
+            Push-Location $generated.DirectoryName
+            opam exec -- ocamlobjinfo.opt.exe -no-approx -no-code ".\$($generated.Name)"
+            $relativeCode = $LASTEXITCODE
+            Pop-Location
+            Write-Host "Relative invocation exit code: $relativeCode"
           }
           exit $buildCode
