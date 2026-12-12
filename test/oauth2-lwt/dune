@@ -3,4 +3,4 @@
 (test
  (name test_oauth2_lwt)
  (package openapi-oauth2)
- (libraries openapi-oauth2 openapi-runtime openapi-runtime.runner ptime lwt lwt.unix))
+ (libraries openapi-oauth2 openapi-runtime openapi-runtime.runner jsont ptime lwt lwt.unix))

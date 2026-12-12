@@ -1,0 +1,29 @@
+; openapi-jwt-webcrypto under node, with js_of_ocaml and, when it is
+; installed, wasm_of_ocaml: the keys of test/jwt, and the same JWT, whose
+; signature is openssl's (PKCS#1 v1.5 signatures are deterministic).
+(executable
+ (name test_jwt_webcrypto)
+ (modes js wasm)
+ (libraries openapi-jwt-webcrypto openapi-oauth2 jsont lwt))
+
+(rule
+ (alias runtest)
+ (package openapi-jwt-webcrypto)
+ (enabled_if (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (deps (glob_files ../jwt/*.pem))
+ (action
+  (progn
+   (with-stdout-to test_jwt_webcrypto.js.output
+    (run node %{dep:test_jwt_webcrypto.bc.js}))
+   (diff test_jwt_webcrypto.expected test_jwt_webcrypto.js.output))))
+
+(rule
+ (alias runtest)
+ (package openapi-jwt-webcrypto)
+ (enabled_if (and %{bin-available:node} %{bin-available:wasm_of_ocaml}))
+ (deps (glob_files ../jwt/*.pem) test_jwt_webcrypto.bc.wasm.assets)
+ (action
+  (progn
+   (with-stdout-to test_jwt_webcrypto.wasm.output
+    (run node %{dep:test_jwt_webcrypto.bc.wasm.js}))
+   (diff test_jwt_webcrypto.expected test_jwt_webcrypto.wasm.output))))

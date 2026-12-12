@@ -15,3 +15,5 @@ The request that started a refresh is cancelled while the token request is in fl
   token request cancelled: false
   saved: ghu_4
   the next request: Bearer ghu_4, refreshes: 1
+a JWT in two steps, as encode's: true
+claims not an object: the claims are not a JSON object

@@ -21,7 +21,9 @@ and allows the application. The library has these parts:
    this exchange, and {!Openapi_oauth2.S.jwt_credentials} is its
    credentials provider. {!Openapi_oauth2.Jwt} writes the JWT, and
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt/index.html}openapi-jwt}
-   signs it with a private key, in native programs;}
+   signs it with a private key, in native programs, and
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-jwt-webcrypto/index.html}openapi-jwt-webcrypto}
+   with WebCrypto, in JavaScript and WebAssembly;}
 {- for a program that acts for itself with its client ID and secret, the
    client credentials grant: {!Openapi_oauth2.S.client_credentials}.
    Its credentials provider, {!Openapi_oauth2.S.grant_credentials}, asks

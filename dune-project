@@ -81,6 +81,13 @@
  (depends (ocaml (>= 4.14)) dune (x509 (>= 1.0.0)) (mirage-crypto-pk (>= 2.0.1)) (mirage-crypto-rng (>= 2.0.1)) (openapi-oauth2 (and (= :version) :with-test)) (openapi-runtime (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test)) (ptime (and (>= 1.2.0) :with-test))))
 
 (package
+ (name openapi-jwt-webcrypto)
+ (synopsis "RS256 signatures for the JSON Web Tokens of openapi-oauth2, with WebCrypto (js_of_ocaml / wasm_of_ocaml)")
+ (description "Reads RSA private keys in PEM (PKCS#8 or PKCS#1) and signs with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) through the WebCrypto API of Node.js, Deno, browsers and Cloudflare Workers, as Lwt promises: openapi-jwt's counterpart for js_of_ocaml and wasm_of_ocaml, with the same signatures (js_of_ocaml >= 6.5.0: Js_of_ocaml.Crypto).")
+ (tags (openapi jwt oauth2 webcrypto))
+ (depends (ocaml (>= 4.14)) dune (openapi-runtime (= :version)) (jsont (>= 0.4.0)) (lwt (>= 5.7.0)) (js_of_ocaml (>= 6.5.0)) (js_of_ocaml-ppx (>= 6.5.0)) (js_of_ocaml-lwt (>= 6.5.0)) (openapi-oauth2 (and (= :version) :with-test))))
+
+(package
  (name openapi-gen)
  (synopsis "Generate OCaml bindings from OpenAPI specifications")
  (description "Types with jsont codecs and operations (requests, responses, pages, unions) for each group of operations of an OpenAPI 3.0 or 3.1 specification, calling openapi-runtime; profiles say how an API groups, names and wraps its operations. Also a library, for other front ends.")

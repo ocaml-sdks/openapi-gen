@@ -317,12 +317,18 @@ runners do.
   `X-Shopify-Access-Token`.
 - `Jwt` writes JWTs signed by any function (a key service, or
   `openapi-jwt`), and reads a JWT's claims or expiry without checking its
-  signature. In JavaScript and WebAssembly too.
+  signature. In JavaScript and WebAssembly too. `Jwt.input` and
+  `Jwt.signed` write one in two steps, around a signer that must be
+  waited for.
 - `openapi-jwt`, a package of its own so that `openapi-oauth2` needs no
   C, signs with RS256: RSA keys in PEM (PKCS#8 or PKCS#1) of 2048 bits
   at least, as RFC 7518 requires, and the RSA
   computation masked with the system's entropy, without setting up
   mirage-crypto's default generator. Its signatures match OpenSSL's.
+- `openapi-jwt-webcrypto` does the same for js_of_ocaml and
+  wasm_of_ocaml (6.5.0 or later), with WebCrypto, as Lwt promises: the
+  same keys, refusals and signatures. A PKCS#1 key, as GitHub gives an
+  App's, is wrapped in PKCS#8 for WebCrypto, which reads only that.
 - `openapi-oauth2-loopback`, a package of its own so that
   `openapi-oauth2` needs no C, receives the web flow's redirect on
   `127.0.0.1`, opens the browser, at the allowed URLs only if asked,

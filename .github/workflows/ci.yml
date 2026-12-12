@@ -88,15 +88,18 @@ jobs:
           @install @runtest
 
   js:
-    # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch).
+    # The fetch backend, with js_of_ocaml (>= 6.4.0: Js_of_ocaml.Fetch),
+    # and the WebCrypto signer (>= 6.5.0: Js_of_ocaml.Crypto), tested in
+    # node.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam install --deps-only ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam
-      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js @install
+      - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-jwt-webcrypto.opam
+      - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,openapi-oauth2,openapi-jwt-webcrypto @install
+      - run: opam exec -- dune build @test/jwt-webcrypto/runtest
       # The robustness checks with fetch, in node.
       - run: opam exec -- dune build ./checks/robust/node.bc.js
       - run: checks/robust/run.sh node
@@ -114,11 +117,11 @@ jobs:
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-gen.opam
           ./openapi-lwt.opam
-          ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
+          ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam ./openapi-jwt-webcrypto.opam
       # The tests of these packages (with js_of_ocaml's tests in node).
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
+          -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
           @install @runtest
       - run: >
           opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
@@ -137,7 +140,7 @@ jobs:
       matrix:
         include:
           - ocaml: "4.14"
-            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
+            packages: openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
           - ocaml: "5.1"
             packages: openapi-runtime,openapi-eio,openapi-async
     runs-on: ubuntu-24.04

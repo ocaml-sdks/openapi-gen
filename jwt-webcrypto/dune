@@ -1,0 +1,12 @@
+; RS256 signatures for JWTs with WebCrypto, for js_of_ocaml and
+; wasm_of_ocaml: the counterpart of openapi-jwt, which is native only. The
+; keys are read in OCaml, and WebCrypto imports them and signs.
+(library
+ (name openapi_jwt_webcrypto)
+ (public_name openapi-jwt-webcrypto)
+ (libraries openapi-runtime jsont lwt js_of_ocaml js_of_ocaml-lwt)
+ (preprocess (pps js_of_ocaml-ppx)))
+
+(documentation
+ (package openapi-jwt-webcrypto)
+ (mld_files index))

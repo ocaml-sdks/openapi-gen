@@ -6,6 +6,7 @@ writes, with RS256 and an RSA private key. Such a token is how a program
 proves who it is with its key. A GitHub App uses one with GitHub, and a
 Google service account with Google's token endpoint, through the
 JWT-bearer grant. It works only in native programs, since RSA comes from
-mirage-crypto and x509 reads the keys.
+mirage-crypto and x509 reads the keys; openapi-jwt-webcrypto gives the
+same signatures in JavaScript and WebAssembly.
 
 {!modules: Openapi_jwt}

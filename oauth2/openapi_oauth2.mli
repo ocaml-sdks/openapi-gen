@@ -129,8 +129,10 @@ val token_jsont : token Jsont.t
 module Jwt : sig
   type signer = string -> (string, string) result
   (** A function that signs bytes, giving the signature's bytes, or an
-      error. [openapi-jwt] makes one for RS256 from a private key, natively;
-      another may call a key service, such as Google's IAM [signBlob]. *)
+      error. [openapi-jwt] makes one for RS256 from a private key, natively.
+      A signer that must be waited for, such as WebCrypto's or a key
+      service like Google's IAM [signBlob], goes with {!input} and
+      {!signed} instead. *)
 
   val encode :
     ?alg:string ->
@@ -144,6 +146,28 @@ module Jwt : sig
       [private_key_id]), then [claims], signed by [signer]. [alg] must
       name the algorithm that [signer] uses. Fails if [claims] is not an
       object, or with [signer]'s error. *)
+
+  val input :
+    ?alg:string -> ?kid:string -> Jsont.json -> (string, string) result
+  (** [input claims] is what a JWT's signature covers: its header and
+      [claims], each in base64url, separated by a dot. With {!signed}, it
+      is {!encode} for a signer that must be waited for, such as
+      WebCrypto's ([openapi-jwt-webcrypto]) or a key service:
+      {[
+        let encode_lwt sign claims =
+          match Openapi_oauth2.Jwt.input claims with
+          | Error m -> Lwt.return (Error m)
+          | Ok input ->
+              Lwt.map
+                (Result.map (fun signature ->
+                     Openapi_oauth2.Jwt.signed input ~signature))
+                (sign input)
+      ]}
+      Fails as {!encode} does. *)
+
+  val signed : string -> signature:string -> string
+  (** [signed input ~signature] is the JWT whose {!input} is [input] and
+      whose signature, the bytes that the signer gave, is [signature]. *)
 
   val claims : string -> (Jsont.json, string) result
   (** [claims jwt] is the claims of [jwt], a JSON object, {e without

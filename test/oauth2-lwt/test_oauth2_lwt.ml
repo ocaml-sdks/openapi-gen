@@ -154,4 +154,33 @@ let main () =
   Printf.printf "  the next request: %s, refreshes: %d\n" (auth h) !refreshes;
   Lwt.return_unit
 
-let () = Lwt_main.run (main ())
+(* The example of Openapi_oauth2.Jwt.input, word for word. *)
+let encode_lwt sign claims =
+  match Openapi_oauth2.Jwt.input claims with
+  | Error m -> Lwt.return (Error m)
+  | Ok input ->
+      Lwt.map
+        (Result.map (fun signature ->
+             Openapi_oauth2.Jwt.signed input ~signature))
+        (sign input)
+
+(* A signer to wait for gives the JWT that [encode] gives with the same
+   signature. *)
+let jwt_in_two_steps () =
+  let claims =
+    Jsont.Json.object'
+      [ Jsont.Json.mem (Jsont.Json.name "iss") (Jsont.Json.string "app") ]
+  in
+  let* two = encode_lwt (fun _ -> Lwt.return (Ok "sig")) claims in
+  Printf.printf "a JWT in two steps, as encode's: %b\n"
+    (two = O.Jwt.encode (fun _ -> Ok "sig") claims);
+  let+ e = encode_lwt (fun _ -> Lwt.return (Ok "sig")) (Jsont.Json.int 1) in
+  print_endline
+    (match e with
+    | Ok _ -> "claims not an object: ok?!"
+    | Error m -> "claims not an object: " ^ m)
+
+let () =
+  Lwt_main.run
+    (let* () = main () in
+     jwt_in_two_steps ())

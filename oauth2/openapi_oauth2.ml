@@ -284,9 +284,9 @@ module Jwt = struct
     | Ok s -> s
     | Error e -> invalid_arg ("Openapi_oauth2.Jwt: " ^ e)
 
-  let encode ?(alg = "RS256") ?kid signer claims =
+  let input ?(alg = "RS256") ?kid claims =
     match claims with
-    | Jsont.Object _ -> (
+    | Jsont.Object _ ->
         let mem n v =
           Jsont.Json.mem (Jsont.Json.name n) (Jsont.Json.string v)
         in
@@ -295,11 +295,14 @@ module Jwt = struct
             ([ mem "alg" alg; mem "typ" "JWT" ]
             @ match kid with Some k -> [ mem "kid" k ] | None -> [])
         in
-        let input = base64url (json header) ^ "." ^ base64url (json claims) in
-        match signer input with
-        | Ok s -> Ok (input ^ "." ^ base64url s)
-        | Error m -> Error m)
+        Ok (base64url (json header) ^ "." ^ base64url (json claims))
     | _ -> Error "the claims are not a JSON object"
+
+  let signed input ~signature = input ^ "." ^ base64url signature
+
+  let encode ?alg ?kid signer claims =
+    Result.bind (input ?alg ?kid claims) (fun input ->
+        Result.map (fun signature -> signed input ~signature) (signer input))
 
   let claims jwt =
     match String.split_on_char '.' jwt with

@@ -123,6 +123,7 @@ Anthropic are built that way.
 | `openapi-oauth2` | `Openapi_oauth2`, OAuth 2.0 tokens that act for a user or for the program, with any runner |
 | `openapi-oauth2-loopback` | Native programs on the user's machine: the browser's redirect on `127.0.0.1`, and tokens saved to files |
 | `openapi-jwt` | RS256 signatures for the JSON Web Tokens of `openapi-oauth2`, natively |
+| `openapi-jwt-webcrypto` | The same signatures with WebCrypto, for js_of_ocaml and wasm_of_ocaml 6.5.0 or later |
 
 `openapi-eio` and `openapi-async` need OCaml 5.1 or later. The other
 packages work with OCaml 4.14 or later.

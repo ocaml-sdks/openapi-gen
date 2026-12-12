@@ -1,0 +1,9 @@
+eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0.eyJpc3MiOiJhcHAiLCJpYXQiOjE3MDAwMDAwMDB9.O7SOMfs8arHYOP-vUdJBOJeEZXTCbZHLBlOiwYAiqfKu45a-bpij7Dcn_CQrsfZNIaLFixX8pFAkWw94Gu-_CzbKiPUd7PnIAtYBXZYENp3YFWOkD4luweOHceiAAzswUxmUVIjxh_Qa0kUiY7ACM09zfdp2b8N_qyZAICjr6-dGSlRWKyFS-3UQZm2cNSGXg5iFO9EXH_MN9Radivkkt_lSFudmyNQPd8X1Es-4rJ2_G8JwNOu6DmnPj8IpsxeM7H10LPUQX3ytBJDcRTy-AdrPLEVrsMk0ZO-m-efzxEMiY9Aow3fLrEHP6U5FOj_8BaFFKhZeQReTsS_N8yqvHQ
+the same with the key in PKCS#8: true
+an EC key: not an RSA key
+a 1024-bit RSA key: an RSA key of fewer than 2048 bits, too small for RS256
+not PEM: not a PEM key
+not base64: not a PEM key: its body is not base64
+not a key: not a PKCS#1 RSA key
+the example signs: true
+claims not an object: the claims are not a JSON object
