@@ -35,7 +35,7 @@
  (synopsis "Backend of openapi-lwt using cohttp-lwt-unix")
  (description "An implementation of the openapi-lwt virtual library, for native programs: cohttp-lwt-unix, with TLS through conduit-lwt-unix and OpenSSL (lwt_ssl), which verify the certificate chain and the host name. Requires ssl >= 0.8.1 (with OpenSSL 4, ssl 0.8.0 fails at startup).")
  (tags (openapi http lwt cohttp))
- (depends (ocaml (>= 4.14)) dune (openapi-lwt (= :version)) (openapi-runtime (= :version)) (cohttp (>= 6.0.0)) (http (>= 6.0.0)) (cohttp-lwt (>= 6.0.0)) (cohttp-lwt-unix (>= 6.0.0)) (conduit-lwt-unix (>= 6.1.0)) (lwt_ssl (>= 1.2.0)) (lwt (>= 5.7.0)) (uri (>= 2.0.0)))
+ (depends conf-zlib (ocaml (>= 4.14)) dune (openapi-lwt (= :version)) (openapi-runtime (= :version)) (cohttp (>= 6.0.0)) (http (>= 6.0.0)) (cohttp-lwt (>= 6.0.0)) (cohttp-lwt-unix (>= 6.0.0)) (conduit-lwt-unix (>= 6.1.0)) (lwt_ssl (>= 1.2.0)) (lwt (>= 5.7.0)) (uri (>= 2.0.0)))
  (conflicts (ssl (< 0.8.1))))
 
 (package

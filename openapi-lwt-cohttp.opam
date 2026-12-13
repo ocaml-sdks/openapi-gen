@@ -11,6 +11,7 @@ homepage: "https://github.com/ocaml-sdks/openapi-gen"
 doc: "https://ocaml-sdks.github.io/openapi-gen/"
 bug-reports: "https://github.com/ocaml-sdks/openapi-gen/issues"
 depends: [
+  "conf-zlib"
   "ocaml" {>= "4.14"}
   "dune" {>= "3.18"}
   "openapi-lwt" {= version}
