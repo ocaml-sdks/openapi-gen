@@ -1,3 +1,10 @@
+## Unreleased
+
+- The runners' `fold_pages_until` folds over pages as `fold_pages` does,
+  but its function returns `` `Continue acc `` to ask for the next page
+  or `` `Stop acc `` to end the fold. It is part of `PAGES`, so an SDK
+  that checks its functions against `PAGES` needs one too.
+
 ## 0.1.0
 
 First release. openapi-gen generates OCaml bindings from an OpenAPI

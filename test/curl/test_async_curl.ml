@@ -349,7 +349,26 @@ let pages_cases () =
   let* () = all "all, A, B, end" "/pages/end" in
   let* () = all "all, A, B, A" "/pages/cycle" in
   let* () = items "items, A, B, end" "/pages/end" in
-  items "items, A, B, A" "/pages/cycle"
+  let* () = items "items, A, B, A" "/pages/cycle" in
+  let until name f path =
+    let* r =
+      Monitor.try_with ~extract_exn:true (fun () ->
+          Openapi_async.fold_pages_until c f [] (pages path))
+    in
+    show name r;
+    return ()
+  in
+  (* Three pages, then a stop: the request that comes back to A is not sent. *)
+  let* () =
+    until "fold_pages_until, -, A, B, stop before A"
+      (fun acc (p : _ R.page) ->
+        let acc = acc @ p.items in
+        return (if List.length acc >= 3 then `Stop acc else `Continue acc))
+      "/pages/cycle"
+  in
+  until "fold_pages_until, stop after -"
+    (fun acc (p : _ R.page) -> return (`Stop (acc @ p.items)))
+    "/pages/end"
 
 (* with_stream and verdict, as in test_lwt_curl. *)
 let error_name = function

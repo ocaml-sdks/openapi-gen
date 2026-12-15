@@ -249,6 +249,17 @@ module type PAGES = sig
       one after the other, starting with the page that [op] asks for, and
       folds [f] over them. The client's settings apply to each page. *)
 
+  val fold_pages_until :
+    client ->
+    ('acc -> ('r, 'i) page -> [ `Continue of 'acc | `Stop of 'acc ] Deferred.t) ->
+    'acc ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'acc Deferred.t
+  (** [fold_pages_until client f acc op] is {!val-fold_pages}, but [f] says
+      whether to go on: [`Continue acc] asks for the next page, if there is
+      one, and [`Stop acc] ends the fold with [acc], without asking for
+      more. *)
+
   val all : client -> ('r, 'i) page Openapi_runtime.op -> 'i list Deferred.t
   (** [all client op] is the items of all the pages, as {!val-fold_pages} gets
       them. *)

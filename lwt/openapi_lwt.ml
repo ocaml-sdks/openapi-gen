@@ -186,7 +186,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
                 (L.Done { R.status; headers = lowercase_headers headers; body })
           ))
 
-let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent
+let fold_pages_until_with_log ?provider ?base_url ?timeout ?retry ?idempotent
     ?follow_redirects ?headers ?on_response ?cache ?on_retry ?verdict ~limiter
     ~rules ~log ~agent ?user_agent ~auth f acc op =
   let rec loop sent acc op =
@@ -194,10 +194,12 @@ let fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent
       (run_with_log ?provider ?base_url ?timeout ?retry ?idempotent
          ?follow_redirects ?headers ?on_response ?cache ?on_retry ?verdict
          ~limiter ~rules ~log ~agent ?user_agent ~auth op) (fun page ->
-        Lwt.bind (f acc page) (fun acc ->
-            match R.follow_page sent op page with
-            | Some (op, sent) -> loop sent acc op
-            | None -> Lwt.return acc))
+        Lwt.bind (f acc page) (function
+          | `Stop acc -> Lwt.return acc
+          | `Continue acc -> (
+              match R.follow_page sent op page with
+              | Some (op, sent) -> loop sent acc op
+              | None -> Lwt.return acc)))
   in
   loop (R.first_page op) acc op
 
@@ -206,10 +208,10 @@ let all_with_log ?provider ?base_url ?timeout ?retry ?idempotent
     ~rules ~log ~agent ?user_agent ~auth op =
   Lwt.map
     (fun l -> List.concat (List.rev l))
-    (fold_pages_with_log ?provider ?base_url ?timeout ?retry ?idempotent
+    (fold_pages_until_with_log ?provider ?base_url ?timeout ?retry ?idempotent
        ?follow_redirects ?headers ?on_response ?cache ?on_retry ?verdict
        ~limiter ~rules ~log ~agent ?user_agent ~auth
-       (fun acc (p : _ R.page) -> Lwt.return (p.items :: acc))
+       (fun acc (p : _ R.page) -> Lwt.return (`Continue (p.items :: acc)))
        [] op)
 
 (* Streaming *)
@@ -639,6 +641,13 @@ module type PAGES = sig
     ('r, 'i) page Openapi_runtime.op ->
     'acc Lwt.t
 
+  val fold_pages_until :
+    client ->
+    ('acc -> ('r, 'i) page -> [ `Continue of 'acc | `Stop of 'acc ] Lwt.t) ->
+    'acc ->
+    ('r, 'i) page Openapi_runtime.op ->
+    'acc Lwt.t
+
   val all : client -> ('r, 'i) page Openapi_runtime.op -> 'i list Lwt.t
   val items : client -> ('r, 'i) page Openapi_runtime.op -> 'i Lwt_seq.t
 end
@@ -909,8 +918,8 @@ module Make (A : R.API) = struct
       ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
       ~auth:(Client.auth c) (Client.client_op c op)
 
-  let fold_pages (c : Client.t) f acc op =
-    fold_pages_with_log ?provider:(Client.provider c)
+  let fold_pages_until (c : Client.t) f acc op =
+    fold_pages_until_with_log ?provider:(Client.provider c)
       ?base_url:c.config.base_url ~timeout:c.config.timeout
       ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
       ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
@@ -918,6 +927,11 @@ module Make (A : R.API) = struct
       ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
       ?user_agent:c.config.user_agent ~auth:(Client.auth c) f acc
       (Client.client_op c op)
+
+  let fold_pages c f acc op =
+    fold_pages_until c
+      (fun acc page -> Lwt.map (fun acc -> `Continue acc) (f acc page))
+      acc op
 
   let all (c : Client.t) op =
     all_with_log ?provider:(Client.provider c) ?base_url:c.config.base_url

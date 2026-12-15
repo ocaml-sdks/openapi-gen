@@ -192,6 +192,20 @@ let first_titled client =
 When a page cannot be fetched, reading the next item fails, as
 `fold_pages` would.
 
+`fold_pages_until` stops early too, with a fold: its function returns
+`` `Continue acc `` to ask for the next page, or `` `Stop acc `` to end
+the fold. Here, the first 250 notes at most:
+
+```ocaml
+let first_notes client =
+  Notes_lwt.fold_pages_until client
+    (fun acc (page : _ Openapi_runtime.page) ->
+      let acc = acc @ page.items in
+      Lwt.return (if List.length acc >= 250 then `Stop acc else `Continue acc))
+    []
+    (Notes_api.Notes.list ~limit:100 ())
+```
+
 ## When a request fails
 
 Failures raise `Openapi_runner.Error`, also available as
@@ -513,10 +527,10 @@ the API needs, such as Google Cloud's project and location. Its functions
 should still read like the runners': the client first, then the
 operation. The settings of a call belong to the client, which the SDK
 can copy with other settings, as `Client.with_` does. Each
-runner states that convention in two signatures: `CALLS`, for `run`, and
-`PAGES`, for `fold_pages`, `all` and `items`, over the SDK's own type of
-pages. A test in the SDK checks that its functions follow them, so that a
-difference breaks its build:
+runner states that convention in two signatures: `CALLS`, for `run`,
+and `PAGES`, for `fold_pages`, `fold_pages_until`, `all` and `items`,
+over the SDK's own type of pages. A test in the SDK checks that its
+functions follow them, so that a difference breaks its build:
 
 ```ocaml
 module type CHECK = sig

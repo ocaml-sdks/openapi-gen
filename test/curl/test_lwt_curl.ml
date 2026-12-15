@@ -785,7 +785,22 @@ let pages_cases () =
   let* () =
     pages_case "items, A, B, end" (fun () -> items (pages "/pages/end"))
   in
-  pages_case "items, A, B, A" (fun () -> items (pages "/pages/cycle"))
+  let* () =
+    pages_case "items, A, B, A" (fun () -> items (pages "/pages/cycle"))
+  in
+  (* Three pages, then a stop: the request that comes back to A is not sent. *)
+  let two_pages acc (p : _ R.page) =
+    let acc = acc @ p.items in
+    Lwt.return (if List.length acc >= 3 then `Stop acc else `Continue acc)
+  in
+  let* () =
+    pages_case "fold_pages_until, -, A, B, stop before A" (fun () ->
+        Openapi_lwt.fold_pages_until c two_pages [] (pages "/pages/cycle"))
+  in
+  pages_case "fold_pages_until, stop after -" (fun () ->
+      Openapi_lwt.fold_pages_until c
+        (fun acc (p : _ R.page) -> Lwt.return (`Stop (acc @ p.items)))
+        [] (pages "/pages/end"))
 
 let log_seen = ref []
 

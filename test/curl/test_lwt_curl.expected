@@ -22,6 +22,8 @@ all, A, B, end                                     -, A, B
 all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
 items, A, B, end                                   -, A, B
 items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+fold_pages_until, -, A, B, stop before A           -, A, B
+fold_pages_until, stop after -                     -
 bodies in the log:
   request GET: -
   response 200: {"data":["-"],"next":"A"}
