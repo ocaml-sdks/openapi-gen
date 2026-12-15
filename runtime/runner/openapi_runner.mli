@@ -526,7 +526,11 @@ module Retry : sig
       GitHub's secondary limits do. An error's code is its
       [extensions.code], or else its [type]. The delay is [Retry-After]'s,
       or else the time until [x-ratelimit-reset], except after a secondary
-      limit with requests remaining, where it is at least 60 s.
+      limit with requests remaining, where it is at least 60 s. After
+      Shopify's [THROTTLED], it is the time that the bucket takes to hold
+      the query's cost again, from the response's [extensions.cost]: its
+      [requestedQueryCost], and its [throttleStatus]'s
+      [currentlyAvailable] points, restored at [restoreRate] a second.
 
       The runners classify a 2xx response only when it fails to decode.
       GitHub's SDK uses these rules, and so does graphql-gen's

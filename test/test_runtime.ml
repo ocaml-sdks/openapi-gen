@@ -386,6 +386,24 @@ let rate_limits () =
         [ ("x-ratelimit-remaining", "4990") ],
         {|{"data":{"title":"secondary rate limit"},"errors":[{"type":"NOT_FOUND","message":"Could not resolve"}]}|}
       );
+      (* Shopify's: the wait for 502 points at 100 a second, with 2
+         available. *)
+      ( "Shopify, throttled",
+        [],
+        {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],"extensions":{"cost":{"requestedQueryCost":502,"actualQueryCost":null,"throttleStatus":{"maximumAvailable":2000.0,"currentlyAvailable":2,"restoreRate":100.0}}}}|}
+      );
+      ( "Shopify, throttled, the points there",
+        [],
+        {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],"extensions":{"cost":{"requestedQueryCost":50,"actualQueryCost":null,"throttleStatus":{"maximumAvailable":2000.0,"currentlyAvailable":80,"restoreRate":100.0}}}}|}
+      );
+      ( "Shopify, throttled, more than the bucket",
+        [],
+        {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}],"extensions":{"cost":{"requestedQueryCost":2500,"actualQueryCost":null,"throttleStatus":{"maximumAvailable":2000.0,"currentlyAvailable":80,"restoreRate":100.0}}}}|}
+      );
+      ( "Shopify, throttled, no cost",
+        [],
+        {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]}|}
+      );
     ];
   (* Delays: the server's (up to max_retry_after, else fail at once), else
      the minimum delay doubling (GitHub's 60 s), else backoff. *)

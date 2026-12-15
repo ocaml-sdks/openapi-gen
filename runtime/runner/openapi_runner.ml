@@ -936,6 +936,36 @@ module Retry = struct
         | _ -> [])
     | _ -> []
 
+  (* Shopify's wait after a THROTTLED: the time its bucket takes to hold
+     the query's requested cost again, from the response's
+     [extensions.cost]: [requestedQueryCost], and in [throttleStatus],
+     [currentlyAvailable] points, restored at [restoreRate] a second. None
+     when the bucket holds the cost already, or never will: the rules'
+     minimum delay then applies. *)
+  let throttle_delay body =
+    let mem k = function
+      | Jsont.Object (mems, _) -> Option.map snd (Jsont.Json.find_mem k mems)
+      | _ -> None
+    in
+    let num k j =
+      match mem k j with Some (Jsont.Number (n, _)) -> Some n | _ -> None
+    in
+    match Jsont_bytesrw.decode_string Jsont.json body with
+    | Ok j -> (
+        let cost = Option.bind (mem "extensions" j) (mem "cost") in
+        let throttle = Option.bind cost (mem "throttleStatus") in
+        match
+          ( Option.bind cost (num "requestedQueryCost"),
+            Option.bind throttle (num "maximumAvailable"),
+            Option.bind throttle (num "currentlyAvailable"),
+            Option.bind throttle (num "restoreRate") )
+        with
+        | Some requested, Some maximum, Some available, Some rate
+          when rate > 0. && requested <= maximum && requested > available ->
+            Some ((requested -. available) /. rate)
+        | _ -> None)
+    | Error _ -> None
+
   let graphql_rate_limits ?(codes = graphql_rate_limit_codes) base ~now ~status
       ~headers body =
     let errors =
@@ -962,8 +992,10 @@ module Retry = struct
       let delay =
         match retry_after ~now headers with
         | Some d -> Some d
-        | None ->
-            Option.map (fun r -> Float.max 0. (r -. now) +. reset_margin) reset
+        | None -> (
+            match reset with
+            | Some r -> Some (Float.max 0. (r -. now) +. reset_margin)
+            | None -> if coded then throttle_delay body else None)
       in
       let minimum =
         if secondary && delay = None then Some secondary_limit_delay else None

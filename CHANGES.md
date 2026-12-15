@@ -4,6 +4,9 @@
   but its function returns `` `Continue acc `` to ask for the next page
   or `` `Stop acc `` to end the fold. It is part of `PAGES`, so an SDK
   that checks its functions against `PAGES` needs one too.
+- `Retry.graphql_rate_limits` waits after Shopify's `THROTTLED` as long
+  as the bucket takes to hold the query's cost again, by the cost that
+  the response reports, rather than by the rules' minimum delay.
 
 ## 0.1.0
 
