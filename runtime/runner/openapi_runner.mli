@@ -552,6 +552,13 @@ module Retry : sig
   (** The verdict on a network error or a timeout: [Retry { delay = None;
       safe = false }], since the request may have been performed. *)
 
+  val not_sent : verdict
+  (** The verdict on a network error that a runner knows left the request
+      unperformed: no byte of it was sent (the connection failed first),
+      or the server refused it without processing it (HTTP/2's
+      REFUSED_STREAM, or a GOAWAY before its stream). [Retry { delay =
+      None; safe = true }]: retried after backoff, whatever its method. *)
+
   val idempotent_method : meth -> bool
   (** Whether a method is idempotent: true for [GET], [PUT] and [DELETE],
       false for [POST] and [PATCH]. *)

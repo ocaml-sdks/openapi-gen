@@ -73,6 +73,13 @@ module Transport : sig
             headers carry no framing: the transport adds [Content-Length] or
             [Transfer-Encoding]. *)
   }
+
+  exception Not_sent of string
+  (** Raised by [exchange] for a request that was not performed: no byte
+      of it was sent, or the server refused it without processing it. The
+      request is then retried whatever its method
+      ({!Openapi_runner.Retry.not_sent}). After another exception, a
+      network error, only an idempotent request is retried. *)
 end
 
 type t

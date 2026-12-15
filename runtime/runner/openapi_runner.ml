@@ -1011,6 +1011,7 @@ module Retry = struct
     }
 
   let transport = Retry { delay = None; safe = false }
+  let not_sent = Retry { delay = None; safe = true }
 
   let idempotent_method = function
     | `GET | `PUT | `DELETE -> true

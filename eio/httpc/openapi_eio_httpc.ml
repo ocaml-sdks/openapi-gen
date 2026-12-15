@@ -19,6 +19,11 @@ let exchange http ~sw (r : Openapi_runner.http_request)
     Httpc_eio.send http
       { meth = r.meth; url = r.url; headers = r.headers; body }
   with
+  | Error ({ reason = `Url _; _ } as e) ->
+      failwith (Httpc.Client.error_to_string e)
+  | Error e when not e.sent ->
+      (* Not performed: retried whatever the method. *)
+      raise (Openapi_eio.Transport.Not_sent (Httpc.Client.error_to_string e))
   | Error e -> failwith (Httpc.Client.error_to_string e)
   | Ok resp ->
       (* An attempt that ends before the body's end (a redirect, a timeout)

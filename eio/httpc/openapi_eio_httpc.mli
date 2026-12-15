@@ -15,6 +15,9 @@
       ...
     ]}
 
-    The connections belong to [sw]: they close when it ends. *)
+    The connections belong to [sw]: they close when it ends. A request
+    that httpc did not send, or that the server refused without processing
+    it (an HTTP/2 server does so as it closes connections), is retried
+    whatever its method ({!Openapi_eio.Transport.Not_sent}). *)
 
 val transport : Httpc_eio.t -> Openapi_eio.Transport.t

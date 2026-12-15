@@ -7,6 +7,14 @@
 - `Retry.graphql_rate_limits` waits after Shopify's `THROTTLED` as long
   as the bucket takes to hold the query's cost again, by the cost that
   the response reports, rather than by the rules' minimum delay.
+- `Openapi_eio.make` takes a `transport`, which sends the requests
+  instead of cohttp. The new package openapi-eio-httpc gives httpc's,
+  whose connections are kept and shared, over HTTP/1.1 or HTTP/2.
+- `Retry.not_sent` is the verdict on a network error that left the
+  request unperformed: it is retried whatever its method. openapi-eio's
+  transports say so by raising `Transport.Not_sent`, as the httpc
+  transport does when httpc did not send a request, or the server
+  refused it.
 
 ## 0.1.0
 

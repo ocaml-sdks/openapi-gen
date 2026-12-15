@@ -19,6 +19,8 @@ module Transport = struct
   }
 
   type t = { exchange : sw:Eio.Switch.t -> R.http_request -> body -> response }
+
+  exception Not_sent of string
 end
 
 type t = {
@@ -95,17 +97,20 @@ let message e =
     (List.filter (( <> ) "")
        (List.map String.trim (String.split_on_char '\n' s)))
 
-(* [f ()] within [timeout] seconds; failures as [R.error]. *)
+(* [f ()] within [timeout] seconds; failures as [R.error], with their
+   verdict: a transport's [Not_sent] is retried whatever the method. *)
 let attempt t ~timeout f =
   match
     Eio.Time.with_timeout t.clock (Float.max 0. timeout) (fun () ->
         try Ok (f ()) with
         | Eio.Cancel.Cancelled _ as e -> raise e
-        | R.Error e -> Error (`Error e)
-        | e -> Error (`Error (R.Transport (message e))))
+        | R.Error e -> Error (`Error (e, R.Retry.transport))
+        | Transport.Not_sent m ->
+            Error (`Error (R.Transport m, R.Retry.not_sent))
+        | e -> Error (`Error (R.Transport (message e), R.Retry.transport)))
   with
   | Ok v -> Ok v
-  | Error `Timeout -> Error (R.Retry.timed_out timeout)
+  | Error `Timeout -> Error (R.Retry.timed_out timeout, R.Retry.transport)
   | Error (`Error e) -> Error e
 
 (* [f ()], failures as [R.error] (no timeout of its own). *)
@@ -773,7 +778,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
     request (fun ~sw ~time_left ~response:_ ~received ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
-      | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
+      | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
       | Ok (status, headers, body) -> (
           (* The response to decode: the cache's on a 304 it answers. *)
           let effective_status, effective_headers, body =
@@ -803,7 +808,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
     (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
-      | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
+      | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
       | Ok (status, headers, body) -> (
           response ~status ~headers ~body:(Some body);
           match redirect ~status ~headers with
@@ -894,7 +899,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
       (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
         let timeout = R.Retry.cut timeout time_left in
         match attempt t ~timeout (fun () -> call t ~sw request) with
-        | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
+        | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
         | Ok (s, hs, body) -> (
             if s >= 200 && s < 300 then (
               response ~status:s ~headers:hs ~body:None;
