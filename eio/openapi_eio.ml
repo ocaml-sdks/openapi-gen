@@ -3,10 +3,30 @@ module R = struct
   include Openapi_runner
 end
 
+module Transport = struct
+  type body =
+    | Empty
+    | String of string
+    | Source of {
+        length : int option;
+        source : Eio.Flow.source_ty Eio.Resource.t;
+      }
+
+  type response = {
+    status : int;
+    headers : (string * string) list;
+    next : unit -> string option;
+  }
+
+  type t = { exchange : sw:Eio.Switch.t -> R.http_request -> body -> response }
+end
+
 type t = {
   net : [ `Generic ] Eio.Net.ty Eio.Resource.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   tls : Tls.Config.client;
+  transport : Transport.t option;
+      (* Another HTTP client than cohttp's, connection per request. *)
 }
 
 let rng_mutex = Mutex.create ()
@@ -37,7 +57,7 @@ let tls_wrap tls uri raw =
   in
   Tls_eio.client_of_flow tls ~host raw
 
-let make ?authenticator ~net ~clock () =
+let make ?authenticator ?transport ~net ~clock () =
   seed_rng ();
   let authenticator =
     match authenticator with
@@ -54,7 +74,7 @@ let make ?authenticator ~net ~clock () =
     | Error (`Msg m) -> invalid_arg ("Openapi_eio.make: " ^ m)
   in
   let net = (net :> [ `Generic ] Eio.Net.ty Eio.Resource.t) in
-  { net; clock :> float Eio.Time.clock_ty Eio.Resource.t; tls }
+  { net; clock :> float Eio.Time.clock_ty Eio.Resource.t; tls; transport }
 
 type retry = R.Retry.t = {
   max_retries : int;
@@ -642,10 +662,11 @@ let exchange_head t ~sw ~touch ~uri req source =
   | Error e, Ok () -> raise e
   | Ok `Eof, Ok () -> failwith "connection closed by peer"
   | Ok (`Invalid reason), Ok () -> failwith reason
-  | Ok (`Ok resp), _ -> (resp, body_reader resp input)
+  | Ok (`Ok resp), _ ->
+      (resp_status resp, resp_headers resp, body_reader resp input)
 
 (* The status, headers and whole body of the response. *)
-let read_response (resp, next) =
+let read_response (status, headers, next) =
   let body = Buffer.create 1024 in
   let rec loop () =
     match next () with
@@ -655,7 +676,7 @@ let read_response (resp, next) =
     | None -> ()
   in
   loop ();
-  (resp_status resp, resp_headers resp, Buffer.contents body)
+  (status, headers, Buffer.contents body)
 
 let exchange t ~sw ~touch ~uri req source =
   read_response (exchange_head t ~sw ~touch ~uri req source)
@@ -666,60 +687,72 @@ let exchange t ~sw ~touch ~uri req source =
    response while it sends the body: an early answer (a 401 or a 413, say)
    is the result, not a broken pipe. *)
 let send_request t ~sw (r : R.http_request) =
-  let uri = Uri.of_string r.url in
-  let headers =
-    List.filter
-      (fun (k, _) -> String.lowercase_ascii k <> "connection")
-      r.headers
-    @ [ ("Connection", "close") ]
-  in
-  let meth = Http.Method.of_string r.meth in
-  let req =
-    with_target r.url
-    @@
-    match r.body with
-    | Some b ->
-        let headers =
-          framing_headers ~length:(Some (String.length b)) headers
-        in
-        Cohttp.Request.make_for_client
-          ~headers:(Http.Header.of_list headers)
-          ~body_length:(Int64.of_int (String.length b))
-          meth uri
-    | None ->
-        (* Without a body, a Content-Range would also be taken for its
-           length. *)
-        let headers =
-          if
-            List.exists
-              (fun (k, _) -> String.lowercase_ascii k = "content-range")
-              headers
-          then framing_headers ~length:(Some 0) headers
-          else headers
-        in
-        Cohttp.Request.make_for_client
-          ~headers:(Http.Header.of_list headers)
-          ~chunked:false ~body_length:0L meth uri
-  in
-  match r.body with
-  | Some b ->
-      exchange_head t ~sw ~touch:ignore ~uri req (Eio.Flow.string_source b)
-  | None -> (
-      let conn = connect t ~sw uri in
-      Eio.Buf_write.with_flow conn (fun out ->
-          Request_io.write ~flush:true (fun _ -> ()) req out);
-      let ic =
-        { Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int conn; eof = false }
+  match t.transport with
+  | Some tr ->
+      let resp =
+        tr.exchange ~sw r
+          (match r.body with Some b -> String b | None -> Empty)
       in
-      match Response_io.read ic with
-      | `Eof -> failwith "connection closed by peer"
-      | `Invalid reason -> failwith reason
-      | `Ok resp -> (resp, body_reader resp ic))
+      (resp.status, resp.headers, resp.next)
+  | None -> (
+      let uri = Uri.of_string r.url in
+      let headers =
+        List.filter
+          (fun (k, _) -> String.lowercase_ascii k <> "connection")
+          r.headers
+        @ [ ("Connection", "close") ]
+      in
+      let meth = Http.Method.of_string r.meth in
+      let req =
+        with_target r.url
+        @@
+        match r.body with
+        | Some b ->
+            let headers =
+              framing_headers ~length:(Some (String.length b)) headers
+            in
+            Cohttp.Request.make_for_client
+              ~headers:(Http.Header.of_list headers)
+              ~body_length:(Int64.of_int (String.length b))
+              meth uri
+        | None ->
+            (* Without a body, a Content-Range would also be taken for its
+           length. *)
+            let headers =
+              if
+                List.exists
+                  (fun (k, _) -> String.lowercase_ascii k = "content-range")
+                  headers
+              then framing_headers ~length:(Some 0) headers
+              else headers
+            in
+            Cohttp.Request.make_for_client
+              ~headers:(Http.Header.of_list headers)
+              ~chunked:false ~body_length:0L meth uri
+      in
+      match r.body with
+      | Some b ->
+          exchange_head t ~sw ~touch:ignore ~uri req (Eio.Flow.string_source b)
+      | None -> (
+          let conn = connect t ~sw uri in
+          Eio.Buf_write.with_flow conn (fun out ->
+              Request_io.write ~flush:true (fun _ -> ()) req out);
+          let ic =
+            {
+              Eof_io.ic = Eio.Buf_read.of_flow ~max_size:max_int conn;
+              eof = false;
+            }
+          in
+          match Response_io.read ic with
+          | `Eof -> failwith "connection closed by peer"
+          | `Invalid reason -> failwith reason
+          | `Ok resp ->
+              (resp_status resp, resp_headers resp, body_reader resp ic)))
 
 (* The same, with the body as a source. *)
 let call t ~sw r =
-  let resp, next = send_request t ~sw r in
-  (resp, chunks_source next)
+  let status, headers, next = send_request t ~sw r in
+  (status, headers, chunks_source next)
 
 let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
@@ -862,8 +895,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
         let timeout = R.Retry.cut timeout time_left in
         match attempt t ~timeout (fun () -> call t ~sw request) with
         | Error e -> `Outcome (L.Failed (e, R.Retry.transport))
-        | Ok (resp, body) -> (
-            let s = resp_status resp and hs = resp_headers resp in
+        | Ok (s, hs, body) -> (
             if s >= 200 && s < 300 then (
               response ~status:s ~headers:hs ~body:None;
               committed := true;
@@ -972,8 +1004,26 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
       Eio.Switch.run @@ fun sw ->
       guarded (fun () ->
           with_idle t ~idle:timeout (fun touch ->
-              exchange t ~sw ~touch ~uri req
-                (source :> Eio.Flow.source_ty Eio.Resource.t)))
+              let source = (source :> Eio.Flow.source_ty Eio.Resource.t) in
+              match t.transport with
+              | None -> exchange t ~sw ~touch ~uri req source
+              | Some tr ->
+                  let headers =
+                    List.filter
+                      (fun (k, _) -> String.lowercase_ascii k <> "connection")
+                      (with_upload_headers request.headers content_type)
+                  in
+                  let resp =
+                    tr.exchange ~sw { request with headers }
+                      (Source { length; source = touching_source ~touch source })
+                  in
+                  read_response
+                    ( resp.status,
+                      resp.headers,
+                      fun () ->
+                        let chunk = resp.next () in
+                        touch ();
+                        chunk )))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | R.Error e -> Error e
@@ -1058,6 +1108,7 @@ module type S = sig
 
   val make :
     ?authenticator:X509.Authenticator.t ->
+    ?transport:Transport.t ->
     net:_ Eio.Net.t ->
     clock:_ Eio.Time.clock ->
     unit ->

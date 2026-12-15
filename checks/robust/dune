@@ -44,3 +44,32 @@
  (name native_async)
  (modules native_async)
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async jsont async_kernel async_unix core unix))
+
+; native_eio with openapi-eio-httpc's transport: httpc's pool instead of a
+; connection per request with cohttp. It prints how many connections httpc
+; opened on stderr.
+(rule
+ (with-stdout-to
+  native_eio_httpc.real.ml
+  (run
+   sed
+   -e
+   "s/Eio_main.run @@ fun env ->/Eio_main.run @@ fun env -> Eio.Switch.run @@ fun http_sw -> let http = Httpc_eio.create ~sw:http_sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in at_exit (fun () -> Printf.eprintf \"httpc: %d connections opened\\n%!\" (Httpc_eio.opened http));/"
+   -e
+   "s/Openapi_eio.make ~net/Openapi_eio.make ~transport:(Openapi_eio_httpc.transport http) ~net/"
+   %{dep:native_eio.real.ml})))
+
+(rule
+ (with-stdout-to
+  native_eio_httpc.missing.ml
+  (echo
+   "let () = prerr_endline \"native_eio_httpc: built without httpc\"; exit 2\n")))
+
+(executable
+ (name native_eio_httpc)
+ (modules native_eio_httpc)
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner
+  openapi-eio jsont
+  (select native_eio_httpc.ml from
+   (openapi-eio-httpc httpc-eio eio eio_main cstruct logs -> native_eio_httpc.real.ml)
+   (-> native_eio_httpc.missing.ml))))

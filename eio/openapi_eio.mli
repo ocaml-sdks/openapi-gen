@@ -42,10 +42,43 @@
     ]}
     The runner's own log events never contain request headers. *)
 
+(** Another HTTP client than cohttp's, for {!S.make}'s [transport]. By
+    default, the runner sends each attempt on a connection of its own,
+    with cohttp; a transport may keep connections, and share them. *)
+module Transport : sig
+  (** A request's body. *)
+  type body =
+    | Empty
+    | String of string
+    | Source of {
+        length : int option;  (** In bytes, if known: else chunked. *)
+        source : Eio.Flow.source_ty Eio.Resource.t;
+      }
+
+  type response = {
+    status : int;
+    headers : (string * string) list;
+    next : unit -> string option;
+        (** The body's chunks as they come, then [None]. Fails with an
+            exception if the transfer fails. *)
+  }
+
+  type t = {
+    exchange :
+      sw:Eio.Switch.t -> Openapi_runner.http_request -> body -> response;
+        (** [exchange ~sw r body] sends [r], whose own body is ignored, with
+            [body], and returns once the response's head is there. It fails
+            with an exception when no response comes. A response whose body
+            is not read to its end when [sw] ends is aborted. The request's
+            headers carry no framing: the transport adds [Content-Length] or
+            [Transfer-Encoding]. *)
+  }
+end
+
 type t
-(** A connection context: the network and the clock to use, and the TLS
-    configuration. A client ({!S.Client.t}) holds it with the other
-    settings. *)
+(** A connection context: the network and the clock to use, the TLS
+    configuration, and the transport. A client ({!S.Client.t}) holds it
+    with the other settings. *)
 
 type download = {
   status : int;
@@ -286,6 +319,7 @@ module type S = sig
 
   val make :
     ?authenticator:X509.Authenticator.t ->
+    ?transport:Transport.t ->
     net:_ Eio.Net.t ->
     clock:_ Eio.Time.clock ->
     unit ->
@@ -297,7 +331,9 @@ module type S = sig
       seeds the random number generator of mirage-crypto, which TLS needs,
       with [Mirage_crypto_rng_unix.use_default], unless it is seeded
       already. Raises [Invalid_argument] when the system's CA certificates
-      cannot be read. *)
+      cannot be read. [transport] sends the requests instead of cohttp, as
+      [Openapi_eio_httpc.transport] does with httpc's pool of
+      connections. *)
 
   type retry = Openapi_runner.Retry.t = {
     max_retries : int;

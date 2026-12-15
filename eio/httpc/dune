@@ -1,0 +1,7 @@
+; openapi-eio's requests sent by httpc (ocaml-sdks/httpc): a pool of
+; connections instead of one connection per request.
+(library
+ (name openapi_eio_httpc)
+ (public_name openapi-eio-httpc)
+ (optional)
+ (libraries openapi-eio openapi-runtime.runner httpc httpc-eio eio cstruct))
