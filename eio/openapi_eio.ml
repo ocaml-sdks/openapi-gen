@@ -18,7 +18,10 @@ module Transport = struct
     next : unit -> string option;
   }
 
-  type t = { exchange : sw:Eio.Switch.t -> R.http_request -> body -> response }
+  type t = {
+    exchange :
+      sw:Eio.Switch.t -> idempotent:bool -> R.http_request -> body -> response;
+  }
 
   exception Not_sent of string
 end
@@ -695,11 +698,11 @@ let exchange t ~sw ~touch ~uri req source =
    [body_reader]). A body is sent through [exchange_head], which reads the
    response while it sends the body: an early answer (a 401 or a 413, say)
    is the result, not a broken pipe. *)
-let send_request t ~sw (r : R.http_request) =
+let send_request t ~sw ~idempotent (r : R.http_request) =
   match t.transport with
   | Some tr ->
       let resp =
-        tr.exchange ~sw r
+        tr.exchange ~sw ~idempotent r
           (match r.body with Some b -> String b | None -> Empty)
       in
       (resp.status, resp.headers, resp.next)
@@ -759,15 +762,16 @@ let send_request t ~sw (r : R.http_request) =
               (resp_status resp, resp_headers resp, body_reader resp ic)))
 
 (* The same, with the body as a source. *)
-let call t ~sw r =
-  let status, headers, next = send_request t ~sw r in
+let call t ~sw ~idempotent r =
+  let status, headers, next = send_request t ~sw ~idempotent r in
   (status, headers, chunks_source next)
 
 let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
 (* One attempt's exchange: the status, headers and body. *)
-let send_once t ~sw ~timeout (request : R.http_request) =
-  attempt t ~timeout (fun () -> read_response (send_request t ~sw request))
+let send_once t ~sw ~idempotent ~timeout (request : R.http_request) =
+  attempt t ~timeout (fun () ->
+      read_response (send_request t ~sw ~idempotent request))
 
 let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
     ?idempotent ?follow_redirects ?headers ?on_response ?cache
@@ -781,7 +785,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
     ~log ~retry ~rules ~idempotent ~on_retry ?verdict ~follow ~auth ~limiter
     request (fun ~sw ~time_left ~response:_ ~received ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
-      match send_once t ~sw ~timeout request with
+      match send_once t ~sw ~idempotent ~timeout request with
       | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
       | Ok (status, headers, body) -> (
           (* The response to decode: the cache's on a 304 it answers. *)
@@ -811,7 +815,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
     ~limiter request
     (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
-      match send_once t ~sw ~timeout request with
+      match send_once t ~sw ~idempotent ~timeout request with
       | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
       | Ok (status, headers, body) -> (
           response ~status ~headers ~body:(Some body);
@@ -902,7 +906,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
       ~follow:follow_redirects ~auth ~limiter request
       (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
         let timeout = R.Retry.cut timeout time_left in
-        match attempt t ~timeout (fun () -> call t ~sw request) with
+        match attempt t ~timeout (fun () -> call t ~sw ~idempotent request) with
         | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
         | Ok (s, hs, body) -> (
             if s >= 200 && s < 300 then (
@@ -1023,7 +1027,11 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
                       (with_upload_headers request.headers content_type)
                   in
                   let resp =
-                    tr.exchange ~sw { request with headers }
+                    tr.exchange ~sw
+                      ~idempotent:
+                        (Option.value (op : _ R.op).idempotent
+                           ~default:(R.Retry.idempotent_method op.meth))
+                      { request with headers }
                       (Source { length; source = touching_source ~touch source })
                   in
                   read_response

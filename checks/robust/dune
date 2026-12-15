@@ -73,3 +73,23 @@
   (select native_eio_httpc.ml from
    (openapi-eio-httpc httpc-eio eio eio_main cstruct logs -> native_eio_httpc.real.ml)
    (-> native_eio_httpc.missing.ml))))
+
+; native (openapi-lwt) with openapi-lwt-httpc's backend: httpc's pool
+; instead of libcurl's.
+(rule (copy native.ml native_httpc.real.ml))
+
+(rule
+ (with-stdout-to
+  native_httpc.missing.ml
+  (echo
+   "let () = prerr_endline \"native_httpc: built without httpc\"; exit 2\n")))
+
+(executable
+ (name native_httpc)
+ (modules native_httpc)
+ (libraries lwt.unix unix logs
+  ; robust_check needs openapi-lwt's implementation: in the first branch
+  ; only.
+  (select native_httpc.ml from
+   (robust_check openapi-lwt-httpc -> native_httpc.real.ml)
+   (-> native_httpc.missing.ml))))

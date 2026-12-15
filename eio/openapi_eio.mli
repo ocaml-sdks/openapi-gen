@@ -65,9 +65,16 @@ module Transport : sig
 
   type t = {
     exchange :
-      sw:Eio.Switch.t -> Openapi_runner.http_request -> body -> response;
-        (** [exchange ~sw r body] sends [r], whose own body is ignored, with
-            [body], and returns once the response's head is there. It fails
+      sw:Eio.Switch.t ->
+      idempotent:bool ->
+      Openapi_runner.http_request ->
+      body ->
+      response;
+        (** [exchange ~sw ~idempotent r body] sends [r], whose own body is
+            ignored, with [body], and returns once the response's head is
+            there. [idempotent] says whether [r] may be sent twice, as the
+            runner decides ({!Openapi_runner.Retry.prepare}): a transport
+            that keeps connections may send such a request on a new one. It fails
             with an exception when no response comes. A response whose body
             is not read to its end when [sw] ends is aborted. The request's
             headers carry no framing: the transport adds [Content-Length] or

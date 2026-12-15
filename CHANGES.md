@@ -14,7 +14,12 @@
   request unperformed: it is retried whatever its method. openapi-eio's
   transports say so by raising `Transport.Not_sent`, as the httpc
   transport does when httpc did not send a request, or the server
-  refused it.
+  refused it. The transport's `exchange` is told whether the request may
+  be sent twice (`idempotent`): httpc sends one that may not on a
+  connection used a moment ago, or on a new one.
+- The new package openapi-lwt-httpc is openapi-lwt's backend on httpc,
+  with one client for the program. openapi-lwt's backends may raise
+  `Openapi_http.Not_sent`, with the same meaning as openapi-eio's.
 
 ## 0.1.0
 

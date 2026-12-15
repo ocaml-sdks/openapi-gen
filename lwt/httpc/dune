@@ -1,0 +1,8 @@
+; openapi-lwt's requests sent by httpc (ocaml-sdks/httpc): a pool of
+; connections, over HTTP/1.1 or HTTP/2, with ocaml-tls.
+(library
+ (name openapi_lwt_httpc)
+ (public_name openapi-lwt-httpc)
+ (optional)
+ (implements openapi_lwt)
+ (libraries openapi_runtime openapi_runner httpc httpc-lwt lwt lwt.unix unix))
