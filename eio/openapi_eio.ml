@@ -92,7 +92,11 @@ let no_retry = R.Retry.none
 
 (* Exception messages on one line (Eio's span several). *)
 let message e =
-  let s = match e with Failure m -> m | e -> Printexc.to_string e in
+  let s =
+    match e with
+    | Failure m | Transport.Not_sent m -> m
+    | e -> Printexc.to_string e
+  in
   String.concat " "
     (List.filter (( <> ) "")
        (List.map String.trim (String.split_on_char '\n' s)))
