@@ -4,14 +4,17 @@
 (executable
  (name test_loopback)
  (modules test_loopback)
- (libraries openapi-oauth2 openapi-oauth2-loopback unix threads.posix ptime))
+ (libraries listen_check openapi-oauth2 openapi-oauth2-loopback unix threads.posix
+  ptime))
 
 (rule
  (alias runtest)
  (package openapi-oauth2-loopback)
  (action
   (progn
-   (with-stdout-to test_loopback.output (run %{exe:test_loopback.exe}))
+   (with-stdout-to
+    test_loopback.output
+    (run %{exe:test_loopback.exe} %{dep:test_loopback.expected}))
    (diff test_loopback.expected test_loopback.output))))
 
 ; Its files and open_browser, on Unix only: modes, symbolic links, FIFOs,
@@ -26,7 +29,7 @@
   (progn
    (with-stdout-to
     test_loopback_unix.output
-    (run %{exe:test_loopback.exe} unix))
+    (run %{exe:test_loopback.exe} unix %{dep:test_loopback_unix.expected}))
    (diff test_loopback_unix.expected test_loopback_unix.output))))
 
 ; Its SIGPIPE section, on Linux only: it relies on Linux's EPIPE for a
@@ -41,7 +44,10 @@
   (progn
    (with-stdout-to
     test_loopback_sigpipe.output
-    (run %{exe:test_loopback.exe} sigpipe))
+    (run
+     %{exe:test_loopback.exe}
+     sigpipe
+     %{dep:test_loopback_sigpipe.expected}))
    (diff test_loopback_sigpipe.expected test_loopback_sigpipe.output))))
 
 ; The listener above descriptor 1024 (select's FD_SETSIZE): 1100
@@ -53,7 +59,7 @@
 (executable
  (name test_loopback_fds)
  (modules test_loopback_fds)
- (libraries openapi-oauth2 openapi-oauth2-loopback unix threads.posix))
+ (libraries listen_check openapi-oauth2 openapi-oauth2-loopback unix threads.posix))
 
 (rule
  (alias runtest)
@@ -65,5 +71,5 @@
    (with-stdout-to
     test_loopback_fds.output
     (system
-     "n=$(ulimit -Sn); if [ \"$n\" = unlimited ] || [ \"$n\" -ge 2048 ] || ulimit -Sn 2048 2>/dev/null; then exec ./%{dep:test_loopback_fds.exe}; else echo \"test_loopback_fds: SKIPPED: the soft limit of descriptors ($n) cannot be raised to 2048\" >&2; cat %{dep:test_loopback_fds.expected}; fi"))
+     "n=$(ulimit -Sn); if [ \"$n\" = unlimited ] || [ \"$n\" -ge 2048 ] || ulimit -Sn 2048 2>/dev/null; then exec ./%{dep:test_loopback_fds.exe} %{dep:test_loopback_fds.expected}; else echo \"test_loopback_fds: SKIPPED: the soft limit of descriptors ($n) cannot be raised to 2048\" >&2; cat %{dep:test_loopback_fds.expected}; fi"))
    (diff test_loopback_fds.expected test_loopback_fds.output))))

@@ -1,0 +1,6 @@
+; The tests that listen on 127.0.0.1 skip themselves where the system
+; forbids it, as opam's sandbox on macOS does.
+
+(library
+ (name listen_check)
+ (libraries unix))

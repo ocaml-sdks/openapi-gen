@@ -4,22 +4,28 @@
 (library
  (name reuse_server)
  (modules reuse_server)
- (libraries threads.posix unix))
+ (libraries listen_check threads.posix unix))
 
 (test
  (name test_lwt_curl)
  (modules test_lwt_curl)
+ (action
+  (run %{test} %{dep:test_lwt_curl.expected}))
  (package openapi-lwt-curl)
  (libraries reuse_server openapi-lwt openapi-lwt-curl openapi-runtime openapi-runtime.runner jsont lwt lwt.unix))
 
 (test
  (name test_async_curl)
  (modules test_async_curl)
+ (action
+  (run %{test} %{dep:test_async_curl.expected}))
  (package openapi-async)
  (libraries reuse_server openapi-async openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
 
 (test
  (name test_eio_server)
  (modules test_eio_server)
+ (action
+  (run %{test} %{dep:test_eio_server.expected}))
  (package openapi-eio)
  (libraries reuse_server openapi-eio openapi-runtime openapi-runtime.runner jsont eio eio_main))

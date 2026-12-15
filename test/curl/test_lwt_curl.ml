@@ -5,7 +5,7 @@ module R = struct
 end
 
 let ( let* ) = Lwt.bind
-let base_url = Reuse_server.start ()
+let base_url = Reuse_server.start ~expected:Sys.argv.(1) ()
 let auth = R.Token "unused"
 
 module Api (Rules : sig

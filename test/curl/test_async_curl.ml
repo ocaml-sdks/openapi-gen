@@ -7,7 +7,7 @@ end
 open Async_kernel
 
 let ( let* ) d f = Deferred.bind d ~f
-let base_url = Reuse_server.start ()
+let base_url = Reuse_server.start ~expected:Sys.argv.(1) ()
 let auth = R.Token "unused"
 
 module Api (Rules : sig

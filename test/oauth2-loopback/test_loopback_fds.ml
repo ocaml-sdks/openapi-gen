@@ -62,6 +62,7 @@ let result f =
   | exception e -> "raised " ^ Printexc.to_string e
 
 let () =
+  Listen_check.or_skip Sys.argv.(1);
   let null = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
   let held = ref [] in
   (try

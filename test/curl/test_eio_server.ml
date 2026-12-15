@@ -5,7 +5,7 @@ module R = struct
   include Openapi_runner
 end
 
-let base_url = Reuse_server.start ()
+let base_url = Reuse_server.start ~expected:Sys.argv.(1) ()
 
 let n_codec =
   Jsont.Object.(map Fun.id |> mem "n" Jsont.int ~enc:Fun.id |> finish)

@@ -266,8 +266,11 @@ let serve n fd =
   with End_of_file | Sys_error _ | Failure _ -> (
     try Unix.close fd with Unix.Unix_error _ -> ())
 
-(* [start ()] starts the server, on a port of its own: its base URL. *)
-let start () =
+(* [start ~expected ()] starts the server, on a port of its own: its base
+   URL. Where the system forbids listening, the test is skipped, with
+   [expected] as its output ({!Listen_check.or_skip}). *)
+let start ~expected () =
+  Listen_check.or_skip expected;
   (* An answer written after the client gave up must not kill the test.
      Windows has no SIGPIPE: the write fails with an error. *)
   if not Sys.win32 then Sys.set_signal Sys.sigpipe Sys.Signal_ignore;

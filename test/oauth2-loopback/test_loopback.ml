@@ -1244,11 +1244,13 @@ let browser () =
    reset in CLOSE_WAIT, and runs on Linux only; [unix], which
    test_loopback_unix.expected holds, needs files' modes, symbolic links,
    FIFOs and a shell for its fake browser, and does not run on Windows;
-   the rest runs everywhere. *)
+   the rest runs everywhere. The last argument is the part's expected
+   output, which a system that forbids listening gets instead. *)
 let () =
+  Listen_check.or_skip Sys.argv.(Array.length Sys.argv - 1);
   match Sys.argv with
-  | [| _; "sigpipe" |] -> sigpipe ()
-  | [| _; "unix" |] ->
+  | [| _; "sigpipe"; _ |] -> sigpipe ()
+  | [| _; "unix"; _ |] ->
       saved ();
       files ();
       browser ()
