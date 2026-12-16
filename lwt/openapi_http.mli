@@ -33,8 +33,9 @@ val send :
 
     With [decode] ([false] by default), the libcurl backend asks for a
     compressed response and hands over its body decoded, while the headers
-    still describe it encoded ([Content-Encoding], [Content-Length]).
-    Otherwise the body is the bytes as sent. cohttp never asks for
+    still describe it encoded ([Content-Encoding], [Content-Length]); the
+    httpc backend asks for gzip, and drops these two headers from a
+    response it decodes. Otherwise the body is the bytes as sent. cohttp never asks for
     compression; fetch always does, and decodes. [send_stream] does not
     decode. *)
 

@@ -2,8 +2,9 @@
    share one client, whose connections are kept and reused, and multiplex
    HTTP/2. TLS is ocaml-tls, which checks certificates against the system's
    CA certificates. A request that httpc did not send raises Not_sent, so
-   that the runner sends it again whatever its method. httpc asks for no
-   compression, as cohttp. *)
+   that the runner sends it again whatever its method. With [decode], httpc
+   asks for gzip and decompresses the body, whose headers then lose
+   Content-Encoding and Content-Length. *)
 
 exception Not_sent of string
 
@@ -29,11 +30,12 @@ let headers (r : Openapi_runner.http_request) =
 
 (* The response's head, or the failure: [Error] when the request may have
    been performed, [Not_sent] when it was not. *)
-let exchange ?idempotent (r : Openapi_runner.http_request) body =
+let exchange ?idempotent ?(decompress = false) (r : Openapi_runner.http_request)
+    body =
   let* result =
     (* The runner times each attempt itself. *)
-    Httpc_lwt.send (Lazy.force client) ?idempotent ~response_timeout:infinity
-      ~read_timeout:infinity
+    Httpc_lwt.send (Lazy.force client) ?idempotent ~decompress
+      ~response_timeout:infinity ~read_timeout:infinity
       { meth = r.meth; url = r.url; headers = headers r; body }
   in
   match result with
@@ -48,8 +50,8 @@ let exchange ?idempotent (r : Openapi_runner.http_request) body =
 let request_body (r : Openapi_runner.http_request) : Httpc_lwt.body =
   match r.body with None -> Empty | Some s -> String s
 
-let send ?idempotent ?decode:_ (r : Openapi_runner.http_request) =
-  let* head = exchange ?idempotent r (request_body r) in
+let send ?idempotent ?(decode = false) (r : Openapi_runner.http_request) =
+  let* head = exchange ?idempotent ~decompress:decode r (request_body r) in
   match head with
   | Error m -> Lwt.return (Error m)
   | Ok resp -> (

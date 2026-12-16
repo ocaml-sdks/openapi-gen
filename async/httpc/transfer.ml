@@ -3,7 +3,8 @@
    HTTP/2. TLS is ocaml-tls, which checks certificates against the system's
    CA certificates. A request that httpc did not send fails with
    [`Not_sent], so that the runner sends it again whatever its method.
-   httpc asks for no compression, as openapi-lwt-httpc.
+   With [decode], httpc asks for gzip and decompresses the body, whose
+   headers then lose Content-Encoding and Content-Length.
 
    Async cannot cancel a deferred: each transfer runs under
    [Httpc_async.with_interrupt], whose interrupt [abort] determines. It
@@ -55,11 +56,11 @@ let error_message = Httpc.Client.error_to_string
 
 (* The response's head, or the failure: [`Transport] when the request may
    have been performed, [`Not_sent] when it was not. *)
-let exchange t ?idempotent (r : Openapi_runner.http_request) body =
+let exchange t ?idempotent ~decompress (r : Openapi_runner.http_request) body =
   Deferred.map
     (* The runner times each attempt itself. *)
-    (Httpc_async.send (Lazy.force client) ?idempotent ~response_timeout:infinity
-       ~read_timeout:infinity
+    (Httpc_async.send (Lazy.force client) ?idempotent ~decompress
+       ~response_timeout:infinity ~read_timeout:infinity
        { meth = r.meth; url = r.url; headers = headers r; body })
     ~f:(function
       | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
@@ -91,7 +92,7 @@ let rec pump t ~on_data body =
             | `Ok () -> pump t ~on_data body
             | `Aborted -> return (Error (`Transport aborted_message))))
 
-let start ?upload ?idempotent ?decode:_ ~on_head ~on_data ~on_done
+let start ?upload ?idempotent ?(decode = false) ~on_head ~on_data ~on_done
     (r : Openapi_runner.http_request) =
   let t = { interrupt = Ivar.create (); body = None } in
   let body : Httpc_async.body =
@@ -105,7 +106,8 @@ let start ?upload ?idempotent ?decode:_ ~on_head ~on_data ~on_done
   let transfer () =
     Deferred.map
       (Monitor.try_with ~extract_exn:true (fun () ->
-           Deferred.bind (exchange t ?idempotent r body) ~f:(function
+           Deferred.bind (exchange t ?idempotent ~decompress:decode r body)
+             ~f:(function
              | Error f -> return (Error f)
              | Ok resp ->
                  on_head (resp.status, resp.headers);
