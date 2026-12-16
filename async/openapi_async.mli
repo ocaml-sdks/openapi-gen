@@ -2,7 +2,9 @@
 
     A {b runner} sends the operations of a generated library and decodes
     their responses. This one returns Async deferreds, and runs natively.
-    By default, it sends requests with libcurl. The transfers of the whole
+    It sends requests through the backend that the program links, a dune
+    implementation of this virtual library. With [openapi-async-curl], it
+    uses libcurl. The transfers of the whole
     program share a pool of connections, so connections are reused, and
     concurrent requests to the same host share one HTTP/2 connection. A
     request that must not be sent twice, and an upload, get a connection
@@ -15,8 +17,7 @@
     responses, which it decodes; [exchange] and [download] give the body
     as sent.
 
-    A program that links [openapi-async-httpc] sends its requests with
-    httpc instead. The requests of the whole program share one httpc
+    With [openapi-async-httpc], it sends its requests with httpc. The requests of the whole program share one httpc
     client, whose connections are kept and reused, over HTTP/1.1 or
     HTTP/2. A request that must not be sent twice goes on an HTTP/1.1
     connection only if that connection was used a moment ago, or else on

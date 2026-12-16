@@ -40,7 +40,7 @@ opam pin add -n git+https://github.com/ocaml-sdks/openapi-gen.git
 opam install openapi-gen openapi-lwt-curl
 ```
 
-The libcurl backends, `openapi-lwt-curl` and `openapi-async`, build
+The libcurl backends, `openapi-lwt-curl` and `openapi-async-curl`, build
 against the system's libcurl. On Debian and Ubuntu, install its OpenSSL
 flavour, `libcurl4-openssl-dev`. opam's `conf-libcurl` asks for the
 GnuTLS flavour, `libcurl4-gnutls-dev`, instead. With
@@ -119,7 +119,8 @@ Anthropic are built that way.
 | `openapi-lwt-cohttp` | Native backend of `openapi-lwt`, with cohttp. With OpenSSL 4, it needs ssl 0.8.1 or later |
 | `openapi-lwt-js` | Backend of `openapi-lwt` with `fetch`, for js_of_ocaml and wasm_of_ocaml 6.4.0 or later |
 | `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs. It uses cohttp's HTTP/1.1 codec and TLS from tls-eio |
-| `openapi-async` | `Openapi_async`, the runner for Async, with libcurl |
+| `openapi-async` | `Openapi_async`, the runner for Async. It is a dune virtual library, so link a backend |
+| `openapi-async-curl` | Backend of `openapi-async`, with libcurl. It reuses connections and speaks HTTP/2 |
 | `openapi-oauth2` | `Openapi_oauth2`, OAuth 2.0 tokens that act for a user or for the program, with any runner |
 | `openapi-oauth2-loopback` | Native programs on the user's machine: the browser's redirect on `127.0.0.1`, and tokens saved to files |
 | `openapi-jwt` | RS256 signatures for the JSON Web Tokens of `openapi-oauth2`, natively |

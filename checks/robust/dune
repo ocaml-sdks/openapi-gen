@@ -44,7 +44,7 @@
 (executable
  (name native_async)
  (modules native_async)
- (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async jsont async_kernel async_unix core unix))
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async openapi-async-curl jsont async_kernel async_unix core unix))
 
 ; native_eio with openapi-eio-httpc's transport: httpc's pool instead of a
 ; connection per request with cohttp. It prints how many connections httpc

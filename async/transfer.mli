@@ -1,7 +1,7 @@
 (** How {!Openapi_async} sends a request and receives its response. This
     virtual module has two implementations: libcurl, in
-    [openapi-async.curl], the default, and httpc, in [openapi-async-httpc].
-    A program that links [openapi-async-httpc] gets httpc's.
+    [openapi-async-curl], and httpc, in [openapi-async-httpc]. A program
+    links one of them.
 
     The runner calls these functions from Async, and the callbacks run in
     Async. It times the transfers itself, and stops them with {!abort}. *)

@@ -10,7 +10,8 @@ library:
   uses cohttp, and `openapi-lwt-js` uses `fetch`, for programs compiled
   with js_of_ocaml or wasm_of_ocaml.
 - `Openapi_eio`, package `openapi-eio`, for Eio.
-- `Openapi_async`, package `openapi-async`, for Async. It uses libcurl.
+- `Openapi_async`, package `openapi-async`, for Async. It needs a
+  backend too: `openapi-async-curl` uses libcurl.
 
 The examples use the bindings of the small API of [the generator's
 guide](generator.md), library `notes_api`, and Lwt. The last sections
@@ -451,9 +452,9 @@ let quiet_tls () =
 
 How connections are reused depends on the backend:
 
-- The libcurl backends, `openapi-lwt-curl` and `openapi-async`, share a
-  pool of connections within a program, and send concurrent requests to
-  the same host over one HTTP/2 connection. A request that must not be
+- The libcurl backends, `openapi-lwt-curl` and `openapi-async-curl`,
+  share a pool of connections within a program, and send concurrent
+  requests to the same host over one HTTP/2 connection. A request that must not be
   sent twice, and a streamed upload, get a connection of their own.
 - The cohttp and Eio backends open a connection for each request.
 - `fetch` manages its own connections. In a browser, it hides redirects,

@@ -19,8 +19,8 @@
  (modules test_async_curl)
  (action
   (run %{test} %{dep:test_async_curl.expected}))
- (package openapi-async)
- (libraries reuse_server openapi-async openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
+ (package openapi-async-curl)
+ (libraries reuse_server openapi-async openapi-async-curl openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
 
 (test
  (name test_eio_server)

@@ -3,7 +3,7 @@ opam-version: "2.0"
 synopsis:
   "openapi-async's requests sent by httpc, with a pool of connections"
 description:
-  "A backend for openapi-async: its requests go through httpc (ocaml-sdks/httpc), whose connections are kept, reused and shared, over HTTP/1.1 or HTTP/2, with ocaml-tls, instead of libcurl."
+  "A backend for openapi-async: its requests go through httpc (ocaml-sdks/httpc), whose connections are kept, reused and shared, over HTTP/1.1 or HTTP/2, with ocaml-tls."
 maintainer: ["Jérôme Vouillon <jerome.vouillon@gmail.com>"]
 authors: ["Jérôme Vouillon"]
 license: "ISC"

@@ -30,14 +30,17 @@
 - The new package openapi-lwt-httpc is openapi-lwt's backend on httpc,
   with one client for the program. openapi-lwt's backends may raise
   `Openapi_http.Not_sent`, with the same meaning as openapi-eio's.
-- openapi-async's transfer is now a dune virtual module, `Transfer`,
-  whose default implementation is libcurl's, in `openapi-async.curl`.
-  Code that uses openapi-async does not change. A transfer may report
+- openapi-async is now a dune virtual library, whose transfer,
+  `Transfer`, comes from the backend that the program links, as with
+  openapi-lwt. libcurl's moves to the new package openapi-async-curl, so
+  that openapi-async no longer depends on libcurl: a program that uses
+  openapi-async must now link openapi-async-curl, or another backend.
+  Libraries, such as the SDKs, need not change. A transfer may report
   that a request was not sent, which is then retried whatever its
   method, as with openapi-eio's transports.
 - The new package openapi-async-httpc is openapi-async's backend on
   httpc, with one client for the program: a program that links it sends
-  its requests with httpc instead of libcurl. A request that httpc did
+  its requests with httpc. A request that httpc did
   not send is retried whatever its method.
 
 ## 0.1.0
