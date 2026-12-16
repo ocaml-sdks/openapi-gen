@@ -6,7 +6,7 @@ let chunks (source : Eio.Flow.source_ty Eio.Resource.t) =
     | n -> Some (Cstruct.to_string ~len:n buf)
     | exception End_of_file -> None
 
-let exchange http ~sw ~idempotent (r : Openapi_runner.http_request)
+let exchange http ~sw ~idempotent ~decode (r : Openapi_runner.http_request)
     (body : Openapi_eio.Transport.body) : Openapi_eio.Transport.response =
   let body : Httpc_eio.body =
     match body with
@@ -17,8 +17,8 @@ let exchange http ~sw ~idempotent (r : Openapi_runner.http_request)
   in
   match
     (* The runner times each attempt itself. *)
-    Httpc_eio.send http ~idempotent ~response_timeout:infinity
-      ~read_timeout:infinity
+    Httpc_eio.send http ~idempotent ~decompress:decode
+      ~response_timeout:infinity ~read_timeout:infinity
       { meth = r.meth; url = r.url; headers = r.headers; body }
   with
   | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->

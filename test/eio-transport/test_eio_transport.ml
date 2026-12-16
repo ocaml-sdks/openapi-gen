@@ -17,7 +17,7 @@ let ok_jsont =
 (* A transport whose attempts go as [script] says, then succeed. *)
 let fake script =
   let attempts = ref 0 in
-  let exchange ~sw:_ ~idempotent:_ (_ : R.http_request) _ =
+  let exchange ~sw:_ ~idempotent:_ ~decode:_ (_ : R.http_request) _ =
     incr attempts;
     match List.nth_opt script (!attempts - 1) with
     | Some `Not_sent -> raise (Openapi_eio.Transport.Not_sent "refused")

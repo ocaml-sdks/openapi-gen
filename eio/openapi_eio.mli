@@ -67,14 +67,19 @@ module Transport : sig
     exchange :
       sw:Eio.Switch.t ->
       idempotent:bool ->
+      decode:bool ->
       Openapi_runner.http_request ->
       body ->
       response;
-        (** [exchange ~sw ~idempotent r body] sends [r], whose own body is
-            ignored, with [body], and returns once the response's head is
-            there. [idempotent] says whether [r] may be sent twice, as the
-            runner decides ({!Openapi_runner.Retry.prepare}): a transport
-            that keeps connections may send such a request on a new one. It fails
+        (** [exchange ~sw ~idempotent ~decode r body] sends [r], whose own
+            body is ignored, with [body], and returns once the response's
+            head is there. [idempotent] says whether [r] may be sent twice,
+            as the runner decides ({!Openapi_runner.Retry.prepare}): a
+            transport that keeps connections may send such a request on a
+            new one. With [decode], the runner decodes the response itself
+            ([run]): the transport may ask for a compressed response, and
+            then gives its body decompressed, with headers that no longer
+            describe the compression. It fails
             with an exception when no response comes. A response whose body
             is not read to its end when [sw] ends is aborted. The request's
             headers carry no framing: the transport adds [Content-Length] or
