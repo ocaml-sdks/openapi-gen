@@ -418,8 +418,12 @@ module Tagged : sig
       {!tag_jsont} or {!opt_tag_jsont} encodes. *)
 
   val protect : (unit -> 'a) -> 'a
-  (** [protect f] runs [f], and drops the tags it recorded when it returns
-      or raises, so that a failed decode or encode leaves none behind. *)
+  (** [protect f] runs [f], a decode or an encode, and drops the tags it
+      recorded when it returns or raises, so that a failed decode or
+      encode leaves none behind. Generated codecs are built when first
+      used: when [f] raises [Lazy.Undefined] because another domain or
+      thread is building one of them, [protect] runs [f] again once that
+      build is over. *)
 end
 
 (** {1 Lenient decoding} *)

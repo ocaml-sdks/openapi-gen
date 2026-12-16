@@ -13,4 +13,5 @@ let get k =
 type lock = unit
 
 let lock () = ()
+let cpu_relax () = ()
 let locked () f = f ()

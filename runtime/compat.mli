@@ -19,3 +19,7 @@ type lock
 
 val lock : unit -> lock
 val locked : lock -> (unit -> 'a) -> 'a
+
+(* A hint to the processor that the program waits for another domain:
+   [Domain.cpu_relax] on OCaml 5, nothing on OCaml 4.14. *)
+val cpu_relax : unit -> unit

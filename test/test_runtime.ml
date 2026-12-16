@@ -1313,6 +1313,63 @@ let cache () =
        (R.poll_interval [ ("x-poll-interval", "soon") ]))
     (Option.fold ~none:"-" ~some:string_of_float (R.poll_interval []))
 
+(* Codecs built at first use, as generated codecs are: a chain of lazy
+   codecs, each built when the decoder reaches it, decoded for the first
+   time by two domains at once. Without a retry, a domain that reaches a
+   codec while the other builds it gets [Lazy.Undefined]. *)
+type chain = { next : chain option }
+
+let chain_codec () =
+  let rec chain i =
+    if i = 0 then
+      Jsont.rec'
+        (lazy
+          (Jsont.map
+             ~dec:(fun _ -> { next = None })
+             ~enc:(fun _ -> None)
+             (Jsont.null None)))
+    else
+      let next = chain (i - 1) in
+      Jsont.rec'
+        (lazy
+          (Jsont.Object.map ~kind:"Chain" (fun next -> { next })
+          |> Jsont.Object.mem "next" (Jsont.option next)
+               ~enc:(fun r -> r.next)
+               ~dec_absent:None
+          |> Jsont.Object.finish))
+  in
+  chain 100
+
+let chain_json =
+  String.concat "" (List.init 100 (fun _ -> {|{"next": |}))
+  ^ "null" ^ String.make 100 '}'
+
+let decode_twice c =
+  let d = Domain.spawn (fun () -> R.decode_json c chain_json) in
+  let r = R.decode_json c chain_json in
+  [ r; Domain.join d ]
+[@@if ocaml_version >= (5, 0, 0)]
+
+let decode_twice c = [ R.decode_json c chain_json; R.decode_json c chain_json ]
+[@@if ocaml_version < (5, 0, 0)]
+
+let first_use () =
+  print_endline "== Codecs built at first use";
+  let failures = ref 0 in
+  for _ = 1 to 300 do
+    List.iter
+      (function Ok _ -> () | Error _ -> incr failures)
+      (try decode_twice (chain_codec ())
+       with Lazy.Undefined -> [ Error "Lazy.Undefined" ])
+  done;
+  Printf.printf "  two domains, 300 new codecs: %d failures\n" !failures;
+  (* A codec whose build needs itself: no other build to wait for. *)
+  let rec itself = lazy (Lazy.force itself) in
+  match R.decode_json (Jsont.rec' itself) "1" with
+  | _ -> print_endline "  a codec whose build needs itself: decoded?!"
+  | exception Lazy.Undefined ->
+      print_endline "  a codec whose build needs itself: Lazy.Undefined"
+
 (* 1000 reservations from 4 domains at once. OCaml 4.14 has one domain:
    the same reservations, one after the other. *)
 let reserve_from_domains t s =
@@ -2423,6 +2480,7 @@ let () =
   poll_loop ();
   credentials ();
   cache ();
+  first_use ();
   pacing ();
   pacing_by_operation ();
   errors ();
