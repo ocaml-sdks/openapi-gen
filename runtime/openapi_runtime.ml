@@ -36,15 +36,38 @@ module Tagged = struct
   let push s = Stack.push s (Compat.get tags)
   let pop () = Option.value ~default:"" (Stack.pop_opt (Compat.get tags))
 
+  (* A generated codec is built the first time it is used: a [Jsont.rec']
+     of a lazy value, as are jsont's own [Jsont.json] and graphql-gen's
+     codecs. When another domain or thread is building the same codec,
+     [Lazy.force] raises [Lazy.Undefined]. Decoding and encoding have no
+     effects, so [f] runs again until that build is over: a thread may
+     have to wait for the next tick of the runtime, when the one building
+     the codec runs again. A codec whose build needs itself raises
+     [Lazy.Undefined] however long it waits: after a second of processor
+     time, the exception goes up. *)
   let protect f =
     let st = Compat.get tags in
     let depth = Stack.length st in
-    Fun.protect
-      ~finally:(fun () ->
-        while Stack.length st > depth do
-          ignore (Stack.pop_opt st)
-        done)
-      f
+    let once () =
+      Fun.protect
+        ~finally:(fun () ->
+          while Stack.length st > depth do
+            ignore (Stack.pop_opt st)
+          done)
+        f
+    in
+    let rec again since =
+      match once () with
+      | v -> v
+      | exception Lazy.Undefined when Sys.time () -. since < 1. ->
+          Compat.cpu_relax ();
+          again since
+    in
+    match once () with
+    | v -> v
+    | exception Lazy.Undefined ->
+        Compat.cpu_relax ();
+        again (Sys.time ())
 
   let tag_jsont _t =
     Jsont.map ~kind:"tag"

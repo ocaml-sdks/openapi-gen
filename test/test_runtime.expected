@@ -451,6 +451,9 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   no cache: 2 headers sent, 304, hit false
   add_headers: X-A: 1; accept: application/vnd.github.raw
   poll_interval: 60., -, -
+== Codecs built at first use
+  two domains, 300 new codecs: 0 failures
+  a codec whose build needs itself: Lazy.Undefined
 == Pacing
   waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
   4 domains, 1000 reservations: distinct true, last 999

@@ -6,6 +6,7 @@ let get = Domain.DLS.get
 type lock = Mutex.t
 
 let lock = Mutex.create
+let cpu_relax = Domain.cpu_relax
 
 let locked m f =
   Mutex.lock m;

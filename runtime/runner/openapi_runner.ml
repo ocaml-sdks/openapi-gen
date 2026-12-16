@@ -335,7 +335,9 @@ let status_error ~status body =
     | _ -> None
   in
   let str = function Some (Jsont.String (s, _)) -> Some s | _ -> None in
-  match Jsont_bytesrw.decode_string Jsont.json body with
+  match
+    Tagged.protect (fun () -> Jsont_bytesrw.decode_string Jsont.json body)
+  with
   | Error _ -> None
   | Ok j -> (
       let top =
@@ -916,7 +918,9 @@ module Retry = struct
       | Some (_, Jsont.String (s, _)) -> Some s
       | _ -> None
     in
-    match Jsont_bytesrw.decode_string Jsont.json body with
+    match
+      Tagged.protect (fun () -> Jsont_bytesrw.decode_string Jsont.json body)
+    with
     | Ok (Jsont.Object (mems, _)) -> (
         match Jsont.Json.find_mem "errors" mems with
         | Some (_, Jsont.Array (errors, _)) ->
@@ -950,7 +954,9 @@ module Retry = struct
     let num k j =
       match mem k j with Some (Jsont.Number (n, _)) -> Some n | _ -> None
     in
-    match Jsont_bytesrw.decode_string Jsont.json body with
+    match
+      Tagged.protect (fun () -> Jsont_bytesrw.decode_string Jsont.json body)
+    with
     | Ok j -> (
         let cost = Option.bind (mem "extensions" j) (mem "cost") in
         let throttle = Option.bind cost (mem "throttleStatus") in
