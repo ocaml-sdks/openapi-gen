@@ -2,18 +2,31 @@
 
     A {b runner} sends the operations of a generated library and decodes
     their responses. This one returns Async deferreds, and runs natively.
-    It sends requests with libcurl. The transfers of the whole program
-    share a pool of connections, so connections are reused, and concurrent
-    requests to the same host share one HTTP/2 connection. A request that
-    must not be sent twice, and an upload, get a connection of their own.
-    A transfer that is cancelled or times out closes its connection at
-    once. libcurl checks the
-    certificate chain, against the system's CA certificates, and the host
-    name. It goes through the proxies that libcurl's environment variables
-    name, such as [https_proxy] and [no_proxy]. For the operations whose
-    result it decodes ([run], [fold_pages], [all]), it asks for compressed
+    By default, it sends requests with libcurl. The transfers of the whole
+    program share a pool of connections, so connections are reused, and
+    concurrent requests to the same host share one HTTP/2 connection. A
+    request that must not be sent twice, and an upload, get a connection
+    of their own. A transfer that is cancelled or times out closes its
+    connection at once. libcurl checks the certificate chain, against the
+    system's CA certificates, and the host name. It goes through the
+    proxies that libcurl's environment variables name, such as
+    [https_proxy] and [no_proxy]. For the operations whose result it
+    decodes ([run], [fold_pages], [all]), it asks for compressed
     responses, which it decodes; [exchange] and [download] give the body
     as sent.
+
+    A program that links [openapi-async-httpc] sends its requests with
+    httpc instead. The requests of the whole program share one httpc
+    client, whose connections are kept and reused, over HTTP/1.1 or
+    HTTP/2. A request that must not be sent twice goes on an HTTP/1.1
+    connection only if that connection was used a moment ago, or else on
+    a new one. A transfer that is cancelled or times out closes its
+    HTTP/1.1 connection, or resets its HTTP/2 stream. TLS is ocaml-tls,
+    which checks the certificate against the system's CA certificates.
+    httpc goes through no proxy, and asks for no compression. A request
+    that httpc did not send, or that the server refused without
+    processing it, is sent again whatever its method
+    ({!Openapi_runner.Retry.not_sent}).
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use it.

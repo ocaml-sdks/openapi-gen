@@ -1,7 +1,8 @@
 ; Retries, Retry-After, timeouts and streamed bodies of the runners against
 ; a local fault-injection server (fault_server.py): openapi-lwt with curl,
-; cohttp and fetch (node), openapi-eio and openapi-async. Each prints one
-; line per case; the outcomes must be the same for all.
+; cohttp and fetch (node), openapi-eio and openapi-async, and each with
+; httpc. Each prints one line per case; the outcomes must be the same for
+; all.
 (library
  (name robust_check_headers)
  (modules check_headers)
@@ -93,3 +94,22 @@
   (select native_httpc.ml from
    (robust_check openapi-lwt-httpc -> native_httpc.real.ml)
    (-> native_httpc.missing.ml))))
+
+; native_async with openapi-async-httpc's transfer: httpc's pool instead of
+; libcurl's. Linking openapi-async-httpc is all it takes.
+(rule (copy native_async.ml native_async_httpc.real.ml))
+
+(rule
+ (with-stdout-to
+  native_async_httpc.missing.ml
+  (echo
+   "let () = prerr_endline \"native_async_httpc: built without httpc\"; exit 2\n")))
+
+(executable
+ (name native_async_httpc)
+ (modules native_async_httpc)
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner
+  openapi-async jsont async_kernel async_unix core unix
+  (select native_async_httpc.ml from
+   (openapi-async-httpc -> native_async_httpc.real.ml)
+   (-> native_async_httpc.missing.ml))))

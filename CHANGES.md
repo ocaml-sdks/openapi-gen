@@ -35,6 +35,10 @@
   Code that uses openapi-async does not change. A transfer may report
   that a request was not sent, which is then retried whatever its
   method, as with openapi-eio's transports.
+- The new package openapi-async-httpc is openapi-async's backend on
+  httpc, with one client for the program: a program that links it sends
+  its requests with httpc instead of libcurl. A request that httpc did
+  not send is retried whatever its method.
 
 ## 0.1.0
 

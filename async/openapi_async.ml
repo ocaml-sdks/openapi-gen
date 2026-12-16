@@ -22,7 +22,7 @@ let no_retry = R.Retry.none
 let sleep s = Clock_ns.after (Core.Time_ns.Span.of_sec s)
 let now = Unix.gettimeofday
 
-(* The transfers: Transfer, a virtual module; libcurl's by default. *)
+(* The transfers: libcurl's or httpc's (Transfer, a virtual module). *)
 type transfer = {
   head : (int * (string * string) list, Transfer.failure) result Ivar.t;
   chunks : string Pipe.Reader.t;

@@ -1,0 +1,72 @@
+GET                                                a new connection
+GET                                                a reused connection
+GET, with_idempotent false                         a reused connection
+POST                                               a reused connection
+PATCH                                              a reused connection
+PUT                                                a reused connection
+DELETE                                             a reused connection
+POST, with_idempotent true                         a reused connection
+POST, an idempotent operation                      a reused connection
+POST, with_idempotent false (on an idempotent op)  a reused connection
+POST, an idempotency key (Stripe's rules)          a reused connection
+POST, every method retried (Cloudflare's rules)    a reused connection
+PUT, streamed body                                 a reused connection
+run, no base URL                                   Invalid_argument, in the deferred
+upload, no base URL                                Invalid_argument, in the deferred
+GET                                                a reused connection
+all, A, B, end                                     -, A, B
+all, A, B, A                                       pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+items, A, B, end                                   -, A, B
+items, A, B, A                                     pages: the request for the next page, /pages/cycle?cursor=A, was already sent
+fold_pages_until, -, A, B, stop before A           -, A, B
+fold_pages_until, stop after -                     -
+bodies in the log:
+  request GET: -
+  response 200: {"data":["-"],"next":"A"}
+  request POST: name=x%20y
+  response 200: {"data":["-"],"next":"A"}
+poll, done at the third request                    done at request 3
+poll, a deadline (0.2 s, delays of 10 s)           Poll_timeout /jobs/async/never, after the deadline: true
+poll of a derived client, done-2                   done at request 2
+poll, an answer in hand, done                      0 requests
+poll, an answer in hand, then done-2               done at request 2
+poll, a request past the deadline (2 s, 0.3 s)     Poll_timeout /jobs/async/slow
+poll, retries and a deadline (2 s, 0.3 s)          Poll_timeout, no retry after it: true
+stream, events up to [DONE]                        items 1 2, sum 3, stopped true
+stream, a whole answer (~whole)                    items none, sum 42, stopped false
+stream, events, with ~whole                        items 1 2, sum 3, stopped true
+stream, JSON Lines                                 items 1 2 3, sum 6
+stream, data that does not decode                  Unexpected, status 200
+stream, a 404                                      Status 404
+stream, on_item fails                              Failure on_item
+stream_with ~deadline, during the body             Deadline, no item after it, the connection closed
+stream_with ~deadline, on_item waiting             Deadline, no item after it, the connection closed
+stream_with ~deadline, before the headers          Deadline, requests: 1
+download ~deadline, its body                       Deadline
+stream_with ~deadline, ended in time               items 1 2, sum 3, stopped true
+stream of a derived client                         items 1 2, sum 3, stopped true
+with_stream, read to the end                       items 1 2, then None again, stopped true
+with_stream, a whole answer (~whole)               no item, result 42
+with_stream, result before the end                 Invalid_argument
+with_stream, stopping early                        stopped after two items, the connection closed
+with_stream, a failure after the first item        item 1, then Unexpected, then Unexpected
+with_stream ~deadline, during the body             Deadline
+with_stream, fails before the first item           Unexpected, requests: 1
+  with a verdict that retries it                   items 1 2, then None again, stopped true, requests: 3
+with_stream, a 503 to a POST                       Status 503, requests: 1
+  with a verdict that retries it                   items 1 2, then None again, stopped true, requests: 2
+with_stream, fails after the first item            Unexpected, requests: 1
+stream_with, fails before the first item, retried  sum 3, requests: 2
+run, a 503 to a GET, a verdict that fails it       Status 503, requests: 1
+with_stream, f done while next waits               returned, the waiting next gave None, the connection closed
+with_stream ~timeout:0.3, 0.6 s between two items  items 1 2
+  with ~count_pauses:true                          Transport
+  with ~count_pauses:true, without pauses          items 1 2, then None again, stopped true
+  with ~count_pauses:true, 0.5 s of items read as they come items 1 2 3 4 5
+stream_with ~timeout:0.3 ~count_pauses:true, an on_item of 0.6 s Transport
+stream_with ~timeout:0.3, an on_item of 0.6 s      sum 3
+with_stream ~timeout:0.3 ~whole, a body held 1 s   Transport
+with_stream ~deadline, before the first item       Deadline, requests: 1
+with_stream ~timeout, before the first item        Transport, requests: 1
+  with a verdict that retries it                   Transport, requests: 3
+with_stream of a derived client                    items 1 2, then None again, stopped true

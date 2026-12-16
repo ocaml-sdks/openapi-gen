@@ -1,5 +1,6 @@
 ; Run OpenAPI operations with Async. Transfer, which sends the requests, is
-; a virtual module: libcurl (curl/, openapi-async.curl) by default.
+; a virtual module: libcurl (curl/, openapi-async.curl) by default, or
+; httpc (httpc/, openapi-async-httpc).
 
 ; (cohttp-async is not used: its TLS goes through async_ssl, which does not
 ; build with OpenSSL 4.)

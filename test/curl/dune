@@ -29,3 +29,18 @@
   (run %{test} %{dep:test_eio_server.expected}))
  (package openapi-eio)
  (libraries reuse_server openapi-eio openapi-runtime openapi-runtime.runner jsont eio eio_main))
+
+; test_async_curl, with openapi-async-httpc's transfer: httpc's pool
+; instead of libcurl's. Only the reuse differs: httpc sends a request that
+; may not be sent twice on a connection used a moment ago. Built only with
+; httpc.
+(rule (copy test_async_curl.ml test_async_httpc.ml))
+
+(test
+ (name test_async_httpc)
+ (modules test_async_httpc)
+ (build_if %{lib-available:openapi-async-httpc})
+ (action
+  (run %{test} %{dep:test_async_httpc.expected}))
+ (package openapi-async-httpc)
+ (libraries reuse_server openapi-async openapi-async-httpc openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
