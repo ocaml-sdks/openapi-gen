@@ -1,0 +1,7 @@
+; openapi-async's retries over a fake transfer (fake/): a request that the
+; transfer says was not sent is retried whatever its method.
+(test
+ (name test_async_transfer)
+ (package openapi-async)
+ (libraries fake_transfer openapi-async openapi-runtime openapi-runtime.runner
+  async_kernel async_unix core))

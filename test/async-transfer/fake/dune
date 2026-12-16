@@ -1,0 +1,8 @@
+; An implementation of openapi-async's Transfer that sends nothing: each
+; request fails as its path says (see transfer.ml).
+(library
+ (name fake_transfer)
+ ; Left out of a build without openapi-async, such as -p openapi-runtime.
+ (optional)
+ (implements openapi-async)
+ (libraries openapi_runner async_kernel))

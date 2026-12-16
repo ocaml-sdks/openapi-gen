@@ -1,14 +1,14 @@
-; Run OpenAPI operations with Async: libcurl, one multi handle driven by a
-; worker thread; the transfer is shared with openapi-lwt-curl.
-(copy_files# ../curl/openapi_curl.ml)
+; Run OpenAPI operations with Async. Transfer, which sends the requests, is
+; a virtual module: libcurl (curl/, openapi-async.curl) by default.
 
 ; (cohttp-async is not used: its TLS goes through async_ssl, which does not
 ; build with OpenSSL 4.)
 (library
  (name openapi_async)
  (public_name openapi-async)
- (private_modules openapi_curl)
- (libraries openapi_runtime openapi_runner async_kernel async_unix core curl threads.posix unix))
+ (virtual_modules transfer)
+ (default_implementation openapi-async.curl)
+ (libraries openapi_runtime openapi_runner async_kernel async_unix core unix))
 
 (documentation
  (package openapi-async)
