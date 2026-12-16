@@ -16,7 +16,9 @@ let exchange http ~sw ~idempotent (r : Openapi_runner.http_request)
         Stream { length = Option.map Int64.of_int length; next = chunks source }
   in
   match
-    Httpc_eio.send http ~idempotent
+    (* The runner times each attempt itself. *)
+    Httpc_eio.send http ~idempotent ~response_timeout:infinity
+      ~read_timeout:infinity
       { meth = r.meth; url = r.url; headers = r.headers; body }
   with
   | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->

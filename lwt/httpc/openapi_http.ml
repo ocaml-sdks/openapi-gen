@@ -31,7 +31,9 @@ let headers (r : Openapi_runner.http_request) =
    been performed, [Not_sent] when it was not. *)
 let exchange ?idempotent (r : Openapi_runner.http_request) body =
   let* result =
-    Httpc_lwt.send (Lazy.force client) ?idempotent
+    (* The runner times each attempt itself. *)
+    Httpc_lwt.send (Lazy.force client) ?idempotent ~response_timeout:infinity
+      ~read_timeout:infinity
       { meth = r.meth; url = r.url; headers = headers r; body }
   in
   match result with
