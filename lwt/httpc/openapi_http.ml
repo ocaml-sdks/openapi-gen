@@ -35,7 +35,8 @@ let exchange ?idempotent (r : Openapi_runner.http_request) body =
       { meth = r.meth; url = r.url; headers = headers r; body }
   in
   match result with
-  | Error ({ reason = `Url _; _ } as e) ->
+  | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
+      (* Sending it again would fail the same way. *)
       Lwt.return (Error (Httpc.Client.error_to_string e))
   | Error e when not e.sent ->
       Lwt.fail (Not_sent (Httpc.Client.error_to_string e))

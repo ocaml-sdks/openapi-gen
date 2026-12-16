@@ -19,7 +19,8 @@ let exchange http ~sw ~idempotent (r : Openapi_runner.http_request)
     Httpc_eio.send http ~idempotent
       { meth = r.meth; url = r.url; headers = r.headers; body }
   with
-  | Error ({ reason = `Url _; _ } as e) ->
+  | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
+      (* Sending it again would fail the same way. *)
       failwith (Httpc.Client.error_to_string e)
   | Error e when not e.sent ->
       (* Not performed: retried whatever the method. *)
