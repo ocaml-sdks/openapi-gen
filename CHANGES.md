@@ -1,5 +1,12 @@
 ## Unreleased
 
+- A generated codec is built when it is first used, not when its module
+  is initialised, so that in JavaScript and WebAssembly the codecs that
+  a program does not use are left out. A codec is now a `Jsont.rec'`,
+  which `Jsont.Object.Case.map` does not take: code that builds a union
+  from a generated codec must take the object codec under it. The
+  codecs are lazy values: two domains or threads that first use the
+  same codec at the same time can see `Lazy.Undefined`.
 - The runners' `fold_pages_until` folds over pages as `fold_pages` does,
   but its function returns `` `Continue acc `` to ask for the next page
   or `` `Stop acc `` to end the fold. It is part of `PAGES`, so an SDK
