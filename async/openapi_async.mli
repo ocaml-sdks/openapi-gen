@@ -24,7 +24,8 @@
     a new one. A transfer that is cancelled or times out closes its
     HTTP/1.1 connection, or resets its HTTP/2 stream. TLS is ocaml-tls,
     which checks the certificate against the system's CA certificates.
-    httpc goes through no proxy. It asks for gzip where libcurl asks for
+    httpc goes through the proxies that the same environment variables
+    name, as libcurl reads them. It asks for gzip where libcurl asks for
     compression, and its headers then lose [Content-Encoding] and
     [Content-Length], which describe the compressed body. A request
     that httpc did not send, or that the server refused without
