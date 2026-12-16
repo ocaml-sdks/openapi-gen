@@ -12,6 +12,12 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   of every package, and, in CI, in both repositories, each package
   installed by opam on its own, the lower bounds, and the tests on Linux
   and macOS. Left: tagging and submitting.
+- **The SDKs, at the release after 0.1.0.** openapi-async no longer
+  includes libcurl's backend: the SDKs' Async programs, tests and
+  examples must link `openapi-async-curl` (or `openapi-async-httpc`)
+  once they build against that release, and their `-async` packages'
+  descriptions, which say "openapi-async (libcurl)", should name the
+  backends.
 
 ## Runners
 
