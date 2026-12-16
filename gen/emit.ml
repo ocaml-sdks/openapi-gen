@@ -1016,8 +1016,8 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
                     Printf.sprintf "    | %s -> %S\n" v.value_constr v.value)
                   values));
           Printf.bprintf ml
-            "  let jsont = Jsont.map ~kind:%S ~dec:of_string ~enc:to_string \
-             Jsont.string\n"
+            "  let jsont =\n\
+            \    Jsont.map ~kind:%S ~dec:of_string ~enc:to_string Jsont.string\n"
             e.mname
       | Untagged cases ->
           let decl doc =
@@ -1156,6 +1156,23 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
           Buffer.add_string ml
             "    let tag_compare = Stdlib.Option.compare Stdlib.String.compare \
              in\n";
+          if
+            List.exists
+              (fun c ->
+                match c.case_module with
+                | Some m -> not (List.mem_assoc m env.in_group)
+                | None -> false)
+              cases
+          then
+            Buffer.add_string ml
+              "    let rec object_codec : type a. a Jsont.t -> a Jsont.t =\n\
+              \     fun t ->\n\
+              \      match Jsont.Repr.of_t t with\n\
+              \      | Jsont.Repr.Rec l ->\n\
+              \          object_codec (Jsont.Repr.unsafe_to_t \
+               (Stdlib.Lazy.force l))\n\
+              \      | _ -> t\n\
+              \    in\n";
           List.iter
             (fun c ->
               match c.case_module with
@@ -1169,7 +1186,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
                     (* [Case.map] needs the object codec itself, not [Jsont.rec']. *)
                     (if List.mem_assoc m env.in_group then
                        "(Stdlib.Lazy.force " ^ rec_name env m ^ ".self)"
-                     else codec env (Named m))
+                     else "(object_codec " ^ codec env (Named m) ^ ")")
                     c.constr
               | None ->
                   Printf.bprintf ml
@@ -1255,18 +1272,32 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
           (if recursive e then "rec " else "")
           self_code
       else (
-        if recursive e then (
-          let marker = "  let jsont =\n" in
-          let i = Str.search_forward (Str.regexp_string marker) body 0 in
-          Buffer.add_string module_ml (String.sub body 0 i);
-          Buffer.add_string module_ml "  let rec self =\n    lazy (\n";
-          Buffer.add_string module_ml
-            (String.sub body
-               (i + String.length marker)
-               (String.length body - i - String.length marker));
-          Buffer.add_string module_ml
-            "  )\n\n  let jsont = Stdlib.Lazy.force self\n")
-        else Buffer.add_string module_ml body;
+        (if recursive e then (
+           let marker = "  let jsont =\n" in
+           let i = Str.search_forward (Str.regexp_string marker) body 0 in
+           Buffer.add_string module_ml (String.sub body 0 i);
+           Buffer.add_string module_ml "  let rec self =\n    lazy (\n";
+           Buffer.add_string module_ml
+             (String.sub body
+                (i + String.length marker)
+                (String.length body - i - String.length marker));
+           Buffer.add_string module_ml "  )\n\n  let jsont = Jsont.rec' self\n")
+         else
+           (* Built at first use: a codec that nothing uses is dead code,
+             which js_of_ocaml and wasm_of_ocaml then leave out. *)
+           let marker = "  let jsont =\n" in
+           match Str.search_forward (Str.regexp_string marker) body 0 with
+           | exception Not_found -> Buffer.add_string module_ml body
+           | i ->
+               Buffer.add_string module_ml
+                 (String.sub body 0 (i + String.length marker));
+               Buffer.add_string module_ml
+                 "    Jsont.rec'\n      (lazy\n        (\n";
+               Buffer.add_string module_ml
+                 (String.sub body
+                    (i + String.length marker)
+                    (String.length body - i - String.length marker));
+               Buffer.add_string module_ml "    ))\n");
         Buffer.add_string module_ml (make_ml env e);
         Buffer.add_string module_ml (patch_ml env e);
         Buffer.add_string module_ml "end\n\n")
@@ -1309,7 +1340,7 @@ let emit_entries env ~fallback mli ml entries =
               Printf.bprintf ml
                 "module %s = struct\n\
                 \  include %s\n\n\
-                \  let jsont = Stdlib.Lazy.force self\n\
+                \  let jsont = Jsont.rec' self\n\
                  %s%send\n\n"
                 e.mname (rec_name env e.mname) (make_ml env e) (patch_ml env e))
             members
