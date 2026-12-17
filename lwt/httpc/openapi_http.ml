@@ -36,7 +36,12 @@ let exchange ?idempotent ?(decompress = false) (r : Openapi_runner.http_request)
     (* The runner times each attempt itself. *)
     Httpc_lwt.send (Lazy.force client) ?idempotent ~decompress
       ~response_timeout:infinity ~read_timeout:infinity
-      { meth = r.meth; url = r.url; headers = headers r; body }
+      {
+        meth = Httpc.Client.meth_of_string r.meth;
+        url = r.url;
+        headers = headers r;
+        body;
+      }
   in
   match result with
   | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->

@@ -19,7 +19,12 @@ let exchange http ~sw ~idempotent ~decode (r : Openapi_runner.http_request)
     (* The runner times each attempt itself. *)
     Httpc_eio.send http ~idempotent ~decompress:decode
       ~response_timeout:infinity ~read_timeout:infinity
-      { meth = r.meth; url = r.url; headers = r.headers; body }
+      {
+        meth = Httpc.Client.meth_of_string r.meth;
+        url = r.url;
+        headers = r.headers;
+        body;
+      }
   with
   | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
       (* Sending it again would fail the same way. *)
