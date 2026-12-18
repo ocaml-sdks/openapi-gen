@@ -16,7 +16,7 @@ depends: [
   "dune" {>= "3.18"}
   "openapi-async" {= version}
   "openapi-runtime" {= version}
-  "httpc-async" {>= "0.1"}
+  "navette-async" {>= "0.1"}
   "async_kernel" {>= "v0.16"}
   "odoc" {with-doc}
 ]

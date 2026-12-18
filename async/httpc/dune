@@ -6,4 +6,4 @@
  (public_name openapi-async-httpc)
  (optional)
  (implements openapi-async)
- (libraries openapi_runner httpc httpc-async async_kernel))
+ (libraries openapi_runner httpc navette-async.httpc async_kernel))

@@ -15,7 +15,7 @@ depends: [
   "dune" {>= "3.18"}
   "openapi-lwt" {= version}
   "openapi-runtime" {= version}
-  "httpc-lwt" {>= "0.1"}
+  "navette-lwt" {>= "0.1"}
   "lwt" {>= "5.6"}
   "odoc" {with-doc}
 ]

@@ -72,7 +72,7 @@
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner
   openapi-eio jsont
   (select native_eio_httpc.ml from
-   (openapi-eio-httpc httpc-eio eio eio_main cstruct logs -> native_eio_httpc.real.ml)
+   (openapi-eio-httpc navette-eio.httpc eio eio_main cstruct logs -> native_eio_httpc.real.ml)
    (-> native_eio_httpc.missing.ml))))
 
 ; native (openapi-lwt) with openapi-lwt-httpc's backend: httpc's pool

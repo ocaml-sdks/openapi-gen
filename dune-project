@@ -58,7 +58,7 @@
  (synopsis "openapi-eio's requests sent by httpc, with a pool of connections")
  (description "A transport for openapi-eio: its requests go through httpc (ocaml-sdks/httpc), whose connections are kept, reused and shared, instead of one connection per request with cohttp.")
  (tags (openapi rest http eio))
- (depends (ocaml (>= 5.1)) dune (openapi-eio (= :version)) (openapi-runtime (= :version)) (httpc-eio (>= 0.1)) (eio (>= 1.0)) (cstruct (>= 6.0.1))))
+ (depends (ocaml (>= 5.1)) dune (openapi-eio (= :version)) (openapi-runtime (= :version)) (navette-eio (>= 0.1)) (eio (>= 1.0)) (cstruct (>= 6.0.1))))
 
 (package
  (name openapi-lwt-httpc)
@@ -66,7 +66,7 @@
  (synopsis "openapi-lwt's requests sent by httpc, with a pool of connections")
  (description "A backend for openapi-lwt: its requests go through httpc (ocaml-sdks/httpc), whose connections are kept, reused and shared, over HTTP/1.1 or HTTP/2, with ocaml-tls.")
  (tags (openapi rest http lwt))
- (depends (ocaml (>= 4.14)) dune (openapi-lwt (= :version)) (openapi-runtime (= :version)) (httpc-lwt (>= 0.1)) (lwt (>= 5.6))))
+ (depends (ocaml (>= 4.14)) dune (openapi-lwt (= :version)) (openapi-runtime (= :version)) (navette-lwt (>= 0.1)) (lwt (>= 5.6))))
 
 (package
  (name openapi-async)
@@ -88,7 +88,7 @@
  (synopsis "openapi-async's requests sent by httpc, with a pool of connections")
  (description "A backend for openapi-async: its requests go through httpc (ocaml-sdks/httpc), whose connections are kept, reused and shared, over HTTP/1.1 or HTTP/2, with ocaml-tls.")
  (tags (openapi rest http async))
- (depends (ocaml (>= 5.1)) dune (openapi-async (= :version)) (openapi-runtime (= :version)) (httpc-async (>= 0.1)) (async_kernel (>= v0.16))))
+ (depends (ocaml (>= 5.1)) dune (openapi-async (= :version)) (openapi-runtime (= :version)) (navette-async (>= 0.1)) (async_kernel (>= v0.16))))
 
 (package
  (name openapi-oauth2)

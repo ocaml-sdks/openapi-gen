@@ -4,4 +4,4 @@
  (name openapi_eio_httpc)
  (public_name openapi-eio-httpc)
  (optional)
- (libraries openapi-eio openapi-runtime.runner httpc httpc-eio eio cstruct))
+ (libraries openapi-eio openapi-runtime.runner httpc navette-eio.httpc eio cstruct))

@@ -5,4 +5,4 @@
  (public_name openapi-lwt-httpc)
  (optional)
  (implements openapi_lwt)
- (libraries openapi_runtime openapi_runner httpc httpc-lwt lwt lwt.unix unix))
+ (libraries openapi_runtime openapi_runner httpc navette-lwt.httpc lwt lwt.unix unix))
