@@ -68,10 +68,8 @@ let exchange t ?idempotent ~decompress (r : Openapi_runner.http_request) body =
          body;
        })
     ~f:(function
-      | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
-          (* Sending it again would fail the same way. *)
-          Error (`Transport (error_message e))
-      | Error e when not e.sent -> Error (`Not_sent (error_message e))
+      | Error e when Httpc.Client.is_retryable_unsent e ->
+          Error (`Not_sent (error_message e))
       | Error e -> Error (`Transport (error_message e))
       | Ok (resp : Httpc_async.response) ->
           t.body <- Some resp.body;
@@ -86,7 +84,10 @@ let exchange t ?idempotent ~decompress (r : Openapi_runner.http_request) body =
    acknowledged. *)
 let rec pump t ~on_data body =
   Deferred.bind (Httpc_async.Body.next body) ~f:(function
-    | Ok None -> return (Ok ())
+    | Ok None ->
+        if Httpc_async.Body.is_aborted body then
+          return (Error (`Transport aborted_message))
+        else return (Ok ())
     | Error e -> return (Error (`Transport (error_message e)))
     | Ok (Some chunk) ->
         Deferred.bind

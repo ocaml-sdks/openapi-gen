@@ -26,10 +26,7 @@ let exchange http ~sw ~idempotent ~decode (r : Openapi_runner.http_request)
         body;
       }
   with
-  | Error ({ reason = `Url _ | `Invalid_request _; _ } as e) ->
-      (* Sending it again would fail the same way. *)
-      failwith (Httpc.Client.error_to_string e)
-  | Error e when not e.sent ->
+  | Error e when Httpc.Client.is_retryable_unsent e ->
       (* Not performed: retried whatever the method. *)
       raise (Openapi_eio.Transport.Not_sent (Httpc.Client.error_to_string e))
   | Error e -> failwith (Httpc.Client.error_to_string e)
