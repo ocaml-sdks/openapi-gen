@@ -12,6 +12,15 @@ library:
 - `Openapi_eio`, package `openapi-eio`, for Eio.
 - `Openapi_async`, package `openapi-async`, for Async. It needs a
   backend too: `openapi-async-curl` uses libcurl.
+- `Openapi_navette`, package `openapi-navette`, for any of the three,
+  over httpc ([ocaml-sdks/httpc](https://github.com/ocaml-sdks/httpc)).
+  It is written once over httpc's client, and
+  `Openapi_navette.Make_driver (Httpc_lwt)` is a runner for Lwt, as
+  `Make_driver (Httpc_eio)` is one for Eio and `Make_driver (Httpc_async)`
+  one for Async. Its clients take the httpc client that sends their
+  requests, its functions return the driver's promises, and its streamed
+  bodies are read with a function rather than an Lwt stream or a pipe.
+  Otherwise, all that this guide says applies to it.
 
 The examples use the bindings of the small API of [the generator's
 guide](generator.md), library `notes_api`, and Lwt. The last sections
@@ -457,6 +466,14 @@ How connections are reused depends on the backend:
   requests to the same host over one HTTP/2 connection. A request that must not be
   sent twice, and a streamed upload, get a connection of their own.
 - The cohttp and Eio backends open a connection for each request.
+- `openapi-navette` shares the pool of the httpc client that the program
+  gives it, over HTTP/1.1 or HTTP/2. A request that must not be sent
+  twice goes on an HTTP/1.1 connection only if that connection was used
+  a moment ago, or else on a new one. A request that httpc did not send,
+  or that the server refused without processing it, is sent again
+  whatever its method. It asks for compressed responses for `run`,
+  `fold_pages`, `all` and `items`, and httpc decodes them; their headers
+  then lose `Content-Encoding` and `Content-Length`.
 - `fetch` manages its own connections. In a browser, it hides redirects,
   which then fail.
 

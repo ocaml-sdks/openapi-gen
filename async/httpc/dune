@@ -1,9 +1,0 @@
-; openapi-async's requests sent by httpc (ocaml-sdks/httpc): a pool of
-; connections, over HTTP/1.1 or HTTP/2, with ocaml-tls. An implementation
-; of Transfer, which a program gets by linking this library.
-(library
- (name openapi_async_httpc)
- (public_name openapi-async-httpc)
- (optional)
- (implements openapi-async)
- (libraries openapi_runner httpc navette-async.httpc async_kernel))

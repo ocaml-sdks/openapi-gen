@@ -30,17 +30,26 @@
  (package openapi-eio)
  (libraries reuse_server openapi-eio openapi-runtime openapi-runtime.runner jsont eio eio_main))
 
-; test_async_curl, with openapi-async-httpc's transfer: httpc's pool
-; instead of libcurl's. Only the reuse differs: httpc sends a request that
-; may not be sent twice on a connection used a moment ago. Built only with
-; httpc.
-(rule (copy test_async_curl.ml test_async_httpc.ml))
+; test_lwt_curl, with openapi-navette over Httpc_lwt
+; (checks/robust/navette_lwt_adapter.ml) in place of openapi-lwt-curl:
+; httpc's pool instead of libcurl's. Only the reuse differs: httpc sends a
+; request that may not be sent twice on a connection used a moment ago.
+; Built only with httpc.
+(copy_files# ../../checks/robust/navette_lwt_adapter.ml)
+
+(rule
+ (with-stdout-to
+  test_navette.ml
+  (run sed -e "s/Openapi_lwt\\./Navette_lwt_adapter./g" %{dep:test_lwt_curl.ml})))
 
 (test
- (name test_async_httpc)
- (modules test_async_httpc)
- (build_if %{lib-available:openapi-async-httpc})
+ (name test_navette)
+ (modules test_navette navette_lwt_adapter)
+ (build_if
+  (and
+   %{lib-available:openapi-navette}
+   %{lib-available:navette-lwt.httpc}))
  (action
-  (run %{test} %{dep:test_async_httpc.expected}))
- (package openapi-async-httpc)
- (libraries reuse_server openapi-async openapi-async-httpc openapi-runtime openapi-runtime.runner jsont async_kernel async_unix core))
+  (run %{test} %{dep:test_navette.expected}))
+ (package openapi-navette)
+ (libraries reuse_server openapi-navette navette-lwt.httpc httpc openapi-runtime openapi-runtime.runner jsont lwt lwt.unix))

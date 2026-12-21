@@ -121,6 +121,7 @@ Anthropic are built that way.
 | `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs. It uses cohttp's HTTP/1.1 codec and TLS from tls-eio |
 | `openapi-async` | `Openapi_async`, the runner for Async. It is a dune virtual library, so link a backend |
 | `openapi-async-curl` | Backend of `openapi-async`, with libcurl. It reuses connections and speaks HTTP/2 |
+| `openapi-navette` | `Openapi_navette`, a runner over [httpc](https://github.com/ocaml-sdks/httpc), for Lwt, Eio or Async: one pool of connections for the program, over HTTP/1.1 or HTTP/2 |
 | `openapi-oauth2` | `Openapi_oauth2`, OAuth 2.0 tokens that act for a user or for the program, with any runner |
 | `openapi-oauth2-loopback` | Native programs on the user's machine: the browser's redirect on `127.0.0.1`, and tokens saved to files |
 | `openapi-jwt` | RS256 signatures for the JSON Web Tokens of `openapi-oauth2`, natively |
@@ -142,6 +143,7 @@ above debug. See [Logs](doc/runners.md#logs).
   `runtime/runner/`.
 - `lwt/`, `eio/` and `async/`: the runners. The backends of the Lwt
   runner are in `lwt/curl/`, `lwt/cohttp/` and `lwt/js/`.
+- `navette/`: the runner over httpc, for any runtime.
 - `test/`: the tests of the runtime.
 - `checks/robust/`: tests every runner's retries, rate limits,
   redirects, pacing, timeouts and streamed bodies against a server that

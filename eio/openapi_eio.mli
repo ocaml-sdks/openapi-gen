@@ -350,9 +350,7 @@ module type S = sig
       seeds the random number generator of mirage-crypto, which TLS needs,
       with [Mirage_crypto_rng_unix.use_default], unless it is seeded
       already. Raises [Invalid_argument] when the system's CA certificates
-      cannot be read. [transport] sends the requests instead of cohttp, as
-      [Openapi_eio_httpc.transport] does with httpc's pool of
-      connections. *)
+      cannot be read. [transport] sends the requests instead of cohttp. *)
 
   type retry = Openapi_runner.Retry.t = {
     max_retries : int;

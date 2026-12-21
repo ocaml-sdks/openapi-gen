@@ -1,4 +1,4 @@
 _build/
 *.install
-# httpc, linked for development (the openapi-eio-httpc branch)
+# httpc, linked for development (openapi-navette, on the httpc branch)
 /httpc

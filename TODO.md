@@ -14,7 +14,7 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   and macOS. Left: tagging and submitting.
 - **The SDKs, at the release after 0.1.0.** openapi-async no longer
   includes libcurl's backend: the SDKs' Async programs, tests and
-  examples must link `openapi-async-curl` (or `openapi-async-httpc`)
+  examples must link `openapi-async-curl`
   once they build against that release, and their `-async` packages'
   descriptions, which say "openapi-async (libcurl)", should name the
   backends.

@@ -1,7 +1,7 @@
 (** The HTTP backend of {!Openapi_lwt}. This virtual module has one
     implementation for each environment: [openapi-lwt-curl],
-    [openapi-lwt-cohttp], [openapi-lwt-httpc] and [openapi-lwt-js]. A
-    program links one of them. *)
+    [openapi-lwt-cohttp] and [openapi-lwt-js]. A program links one of
+    them. *)
 
 type response = {
   status : int;
@@ -15,8 +15,9 @@ exception Not_sent of string
     for a request that was not performed: no byte of it was sent, or the
     server refused it without processing it (HTTP/2's [REFUSED_STREAM], or
     a [GOAWAY] before its stream). The runner then sends it again whatever
-    its method ({!Openapi_runner.Retry.not_sent}). The httpc backend raises
-    it; the others report every failure as [Error]. *)
+    its method ({!Openapi_runner.Retry.not_sent}). A backend that can
+    tell raises it; those of openapi-gen report every failure as
+    [Error]. *)
 
 val send :
   ?idempotent:bool ->
@@ -33,9 +34,8 @@ val send :
 
     With [decode] ([false] by default), the libcurl backend asks for a
     compressed response and hands over its body decoded, while the headers
-    still describe it encoded ([Content-Encoding], [Content-Length]); the
-    httpc backend asks for gzip, and drops these two headers from a
-    response it decodes. Otherwise the body is the bytes as sent. cohttp never asks for
+    still describe it encoded ([Content-Encoding], [Content-Length]).
+    Otherwise the body is the bytes as sent. cohttp never asks for
     compression; fetch always does, and decodes. [send_stream] does not
     decode. *)
 

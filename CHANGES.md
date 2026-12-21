@@ -32,19 +32,22 @@
 - `Retry.graphql_rate_limits` waits after Shopify's `THROTTLED` as long
   as the bucket takes to hold the query's cost again, by the cost that
   the response reports, rather than by the rules' minimum delay.
+- The new package openapi-navette is a runner over httpc
+  (ocaml-sdks/httpc), whose connections are kept, reused and shared,
+  over HTTP/1.1 or HTTP/2. It is written once, over httpc's client, and
+  runs with each of httpc's drivers, for Eio, Lwt or Async alike:
+  `Openapi_navette.Make_driver (Httpc_lwt)` is a runner for Lwt. It
+  behaves as the other runners, with the outcomes of openapi-lwt on the
+  fault-injection checks, and a request that httpc did not send, or that
+  the server refused, is sent again whatever its method.
 - `Openapi_eio.make` takes a `transport`, which sends the requests
-  instead of cohttp. The new package openapi-eio-httpc gives httpc's,
-  whose connections are kept and shared, over HTTP/1.1 or HTTP/2.
+  instead of cohttp.
 - `Retry.not_sent` is the verdict on a network error that left the
   request unperformed: it is retried whatever its method. openapi-eio's
-  transports say so by raising `Transport.Not_sent`, as the httpc
-  transport does when httpc did not send a request, or the server
-  refused it. The transport's `exchange` is told whether the request may
-  be sent twice (`idempotent`): httpc sends one that may not on a
-  connection used a moment ago, or on a new one.
-- The new package openapi-lwt-httpc is openapi-lwt's backend on httpc,
-  with one client for the program. openapi-lwt's backends may raise
-  `Openapi_http.Not_sent`, with the same meaning as openapi-eio's.
+  transports say so by raising `Transport.Not_sent`, and openapi-lwt's
+  backends by raising `Openapi_http.Not_sent`. The transport's
+  `exchange` is told whether the request may be sent twice
+  (`idempotent`).
 - openapi-async is now a dune virtual library, whose transfer,
   `Transfer`, comes from the backend that the program links, as with
   openapi-lwt. libcurl's moves to the new package openapi-async-curl, so
@@ -53,10 +56,6 @@
   Libraries, such as the SDKs, need not change. A transfer may report
   that a request was not sent, which is then retried whatever its
   method, as with openapi-eio's transports.
-- The new package openapi-async-httpc is openapi-async's backend on
-  httpc, with one client for the program: a program that links it sends
-  its requests with httpc. A request that httpc did
-  not send is retried whatever its method.
 
 ## 0.1.0
 

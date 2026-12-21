@@ -1,5 +1,17 @@
-(executable
+; Openapi_navette with each driver, against an httpd server of its own.
+; Eio and Async need OCaml 5; httpc is not on opam yet, and is built only
+; when it is there.
+(test
  (name test_navette)
+ (package openapi-navette)
+ (enabled_if (>= %{ocaml_version} 5.1))
+ (build_if
+  (and
+   %{lib-available:openapi-navette}
+   %{lib-available:httpd}
+   %{lib-available:navette-eio.httpd}
+   %{lib-available:navette-lwt.httpd}
+   %{lib-available:navette-async.httpd}))
  (modules test_navette)
  (libraries
   openapi-runtime
@@ -23,8 +35,3 @@
   async_unix
   core
   unix))
-
-(rule
- (alias runtest)
- (action
-  (run %{exe:test_navette.exe})))

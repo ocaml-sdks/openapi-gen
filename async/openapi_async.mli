@@ -17,20 +17,8 @@
     responses, which it decodes; [exchange] and [download] give the body
     as sent.
 
-    With [openapi-async-httpc], it sends its requests with httpc. The requests of the whole program share one httpc
-    client, whose connections are kept and reused, over HTTP/1.1 or
-    HTTP/2. A request that must not be sent twice goes on an HTTP/1.1
-    connection only if that connection was used a moment ago, or else on
-    a new one. A transfer that is cancelled or times out closes its
-    HTTP/1.1 connection, or resets its HTTP/2 stream. TLS is ocaml-tls,
-    which checks the certificate against the system's CA certificates.
-    httpc goes through the proxies that the same environment variables
-    name, as libcurl reads them. It asks for gzip where libcurl asks for
-    compression, and its headers then lose [Content-Encoding] and
-    [Content-Length], which describe the compressed body. A request
-    that httpc did not send, or that the server refused without
-    processing it, is sent again whatever its method
-    ({!Openapi_runner.Retry.not_sent}).
+    To send requests with httpc rather than libcurl, use openapi-navette's
+    runner over [Httpc_async] instead of this one.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use it.

@@ -1,8 +1,8 @@
 ; Retries, Retry-After, timeouts and streamed bodies of the runners against
 ; a local fault-injection server (fault_server.py): openapi-lwt with curl,
-; cohttp and fetch (node), openapi-eio and openapi-async, and each with
-; httpc. Each prints one line per case; the outcomes must be the same for
-; all.
+; cohttp and fetch (node), openapi-eio, openapi-async, and openapi-navette
+; with httpc. Each prints one line per case; the outcomes must be the same
+; for all.
 (library
  (name robust_check_headers)
  (modules check_headers)
@@ -46,70 +46,24 @@
  (modules native_async)
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async openapi-async-curl jsont async_kernel async_unix core unix))
 
-; native_eio with openapi-eio-httpc's transport: httpc's pool instead of a
-; connection per request with cohttp. It prints how many connections httpc
-; opened on stderr.
+; check.ml with Openapi_navette over Httpc_lwt (navette_lwt_adapter.ml) in
+; place of Openapi_lwt: the runner that replaces the httpc backends.
 (rule
  (with-stdout-to
-  native_eio_httpc.real.ml
-  (run
-   sed
-   -e
-   "s/Eio_main.run @@ fun env ->/Eio_main.run @@ fun env -> Eio.Switch.run @@ fun http_sw -> let http = Httpc_eio.create ~sw:http_sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in at_exit (fun () -> Printf.eprintf \"httpc: %d connections opened\\n%!\" (Httpc_eio.opened http));/"
-   -e
-   "s/Openapi_eio.make ~net/Openapi_eio.make ~transport:(Openapi_eio_httpc.transport http) ~net/"
-   %{dep:native_eio.real.ml})))
+  check_navette.ml
+  (run sed -e "s/Openapi_lwt\\./Navette_lwt_adapter./g"
+   ; Each line on stderr too, as it comes: a case that hangs shows.
+   -e "s/Buffer.add_string buf (s ^ \"\\\\n\")/prerr_endline s; Buffer.add_string buf (s ^ \"\\\\n\")/"
+   %{dep:check.ml})))
 
 (rule
  (with-stdout-to
-  native_eio_httpc.missing.ml
-  (echo
-   "let () = prerr_endline \"native_eio_httpc: built without httpc\"; exit 2\n")))
+  native_navette.ml
+  (run sed -e "s/Check\\.run/Check_navette.run/" %{dep:native.ml})))
 
 (executable
- (name native_eio_httpc)
- (modules native_eio_httpc)
+ (name native_navette)
+ (modules native_navette check_navette navette_lwt_adapter)
+ (optional)
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner
-  openapi-eio jsont
-  (select native_eio_httpc.ml from
-   (openapi-eio-httpc navette-eio.httpc eio eio_main cstruct logs -> native_eio_httpc.real.ml)
-   (-> native_eio_httpc.missing.ml))))
-
-; native (openapi-lwt) with openapi-lwt-httpc's backend: httpc's pool
-; instead of libcurl's.
-(rule (copy native.ml native_httpc.real.ml))
-
-(rule
- (with-stdout-to
-  native_httpc.missing.ml
-  (echo
-   "let () = prerr_endline \"native_httpc: built without httpc\"; exit 2\n")))
-
-(executable
- (name native_httpc)
- (modules native_httpc)
- (libraries lwt.unix unix logs
-  ; robust_check needs openapi-lwt's implementation: in the first branch
-  ; only.
-  (select native_httpc.ml from
-   (robust_check openapi-lwt-httpc -> native_httpc.real.ml)
-   (-> native_httpc.missing.ml))))
-
-; native_async with openapi-async-httpc's transfer: httpc's pool instead of
-; libcurl's. Linking openapi-async-httpc is all it takes.
-(rule (copy native_async.ml native_async_httpc.real.ml))
-
-(rule
- (with-stdout-to
-  native_async_httpc.missing.ml
-  (echo
-   "let () = prerr_endline \"native_async_httpc: built without httpc\"; exit 2\n")))
-
-(executable
- (name native_async_httpc)
- (modules native_async_httpc)
- (libraries robust_check_headers openapi-runtime openapi-runtime.runner
-  openapi-async jsont async_kernel async_unix core unix
-  (select native_async_httpc.ml from
-   (openapi-async-httpc -> native_async_httpc.real.ml)
-   (-> native_async_httpc.missing.ml))))
+  openapi_navette navette-lwt.httpc lwt lwt.unix unix logs jsont))
