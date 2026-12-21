@@ -42,28 +42,8 @@ type error =
   | Deadline of { path : string; waited : float }
 
 (* The headers that say how a client is rate limited, or identify a
-   request: x-ratelimit-*, anthropic-ratelimit-*, ratelimit-*,
-   retry-after(-ms), request ids (x-github-request-id, request-id, ...),
-   cf-ray. Names in lowercase. *)
-let rate_limit_headers headers =
-  let contains ~sub s =
-    let n = String.length sub and m = String.length s in
-    let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
-    go 0
-  in
-  List.filter_map
-    (fun (k, v) ->
-      let k = String.lowercase_ascii k in
-      if
-        contains ~sub:"ratelimit" k
-        || contains ~sub:"rate-limit" k
-        || String.starts_with ~prefix:"retry-after" k
-        || contains ~sub:"request-id" k
-        || contains ~sub:"requestid" k
-        || k = "cf-ray"
-      then Some (k, v)
-      else None)
-    headers
+   request. *)
+let rate_limit_headers = Navette_kit.Rate_limit.reported
 
 (* The date of the proleptic Gregorian calendar of a number of days since
    1970-01-01 (H. Hinnant's civil_from_days). *)
@@ -595,17 +575,6 @@ module Retry = struct
     }
 
   let http_date = Navette_kit.Date.parse
-  let header = Navette_kit.Headers.get
-
-  (* Decimal numbers only (not "0x10" or "1e3", which float_of_string
-     takes). *)
-  let number v =
-    let v = String.trim v in
-    let digits_or_dot =
-      String.for_all (fun c -> (c >= '0' && c <= '9') || c = '.') v
-    in
-    if v <> "" && v.[0] <> '.' && digits_or_dot then float_of_string_opt v
-    else None
 
   (* retry-after-ms (milliseconds), then Retry-After: seconds, or an HTTP
      date (with [now]). *)
@@ -633,19 +602,9 @@ module Retry = struct
     in
     contains "secondary rate limit" || contains "abuse detection"
 
-  (* A rate limit's header: x-ratelimit-NAME (GitHub's), or else
-     RateLimit-NAME (the IETF draft's). *)
-  let limit_header headers name =
-    match header headers ("x-ratelimit-" ^ name) with
-    | Some v -> Some v
-    | None -> header headers ("ratelimit-" ^ name)
-
-  (* x-ratelimit-reset: epoch seconds (GitHub's); small values (before
-     2001) are seconds from now, as the IETF draft's RateLimit-Reset. *)
-  let reset_time ~now headers =
-    Option.bind
-      (Option.bind (limit_header headers "reset") number)
-      (fun r -> if r < 1e9 then Some (now +. r) else Some r)
+  (* GitHub's x-ratelimit-*, the IETF drafts' RateLimit-* or RateLimit
+     field. *)
+  let limit ~now headers = Navette_kit.Rate_limit.of_headers ~now headers
 
   (* A second after the reset: the reset is in whole seconds, and clocks
      differ. *)
@@ -657,11 +616,8 @@ module Retry = struct
   (* A 429, or (with [forbidden]) a 403 with rate-limit evidence, as a
      Rate_limit verdict. *)
   let rate_limited ~forbidden ~now ~status ~headers body =
-    let exhausted =
-      match Option.bind (limit_header headers "remaining") number with
-      | Some r -> r <= 0.
-      | None -> false
-    in
+    let limit = limit ~now headers in
+    let exhausted = Navette_kit.Rate_limit.exhausted limit in
     let server_delay = retry_after ~now headers in
     let secondary = secondary_limit body in
     if
@@ -671,10 +627,8 @@ module Retry = struct
     then
       (* The reset, when the limit is reached: a 429 says so without
          x-ratelimit-remaining. *)
-      let reached =
-        exhausted || (status = 429 && limit_header headers "remaining" = None)
-      in
-      let reset = if reached then reset_time ~now headers else None in
+      let reached = exhausted || (status = 429 && limit.remaining = None) in
+      let reset = if reached then limit.reset else None in
       let delay =
         match (server_delay, reset) with
         | Some _, _ -> server_delay
@@ -823,11 +777,8 @@ module Retry = struct
     let errors =
       if status >= 200 && status < 300 then graphql_errors body else []
     in
-    let exhausted =
-      match Option.bind (limit_header headers "remaining") number with
-      | Some r -> r <= 0.
-      | None -> false
-    in
+    let limit = limit ~now headers in
+    let exhausted = Navette_kit.Rate_limit.exhausted limit in
     let coded =
       List.exists
         (function Some c, _ -> List.mem c codes | None, _ -> false)
@@ -838,9 +789,7 @@ module Retry = struct
     if errors <> [] && (exhausted || coded || secondary) then
       (* The reset is the primary limit's: not the time to wait after a
          secondary limit only, but at least a minute. *)
-      let reset =
-        if exhausted || not secondary then reset_time ~now headers else None
-      in
+      let reset = if exhausted || not secondary then limit.reset else None in
       let delay =
         match retry_after ~now headers with
         | Some d -> Some d
@@ -1561,66 +1510,8 @@ module Log = struct
     function Some f -> Some f | None -> default ()
 
   let resolve = resolver (fun () -> from_env ())
-
-  let default_redact =
-    [
-      "key";
-      "api_key";
-      "apikey";
-      "access_token";
-      "token";
-      "upload_id";
-      "signature";
-      "sig";
-      "x-amz-signature";
-      "x-amz-credential";
-      "x-amz-security-token";
-      "x-goog-signature";
-      "x-goog-credential";
-      "client_secret";
-      "password";
-    ]
-
-  (* The userinfo of [url]'s authority (user:password@), a credential,
-     replaced. *)
-  let redact_userinfo url =
-    match String.index_opt url ':' with
-    | Some i when i + 2 < String.length url && String.sub url i 3 = "://" -> (
-        let start = i + 3 and n = String.length url in
-        let rec stop k =
-          if k >= n || url.[k] = '/' || url.[k] = '?' || url.[k] = '#' then k
-          else stop (k + 1)
-        in
-        match String.rindex_from_opt url (stop start - 1) '@' with
-        | Some a when a >= start ->
-            String.sub url 0 start ^ "REDACTED" ^ String.sub url a (n - a)
-        | _ -> url)
-    | _ -> url
-
-  (* The query parameters of [url] named in [names] (in any case, after
-     percent-decoding), with their values replaced, and its userinfo. *)
-  let redact_url names url =
-    let url = redact_userinfo url in
-    match String.index_opt url '?' with
-    | None -> url
-    | Some _ when names = [] -> url
-    | Some q ->
-        let names = List.map String.lowercase_ascii names in
-        let query = String.sub url (q + 1) (String.length url - q - 1) in
-        let param p =
-          let name, has_value =
-            match String.index_opt p '=' with
-            | Some e -> (String.sub p 0 e, true)
-            | None -> (p, false)
-          in
-          if
-            has_value
-            && List.mem (String.lowercase_ascii (pct_decode name)) names
-          then name ^ "=REDACTED"
-          else p
-        in
-        String.sub url 0 (q + 1)
-        ^ String.concat "&" (List.map param (String.split_on_char '&' query))
+  let default_redact = Navette_kit.Url.secret_params
+  let redact_url names url = Navette_kit.Url.redact ~params:names url
 
   let map_url f = function
     | Request r -> Request { r with url = f r.url }
@@ -1695,8 +1586,6 @@ module Cache = struct
     in
     { find; add }
 
-  let header name headers = Navette_kit.Headers.get headers name
-
   (* Method, URL and every header as sent (credentials, Accept, ...), the
      headers digested: different users or representations never share an
      entry, and no credential is kept in a key. *)
@@ -1712,8 +1601,6 @@ module Cache = struct
     in
     r.meth ^ " " ^ r.url ^ " " ^ digest
 
-  let validators = [ "if-none-match"; "if-modified-since" ]
-
   let prepare cache (r : http_request) =
     let plain =
       (r, fun ~status ~headers body -> ((status, headers, body), false))
@@ -1721,11 +1608,7 @@ module Cache = struct
     match cache with
     | None -> plain
     | Some _ when r.meth <> "GET" -> plain
-    | Some _
-      when List.exists
-             (fun (k, _) -> List.mem (String.lowercase_ascii k) validators)
-             r.headers ->
-        plain
+    | Some _ when Navette_kit.Conditional.revalidates r.headers -> plain
     | Some cache ->
         let key = key r in
         let entry = cache.find key in
@@ -1733,54 +1616,25 @@ module Cache = struct
           match entry with
           | None -> r
           | Some e ->
-              let v =
-                match
-                  (header "etag" e.headers, header "last-modified" e.headers)
-                with
-                | Some etag, _ -> [ ("If-None-Match", etag) ]
-                | None, Some date -> [ ("If-Modified-Since", date) ]
-                | None, None -> []
-              in
-              { r with headers = r.headers @ v }
+              {
+                r with
+                headers =
+                  r.headers @ Navette_kit.Conditional.validators e.headers;
+              }
         in
         let received ~status ~headers body =
           match entry with
           | Some e when status = 304 ->
               (* The stored response, its headers refreshed by the 304's. *)
-              let names =
-                List.map (fun (k, _) -> String.lowercase_ascii k) headers
-              in
               let refreshed =
-                List.filter
-                  (fun (k, _) ->
-                    not (List.mem (String.lowercase_ascii k) names))
-                  e.headers
-                @ List.filter
-                    (fun (k, _) ->
-                      not
-                        (List.mem (String.lowercase_ascii k)
-                           [ "content-length"; "transfer-encoding" ]))
-                    headers
+                Navette_kit.Conditional.refresh ~stored:e.headers headers
               in
               let e = { e with headers = refreshed } in
               cache.add key e;
               ((e.status, e.headers, e.body), true)
           | _ ->
-              (* In any of the Cache-Control headers, which are one list. *)
-              let no_store =
-                List.exists
-                  (fun cc ->
-                    List.exists
-                      (fun d ->
-                        String.trim (String.lowercase_ascii d) = "no-store")
-                      (String.split_on_char ',' cc))
-                  (Navette_kit.Headers.get_all headers "cache-control")
-              in
-              if
-                status >= 200 && status < 300 && (not no_store)
-                && (header "etag" headers <> None
-                   || header "last-modified" headers <> None)
-              then cache.add key { status; headers; body };
+              if Navette_kit.Conditional.storable ~status headers then
+                cache.add key { status; headers; body };
               ((status, headers, body), false)
         in
         (sent, received)

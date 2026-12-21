@@ -273,6 +273,10 @@ let rate_limits () =
         429,
         [ ("x-ratelimit-remaining", "5"); ("x-ratelimit-reset", reset) ],
         {|{"message":"rate limited"}|} );
+      ( "429, the IETF draft's RateLimit field",
+        429,
+        [ ("RateLimit", "\"hour\";r=100;t=3000, \"minute\";r=0;t=12") ],
+        {|{"message":"rate limited"}|} );
       ( "429, Cloudflare's",
         429,
         [ ("cf-ray", "8f00-AMS") ],

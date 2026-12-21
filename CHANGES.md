@@ -27,6 +27,11 @@
     specification says;
   - `pct_decode` keeps a string with an invalid escape as it is, rather
     than decoding the escapes around it.
+- The runners' reading of rate-limit headers, the rules of their response
+  cache, and the redaction of URLs in logs are navette-kit's too. The
+  runners now also read the IETF draft's structured `RateLimit` field
+  (`RateLimit: "default";r=0;t=30`), taking its most constrained policy,
+  and a redacted URL keeps its fragment.
 - A generated codec is built when it is first used, not when its module
   is initialised, so that in JavaScript and WebAssembly the codecs that
   a program does not use are left out. A codec is now a `Jsont.rec'`,
