@@ -1,0 +1,3 @@
+(library
+ (name openapi_navette)
+ (libraries openapi-runtime openapi-runtime.runner httpc navette-kit unix))

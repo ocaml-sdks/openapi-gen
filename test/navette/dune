@@ -1,0 +1,30 @@
+(executable
+ (name test_navette)
+ (modules test_navette)
+ (libraries
+  openapi-runtime
+  openapi-runtime.runner
+  openapi_navette
+  httpc
+  httpd
+  navette-kit
+  navette-eio.httpc
+  navette-eio.httpd
+  navette-lwt.httpc
+  navette-lwt.httpd
+  navette-async.httpc
+  navette-async.httpd
+  jsont
+  eio
+  eio_main
+  lwt
+  lwt.unix
+  async_kernel
+  async_unix
+  core
+  unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:test_navette.exe})))
