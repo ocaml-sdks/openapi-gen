@@ -25,10 +25,7 @@ module Make_driver (C : Httpc.Client.S) = struct
     close : unit -> unit;
   }
 
-  type ('i, 'r) reader = {
-    next : unit -> 'i option C.io;
-    result : unit -> 'r;
-  }
+  type ('i, 'r) reader = { next : unit -> 'i option C.io; result : unit -> 'r }
 
   module type CALLS = sig
     type client
@@ -101,14 +98,14 @@ module Make_driver (C : Httpc.Client.S) = struct
 
     val default_retry : retry
     val no_retry : retry
+    val now : unit -> float
+    val sleep : C.t -> float -> unit C.io
 
     module Client : sig
       type t
 
       type credentials =
-        ?rejected:(string * string) list ->
-        unit ->
-        (string * string) list C.io
+        ?rejected:(string * string) list -> unit -> (string * string) list C.io
 
       val make :
         ?base_url:string ->
@@ -174,6 +171,12 @@ module Make_driver (C : Httpc.Client.S) = struct
         with type client := Client.t
          and type ('r, 'i) page := 'i Openapi_runtime.page
 
+    val items :
+      Client.t ->
+      'i Openapi_runtime.page Openapi_runtime.op ->
+      unit ->
+      'i option C.io
+
     type nonrec download = download = {
       status : int;
       headers : (string * string) list;
@@ -198,7 +201,13 @@ module Make_driver (C : Httpc.Client.S) = struct
       Openapi_runner.RUNNER with module Io = Io and type client = Client.t
   end
 
-  let wall_now = Unix.gettimeofday
+  (* The time of day, which the runner needs (rate-limit resets, HTTP
+     dates), read once, then advanced by the driver's monotonic clock: a
+     virtual runtime's in tests. *)
+  let wall_now =
+    let wall = Unix.gettimeofday () and mono = C.Io.now () in
+    fun () -> wall +. (C.Io.now () -. mono)
+
   let no_on_retry ~attempt:_ ~delay:_ _ = ()
 
   type limiter = {
@@ -212,7 +221,8 @@ module Make_driver (C : Httpc.Client.S) = struct
     {
       pacing;
       all = Option.map C.Io.Semaphore.create pacing.max_concurrent;
-      mutations = Option.map C.Io.Semaphore.create pacing.max_concurrent_mutations;
+      mutations =
+        Option.map C.Io.Semaphore.create pacing.max_concurrent_mutations;
       schedule = R.Pacing.schedule ();
     }
 
@@ -229,12 +239,27 @@ module Make_driver (C : Httpc.Client.S) = struct
           else use_sem lim.all f)
     else use_sem lim.all f
 
-  let http_failure (e : Httpc.Client.error) =
+  (* httpc's error as the runner's: a limit passed is the attempt's
+     [timeout], as with the other runners, whose backends time nothing. *)
+  let error_of ?timeout (e : Httpc.Client.error) =
+    match (e.reason, timeout) with
+    | `Timeout, Some t -> R.Retry.timed_out t
+    | _ -> R.Transport (Httpc.Client.error_to_string e)
+
+  let http_failure ?timeout (e : Httpc.Client.error) =
     let verdict =
       if Httpc.Client.is_retryable_unsent e then R.Retry.not_sent
       else R.Retry.transport
     in
-    Loop.Failed (R.Transport (Httpc.Client.error_to_string e), verdict)
+    Loop.Failed (error_of ?timeout e, verdict)
+
+  let report log event = match log with Some f -> f (event ()) | None -> ()
+
+  let with_content_type headers content_type =
+    List.filter
+      (fun (k, _) -> String.lowercase_ascii k <> "content-type")
+      headers
+    @ [ ("Content-Type", content_type) ]
 
   let is_event_stream headers =
     match Navette_kit.Headers.get headers "content-type" with
@@ -265,25 +290,30 @@ module Make_driver (C : Httpc.Client.S) = struct
       C.Io.map (Result.map fst)
         (C.Body.to_string_prefix ~max:R.max_error_body resp.body)
 
-  let send_req http ~timeout ?deadline ~idempotent ~decompress request =
-    C.send http ~timeout ~response_timeout:timeout ~read_timeout:timeout
-      ?deadline ~idempotent ~decompress
+  (* httpc's limits, which are off unless given: the runner times each
+     attempt itself, as a whole ([deadline]) or by its progress. *)
+  let send_req http ?timeout ?(response_timeout = infinity)
+      ?(read_timeout = infinity) ?deadline ~idempotent ~decompress request =
+    C.send http ?timeout ~response_timeout ~read_timeout ?deadline ~idempotent
+      ~decompress
       (to_c_request request (string_body request))
 
-  let with_resp http ~timeout ?deadline ~idempotent ~decompress request body f =
-    C.with_response http ?deadline ~timeout ~response_timeout:timeout
-      ~read_timeout:timeout ~idempotent ~decompress
-      (to_c_request request body) f
+  let with_resp http ?(response_timeout = infinity) ?(read_timeout = infinity)
+      ?deadline ~idempotent ~decompress request body f =
+    C.with_response http ?deadline ~response_timeout ~read_timeout ~idempotent
+      ~decompress
+      (to_c_request request body)
+      f
 
-  let read_error_outcome ~rules ~response op (resp : C.response) =
+  let read_error_outcome ?timeout ~rules ~response op (resp : C.response) =
     let* pref = C.Body.to_string_prefix ~max:R.max_error_body resp.body in
     match pref with
-    | Error e -> return (http_failure e)
+    | Error e -> return (http_failure ?timeout e)
     | Ok (err_body, _) -> (
         response ~status:resp.status ~headers:resp.headers ~body:(Some err_body);
         match
-          R.Retry.decode ~rules ~headers:resp.headers op ~status:resp.status
-            err_body
+          R.Retry.decode ~rules ~now:(wall_now ()) ~headers:resp.headers op
+            ~status:resp.status err_body
         with
         | `Ok _ ->
             return
@@ -329,6 +359,8 @@ module Make_driver (C : Httpc.Client.S) = struct
 
     let default_retry = R.Retry.default
     let no_retry = R.Retry.none
+    let now = wall_now
+    let sleep = C.Io.sleep
     let agent = A.user_agent
     let rules = A.retry_rules
     let redact log = R.Log.redacting A.log_redact log
@@ -351,9 +383,7 @@ module Make_driver (C : Httpc.Client.S) = struct
 
     module Client = struct
       type credentials =
-        ?rejected:(string * string) list ->
-        unit ->
-        (string * string) list C.io
+        ?rejected:(string * string) list -> unit -> (string * string) list C.io
 
       type t = {
         http : C.t;
@@ -445,13 +475,12 @@ module Make_driver (C : Httpc.Client.S) = struct
       Loop.run ?cache ?on_response:c.call.on_response
         ?provider:(Client.provider c) ~keep:(keep headers) ?mutation:op.mutation
         ~log:(redact c.config.log)
-        ~retry:(Option.value retry ~default:c.config.retry)
-        ~rules ~idempotent
+        ~retry:(Option.value retry ~default:c.config.retry) ~rules ~idempotent
         ~on_retry:(Option.value c.call.on_retry ~default:no_on_retry)
-        ?verdict:c.call.verdict ~follow ~credentials:(R.Redirect.credentials auth)
-        ~now:wall_now ~sleep:(C.Io.sleep c.http)
-        ~pace:(pace c.http c.limiter) request
-        (fun ~attempt ~time_left ~response ~received ~redirect req ->
+        ?verdict:c.call.verdict ~follow
+        ~credentials:(R.Redirect.credentials auth)
+        ~now:wall_now ~sleep:(C.Io.sleep c.http) ~pace:(pace c.http c.limiter)
+        request (fun ~attempt ~time_left ~response ~received ~redirect req ->
           once ~idempotent ~attempt ~time_left ~response ~received ~redirect req)
 
     let run (c : Client.t) op =
@@ -460,27 +489,38 @@ module Make_driver (C : Httpc.Client.S) = struct
         Option.value c.call.follow_redirects ~default:(R.Redirect.follows op)
       in
       run_loop c ?cache:c.cache ~follow op
-        (fun ~idempotent ~attempt:_ ~time_left ~response:_ ~received ~redirect
-             request ->
+        (fun
+          ~idempotent
+          ~attempt:_
+          ~time_left
+          ~response:_
+          ~received
+          ~redirect
+          request
+        ->
           let timeout = R.Retry.cut c.config.timeout time_left in
           let* res =
-            with_resp c.http ~deadline:timeout ~timeout ~idempotent
-              ~decompress:true request (string_body request) (fun resp ->
+            with_resp c.http ~deadline:timeout ~idempotent ~decompress:true
+              request (string_body request) (fun resp ->
                 match redirect ~status:resp.status ~headers:resp.headers with
                 | Some next -> return (`Redirect (resp.status, next))
                 | None -> (
                     let* b = read_body_for_status resp in
                     match b with
-                    | Ok body -> return (`Body (resp.status, resp.headers, body))
+                    | Ok body ->
+                        return (`Body (resp.status, resp.headers, body))
                     | Error e -> return (`Body_err e)))
           in
           match res with
-          | Error e | Ok (`Body_err e) -> return (http_failure e)
+          | Error e | Ok (`Body_err e) -> return (http_failure ~timeout e)
           | Ok (`Redirect (status, next)) ->
               return (Loop.Redirect (status, next))
           | Ok (`Body (status, headers, body)) -> (
               let status, headers, body = received ~status ~headers body in
-              match R.Retry.decode ~rules ~headers op ~status body with
+              match
+                R.Retry.decode ~rules ~now:(wall_now ()) ~headers op ~status
+                  body
+              with
               | `Ok v -> return (Loop.Done v)
               | `Error (e, v) -> return (Loop.Failed (e, v))))
 
@@ -488,22 +528,30 @@ module Make_driver (C : Httpc.Client.S) = struct
       let op = Client.client_op c op in
       let follow = Option.value c.call.follow_redirects ~default:false in
       run_loop c ~follow op
-        (fun ~idempotent ~attempt:_ ~time_left ~response ~received:_ ~redirect
-             request ->
+        (fun
+          ~idempotent
+          ~attempt:_
+          ~time_left
+          ~response
+          ~received:_
+          ~redirect
+          request
+        ->
           let timeout = R.Retry.cut c.config.timeout time_left in
           let* res =
-            with_resp c.http ~deadline:timeout ~timeout ~idempotent
-              ~decompress:false request (string_body request) (fun resp ->
+            with_resp c.http ~deadline:timeout ~idempotent ~decompress:false
+              request (string_body request) (fun resp ->
                 match redirect ~status:resp.status ~headers:resp.headers with
                 | Some next -> return (`Redirect (resp.status, next))
                 | None -> (
                     let* b = C.Body.to_string resp.body in
                     match b with
-                    | Ok body -> return (`Body (resp.status, resp.headers, body))
+                    | Ok body ->
+                        return (`Body (resp.status, resp.headers, body))
                     | Error e -> return (`Body_err e)))
           in
           match res with
-          | Error e | Ok (`Body_err e) -> return (http_failure e)
+          | Error e | Ok (`Body_err e) -> return (http_failure ~timeout e)
           | Ok (`Redirect (status, next)) ->
               return (Loop.Redirect (status, next))
           | Ok (`Body (status, headers, body)) ->
@@ -548,6 +596,27 @@ module Make_driver (C : Httpc.Client.S) = struct
            (fun acc page -> return (List.rev_append page.R.items acc))
            [] op)
 
+    let items (c : Client.t) op =
+      let pending = ref [] and next_page = ref (Some (R.first_page op, op)) in
+      let rec next () =
+        match !pending with
+        | x :: rest ->
+            pending := rest;
+            return (Some x)
+        | [] -> (
+            match !next_page with
+            | None -> return None
+            | Some (sent, op) ->
+                let* page = run c op in
+                next_page :=
+                  Option.map
+                    (fun (op, sent) -> (sent, op))
+                    (R.follow_page sent op page);
+                pending := page.R.items;
+                next ())
+      in
+      next
+
     let download ?deadline (c : Client.t) op =
       let op = Client.client_op c op in
       let dl = R.Deadline.make ~now:(wall_now ()) ~path:op.path deadline in
@@ -556,15 +625,23 @@ module Make_driver (C : Httpc.Client.S) = struct
       C.Io.catch
         (fun () ->
           run_loop c ~retry ~follow op
-            (fun ~idempotent ~attempt:_ ~time_left ~response ~received:_
-                 ~redirect request ->
+            (fun
+              ~idempotent
+              ~attempt:_
+              ~time_left
+              ~response
+              ~received:_
+              ~redirect
+              request
+            ->
               let timeout = R.Retry.cut c.config.timeout time_left in
               let* res =
-                send_req c.http ~timeout ?deadline:(deadline_left dl)
-                  ~idempotent ~decompress:false request
+                send_req c.http ~timeout ~response_timeout:timeout
+                  ~read_timeout:timeout ?deadline:(deadline_left dl) ~idempotent
+                  ~decompress:false request
               in
               match res with
-              | Error e -> return (http_failure e)
+              | Error e -> return (http_failure ~timeout e)
               | Ok resp -> (
                   match redirect ~status:resp.status ~headers:resp.headers with
                   | Some next ->
@@ -595,8 +672,7 @@ module Make_driver (C : Httpc.Client.S) = struct
                               fail
                                 (Error
                                    (R.Deadline.failed dl ~now:(wall_now ())
-                                      (R.Transport
-                                         (Httpc.Client.error_to_string e))))
+                                      (error_of ~timeout e)))
                       in
                       return
                         (Loop.Done
@@ -606,44 +682,97 @@ module Make_driver (C : Httpc.Client.S) = struct
                              next;
                              close;
                            })
-                  | None -> read_error_outcome ~rules ~response op resp)))
+                  | None -> read_error_outcome ~timeout ~rules ~response op resp
+                  )))
         (function
           | Error e -> fail (Error (R.Deadline.failed dl ~now:(wall_now ()) e))
           | e -> fail e)
 
+    (* As openapi-lwt's: paced, the provider's headers asked for once the
+       pacing allows the request, logged, and never sent again, since its
+       body is a stream. Its timeout is for the time without progress: the
+       body is sent for as long as it progresses, then the response must
+       come within [timeout]. *)
     let upload ?content_type ?length (c : Client.t) next_chunk op =
       let op = Client.client_op c op in
-      R.check_upload_length length;
-      let ct = R.upload_content_type ?content_type op in
-      let op_with_ct = R.add_headers [ ("Content-Type", ct) ] op in
-      let* request, _ =
-        prepare ?headers:(R.Call.headers c.call) ~rules ~idempotent:false
-          ~base_url:c.config.base_url ~agent ?user_agent:c.config.user_agent
-          ~auth:(Client.auth c) op_with_ct
+      let headers = Option.value (R.Call.headers c.call) ~default:[] in
+      let log = redact c.config.log and timeout = c.config.timeout in
+      let* request =
+        try
+          (* The call's headers, but its [content_type] wins. *)
+          let op = R.add_headers headers op in
+          let content_type = R.upload_content_type ?content_type op in
+          R.check_upload_length length;
+          let request =
+            R.to_http
+              ~base_url:(need_base_url c.config.base_url op)
+              ~agent ?user_agent:c.config.user_agent ~auth:(Client.auth c)
+              { (op : _ R.op) with body = None }
+          in
+          return
+            {
+              request with
+              headers = with_content_type request.headers content_type;
+            }
+        with e -> fail e
       in
-      let body =
-        C.Stream { length = Option.map Int64.of_int length; next = next_chunk }
-      in
-      let timeout = c.config.timeout in
-      let* res =
-        pace c.http c.limiter
-          ~mutation:
-            (Option.value op.mutation ~default:(R.Pacing.mutating request.meth))
-          (fun () ->
-            with_resp c.http ~timeout ~idempotent:false ~decompress:true request
-              body (fun resp ->
+      let meth = request.meth and url = request.url in
+      pace c.http c.limiter
+        ~mutation:(Option.value op.mutation ~default:(R.Pacing.mutating meth))
+        (fun () ->
+          let* request =
+            match Client.provider c with
+            | None -> return request
+            | Some f -> (
+                let* provided = f () in
+                try
+                  return
+                    (R.add_credentials ~keep:(List.map fst headers) provided
+                       request)
+                with e -> fail e)
+          in
+          report log (fun () ->
+              R.Log.Request { meth; url; attempt = 1; body = None });
+          let started = wall_now () in
+          let failed error =
+            report log (fun () ->
+                R.Log.Failure { meth; url; attempt = 1; error });
+            fail (Error error)
+          in
+          let body =
+            C.Stream
+              { length = Option.map Int64.of_int length; next = next_chunk }
+          in
+          let* res =
+            with_resp c.http ~response_timeout:timeout ~read_timeout:timeout
+              ~idempotent:false ~decompress:false request body (fun resp ->
                 let* b = read_body_for_status resp in
                 match b with
                 | Ok body -> return (`Body (resp.status, resp.headers, body))
-                | Error e -> return (`Body_err e)))
-      in
-      match res with
-      | Error e | Ok (`Body_err e) ->
-          fail (Error (R.Transport (Httpc.Client.error_to_string e)))
-      | Ok (`Body (status, headers, body)) -> (
-          match R.of_http ~headers op ~status body with
-          | Ok v -> return v
-          | Error e -> fail (Error e))
+                | Error e -> return (`Body_err e))
+          in
+          match res with
+          | Error e | Ok (`Body_err e) -> failed (error_of ~timeout e)
+          | Ok (`Body (status, headers, body)) -> (
+              report log (fun () ->
+                  R.Log.Response
+                    {
+                      meth;
+                      url;
+                      attempt = 1;
+                      status;
+                      duration = wall_now () -. started;
+                      headers = R.rate_limit_headers headers;
+                      cached = false;
+                      body = Some body;
+                    });
+              Option.iter (fun f -> f ~status ~headers) c.call.on_response;
+              match
+                R.Retry.decode ~rules ~now:(wall_now ()) ~headers op ~status
+                  body
+              with
+              | `Ok v -> return v
+              | `Error (e, _) -> failed e))
 
     let with_stream_dl ~dl ?(count_pauses = false) ?whole (c : Client.t)
         make_decoder op f =
@@ -659,17 +788,27 @@ module Make_driver (C : Httpc.Client.S) = struct
         (fun () ->
           let* sr, close_body =
             run_loop c ~retry ~follow op
-              (fun ~idempotent ~attempt:_ ~time_left ~response ~received:_
-                   ~redirect request ->
+              (fun
+                ~idempotent
+                ~attempt:_
+                ~time_left
+                ~response
+                ~received:_
+                ~redirect
+                request
+              ->
                 let timeout = R.Retry.cut c.config.timeout time_left in
                 let* res =
-                  send_req c.http ~timeout ?deadline:(deadline_left dl)
+                  send_req c.http ~timeout ~response_timeout:timeout
+                    ~read_timeout:timeout ?deadline:(deadline_left dl)
                     ~idempotent ~decompress:false request
                 in
                 match res with
-                | Error e -> return (http_failure e)
+                | Error e -> return (http_failure ~timeout e)
                 | Ok resp -> (
-                    match redirect ~status:resp.status ~headers:resp.headers with
+                    match
+                      redirect ~status:resp.status ~headers:resp.headers
+                    with
                     | Some next ->
                         C.Body.abort resp.body;
                         return (Loop.Redirect (resp.status, next))
@@ -678,20 +817,20 @@ module Make_driver (C : Httpc.Client.S) = struct
                         | Some to_r when not (is_event_stream resp.headers) -> (
                             let* b = C.Body.to_string resp.body in
                             match b with
-                            | Error e -> return (http_failure e)
+                            | Error e -> return (http_failure ~timeout e)
                             | Ok body -> (
                                 response ~status:resp.status
                                   ~headers:resp.headers ~body:(Some body);
                                 match
-                                  R.Retry.decode ~rules ~headers:resp.headers op
-                                    ~status:resp.status body
+                                  R.Retry.decode ~rules ~now:(wall_now ())
+                                    ~headers:resp.headers op ~status:resp.status
+                                    body
                                 with
                                 | `Ok v ->
                                     return
                                       (Loop.Done
                                          (SR.of_result ~before (to_r v), ignore))
-                                | `Error (e, v) ->
-                                    return (Loop.Failed (e, v))))
+                                | `Error (e, v) -> return (Loop.Failed (e, v))))
                         | _ ->
                             response ~status:resp.status ~headers:resp.headers
                               ~body:None;
@@ -706,8 +845,7 @@ module Make_driver (C : Httpc.Client.S) = struct
                                   fail
                                     (Error
                                        (R.Deadline.failed dl ~now:(wall_now ())
-                                          (R.Transport
-                                             (Httpc.Client.error_to_string e))))
+                                          (error_of ~timeout e)))
                             in
                             let sr =
                               SR.make ~before
@@ -730,7 +868,8 @@ module Make_driver (C : Httpc.Client.S) = struct
                                            return
                                              (Loop.Failed (err, R.Retry.Fail))
                                        | e -> fail e))))
-                    | None -> read_error_outcome ~rules ~response op resp))
+                    | None ->
+                        read_error_outcome ~timeout ~rules ~response op resp))
           in
           let r =
             {
