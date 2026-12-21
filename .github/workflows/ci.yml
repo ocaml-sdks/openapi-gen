@@ -10,7 +10,7 @@ on:
 # comes from ocaml-sdks/httpc, at the commit this branch is tested with,
 # as the version that the opam files ask for.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#e960595afe38e38e653115a099ef8e472da4c350
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#1633663a98e27ac1a1ab9522662c444512e09c07
 
 jobs:
   native:

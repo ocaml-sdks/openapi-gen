@@ -952,15 +952,11 @@ module Retry = struct
     (r, idempotent)
 
   (* Exponential backoff with jitter (between 75% and 100% of the delay). *)
+  (* Between 75% and 100% of the delay, which doubles from initial_delay
+     up to max_delay. *)
   let backoff t attempt =
-    if t.initial_delay <= 0. || t.max_delay <= 0. then 0.
-    else
-      let exp = max 0 (attempt - 1) in
-      let d =
-        if exp >= 60 then t.max_delay
-        else Float.min t.max_delay (ldexp t.initial_delay exp)
-      in
-      d *. (1. -. Random.State.float (rng ()) 0.25)
+    Navette_kit.Retry.backoff ~initial:t.initial_delay ~max_delay:t.max_delay
+      attempt
 
   let delay t ~attempt ~retry_after =
     if attempt < 1 || attempt > t.max_retries then None
@@ -1074,13 +1070,8 @@ module Poll = struct
 
   (* Exponential, with jitter: between 75% and 100% of the delay. *)
   let delay b ~attempt =
-    if b.initial <= 0. || b.max_delay <= 0. then 0.
-    else
-      let d =
-        Float.min b.max_delay
-          (b.initial *. (b.multiplier ** float_of_int (max 0 (attempt - 1))))
-      in
-      d *. (1. -. Random.State.float (rng ()) 0.25)
+    Navette_kit.Retry.backoff ~multiplier:b.multiplier ~initial:b.initial
+      ~max_delay:b.max_delay attempt
 
   let timeout ?deadline ?(min_timeout = 1.) ~started ~now t =
     match deadline with
