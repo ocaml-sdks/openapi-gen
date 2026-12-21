@@ -5,4 +5,4 @@
 (library
  (name openapi_runner)
  (public_name openapi-runtime.runner)
- (libraries openapi_runtime jsont jsont.bytesrw ptime))
+ (libraries openapi_runtime navette-kit jsont jsont.bytesrw ptime))

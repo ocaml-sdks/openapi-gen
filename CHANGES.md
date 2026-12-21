@@ -1,5 +1,20 @@
 ## Unreleased
 
+- The runners' redirect rules, their reading of `Retry-After` and of HTTP
+  dates, and their reading of the `Link` header of paged lists are
+  navette-kit's (ocaml-sdks/httpc), which httpc's sessions follow too:
+  openapi-runtime depends on navette-kit. What changes:
+  - a redirect from `https` to `http` is no longer followed, but fails
+    with a `Redirected` error, since the request and its response would
+    go in clear; so does a redirect whose `Location` is empty, or not a
+    valid URL: with control characters, spaces, userinfo, or an invalid
+    port;
+  - across origins, a header whose name contains the name of a credential
+    is dropped too;
+  - dates in RFC 9110's two obsolete forms are read, and a `rel="next"`
+    in the quoted value of another parameter of a `Link` no longer counts;
+  - JavaScript and WebAssembly bundles are smaller: the runtime no longer
+    uses `Scanf`.
 - A generated codec is built when it is first used, not when its module
   is initialised, so that in JavaScript and WebAssembly the codecs that
   a program does not use are left out. A codec is now a `Jsont.rec'`,

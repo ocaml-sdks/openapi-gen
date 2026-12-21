@@ -65,17 +65,8 @@ let rate_limit_headers headers =
       else None)
     headers
 
-(* Days since 1970-01-01 of a date of the proleptic Gregorian calendar, and
-   back (H. Hinnant's days_from_civil and civil_from_days). *)
-let days_from_civil y m d =
-  let y = if m <= 2 then y - 1 else y in
-  let era = (if y >= 0 then y else y - 399) / 400 in
-  let yoe = y - (era * 400) in
-  let mp = (m + 9) mod 12 in
-  let doy = (((153 * mp) + 2) / 5) + d - 1 in
-  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
-  (era * 146097) + doe - 719468
-
+(* The date of the proleptic Gregorian calendar of a number of days since
+   1970-01-01 (H. Hinnant's civil_from_days). *)
 let civil_from_days z =
   let z = z + 719468 in
   let era = (if z >= 0 then z else z - 146096) / 146097 in
@@ -417,59 +408,20 @@ let status_error ~status body =
       | None -> None)
 
 (* The query of the URL of a Link header's rel="next" entry
-   (<https://api.github.com/repos/o/r/issues?per_page=2&page=3>; rel="next"):
-   entries are <URL> then parameters, URLs may hold commas. *)
+   (<https://api.github.com/repos/o/r/issues?per_page=2&page=3>; rel="next"),
+   without a fragment. *)
 let link_next link =
-  let n = String.length link in
-  let rec entries i acc =
-    match String.index_from_opt link i '<' with
-    | None -> List.rev acc
-    | Some a -> (
-        match String.index_from_opt link a '>' with
-        | None -> List.rev acc
-        | Some b ->
-            let url = String.sub link (a + 1) (b - a - 1) in
-            let next_lt =
-              match String.index_from_opt link b '<' with
-              | Some c -> c
-              | None -> n
-            in
-            let attrs = String.sub link (b + 1) (next_lt - b - 1) in
-            entries next_lt ((url, attrs) :: acc))
-  in
-  List.find_map
-    (fun (url, attrs) ->
-      let is_next =
-        List.exists
-          (fun a ->
-            match String.index_opt a '=' with
-            | Some k
-              when String.lowercase_ascii (String.trim (String.sub a 0 k))
-                   = "rel" ->
-                (* Relation types are case-insensitive (RFC 8288). *)
-                let v =
-                  String.lowercase_ascii
-                    (String.sub a (k + 1) (String.length a - k - 1))
-                in
-                List.mem "next"
-                  (String.split_on_char ' '
-                     (String.trim
-                        (String.map (function '"' | ',' -> ' ' | c -> c) v)))
-            | _ -> false)
-          (String.split_on_char ';' attrs)
-      in
-      (* The query, without a fragment. *)
+  match Navette_kit.Link.(find ~rel:"next" (parse link)) with
+  | None -> None
+  | Some url ->
       let url =
         match String.index_opt url '#' with
         | Some f -> String.sub url 0 f
         | None -> url
       in
-      if not is_next then None
-      else
-        Option.map
-          (fun q -> String.sub url (q + 1) (String.length url - q - 1))
-          (String.index_opt url '?'))
-    (entries 0 [])
+      Option.map
+        (fun q -> String.sub url (q + 1) (String.length url - q - 1))
+        (String.index_opt url '?')
 
 let of_http : type a.
     ?headers:(string * string) list ->
@@ -683,50 +635,7 @@ module Retry = struct
       max_elapsed;
     }
 
-  let months =
-    [
-      "Jan";
-      "Feb";
-      "Mar";
-      "Apr";
-      "May";
-      "Jun";
-      "Jul";
-      "Aug";
-      "Sep";
-      "Oct";
-      "Nov";
-      "Dec";
-    ]
-
-  let days_in_month y m =
-    match m with
-    | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
-    | 4 | 6 | 9 | 11 -> 30
-    | 2 -> if (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0 then 29 else 28
-    | _ -> 0
-
-  (* An HTTP date (IMF-fixdate, "Sun, 06 Nov 1994 08:49:37 GMT"), as
-     seconds since the epoch. Floats: wasm_of_ocaml's ints are 31-bit. *)
-  let http_date s =
-    try
-      Scanf.sscanf (String.trim s) "%_s %d %s %d %d:%d:%d GMT%!"
-        (fun d mon y h mi sec ->
-          let rec index i = function
-            | [] -> None
-            | m :: r -> if m = mon then Some i else index (i + 1) r
-          in
-          match index 1 months with
-          | Some m
-            when y >= 1970 && y <= 9999 && d >= 1
-                 && d <= days_in_month y m
-                 && h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && sec >= 0
-                 && sec <= 60 ->
-              Some
-                ((float (days_from_civil y m d) *. 86400.)
-                +. float ((h * 3600) + (mi * 60) + sec))
-          | _ -> None)
-    with _ -> None
+  let http_date = Navette_kit.Date.parse
 
   let header headers name =
     Option.map snd
@@ -742,28 +651,12 @@ module Retry = struct
     if v <> "" && v.[0] <> '.' && digits_or_dot then float_of_string_opt v
     else None
 
-  let non_negative d = if Float.is_finite d && d >= 0. then Some d else None
-
   (* retry-after-ms (milliseconds), then Retry-After: seconds, or an HTTP
      date (with [now]). *)
   let retry_after ?now headers =
-    let from_ms =
-      Option.bind
-        (Option.bind (header headers "retry-after-ms") number)
-        (fun ms -> non_negative (ms /. 1000.))
-    in
-    match from_ms with
-    | Some _ as d -> d
-    | None -> (
-        match header headers "retry-after" with
-        | None -> None
-        | Some v -> (
-            match number v with
-            | Some d -> non_negative d
-            | None -> (
-                match (now, http_date v) with
-                | Some now, Some t -> Some (Float.max 0. (t -. now))
-                | _ -> None)))
+    Navette_kit.Retry.retry_after_headers
+      ~now:(Option.value now ~default:Float.nan)
+      headers
 
   type verdict =
     | Fail
@@ -1492,159 +1385,16 @@ end
 module Redirect = struct
   let max = 5
 
-  (* scheme, authority, path, query (without "?"), of an absolute URL. *)
-  let split url =
-    match String.index_opt url ':' with
-    | None -> None
-    | Some i ->
-        let scheme = String.lowercase_ascii (String.sub url 0 i) in
-        let rest = String.sub url (i + 1) (String.length url - i - 1) in
-        let rest =
-          match String.index_opt rest '#' with
-          | Some j -> String.sub rest 0 j
-          | None -> rest
-        in
-        if not (String.starts_with ~prefix:"//" rest) then None
-        else
-          let rest = String.sub rest 2 (String.length rest - 2) in
-          let n = String.length rest in
-          let auth_end =
-            let rec go k =
-              if k >= n || rest.[k] = '/' || rest.[k] = '?' then k
-              else go (k + 1)
-            in
-            go 0
-          in
-          let authority = String.sub rest 0 auth_end in
-          let tail = String.sub rest auth_end (n - auth_end) in
-          let path, query =
-            match String.index_opt tail '?' with
-            | Some q ->
-                ( String.sub tail 0 q,
-                  Some (String.sub tail (q + 1) (String.length tail - q - 1)) )
-            | None -> (tail, None)
-          in
-          Some (scheme, authority, path, query)
+  let without_fragment url =
+    match String.index_opt url '#' with
+    | Some i -> String.sub url 0 i
+    | None -> url
 
-  (* RFC 3986, 5.2.4. *)
-  let remove_dot_segments path =
-    let absolute = String.starts_with ~prefix:"/" path in
-    let segs = String.split_on_char '/' path in
-    let segs = if absolute then List.tl segs else segs in
-    let last =
-      match List.rev segs with ("." | "..") :: _ -> true | _ -> false
-    in
-    let out =
-      List.fold_left
-        (fun acc s ->
-          match s with
-          | "." -> acc
-          | ".." -> ( match acc with _ :: r -> r | [] -> [])
-          | s -> s :: acc)
-        [] segs
-    in
-    let out = List.rev (if last then "" :: out else out) in
-    (if absolute then "/" else "") ^ String.concat "/" out
-
-  let compose scheme authority path query =
-    let path = if path = "" then "/" else path in
-    scheme ^ "://" ^ authority ^ path
-    ^ match query with Some q -> "?" ^ q | None -> ""
-
-  (* RFC 3986, 5.2.2 (without fragments, which are not sent). *)
   let resolve ~base reference =
-    let reference =
-      match String.index_opt reference '#' with
-      | Some j -> String.sub reference 0 j
-      | None -> reference
-    in
-    let reference = String.trim reference in
-    let has_scheme =
-      match String.index_opt reference ':' with
-      | Some i ->
-          i > 0
-          && String.for_all
-               (function
-                 | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '+' | '-' | '.' ->
-                     true
-                 | _ -> false)
-               (String.sub reference 0 i)
-      | None -> false
-    in
-    if has_scheme then
-      Option.map
-        (fun (s, a, p, q) -> compose s a (remove_dot_segments p) q)
-        (split reference)
-    else
-      match split base with
-      | None -> None
-      | Some (scheme, authority, bpath, bquery) ->
-          if String.starts_with ~prefix:"//" reference then
-            Option.map
-              (fun (s, a, p, q) -> compose s a (remove_dot_segments p) q)
-              (split (scheme ^ ":" ^ reference))
-          else
-            let rpath, rquery =
-              match String.index_opt reference '?' with
-              | Some q ->
-                  ( String.sub reference 0 q,
-                    Some
-                      (String.sub reference (q + 1)
-                         (String.length reference - q - 1)) )
-              | None -> (reference, None)
-            in
-            if rpath = "" then
-              Some
-                (compose scheme authority bpath
-                   (match rquery with Some _ -> rquery | None -> bquery))
-            else if String.starts_with ~prefix:"/" rpath then
-              Some (compose scheme authority (remove_dot_segments rpath) rquery)
-            else
-              let merged =
-                if authority <> "" && bpath = "" then "/" ^ rpath
-                else
-                  match String.rindex_opt bpath '/' with
-                  | Some k -> String.sub bpath 0 (k + 1) ^ rpath
-                  | None -> rpath
-              in
-              Some
-                (compose scheme authority (remove_dot_segments merged) rquery)
+    Option.map without_fragment
+      (Navette_kit.Url.resolve ~base (String.trim reference))
 
-  (* Scheme, host (lowercase) and port (with the scheme's default). *)
-  let origin url =
-    match split url with
-    | None -> None
-    | Some (scheme, authority, _, _) ->
-        let hostport =
-          match String.rindex_opt authority '@' with
-          | Some k ->
-              String.sub authority (k + 1) (String.length authority - k - 1)
-          | None -> authority
-        in
-        let host, port =
-          let n = String.length hostport in
-          let colon =
-            if n > 0 && hostport.[0] = '[' then
-              match String.index_opt hostport ']' with
-              | Some k when k + 1 < n && hostport.[k + 1] = ':' -> Some (k + 1)
-              | _ -> None
-            else String.rindex_opt hostport ':'
-          in
-          match colon with
-          | Some k ->
-              (String.sub hostport 0 k, String.sub hostport (k + 1) (n - k - 1))
-          | None -> (hostport, "")
-        in
-        let port =
-          match (port, scheme) with
-          | "", "https" -> "443"
-          | "", "http" -> "80"
-          | p, _ -> p
-        in
-        Some (scheme, String.lowercase_ascii host, port)
-
-  let same_origin a b =
-    match (origin a, origin b) with Some x, Some y -> x = y | _ -> false
+  let same_origin = Navette_kit.Url.same_origin
 
   let credentials auth =
     let names =
@@ -1654,50 +1404,31 @@ module Redirect = struct
     in
     [ "authorization"; "proxy-authorization"; "cookie" ] @ names
 
-  let without names headers =
-    List.filter
-      (fun (k, _) -> not (List.mem (String.lowercase_ascii k) names))
-      headers
-
   let next ?(credentials = credentials (Headers [])) (r : http_request) ~status
       ~headers =
-    (* HTTP and HTTPS only: not file://, ftp://, ... *)
-    let web url =
-      match split url with
-      | Some (("http" | "https"), _, _, _) -> true
-      | _ -> false
-    in
+    (* Navette_kit drops a header whose name contains one of [credentials]:
+       a header whose name holds a credential's, such as Proxy-Authorization
+       Authorization's, is dropped too, which errs on the safe side. *)
+    let policy = { Navette_kit.Redirect.max; credentials } in
     match
-      Option.bind (redirect_location ~status headers) (fun l ->
-          resolve ~base:r.url l)
+      Navette_kit.Redirect.next policy
+        {
+          meth = Navette_kit.Method.of_string r.meth;
+          url = r.url;
+          headers = r.headers;
+          body = r.body;
+        }
+        ~status ~headers
     with
-    | Some url when not (web url) -> None
-    | None -> None
-    | Some url ->
-        let see_other = status = 303 && r.meth <> "GET" && r.meth <> "HEAD" in
-        let hs =
-          if see_other then
-            without
-              [
-                "content-type";
-                "content-length";
-                "content-encoding";
-                "content-language";
-                "content-location";
-                "content-range";
-                "transfer-encoding";
-              ]
-              r.headers
-          else r.headers
-        in
-        let hs = if same_origin r.url url then hs else without credentials hs in
+    | Ok (Some n) ->
         Some
           {
-            meth = (if see_other then "GET" else r.meth);
-            url;
-            headers = hs;
-            body = (if see_other then None else r.body);
+            meth = Navette_kit.Method.to_string n.meth;
+            url = without_fragment n.url;
+            headers = n.headers;
+            body = n.body;
           }
+    | Ok None | Error (`Downgrade | `Bad_location _) -> None
 
   let too_many ~status =
     Unexpected

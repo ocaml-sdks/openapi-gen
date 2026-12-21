@@ -138,6 +138,9 @@ http_date "Sun, 06 Nov 1994 08:49:37 GMT" -> 784111777
 http_date "Thu, 01 Jan 1970 00:00:00 GMT" -> 0
 http_date "Tue, 29 Feb 2028 23:59:59 GMT" -> 1835481599
 http_date "06 Nov 1994" -> none
+http_date "Sunday, 06-Nov-94 08:49:37 GMT" -> 784111777
+http_date "Sun Nov  6 08:49:37 1994" -> 784111777
+http_date "Fri, 29 Feb 2019 00:00:00 GMT" -> none
 == Retry predicates
 200: default ok; retrying 409 ok; GitHub's ok; 403s and 409s ok
 400: default fail; retrying 409 fail; GitHub's fail; 403s and 409s fail
@@ -255,18 +258,22 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   same origin https://h/a http://h/a: false
   same origin http://127.0.0.1:8797/a http://127.0.0.1:8798/a: false
   same origin http://[::1]:8797/a http://[::1]:8797/b: true
-  same origin https://user@h/a https://h/a: true
-  301, same host: POST https://api.example.com/v1/things2 [Authorization; x-api-key; Content-Type; User-Agent] body {}
-  302, other host: POST https://elsewhere.example.com/things [Content-Type; User-Agent] body {}
-  307, other scheme: POST http://api.example.com/v1/things [Content-Type; User-Agent] body {}
-  303: GET https://api.example.com/v1/status/1 [Authorization; x-api-key; User-Agent]
-  308: POST https://api.example.com/v1/things3 [Authorization; x-api-key; Content-Type; User-Agent] body {}
+  same origin https://user@h/a https://h/a: false
+  301, same host: POST https://api.example.com/v1/things2 [Authorization; x-api-key; Idempotency-Key; Content-Type; User-Agent] body {}
+  302, other host: POST https://elsewhere.example.com/things [Idempotency-Key; Content-Type; User-Agent] body {}
+  307 to http: (a downgrade): not followed
+  303: GET https://api.example.com/v1/status/1 [Authorization; x-api-key; Idempotency-Key; User-Agent]
+  308: POST https://api.example.com/v1/things3 [Authorization; x-api-key; Idempotency-Key; Content-Type; User-Agent] body {}
   308 without Location: not followed
   302 to file:: not followed
   302 to FTP:: not followed
-  302 to //host (same scheme): POST https://other.example.com/x [Content-Type; User-Agent] body {}
+  302 to //host (same scheme): POST https://other.example.com/x [Idempotency-Key; Content-Type; User-Agent] body {}
   302 to javascript:: not followed
   304: not followed
+  302, empty Location: not followed
+  302, Location with a fragment: POST https://api.example.com/v1/x [Authorization; x-api-key; Idempotency-Key; Content-Type; User-Agent] body {}
+  302, Location with CR LF: not followed
+  302, Location with userinfo: not followed
   303 from a GET: GET https://api.example.com/y []
   token credentials: authorization, proxy-authorization, cookie
   too many: HTTP 302, unexpected response: too many redirects (more than 5)

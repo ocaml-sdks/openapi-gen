@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# navette-kit, which openapi-runtime depends on, is not on opam yet: it
+# comes from ocaml-sdks/httpc, at the commit this branch is tested with,
+# as the version that the opam files ask for.
+env:
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#e960595afe38e38e653115a099ef8e472da4c350
+
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -14,6 +20,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
@@ -79,6 +86,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
@@ -98,6 +106,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-jwt-webcrypto.opam
       - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,openapi-oauth2,openapi-jwt-webcrypto @install
       # Binaryen: wasm_of_ocaml needs version 119 or later, and Ubuntu 24.04
@@ -126,6 +135,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "4.14"
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-gen.opam
@@ -170,6 +180,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: ${{ matrix.ocaml }}
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: opam install --deps-only --with-test $(echo "${{ matrix.packages }}" | sed 's/\([^,]*\)/.\/\1.opam/g; s/,/ /g')
       # What the solver chose, to compare with the opam files' bounds.
@@ -207,6 +218,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
+      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       # Every package of the checkout pinned (the package's siblings are not
       # on opam yet), none installed.

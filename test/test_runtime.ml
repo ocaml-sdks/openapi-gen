@@ -106,6 +106,10 @@ let retry_after () =
       "Thu, 01 Jan 1970 00:00:00 GMT";
       "Tue, 29 Feb 2028 23:59:59 GMT";
       "06 Nov 1994";
+      (* RFC 9110's obsolete forms, which a recipient must read. *)
+      "Sunday, 06-Nov-94 08:49:37 GMT";
+      "Sun Nov  6 08:49:37 1994";
+      "Fri, 29 Feb 2019 00:00:00 GMT";
     ]
 
 let retryable () =
@@ -610,6 +614,7 @@ let redirects () =
     [
       ("Authorization", "Bearer t");
       ("x-api-key", "k");
+      ("Idempotency-Key", "i");
       ("Content-Type", "application/json");
       ("User-Agent", "u");
     ]
@@ -627,7 +632,9 @@ let redirects () =
     [
       ("301, same host", 301, Some "/v1/things2");
       ("302, other host", 302, Some "https://elsewhere.example.com/things");
-      ("307, other scheme", 307, Some "http://api.example.com/v1/things");
+      ( "307 to http: (a downgrade)",
+        307,
+        Some "http://api.example.com/v1/things" );
       ("303", 303, Some "/v1/status/1");
       ("308", 308, Some "things3");
       ("308 without Location", 308, None);
@@ -636,6 +643,12 @@ let redirects () =
       ("302 to //host (same scheme)", 302, Some "//other.example.com/x");
       ("302 to javascript:", 302, Some "javascript:alert(1)");
       ("304", 304, Some "/x");
+      ("302, empty Location", 302, Some "");
+      ("302, Location with a fragment", 302, Some "/v1/x#part");
+      ("302, Location with CR LF", 302, Some "/x\r\nX-Injected: y");
+      ( "302, Location with userinfo",
+        302,
+        Some "https://u:p@elsewhere.example.com/" );
     ];
   Printf.printf "  303 from a GET: %s\n"
     (show_request
