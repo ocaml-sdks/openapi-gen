@@ -8,22 +8,14 @@ let rng_key = Compat.new_key (fun () -> Random.State.make_self_init ())
 let rng () = Compat.get rng_key
 
 let check_header_value ~what v =
-  String.iter
-    (function
-      | '\r' | '\n' | '\000' ->
-          invalid_arg (what ^ ": header value contains CR, LF or NUL")
-      | _ -> ())
-    v
+  if not (Navette_kit.Headers.is_value v) then
+    invalid_arg (what ^ ": header value contains a control character")
 
 let check_header_name ~what k =
   if k = "" then invalid_arg (what ^ ": empty header name");
-  String.iter
-    (fun c ->
-      let code = Char.code c in
-      if code <= 32 || code >= 127 || c = ':' then
-        invalid_arg
-          (Printf.sprintf "%s: invalid character in header name %S" what k))
-    k
+  if not (Navette_kit.Headers.is_name k) then
+    invalid_arg
+      (Printf.sprintf "%s: invalid character in header name %S" what k)
 
 module Tagged = struct
   type t = { name : string }
@@ -278,17 +270,25 @@ let request_base_url ?override ~default (op : _ op) =
   | Some b, _ | None, Some b -> Some b
   | None, None -> default
 
-let percent_encode ~slash s =
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' ->
-          Buffer.add_char b c
-      | '/' when slash -> Buffer.add_char b '/'
-      | c -> Printf.bprintf b "%%%02X" (Char.code c))
-    s;
-  Buffer.contents b
+(* The characters that each kind of path parameter keeps; the others are
+   percent-encoded. *)
+let unreserved = Navette_kit.Pct.unreserved
+
+let unreserved_and_slash =
+  Navette_kit.Pct.of_predicate (function
+    | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' | '/' -> true
+    | _ -> false)
+
+(* RFC 3986's pchar, and '/'. *)
+let pchar_and_slash =
+  Navette_kit.Pct.of_predicate (function
+    | 'A' .. 'Z'
+    | 'a' .. 'z'
+    | '0' .. '9'
+    | '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+'
+    | ',' | ';' | '=' | ':' | '@' | '/' ->
+        true
+    | _ -> false)
 
 (* "." and ".." are refused, not encoded: libcurl and WHATWG URL parsers
    (fetch) take "%2E" and "%2E%2E" for dot segments too and remove them,
@@ -300,7 +300,7 @@ let check_dot_segment ~what seg =
 
 let path_segment s =
   check_dot_segment ~what:"Openapi_runtime.path_segment" s;
-  percent_encode ~slash:false s
+  Navette_kit.Pct.encode unreserved s
 
 (* RFC 3986's pchar and '/' kept, everything else ('%' too) encoded: as
    Google's Go client (Pub/Sub takes "%2B" literally). *)
@@ -308,19 +308,7 @@ let path_reserved s =
   List.iter
     (check_dot_segment ~what:"Openapi_runtime.path_reserved")
     (String.split_on_char '/' s);
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z'
-      | 'a' .. 'z'
-      | '0' .. '9'
-      | '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+'
-      | ',' | ';' | '=' | ':' | '@' | '/' ->
-          Buffer.add_char b c
-      | c -> Printf.bprintf b "%%%02X" (Char.code c))
-    s;
-  Buffer.contents b
+  Navette_kit.Pct.encode pchar_and_slash s
 
 (* Only the unreserved characters and '/' kept: Firestore reads '+' as a
    space and a final ":verb" as a method, and "%2B", "%3A" as '+', ':'. *)
@@ -328,7 +316,7 @@ let path_strict s =
   List.iter
     (check_dot_segment ~what:"Openapi_runtime.path_strict")
     (String.split_on_char '/' s);
-  percent_encode ~slash:true s
+  Navette_kit.Pct.encode unreserved_and_slash s
 
 module Query = struct
   let opt name f = function None -> [] | Some v -> [ (name, f v) ]
@@ -587,26 +575,10 @@ let base64 =
 
 let set_query k v q = List.filter (fun (k', _) -> k' <> k) q @ [ (k, v) ]
 
-(* Percent-decoding (and + as a space), for query strings. *)
+(* Percent-decoding (and + as a space), for query strings; a string with an
+   invalid escape is kept as it is. *)
 let pct_decode s =
-  let b = Buffer.create (String.length s) in
-  let n = String.length s in
-  let rec go i =
-    if i < n then
-      if s.[i] = '%' && i + 2 < n then (
-        match int_of_string_opt ("0x" ^ String.sub s (i + 1) 2) with
-        | Some c ->
-            Buffer.add_char b (Char.chr c);
-            go (i + 3)
-        | None ->
-            Buffer.add_char b s.[i];
-            go (i + 1))
-      else (
-        Buffer.add_char b (if s.[i] = '+' then ' ' else s.[i]);
-        go (i + 1))
-  in
-  go 0;
-  Buffer.contents b
+  Option.value (Navette_kit.Pct.decode ~plus_as_space:true s) ~default:s
 
 let parse_query q =
   List.filter_map
@@ -919,142 +891,25 @@ let unix_time_to_string = Integers.unix_time_to_string
 module Sse = struct
   type event = { event : string option; data : string; id : string option }
 
-  type parser = {
-    line : Buffer.t;
-    mutable data : string list;
-    mutable size : int;
-        (** the bytes of [data], with a newline after each line *)
-    mutable event : string option;
-    mutable id : string option;
-    mutable pending_cr : bool;
-    mutable started : bool;  (** past the stream's first bytes (and a BOM) *)
-  }
+  (* navette-kit's parser, which the runner bounds itself, with [pending]. *)
+  type parser = Navette_kit.Sse.Parser.t
 
-  let pending p = p.size + Buffer.length p.line
+  let parser () = Navette_kit.Sse.Parser.create ~max_event_size:max_int ()
+  let pending = Navette_kit.Sse.Parser.pending
 
-  let parser () =
-    {
-      line = Buffer.create 256;
-      data = [];
-      size = 0;
-      event = None;
-      id = None;
-      pending_cr = false;
-      started = false;
-    }
+  let event (e : Navette_kit.Sse.event) =
+    { event = e.event_type; data = e.data; id = e.id }
 
-  (* A blank line ends an event; one without data is dropped. *)
-  let dispatch p out =
-    let out =
-      match p.data with
-      | [] -> out
-      | lines ->
-          {
-            event = p.event;
-            data = String.concat "\n" (List.rev lines);
-            id = p.id;
-          }
-          :: out
-    in
-    p.data <- [];
-    p.size <- 0;
-    p.event <- None;
-    out
-
-  let handle_line p line out =
-    if line = "" then dispatch p out
-    else if line.[0] = ':' then out (* a comment *)
-    else
-      let field, value =
-        match String.index_opt line ':' with
-        | None -> (line, "")
-        | Some i ->
-            let start =
-              if i + 1 < String.length line && line.[i + 1] = ' ' then i + 2
-              else i + 1
-            in
-            ( String.sub line 0 i,
-              String.sub line start (String.length line - start) )
-      in
-      (match field with
-      | "data" ->
-          p.data <- value :: p.data;
-          p.size <- p.size + String.length value + 1
-      | "event" -> p.event <- Some value
-      | "id" -> p.id <- Some value
-      | _ -> ());
-      out
-
-  (* Incremental line scanner: LF, CRLF and CR, split anywhere. *)
-  let rec feed p bytes =
-    if bytes = "" then []
-    else if not p.started then (
-      (* A byte order mark at the start of the stream is skipped (it may
-         arrive in pieces). *)
-      let bom = "\xEF\xBB\xBF" in
-      let bytes = Buffer.contents p.line ^ bytes in
-      Buffer.clear p.line;
-      if String.length bytes < 3 && String.starts_with ~prefix:bytes bom then (
-        (* A strict prefix of a BOM: too short to tell, keep it for the
-           next chunk. *)
-        Buffer.add_string p.line bytes;
-        [])
-      else (
-        p.started <- true;
-        let bytes =
-          if String.starts_with ~prefix:bom bytes then
-            String.sub bytes 3 (String.length bytes - 3)
-          else bytes
-        in
-        feed p bytes))
-    else
-      let len = String.length bytes in
-      let take seg_start i =
-        if i > seg_start then
-          Buffer.add_substring p.line bytes seg_start (i - seg_start)
-      in
-      let line () =
-        let l = Buffer.contents p.line in
-        Buffer.clear p.line;
-        l
-      in
-      let rec scan i seg_start out =
-        if i >= len then (
-          take seg_start i;
-          out)
-        else
-          match bytes.[i] with
-          | '\n' ->
-              take seg_start i;
-              scan (i + 1) (i + 1) (handle_line p (line ()) out)
-          | '\r' ->
-              take seg_start i;
-              let out = handle_line p (line ()) out in
-              if i + 1 < len then
-                let next = if bytes.[i + 1] = '\n' then i + 2 else i + 1 in
-                scan next next out
-              else (
-                p.pending_cr <- true;
-                out)
-          | _ -> scan (i + 1) seg_start out
-      in
-      let start =
-        if p.pending_cr then (
-          p.pending_cr <- false;
-          if len > 0 && bytes.[0] = '\n' then 1 else 0)
-        else 0
-      in
-      List.rev (scan start start [])
+  (* A parser without a bound has no other error. *)
+  let feed p chunk =
+    match Navette_kit.Sse.Parser.feed p chunk with
+    | Ok events -> List.map event events
+    | Error (`Too_large _) -> []
 
   let finish p =
-    let out =
-      if Buffer.length p.line > 0 then (
-        let l = Buffer.contents p.line in
-        Buffer.clear p.line;
-        handle_line p l [])
-      else []
-    in
-    List.rev (dispatch p out)
+    match Navette_kit.Sse.Parser.finish p with
+    | Ok (Some e) -> [ event e ]
+    | Ok None | Error (`Too_large _) -> []
 
   let decode codec (e : event) = decode_json codec e.data
 end

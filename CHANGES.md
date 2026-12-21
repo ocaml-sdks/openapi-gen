@@ -15,6 +15,18 @@
     in the quoted value of another parameter of a `Link` no longer counts;
   - JavaScript and WebAssembly bundles are smaller: the runtime no longer
     uses `Scanf`.
+- The runtime's percent-encoding, header checks and server-sent events
+  parser, and the runners' query strings, form bodies and header lookups,
+  are navette-kit's too. The encodings and the events are the same, but:
+  - a header name must be an HTTP token, and a header value may hold no
+    control character but tab: `to_http` and the credentials providers
+    refused only CR, LF and NUL in values, and `:`, spaces and control
+    characters in names;
+  - in server-sent events, an `id` that contains NUL is ignored, and an
+    empty `event` field gives an event without a type, as the WHATWG
+    specification says;
+  - `pct_decode` keeps a string with an invalid escape as it is, rather
+    than decoding the escapes around it.
 - A generated codec is built when it is first used, not when its module
   is initialised, so that in JavaScript and WebAssembly the codecs that
   a program does not use are left out. A codec is now a `Jsont.rec'`,

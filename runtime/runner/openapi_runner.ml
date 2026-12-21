@@ -180,12 +180,7 @@ let with_headers defaults auth =
         | Token t -> [ ("Authorization", "Bearer " ^ t) ]
         | Headers h -> h
       in
-      let set = List.map (fun (k, _) -> String.lowercase_ascii k) given in
-      Headers
-        (given
-        @ List.filter
-            (fun (k, _) -> not (List.mem (String.lowercase_ascii k) set))
-            defaults)
+      Headers (Navette_kit.Headers.with_defaults ~defaults given)
 
 type http_request = {
   meth : string;
@@ -193,17 +188,6 @@ type http_request = {
   headers : (string * string) list;
   body : string option;
 }
-
-let query_encode s =
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' ->
-          Buffer.add_char b c
-      | c -> Printf.bprintf b "%%%02X" (Char.code c))
-    s;
-  Buffer.contents b
 
 (* "%%VERSION_NUM%%" is replaced by dune subst in releases. *)
 let version =
@@ -221,21 +205,9 @@ let strip_trailing_slash s =
 
 let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth
     (op : _ op) =
-  let meth =
-    match op.meth with
-    | `GET -> "GET"
-    | `POST -> "POST"
-    | `PUT -> "PUT"
-    | `PATCH -> "PATCH"
-    | `DELETE -> "DELETE"
-  in
+  let meth = Navette_kit.Method.to_string (op.meth :> Navette_kit.Method.t) in
   let query =
-    match op.query with
-    | [] -> ""
-    | q ->
-        "?"
-        ^ String.concat "&"
-            (List.map (fun (k, v) -> query_encode k ^ "=" ^ query_encode v) q)
+    match op.query with [] -> "" | q -> "?" ^ Navette_kit.Query.encode q
   in
   let auth_headers =
     match auth with
@@ -257,11 +229,7 @@ let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth
         let content_type, data = Multipart.encode parts in
         (Some data, [ ("Content-Type", content_type) ])
     | Some (Form_body fields) ->
-        ( Some
-            (String.concat "&"
-               (List.map
-                  (fun (k, v) -> query_encode k ^ "=" ^ query_encode v)
-                  fields)),
+        ( Some (Navette_kit.Query.encode fields),
           [ ("Content-Type", "application/x-www-form-urlencoded") ] )
   in
   (* An operation's header (e.g. a Content-Type parameter) replaces the
@@ -307,10 +275,7 @@ let unexpected ~status ~reason body =
    nor a 308 without Location, as Google's resumable uploads answer. *)
 let redirect_location ~status headers =
   if List.mem status [ 301; 302; 303; 307; 308 ] then
-    Option.map snd
-      (List.find_opt
-         (fun (k, _) -> String.lowercase_ascii k = "location")
-         headers)
+    Navette_kit.Headers.get headers "location"
   else None
 
 let redirected ~status ~location body =
@@ -491,13 +456,7 @@ let of_http : type a.
             | Ok (items, total_count) ->
                 (* Several Link headers are one list (RFC 9110, 5.3). *)
                 let link =
-                  match
-                    List.filter_map
-                      (fun (k, v) ->
-                        if String.lowercase_ascii k = "link" then Some v
-                        else None)
-                      headers
-                  with
+                  match Navette_kit.Headers.get_all headers "link" with
                   | [] -> None
                   | l -> Some (String.concat ", " l)
                 in
@@ -636,10 +595,7 @@ module Retry = struct
     }
 
   let http_date = Navette_kit.Date.parse
-
-  let header headers name =
-    Option.map snd
-      (List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers)
+  let header = Navette_kit.Headers.get
 
   (* Decimal numbers only (not "0x10" or "1e3", which float_of_string
      takes). *)
@@ -750,12 +706,9 @@ module Retry = struct
     | _ -> base ~now ~status ~headers body
 
   let should_retry_header name base ~now ~status ~headers body =
-    let name = String.lowercase_ascii name in
     let said =
-      match
-        List.find_opt (fun (k, _) -> String.lowercase_ascii k = name) headers
-      with
-      | Some (_, v) -> (
+      match Navette_kit.Headers.get headers name with
+      | Some v -> (
           match String.lowercase_ascii (String.trim v) with
           | "true" -> Some true
           | "false" -> Some false
@@ -912,13 +865,10 @@ module Retry = struct
   let transport = Retry { delay = None; safe = false }
   let not_sent = Retry { delay = None; safe = true }
 
-  let idempotent_method = function
-    | `GET | `PUT | `DELETE -> true
-    | `POST | `PATCH -> false
+  let idempotent_method meth =
+    Navette_kit.Method.is_idempotent (meth :> Navette_kit.Method.t)
 
-  let has_header name headers =
-    let name = String.lowercase_ascii name in
-    List.exists (fun (k, _) -> String.lowercase_ascii k = name) headers
+  let has_header name headers = Navette_kit.Headers.mem headers name
 
   (* A version 4 UUID. *)
   let new_key () =
@@ -1703,12 +1653,7 @@ end
 (* GitHub support: poll intervals, conditional requests. *)
 
 let poll_interval headers =
-  Option.bind
-    (List.find_map
-       (fun (k, v) ->
-         if String.lowercase_ascii k = "x-poll-interval" then Some v else None)
-       headers)
-    (fun v ->
+  Option.bind (Navette_kit.Headers.get headers "x-poll-interval") (fun v ->
       match float_of_string_opt (String.trim v) with
       | Some d when Float.is_finite d && d >= 0. -> Some d
       | _ -> None)
@@ -1750,10 +1695,7 @@ module Cache = struct
     in
     { find; add }
 
-  let header name headers =
-    List.find_map
-      (fun (k, v) -> if String.lowercase_ascii k = name then Some v else None)
-      headers
+  let header name headers = Navette_kit.Headers.get headers name
 
   (* Method, URL and every header as sent (credentials, Accept, ...), the
      headers digested: different users or representations never share an
@@ -1827,13 +1769,12 @@ module Cache = struct
               (* In any of the Cache-Control headers, which are one list. *)
               let no_store =
                 List.exists
-                  (fun (k, cc) ->
-                    String.lowercase_ascii k = "cache-control"
-                    && List.exists
-                         (fun d ->
-                           String.trim (String.lowercase_ascii d) = "no-store")
-                         (String.split_on_char ',' cc))
-                  headers
+                  (fun cc ->
+                    List.exists
+                      (fun d ->
+                        String.trim (String.lowercase_ascii d) = "no-store")
+                      (String.split_on_char ',' cc))
+                  (Navette_kit.Headers.get_all headers "cache-control")
               in
               if
                 status >= 200 && status < 300 && (not no_store)

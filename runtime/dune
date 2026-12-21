@@ -3,7 +3,7 @@
 (library
  (name openapi_runtime)
  (public_name openapi-runtime)
- (libraries jsont jsont.bytesrw ptime))
+ (libraries jsont jsont.bytesrw ptime navette-kit))
 
 ; Per-domain values and the cache's lock: Domain.DLS and Mutex on OCaml 5,
 ; one value and no lock on OCaml 4.14 (see compat.mli).
