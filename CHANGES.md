@@ -15,8 +15,8 @@
     in the quoted value of another parameter of a `Link` no longer counts;
   - JavaScript and WebAssembly bundles are smaller: the runtime no longer
     uses `Scanf`.
-- The runtime's percent-encoding, header checks and server-sent events
-  parser, and the runners' query strings, form bodies and header lookups,
+- The runtime's percent-encoding, header checks, server-sent events
+  parser and multipart encoding, and the runners' query strings, form bodies and header lookups,
   are navette-kit's too. The encodings and the events are the same, but:
   - a header name must be an HTTP token, and a header value may hold no
     control character but tab: `to_http` and the credentials providers

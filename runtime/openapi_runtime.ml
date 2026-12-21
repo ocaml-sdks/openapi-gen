@@ -132,21 +132,6 @@ module Multipart = struct
     let rec at i = i + n <= m && (matches i 0 || at (i + 1)) in
     at 0
 
-  (* Names and filenames are quoted strings: escape quotes and line breaks
-     as browsers do. *)
-  let quote s =
-    let b = Buffer.create (String.length s + 2) in
-    Buffer.add_char b '"';
-    String.iter
-      (function
-        | '"' -> Buffer.add_string b "%22"
-        | '\r' -> Buffer.add_string b "%0D"
-        | '\n' -> Buffer.add_string b "%0A"
-        | c -> Buffer.add_char b c)
-      s;
-    Buffer.add_char b '"';
-    Buffer.contents b
-
   (* Random 128-bit boundary, verified not to occur in any part. *)
   let boundary parts =
     let occurs b =
@@ -166,6 +151,7 @@ module Multipart = struct
     in
     go ()
 
+  (* navette-kit writes names and filenames as browsers do. *)
   let encode parts =
     List.iter
       (fun (_, f) ->
@@ -173,25 +159,16 @@ module Multipart = struct
           (check_header_value ~what:"Openapi_runtime.Multipart.encode")
           f.content_type)
       parts;
-    let boundary = boundary parts in
-    let b = Buffer.create 1024 in
-    List.iter
-      (fun (name, f) ->
-        Printf.bprintf b "--%s\r\nContent-Disposition: form-data; name=%s"
-          boundary (quote name);
-        Option.iter
-          (fun n -> Printf.bprintf b "; filename=%s" (quote n))
-          f.filename;
-        Buffer.add_string b "\r\n";
-        Option.iter
-          (fun ct -> Printf.bprintf b "Content-Type: %s\r\n" ct)
-          f.content_type;
-        Buffer.add_string b "\r\n";
-        Buffer.add_string b f.data;
-        Buffer.add_string b "\r\n")
-      parts;
-    Printf.bprintf b "--%s--\r\n" boundary;
-    ("multipart/form-data; boundary=" ^ boundary, Buffer.contents b)
+    Navette_kit.Multipart.encode ~boundary:(boundary parts)
+      (List.map
+         (fun (name, f) ->
+           {
+             Navette_kit.Multipart.name;
+             filename = f.filename;
+             content_type = f.content_type;
+             data = f.data;
+           })
+         parts)
 end
 
 type body =
