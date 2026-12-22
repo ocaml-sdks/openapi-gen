@@ -11,7 +11,7 @@ on:
 # as the version that the opam files ask for. The navette job takes the
 # other packages it needs from the same commit.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#0ec401393dbe4872066c689761a2bebba6c343c5
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#57a09ed3d3869521c5f384b81c5dbc66488e8771
 
 jobs:
   native:

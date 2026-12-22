@@ -979,7 +979,10 @@ module Redirect : sig
       [Location], as Google's resumable uploads answer, is not one, nor a
       redirect to another scheme such as [file:], from [https] to [http], or
       to a [Location] that {!resolve} refuses: these fail with a
-      {!constructor-Redirected} error instead.
+      {!constructor-Redirected} error instead. So does a redirect to another
+      origin of a request with a body: the body may hold a secret, such as
+      an OAuth client secret, that a wrong host name would send to a
+      stranger.
 
       The next request is [r] at the new URL. After a 303, it is a [GET]
       without a body, nor the headers that describe the body, unless [r]

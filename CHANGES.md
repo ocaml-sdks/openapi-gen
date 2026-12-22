@@ -27,6 +27,11 @@
     specification says;
   - `pct_decode` keeps a string with an invalid escape as it is, rather
     than decoding the escapes around it.
+- A redirect to another origin of a request that has a body is no longer
+  followed: it fails with a `Redirected` error. The runners used to send
+  the body again to the new origin on a 301, 302, 307 or 308, dropping
+  only the credential headers; a body may hold a secret, such as an OAuth
+  client secret, that a wrong host name would send to a stranger.
 - The runners' reading of rate-limit headers, the rules of their response
   cache, and the redaction of URLs in logs are navette-kit's too. The
   runners now also read the IETF draft's structured `RateLimit` field

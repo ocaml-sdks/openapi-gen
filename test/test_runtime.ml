@@ -654,6 +654,12 @@ let redirects () =
         302,
         Some "https://u:p@elsewhere.example.com/" );
     ];
+  Printf.printf "  302, other host, from a GET: %s\n"
+    (show_request
+       (R.Redirect.next ~credentials
+          (request ~meth:"GET" ~body:None headers)
+          ~status:302
+          ~headers:[ ("location", "https://elsewhere.example.com/things") ]));
   Printf.printf "  303 from a GET: %s\n"
     (show_request
        (R.Redirect.next

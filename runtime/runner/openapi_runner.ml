@@ -1299,7 +1299,9 @@ module Redirect = struct
     (* Navette_kit drops a header whose name contains one of [credentials]:
        a header whose name holds a credential's, such as Proxy-Authorization
        Authorization's, is dropped too, which errs on the safe side. *)
-    let policy = { Navette_kit.Redirect.max; credentials } in
+    let policy =
+      { Navette_kit.Redirect.max; credentials; cross_origin_body = false }
+    in
     match
       Navette_kit.Redirect.next policy
         {
@@ -1318,7 +1320,8 @@ module Redirect = struct
             headers = n.headers;
             body = n.body;
           }
-    | Ok None | Error (`Downgrade | `Bad_location _) -> None
+    | Ok None | Error (`Downgrade | `Bad_location _ | `Cross_origin_body) ->
+        None
 
   let too_many ~status =
     Unexpected
