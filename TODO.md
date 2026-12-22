@@ -12,12 +12,11 @@ runners and openapi-oauth2. A finished item is deleted from this list:
   of every package, and, in CI, in both repositories, each package
   installed by opam on its own, the lower bounds, and the tests on Linux
   and macOS. Left: tagging and submitting.
-- **The SDKs, at the release after 0.1.0.** openapi-async no longer
-  includes libcurl's backend: the SDKs' Async programs, tests and
-  examples must link `openapi-async-curl`
-  once they build against that release, and their `-async` packages'
-  descriptions, which say "openapi-async (libcurl)", should name the
-  backends.
+- **gcloud** pins openapi-gen at 48d60e9, from before the runners'
+  calling form moved a call's settings into the client: it builds
+  against neither that change nor the runtime's dependency on
+  navette-kit, nor links `openapi-async-curl`, which openapi-async, now a
+  virtual library, needs. The other SDKs moved on 2026-12-23.
 
 ## Runners
 
