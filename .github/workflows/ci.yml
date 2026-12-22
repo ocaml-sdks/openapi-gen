@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
 
 # navette-kit, which openapi-runtime depends on, is not on opam yet: it
-# comes from ocaml-sdks/httpc, at the commit this branch is tested with,
+# comes from ocaml-sdks/navette, at the commit this branch is tested with,
 # as the version that the opam files ask for. The navette job takes the
 # other packages it needs from the same commit.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#c58acb6bc80f9d42981dd62ba647d299c1a2e1bc
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#c58acb6bc80f9d42981dd62ba647d299c1a2e1bc
 
 jobs:
   native:
@@ -81,7 +81,7 @@ jobs:
     # openapi-navette, the runner over httpc, with each of its drivers
     # (Eio, Lwt, Async) against httpd, and the robustness checks over
     # httpc's Lwt driver. httpc is not on opam yet: its packages come
-    # from ocaml-sdks/httpc, at the commit of NAVETTE_KIT.
+    # from ocaml-sdks/navette, at the commit of NAVETTE_KIT.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

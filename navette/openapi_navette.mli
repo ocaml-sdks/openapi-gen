@@ -1,7 +1,7 @@
 (** Run operations with httpc, whatever the runtime.
 
     A {b runner} sends the operations of a generated library and decodes
-    their responses. This one sends them with httpc (ocaml-sdks/httpc),
+    their responses. This one sends them with httpc (ocaml-sdks/navette),
     whose connections are kept, reused and shared, over HTTP/1.1 or
     HTTP/2. It is written once, over httpc's client signature
     ({!Httpc.Client.S}), so that it runs with each of httpc's drivers:

@@ -13,7 +13,7 @@ library:
 - `Openapi_async`, package `openapi-async`, for Async. It needs a
   backend too: `openapi-async-curl` uses libcurl.
 - `Openapi_navette`, package `openapi-navette`, for any of the three,
-  over httpc ([ocaml-sdks/httpc](https://github.com/ocaml-sdks/httpc)).
+  over httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)).
   It is written once over httpc's client, and
   `Openapi_navette.Make_driver (Httpc_lwt)` is a runner for Lwt, as
   `Make_driver (Httpc_eio)` is one for Eio and `Make_driver (Httpc_async)`

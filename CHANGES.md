@@ -2,7 +2,7 @@
 
 - The runners' redirect rules, their reading of `Retry-After` and of HTTP
   dates, and their reading of the `Link` header of paged lists are
-  navette-kit's (ocaml-sdks/httpc), which httpc's sessions follow too:
+  navette-kit's (ocaml-sdks/navette), which httpc's sessions follow too:
   openapi-runtime depends on navette-kit. What changes:
   - a redirect from `https` to `http` is no longer followed, but fails
     with a `Redirected` error, since the request and its response would
@@ -59,7 +59,7 @@
   as the bucket takes to hold the query's cost again, by the cost that
   the response reports, rather than by the rules' minimum delay.
 - The new package openapi-navette is a runner over httpc
-  (ocaml-sdks/httpc), whose connections are kept, reused and shared,
+  (ocaml-sdks/navette), whose connections are kept, reused and shared,
   over HTTP/1.1 or HTTP/2. It is written once, over httpc's client, and
   runs with each of httpc's drivers, for Eio, Lwt or Async alike:
   `Openapi_navette.Make_driver (Httpc_lwt)` is a runner for Lwt. It
