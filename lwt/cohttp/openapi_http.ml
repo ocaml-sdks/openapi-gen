@@ -57,6 +57,8 @@ let with_target url (req : Cohttp.Request.t) =
 
 let ( let* ) = Lwt.bind
 
+exception Not_sent of string
+
 type response = {
   status : int;
   headers : (string * string) list;

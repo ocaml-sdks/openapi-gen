@@ -1,7 +1,8 @@
 ; Retries, Retry-After, timeouts and streamed bodies of the runners against
 ; a local fault-injection server (fault_server.py): openapi-lwt with curl,
-; cohttp and fetch (node), openapi-eio and openapi-async. Each prints one
-; line per case; the outcomes must be the same for all.
+; cohttp and fetch (node), openapi-eio, openapi-async, and openapi-navette
+; with httpc. Each prints one line per case; the outcomes must be the same
+; for all.
 (library
  (name robust_check_headers)
  (modules check_headers)
@@ -43,4 +44,26 @@
 (executable
  (name native_async)
  (modules native_async)
- (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async jsont async_kernel async_unix core unix))
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async openapi-async-curl jsont async_kernel async_unix core unix))
+
+; check.ml with Openapi_navette over Httpc_lwt (navette_lwt_adapter.ml) in
+; place of Openapi_lwt: the runner that replaces the httpc backends.
+(rule
+ (with-stdout-to
+  check_navette.ml
+  (run sed -e "s/Openapi_lwt\\./Navette_lwt_adapter./g"
+   ; Each line on stderr too, as it comes: a case that hangs shows.
+   -e "s/Buffer.add_string buf (s ^ \"\\\\n\")/prerr_endline s; Buffer.add_string buf (s ^ \"\\\\n\")/"
+   %{dep:check.ml})))
+
+(rule
+ (with-stdout-to
+  native_navette.ml
+  (run sed -e "s/Check\\.run/Check_navette.run/" %{dep:native.ml})))
+
+(executable
+ (name native_navette)
+ (modules native_navette check_navette navette_lwt_adapter)
+ (optional)
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner
+  openapi_navette navette-lwt.httpc lwt lwt.unix unix logs jsont))

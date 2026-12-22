@@ -1,5 +1,46 @@
 ## Unreleased
 
+- The runners' redirect rules, their reading of `Retry-After` and of HTTP
+  dates, and their reading of the `Link` header of paged lists are
+  navette-kit's (ocaml-sdks/navette), which httpc's sessions follow too:
+  openapi-runtime depends on navette-kit. What changes:
+  - a redirect from `https` to `http` is no longer followed, but fails
+    with a `Redirected` error, since the request and its response would
+    go in clear; so does a redirect whose `Location` is empty, or not a
+    valid URL: with control characters, spaces, userinfo, or an invalid
+    port;
+  - across origins, a header whose name contains the name of a credential
+    is dropped too;
+  - dates in RFC 9110's two obsolete forms are read, and a `rel="next"`
+    in the quoted value of another parameter of a `Link` no longer counts;
+  - JavaScript and WebAssembly bundles are smaller: the runtime no longer
+    uses `Scanf`.
+- The runtime's percent-encoding, header checks, server-sent events
+  parser and multipart encoding, and the runners' query strings, form bodies and header lookups,
+  are navette-kit's too. The encodings and the events are the same, but:
+  - a header name must be an HTTP token, and a header value may hold no
+    control character but tab: `to_http` and the credentials providers
+    refused only CR, LF and NUL in values, and `:`, spaces and control
+    characters in names;
+  - in server-sent events, an `id` that contains NUL is ignored, and an
+    empty `event` field gives an event without a type, as the WHATWG
+    specification says;
+  - `pct_decode` keeps a string with an invalid escape as it is, rather
+    than decoding the escapes around it.
+- Logs redact more of a URL: parameters named `secret`, `api-key`,
+  `auth`, `jwt`, and OAuth's `code`, `refresh_token` and `id_token`,
+  parameters separated by `;`, and those of the fragment, where OAuth's
+  implicit flow puts its access token (navette-kit's `Url.redact`).
+- A redirect to another origin of a request that has a body is no longer
+  followed: it fails with a `Redirected` error. The runners used to send
+  the body again to the new origin on a 301, 302, 307 or 308, dropping
+  only the credential headers; a body may hold a secret, such as an OAuth
+  client secret, that a wrong host name would send to a stranger.
+- The runners' reading of rate-limit headers, the rules of their response
+  cache, and the redaction of URLs in logs are navette-kit's too. The
+  runners now also read the IETF draft's structured `RateLimit` field
+  (`RateLimit: "default";r=0;t=30`), taking its most constrained policy,
+  and a redacted URL keeps its fragment.
 - A generated codec is built when it is first used, not when its module
   is initialised, so that in JavaScript and WebAssembly the codecs that
   a program does not use are left out. A codec is now a `Jsont.rec'`,
@@ -17,6 +58,30 @@
 - `Retry.graphql_rate_limits` waits after Shopify's `THROTTLED` as long
   as the bucket takes to hold the query's cost again, by the cost that
   the response reports, rather than by the rules' minimum delay.
+- The new package openapi-navette is a runner over httpc
+  (ocaml-sdks/navette), whose connections are kept, reused and shared,
+  over HTTP/1.1 or HTTP/2. It is written once, over httpc's client, and
+  runs with each of httpc's drivers, for Eio, Lwt or Async alike:
+  `Openapi_navette.Make_driver (Httpc_lwt)` is a runner for Lwt. It
+  behaves as the other runners, with the outcomes of openapi-lwt on the
+  fault-injection checks, and a request that httpc did not send, or that
+  the server refused, is sent again whatever its method.
+- `Openapi_eio.make` takes a `transport`, which sends the requests
+  instead of cohttp.
+- `Retry.not_sent` is the verdict on a network error that left the
+  request unperformed: it is retried whatever its method. openapi-eio's
+  transports say so by raising `Transport.Not_sent`, and openapi-lwt's
+  backends by raising `Openapi_http.Not_sent`. The transport's
+  `exchange` is told whether the request may be sent twice
+  (`idempotent`).
+- openapi-async is now a dune virtual library, whose transfer,
+  `Transfer`, comes from the backend that the program links, as with
+  openapi-lwt. libcurl's moves to the new package openapi-async-curl, so
+  that openapi-async no longer depends on libcurl: a program that uses
+  openapi-async must now link openapi-async-curl, or another backend.
+  Libraries, such as the SDKs, need not change. A transfer may report
+  that a request was not sent, which is then retried whatever its
+  method, as with openapi-eio's transports.
 
 ## 0.1.0
 

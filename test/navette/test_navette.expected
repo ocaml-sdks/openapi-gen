@@ -1,0 +1,42 @@
+== navette-eio
+  flaky: recovered
+  big-error prefix len=65536 (capped=true)
+  auth-refresh: refreshed
+  exchange: 308 resume
+  poll: ready
+  download: 200 first=part-1 after_close=closed-err
+  upload: got:hello navette
+  sse: items=one,two
+  Runner.run: ok:hello
+  stream_with deadline mid-on_item: deadline fast=true
+  with_stream count_pauses=false: one,two
+  with_stream count_pauses=true: timeout
+  download pause timeout: timeout
+== navette-lwt
+  flaky: recovered
+  big-error prefix len=65536 (capped=true)
+  auth-refresh: refreshed
+  exchange: 308 resume
+  poll: ready
+  download: 200 first=part-1 after_close=closed-err
+  upload: got:hello navette
+  sse: items=one,two
+  Runner.run: ok:hello
+  stream_with deadline mid-on_item: deadline fast=true
+  with_stream count_pauses=false: one,two
+  with_stream count_pauses=true: timeout
+  download pause timeout: timeout
+== navette-async
+  flaky: recovered
+  big-error prefix len=65536 (capped=true)
+  auth-refresh: refreshed
+  exchange: 308 resume
+  poll: ready
+  download: 200 first=part-1 after_close=closed-err
+  upload: got:hello navette
+  sse: items=one,two
+  Runner.run: ok:hello
+  stream_with deadline mid-on_item: deadline fast=true
+  with_stream count_pauses=false: one,two
+  with_stream count_pauses=true: timeout
+  download pause timeout: timeout

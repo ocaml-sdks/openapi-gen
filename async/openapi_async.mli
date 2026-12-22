@@ -2,18 +2,23 @@
 
     A {b runner} sends the operations of a generated library and decodes
     their responses. This one returns Async deferreds, and runs natively.
-    It sends requests with libcurl. The transfers of the whole program
-    share a pool of connections, so connections are reused, and concurrent
-    requests to the same host share one HTTP/2 connection. A request that
-    must not be sent twice, and an upload, get a connection of their own.
-    A transfer that is cancelled or times out closes its connection at
-    once. libcurl checks the
-    certificate chain, against the system's CA certificates, and the host
-    name. It goes through the proxies that libcurl's environment variables
-    name, such as [https_proxy] and [no_proxy]. For the operations whose
-    result it decodes ([run], [fold_pages], [all]), it asks for compressed
+    It sends requests through the backend that the program links, a dune
+    implementation of this virtual library. With [openapi-async-curl], it
+    uses libcurl. The transfers of the whole
+    program share a pool of connections, so connections are reused, and
+    concurrent requests to the same host share one HTTP/2 connection. A
+    request that must not be sent twice, and an upload, get a connection
+    of their own. A transfer that is cancelled or times out closes its
+    connection at once. libcurl checks the certificate chain, against the
+    system's CA certificates, and the host name. It goes through the
+    proxies that libcurl's environment variables name, such as
+    [https_proxy] and [no_proxy]. For the operations whose result it
+    decodes ([run], [fold_pages], [all]), it asks for compressed
     responses, which it decodes; [exchange] and [download] give the body
     as sent.
+
+    To send requests with httpc rather than libcurl, use openapi-navette's
+    runner over [Httpc_async] instead of this one.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use it.

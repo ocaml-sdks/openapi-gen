@@ -1,9 +1,10 @@
 #!/bin/sh
 # run.sh [PORT] VARIANT...: run the robustness checks against
-# fault_server.py (on PORT and PORT+1), after `dune build` of the variants (native, native_cohttp,
-# native_eio, native_async: .exe; node: node.bc.js, run with node). Prints
-# each output, and fails unless every variant has the outcome (ok or error)
-# of checks/robust/outcomes.expected for each case.
+# fault_server.py (on PORT and PORT+1), after `dune build` of the variants
+# (native, native_cohttp, native_eio, native_async, native_navette: .exe;
+# node: node.bc.js, run with node). Prints each output, and fails unless
+# every variant has the outcome (ok or error) of
+# checks/robust/outcomes.expected for each case.
 set -eu
 cd "$(dirname "$0")/../.."
 PORT=8787

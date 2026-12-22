@@ -10,6 +10,15 @@ type response = {
 }
 (** A response: its status, headers and body. *)
 
+exception Not_sent of string
+(** Raised by {!send} and {!send_stream}, instead of returning [Error],
+    for a request that was not performed: no byte of it was sent, or the
+    server refused it without processing it (HTTP/2's [REFUSED_STREAM], or
+    a [GOAWAY] before its stream). The runner then sends it again whatever
+    its method ({!Openapi_runner.Retry.not_sent}). A backend that can
+    tell raises it; those of openapi-gen report every failure as
+    [Error]. *)
+
 val send :
   ?idempotent:bool ->
   ?decode:bool ->

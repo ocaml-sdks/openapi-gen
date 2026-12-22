@@ -552,6 +552,13 @@ module Retry : sig
   (** The verdict on a network error or a timeout: [Retry { delay = None;
       safe = false }], since the request may have been performed. *)
 
+  val not_sent : verdict
+  (** The verdict on a network error that a runner knows left the request
+      unperformed: no byte of it was sent (the connection failed first),
+      or the server refused it without processing it (HTTP/2's
+      REFUSED_STREAM, or a GOAWAY before its stream). [Retry { delay =
+      None; safe = true }]: retried after backoff, whatever its method. *)
+
   val idempotent_method : meth -> bool
   (** Whether a method is idempotent: true for [GET], [PUT] and [DELETE],
       false for [POST] and [PATCH]. *)
@@ -634,13 +641,14 @@ module Retry : sig
 
   val retry_after : ?now:float -> (string * string) list -> float option
   (** [retry_after headers] is the delay the server asks for, in seconds:
-      [retry-after-ms], in milliseconds, or else [Retry-After], in seconds
-      or as an HTTP date. An HTTP date needs [now], the current time in
-      seconds since the epoch. *)
+      [retry-after-ms], in milliseconds, or else [Retry-After], in seconds,
+      decimals allowed, or as an HTTP date. An HTTP date needs [now], the
+      current time in seconds since the epoch. *)
 
   val http_date : string -> float option
   (** [http_date s] reads an HTTP date such as [Sun, 06 Nov 1994 08:49:37
-      GMT], in seconds since the epoch. *)
+      GMT], or one of RFC 9110's two obsolete forms, in seconds since the
+      epoch. *)
 
   val delay : t -> attempt:int -> retry_after:float option -> float option
   (** [delay policy ~attempt ~retry_after] is the delay before retrying
@@ -916,8 +924,11 @@ end
     the method and the body, and a 303 becomes a [GET] without a body. A
     runner follows at most {!Redirect.max} redirects in a row, and sends
     the credentials along only when the redirect stays on the same
-    {b origin}: the same scheme, host and port. Each redirect is logged as
-    a {!Log.Redirect} event, and does not count as a retry.
+    {b origin}: the same scheme, host and port. It never follows a redirect
+    from [https] to [http], which would send the request in clear. Each
+    redirect is logged as a {!Log.Redirect} event, and does not count as a
+    retry. The rules are navette-kit's ([Navette_kit.Redirect]), which
+    httpc's sessions follow too.
 
     [run], [fold_pages], [all] and [download] follow redirects by default.
     [run], [fold_pages] and [all] do not when the operation's response is
@@ -938,13 +949,15 @@ module Redirect : sig
   val resolve : base:string -> string -> string option
   (** [resolve ~base reference] is the absolute URL of the [Location]
       [reference], which may be relative to [base], the request's URL. The
-      fragment is dropped. It is [None] if [base] is not an absolute URL,
-      or if [reference] has a scheme but no [//]. *)
+      fragment is dropped. It is [None] unless [base] and the result are
+      valid [http] or [https] URLs: without userinfo, spaces or control
+      characters, and with a host and a valid port. *)
 
   val same_origin : string -> string -> bool
   (** [same_origin a b] is whether the URLs [a] and [b] have the same
       scheme, host and port. Hosts are compared in any case, and a missing
-      port is the scheme's default. *)
+      port is the scheme's default. It is [false] if either is not a valid
+      [http] or [https] URL, as {!resolve} says. *)
 
   val credentials : auth -> string list
   (** [credentials auth] is the list of headers dropped on a redirect to
@@ -962,16 +975,20 @@ module Redirect : sig
       redirects to, or [None] if the response is not a redirect.
 
       A redirect is a 301, 302, 303, 307 or 308 with a [Location] to an
-      [http] or [https] URL. A 308 without [Location], as Google's
-      resumable uploads answer, is not one, nor a redirect to another
-      scheme such as [file:], which fails with a
-      {!constructor-Redirected} error instead.
+      [http] or [https] URL, as {!resolve} reads it. A 308 without
+      [Location], as Google's resumable uploads answer, is not one, nor a
+      redirect to another scheme such as [file:], from [https] to [http], or
+      to a [Location] that {!resolve} refuses: these fail with a
+      {!constructor-Redirected} error instead. So does a redirect to another
+      origin of a request with a body: the body may hold a secret, such as
+      an OAuth client secret, that a wrong host name would send to a
+      stranger.
 
       The next request is [r] at the new URL. After a 303, it is a [GET]
       without a body, nor the headers that describe the body, unless [r]
       is a [GET] or [HEAD] already. On a redirect to another origin, it
-      drops the headers named in [credentials], by default those of
-      [credentials (Headers [])]. *)
+      drops the headers whose name contains one of [credentials], by default
+      those of [credentials (Headers [])]. *)
 
   val too_many : status:int -> error
   (** [too_many ~status] is the {!Unexpected} error after more than {!max}

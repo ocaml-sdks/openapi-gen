@@ -22,28 +22,12 @@ let no_retry = R.Retry.none
 let sleep s = Clock_ns.after (Core.Time_ns.Span.of_sec s)
 let now = Unix.gettimeofday
 
-(* The curl side: the transfers share one multi handle, driven by a
-   worker thread (Openapi_curl). Its events come back as external jobs of
-   the scheduler: thread-safe, and they never wait for the Async lock, so
-   the worker never waits for Async. (Thread_safe.run_in_async would take
-   the lock: the worker would stall while a cycle runs, and could deadlock
-   with an [exit] made while holding it, which joins the worker.) The
-   scheduler is the one current when this module is initialised. *)
-module Curl_transfer = Openapi_curl.Make (struct
-  let scheduler = Async_kernel_scheduler.Private.t ()
-
-  let post f =
-    Async_kernel_scheduler.Private.thread_safe_enqueue_external_job scheduler
-      Execution_context.main f ()
-
-  let error e = Monitor.send_exn Monitor.main e
-end)
-
+(* The transfers: libcurl's or httpc's (Transfer, a virtual module). *)
 type transfer = {
-  head : (int * (string * string) list, string) result Ivar.t;
+  head : (int * (string * string) list, Transfer.failure) result Ivar.t;
   chunks : string Pipe.Reader.t;
-  finished : (unit, string) result Deferred.t;
-  curl : Curl_transfer.t;
+  finished : (unit, Transfer.failure) result Deferred.t;
+  transfer : Transfer.t;
   aborted : unit Ivar.t;
   mutable last : float;  (** The last progress (see [start]). *)
   mutable failure : R.error option;  (** Why the transfer was aborted. *)
@@ -58,9 +42,6 @@ type transfer = {
 (* Progress, for the idle timeout: data arriving, the reader taking it
    (a write into the pipe completing), and upload chunks being taken. *)
 let start ?upload ?idempotent ?decode (r : R.http_request) =
-  (* Async's scheduler, made now (in Async) if need be, so that the
-     worker's jobs wake it up. *)
-  ignore (Async_unix.Thread_safe.am_holding_async_lock () : bool);
   let head = Ivar.create () in
   let chunks, writer = Pipe.create () in
   Pipe.set_size_budget writer 16;
@@ -95,22 +76,22 @@ let start ?upload ?idempotent ?decode (r : R.http_request) =
                   | `Aborted -> return ()
                   | `Read `Eof ->
                       touch ();
-                      return (k Openapi_curl.End)
+                      return (k Transfer.End)
                   | `Read (`Ok "") -> next ()
                   | `Read (`Ok s) ->
                       touch ();
-                      return (k (Openapi_curl.Chunk s)))
+                      return (k (Transfer.Chunk s)))
             in
             don't_wait_for
               (Deferred.map (Monitor.try_with ~extract_exn:true next)
                  ~f:(function
                 | Ok () -> ()
-                | Error _ -> k Openapi_curl.Failed)) ))
+                | Error _ -> k Transfer.Failed)) ))
       upload
   in
   let on_done res = Ivar.fill_if_empty finished res in
-  let curl =
-    Curl_transfer.start ?upload ?idempotent ?decode ~on_head ~on_data ~on_done r
+  let transfer =
+    Transfer.start ?upload ?idempotent ?decode ~on_head ~on_data ~on_done r
   in
   let finished =
     Deferred.map (Ivar.read finished) ~f:(fun res ->
@@ -126,7 +107,7 @@ let start ?upload ?idempotent ?decode (r : R.http_request) =
       head;
       chunks;
       finished;
-      curl;
+      transfer;
       aborted;
       last = now ();
       failure = None;
@@ -145,17 +126,23 @@ let start ?upload ?idempotent ?decode (r : R.http_request) =
 let abort_with t error =
   if t.failure = None then t.failure <- Some error;
   Ivar.fill_if_empty t.aborted ();
-  Curl_transfer.abort t.curl;
+  Transfer.abort t.transfer;
   Pipe.close_read t.chunks
 
-(* The outcome of the transfer: an abort's reason wins over what curl
-   reports, and over a body that looks complete. *)
+(* A transfer's failure, as an error and its verdict: a request that was
+   not performed is sent again whatever its method. *)
+let transport_failure : Transfer.failure -> _ = function
+  | `Transport m -> (R.Transport m, R.Retry.transport)
+  | `Not_sent m -> (R.Transport m, R.Retry.not_sent)
+
+(* The outcome of the transfer: an abort's reason wins over what the
+   transfer reports, and over a body that looks complete. *)
 let outcome t =
   Deferred.map t.finished ~f:(fun res ->
       match (t.failure, res) with
       | Some e, _ -> Error e
       | None, Ok () -> Ok ()
-      | None, Error m -> Error (R.Transport m))
+      | None, Error f -> Error (fst (transport_failure f)))
 
 (* The idle timeout: abort [t] when it has made no progress for [idle]
    seconds, or once [deadline] passes, until [t] is over. Closing the body
@@ -192,7 +179,8 @@ let watch ?deadline t ~idle =
         if not t.over then abort_with t (R.Transport "download closed"))
   end
 
-(* [d] within [timeout] seconds, else abort [t]. *)
+(* [d] within [timeout] seconds, else abort [t]: an error and its
+   verdict. *)
 let with_timeout t timeout d =
   Deferred.map
     (Clock_ns.with_timeout (Core.Time_ns.Span.of_sec (Float.max 0. timeout)) d)
@@ -200,7 +188,7 @@ let with_timeout t timeout d =
       | `Result r -> r
       | `Timeout ->
           abort_with t (R.Retry.timed_out timeout);
-          Error (R.Retry.timed_out timeout))
+          Error (R.Retry.timed_out timeout, R.Retry.transport))
 
 (* The rest of the body, under the idle timeout. *)
 let read_body t ~idle =
@@ -231,19 +219,19 @@ let read_body_prefix t ~idle ~max =
   in
   loop ()
 
-(* The whole response. *)
+(* The whole response, or the error and its verdict. *)
 let send ?upload ?decode ~idempotent ~timeout r =
   let t = start ?upload ?decode ~idempotent r in
   with_timeout t timeout
     (let* h = Ivar.read t.head in
      match h with
-     | Error m -> return (Error (R.Transport m))
+     | Error f -> return (Error (transport_failure f))
      | Ok (status, headers) -> (
          let* body = Pipe.to_list t.chunks in
          let* f = t.finished in
          match f with
          | Ok () -> return (Ok (status, headers, String.concat "" body))
-         | Error m -> return (Error (R.Transport m))))
+         | Error f -> return (Error (transport_failure f))))
 
 let report log event = match log with Some f -> f (event ()) | None -> ()
 
@@ -359,9 +347,9 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
     request
     (fun ~attempt:_ ~time_left ~response:_ ~received ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
-      (* Decoded (JSON): compressed, decoded by libcurl. *)
+      (* Decoded (JSON): compressed if the transfer can. *)
       Deferred.map (send ~decode:true ~idempotent ~timeout request) ~f:(function
-        | Error e -> L.Failed (e, R.Retry.transport)
+        | Error (e, verdict) -> L.Failed (e, verdict)
         | Ok (status, headers, body) -> (
             (* The response to decode: the cache's on a 304 it answers. *)
             let effective_status, effective_headers, body =
@@ -391,7 +379,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
     (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
       Deferred.map (send ~idempotent ~timeout request) ~f:(function
-        | Error e -> L.Failed (e, R.Retry.transport)
+        | Error (e, verdict) -> L.Failed (e, verdict)
         | Ok (status, headers, body) -> (
             response ~status ~headers ~body:(Some body);
             match redirect ~status ~headers with
@@ -475,10 +463,10 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
           let* h =
             with_timeout t timeout
               (Deferred.map (Ivar.read t.head)
-                 ~f:(Result.map_error (fun m -> R.Transport m)))
+                 ~f:(Result.map_error transport_failure))
           in
           match h with
-          | Error e -> return (L.Failed (e, R.Retry.transport))
+          | Error (e, verdict) -> return (L.Failed (e, verdict))
           | Ok (status, headers) when status >= 200 && status < 300 ->
               response ~status ~headers ~body:None;
               t.only_reads <- only_reads;
@@ -625,7 +613,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
     Deferred.choose
       [
         Deferred.choice (Ivar.read t.head)
-          (Result.map_error (fun m -> R.Transport m));
+          (Result.map_error (fun f -> fst (transport_failure f)));
         Deferred.choice t.finished (fun _ ->
             Error (Option.value t.failure ~default:(R.Transport "no response")));
       ]
@@ -1016,8 +1004,8 @@ module Make (A : R.API) = struct
       | e -> e
     in
     (* The last progress, a piece of the body read or an item taken: with
-       [count_pauses], the reader's pauses count from it, as libcurl's
-       transfer, which buffers the body, cannot tell them. *)
+       [count_pauses], the reader's pauses count from it, as the
+       transfer, whose body is buffered, cannot tell them. *)
     let last = ref (now ()) in
     (* A failure of [next]: with the deadline's context, the body closed. *)
     let on_fail d e =

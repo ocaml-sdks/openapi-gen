@@ -1,2 +1,4 @@
 _build/
 *.install
+# navette (ocaml-sdks/navette), linked for development of openapi-navette
+/httpc

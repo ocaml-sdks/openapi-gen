@@ -1,0 +1,7 @@
+; openapi-gen's runner over httpc (ocaml-sdks/navette), written once for all
+; of httpc's drivers: Eio, Lwt, Async, and a virtual runtime in tests.
+(library
+ (name openapi_navette)
+ (public_name openapi-navette)
+ (optional)
+ (libraries openapi-runtime openapi-runtime.runner httpc navette-kit unix))

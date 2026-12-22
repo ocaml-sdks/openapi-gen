@@ -111,18 +111,31 @@ let loop ?mutation ?cache ?on_response ?provider ?headers ~log ~retry ~rules
     ~now:Openapi_http.now ~sleep:Openapi_http.sleep ~pace:(pace limiter) request
     once
 
-(* One attempt's exchange: [`Response] or [`Failed] (transport). *)
+(* The backend's result: [`Transport] for a failure, [`Not_sent] for a
+   request that was not performed. *)
+let backend p =
+  Lwt.catch
+    (fun () -> Lwt.map (Result.map_error (fun m -> `Transport m)) p)
+    (function
+      | Openapi_http.Not_sent m -> Lwt.return (Stdlib.Error (`Not_sent m))
+      | e -> Lwt.fail e)
+
+(* A transport failure, as an error and its verdict. *)
+let transport_failure = function
+  | `Transport msg -> (R.Transport msg, R.Retry.transport)
+  | `Not_sent msg -> (R.Transport msg, R.Retry.not_sent)
+
+(* One attempt's exchange: the response, or the error and its verdict. *)
 let send_once ?decode ~idempotent ~timeout request =
   let* result =
     with_timeout timeout
-      (Lwt.map
-         (Result.map_error (fun m -> `Transport m))
-         (Openapi_http.send ?decode ~idempotent request))
+      (backend (Openapi_http.send ?decode ~idempotent request))
   in
   match result with
   | Stdlib.Error `Timeout ->
-      Lwt.return (Stdlib.Error (R.Retry.timed_out timeout))
-  | Stdlib.Error (`Transport msg) -> Lwt.return (Stdlib.Error (R.Transport msg))
+      Lwt.return (Stdlib.Error (R.Retry.timed_out timeout, R.Retry.transport))
+  | Stdlib.Error ((`Transport _ | `Not_sent _) as f) ->
+      Lwt.return (Stdlib.Error (transport_failure f))
   | Ok r -> Lwt.return (Ok r)
 
 let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
@@ -143,7 +156,7 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
         send_once ~decode:true ~idempotent ~timeout request
       in
       match r with
-      | Stdlib.Error e -> Lwt.return (L.Failed (e, R.Retry.transport))
+      | Stdlib.Error (e, verdict) -> Lwt.return (L.Failed (e, verdict))
       | Ok { Openapi_http.status; headers; body } -> (
           (* The response to decode: the cache's on a 304 it answers. *)
           let effective_status, effective_headers, body =
@@ -176,7 +189,7 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
       let timeout = R.Retry.cut timeout time_left in
       let* r = send_once ~idempotent ~timeout request in
       match r with
-      | Stdlib.Error e -> Lwt.return (L.Failed (e, R.Retry.transport))
+      | Stdlib.Error (e, verdict) -> Lwt.return (L.Failed (e, verdict))
       | Ok { Openapi_http.status; headers; body } -> (
           response ~status ~headers ~body:(Some body);
           match redirect ~status ~headers with
@@ -407,16 +420,15 @@ let download_ready ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
           let timeout = R.Retry.cut timeout time_left in
           let* result =
             with_timeout timeout
-              (Lwt.map
-                 (Result.map_error (fun m -> `Transport m))
-                 (Openapi_http.send_stream ~idempotent request))
+              (backend (Openapi_http.send_stream ~idempotent request))
           in
           match result with
           | Stdlib.Error `Timeout ->
               Lwt.return
                 (L.Failed (R.Retry.timed_out timeout, R.Retry.transport))
-          | Stdlib.Error (`Transport msg) ->
-              Lwt.return (L.Failed (R.Transport msg, R.Retry.transport))
+          | Stdlib.Error ((`Transport _ | `Not_sent _) as f) ->
+              let e, verdict = transport_failure f in
+              Lwt.return (L.Failed (e, verdict))
           | Ok { Openapi_http.s_status; s_headers; chunks; abort }
             when s_status >= 200 && s_status < 300 ->
               response ~status:s_status ~headers:s_headers ~body:None;
@@ -556,9 +568,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
       (fun () ->
         Lwt.pick
           [
-            Lwt.map
-              (Result.map_error (fun m -> `Transport m))
-              (Openapi_http.send_stream ~body:(length, chunks) request);
+            backend (Openapi_http.send_stream ~body:(length, chunks) request);
             Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
           ])
       (fun () ->
@@ -567,7 +577,7 @@ let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
   in
   match result with
   | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
-  | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)
+  | Stdlib.Error (`Transport msg | `Not_sent msg) -> fail (R.Transport msg)
   | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
       let* body_res = read_error_body ~timeout ~abort chunks in
       match body_res with

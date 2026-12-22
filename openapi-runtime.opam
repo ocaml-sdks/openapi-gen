@@ -16,6 +16,7 @@ depends: [
   "jsont" {>= "0.4.0"}
   "bytesrw" {>= "0.1.0"}
   "ptime" {>= "1.2.0"}
+  "navette-kit" {>= "0.1"}
   "ppx_devtools-optcomp" {>= "0.1" & with-test}
   "odoc" {with-doc}
 ]

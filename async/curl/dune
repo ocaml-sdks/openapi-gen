@@ -1,0 +1,11 @@
+; openapi-async's requests sent by libcurl, one multi handle driven by a
+; worker thread; the transfer is shared with openapi-lwt-curl. An
+; implementation of Transfer, which a program gets by linking this library.
+(copy_files# ../../curl/openapi_curl.ml)
+
+(library
+ (name openapi_async_curl)
+ (public_name openapi-async-curl)
+ (implements openapi-async)
+ (private_modules openapi_curl)
+ (libraries openapi_runner async_kernel async_unix curl threads.posix unix))

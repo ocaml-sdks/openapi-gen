@@ -9,6 +9,8 @@
    conduit fails at startup with [Invalid_argument "Failed to set protocol
    version"] (savonet/ocaml-ssl#188, fixed by #189). *)
 
+exception Not_sent of string
+
 type response = {
   status : int;
   headers : (string * string) list;

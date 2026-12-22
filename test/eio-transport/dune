@@ -1,0 +1,7 @@
+; openapi-eio's retries over a transport: a request that the transport
+; says was not sent is retried whatever its method.
+(test
+ (name test_eio_transport)
+ (package openapi-eio)
+ (libraries openapi-eio openapi-runtime openapi-runtime.runner jsont eio
+  eio_main))
