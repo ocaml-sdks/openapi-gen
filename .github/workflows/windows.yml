@@ -41,7 +41,7 @@ jobs:
       - run: Remove-Item C:\Strawberry\perl\bin\pkg-config* -Force
         shell: pwsh
       # navette-kit is not on opam yet (see ci.yml).
-      - run: opam pin add -n --yes navette-kit.0.1 'git+https://github.com/ocaml-sdks/navette.git#c58acb6bc80f9d42981dd62ba647d299c1a2e1bc'
+      - run: opam pin add -n --yes navette-kit.0.1 'git+https://github.com/ocaml-sdks/navette.git#8d679b129b5ed3a31637a7dc789bb6cb89d4b86b'
       - run: opam install --deps-only --with-test ./${{ matrix.package }}.opam
       # Quoted: in PowerShell, @name is a splat, and expands to nothing.
       - run: opam exec -- dune build -p ${{ matrix.package }} '@install'

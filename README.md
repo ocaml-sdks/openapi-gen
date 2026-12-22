@@ -33,9 +33,13 @@ opam install openapi-gen openapi-lwt-curl
 ```
 
 Until then, and for the development version, pin them from this
-repository:
+repository. The runtime uses
+[navette-kit](https://github.com/ocaml-sdks/navette), which is not on
+opam yet either: pin it too, with the version that the runtime asks
+for:
 
 ```shell
+opam pin add -n navette-kit.0.1 git+https://github.com/ocaml-sdks/navette.git
 opam pin add -n git+https://github.com/ocaml-sdks/openapi-gen.git
 opam install openapi-gen openapi-lwt-curl
 ```
