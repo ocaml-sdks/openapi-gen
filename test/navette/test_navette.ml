@@ -54,9 +54,7 @@ module Suite (C : Httpc.Client.S) = struct
     (* 3. Credentials provider with 401 refresh *)
     let token = ref "expired" in
     let provider ?rejected () =
-      (match rejected with
-      | Some _ -> token := "fresh"
-      | None -> ());
+      (match rejected with Some _ -> token := "fresh" | None -> ());
       return [ ("Authorization", "Bearer " ^ !token) ]
     in
     let auth_client = Run.Client.with_credentials client provider in
@@ -86,7 +84,8 @@ module Suite (C : Httpc.Client.S) = struct
         (fun () ->
           let* _ = dl.next () in
           return "ok")
-        (function Run.Error (R.Transport _) -> return "closed-err" | e -> C.Io.fail e)
+        (function
+          | Run.Error (R.Transport _) -> return "closed-err" | e -> C.Io.fail e)
     in
     Printf.printf "  download: %d first=%s after_close=%s\n%!" dl.status
       (Option.value first ~default:"none")
@@ -218,21 +217,26 @@ module Server_handler (S : Httpd.Server.S) = struct
       match req.target with
       | "/ok" ->
           return
-            (S.response ~headers:[ ("Content-Type", "application/json") ] 200
-               (S.String {|"hello"|}))
+            (S.response
+               ~headers:[ ("Content-Type", "application/json") ]
+               200 (S.String {|"hello"|}))
       | "/flaky" ->
           incr flaky;
           if !flaky = 1 then
             return
-              (S.response ~headers:[ ("Retry-After", "0") ] 503
-                 (S.String "busy"))
+              (S.response
+                 ~headers:[ ("Retry-After", "0") ]
+                 503 (S.String "busy"))
           else
             return
-              (S.response ~headers:[ ("Content-Type", "application/json") ] 200
-                 (S.String {|"recovered"|}))
+              (S.response
+                 ~headers:[ ("Content-Type", "application/json") ]
+                 200 (S.String {|"recovered"|}))
       | "/big-error" ->
           return
-            (S.response ~headers:[ ("Content-Type", "text/plain") ] 404
+            (S.response
+               ~headers:[ ("Content-Type", "text/plain") ]
+               404
                (S.String (String.make 150_000 'E')))
       | "/needs-fresh" ->
           if
@@ -240,20 +244,22 @@ module Server_handler (S : Httpd.Server.S) = struct
             = Some "Bearer fresh"
           then
             return
-              (S.response ~headers:[ ("Content-Type", "application/json") ] 200
-                 (S.String {|"refreshed"|}))
+              (S.response
+                 ~headers:[ ("Content-Type", "application/json") ]
+                 200 (S.String {|"refreshed"|}))
           else
             return
-              (S.response ~headers:[ ("Content-Type", "text/plain") ] 401
-                 (S.String "expired"))
-      | "/status-308" ->
-          return (S.response 308 (S.String "resume"))
+              (S.response
+                 ~headers:[ ("Content-Type", "text/plain") ]
+                 401 (S.String "expired"))
+      | "/status-308" -> return (S.response 308 (S.String "resume"))
       | "/poll" ->
           incr polls;
           let s = if !polls >= 2 then {|"ready"|} else {|"pending"|} in
           return
-            (S.response ~headers:[ ("Content-Type", "application/json") ] 200
-               (S.String s))
+            (S.response
+               ~headers:[ ("Content-Type", "application/json") ]
+               200 (S.String s))
       | "/download" ->
           let n = ref 0 in
           let next () =
@@ -264,14 +270,14 @@ module Server_handler (S : Httpd.Server.S) = struct
           return
             (S.response
                ~headers:[ ("Content-Type", "application/octet-stream") ]
-               200
-               (S.Stream { length = None; next }))
+               200 (S.stream next))
       | "/upload" -> (
           let* b = S.Body.to_string req.body in
           match b with
           | Ok s ->
               return
-                (S.response ~headers:[ ("Content-Type", "application/json") ]
+                (S.response
+                   ~headers:[ ("Content-Type", "application/json") ]
                    200
                    (S.String (Printf.sprintf "%S" ("got:" ^ s))))
           | Error _ -> return (S.response 500 (S.String "err")))
@@ -302,8 +308,7 @@ module Server_handler (S : Httpd.Server.S) = struct
           return
             (S.response
                ~headers:[ ("Content-Type", "text/event-stream") ]
-               200
-               (S.Stream { length = None; next }))
+               200 (S.stream next))
       | "/download-paused" ->
           let step = ref 0 in
           let next () =
@@ -318,8 +323,7 @@ module Server_handler (S : Httpd.Server.S) = struct
           return
             (S.response
                ~headers:[ ("Content-Type", "application/octet-stream") ]
-               200
-               (S.Stream { length = None; next }))
+               200 (S.stream next))
       | _ -> return (S.response 404 (S.String "nope"))
 end
 
@@ -336,15 +340,16 @@ let run_eio () =
   let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
   let server =
-    Httpd_eio.create ~sw ~clock
-      (Eio_srv.make ~sleep:(Eio.Time.sleep clock) ())
+    Httpd_eio.create ~sw ~clock (Eio_srv.make ~sleep:(Eio.Time.sleep clock) ())
   in
   let sock =
     Eio.Net.listen ~sw ~backlog:16 ~reuse_addr:true net
       (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
   in
   let port =
-    match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> assert false
+    match Eio.Net.listening_addr sock with
+    | `Tcp (_, p) -> p
+    | _ -> assert false
   in
   let done_, set_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
@@ -361,9 +366,7 @@ let run_eio () =
 let run_lwt () =
   Lwt_main.run
     (let ( let* ) = Lwt.bind in
-     let server =
-       Httpd_lwt.create (Lwt_srv.make ~sleep:Lwt_unix.sleep ())
-     in
+     let server = Httpd_lwt.create (Lwt_srv.make ~sleep:Lwt_unix.sleep ()) in
      let sock = Lwt_unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
      Lwt_unix.setsockopt sock Unix.SO_REUSEADDR true;
      let* () =
@@ -391,9 +394,7 @@ let run_async () =
   let module Deferred = Async_kernel.Deferred in
   let module Socket = Async_unix.Unix.Socket in
   let ( let* ) d f = Deferred.bind d ~f in
-  let sleep d =
-    Async_kernel.Clock_ns.after (Core.Time_ns.Span.of_sec d)
-  in
+  let sleep d = Async_kernel.Clock_ns.after (Core.Time_ns.Span.of_sec d) in
   Async_unix.Thread_safe.block_on_async_exn (fun () ->
       let server = Httpd_async.create (Async_srv.make ~sleep ()) in
       let sock =

@@ -27,6 +27,10 @@
     specification says;
   - `pct_decode` keeps a string with an invalid escape as it is, rather
     than decoding the escapes around it.
+- Logs redact more of a URL: parameters named `secret`, `api-key`,
+  `auth`, `jwt`, and OAuth's `code`, `refresh_token` and `id_token`,
+  parameters separated by `;`, and those of the fragment, where OAuth's
+  implicit flow puts its access token (navette-kit's `Url.redact`).
 - A redirect to another origin of a request that has a body is no longer
   followed: it fails with a `Redirected` error. The runners used to send
   the body again to the new origin on a 301, 302, 307 or 308, dropping
