@@ -8,7 +8,8 @@ on:
 
 # navette-kit, which openapi-runtime depends on, is not on opam yet: it
 # comes from ocaml-sdks/httpc, at the commit this branch is tested with,
-# as the version that the opam files ask for.
+# as the version that the opam files ask for. The navette job takes the
+# other packages it needs from the same commit.
 env:
   NAVETTE_KIT: git+https://github.com/ocaml-sdks/httpc.git#0ec401393dbe4872066c689761a2bebba6c343c5
 
@@ -75,6 +76,33 @@ jobs:
           opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
           ./checks/robust/native_eio.exe ./checks/robust/native_async.exe
       - run: checks/robust/run.sh native native_cohttp native_eio native_async
+
+  navette:
+    # openapi-navette, the runner over httpc, with each of its drivers
+    # (Eio, Lwt, Async) against httpd, and the robustness checks over
+    # httpc's Lwt driver. httpc is not on opam yet: its packages come
+    # from ocaml-sdks/httpc, at the commit of NAVETTE_KIT.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
+      - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-navette.opam
+      - run: >
+          opam exec -- dune build -p openapi-runtime,openapi-navette
+          @install @runtest
+      # The build_if of the tests: a missing library would skip them.
+      - run: |
+          test -x _build/default/test/navette/test_navette.exe
+          test -x _build/default/test/curl/test_navette.exe
+      - run: opam install logs
+      - run: opam exec -- dune build ./checks/robust/native_navette.exe
+      - run: checks/robust/run.sh native_navette
 
   macos:
     # The packages' tests on macOS, the loopback servers of
