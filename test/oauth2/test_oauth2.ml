@@ -26,6 +26,12 @@ let verbose = ref true
 (* Whether the last request may be sent again ([Openapi_runtime.idempotent]). *)
 let last_idempotent = ref None
 
+(* The requests sent, and those whose bodies are marked as secrets
+   ([Openapi_runtime.secret]), which the runners leave out of their
+   logs. *)
+let sent = ref 0
+let secret = ref 0
+
 module Runner = struct
   module Io = Io
 
@@ -42,6 +48,8 @@ module Runner = struct
     in
     let headers = List.filter (fun (k, _) -> k <> "User-Agent") r.headers in
     last_idempotent := op.Openapi_runtime.idempotent;
+    incr sent;
+    if op.Openapi_runtime.secret then incr secret;
     if !verbose then (
       Printf.printf "  > %s %s\n" r.meth r.url;
       List.iter (fun (k, v) -> Printf.printf "    %s: %s\n" k v) headers;
@@ -879,3 +887,8 @@ let () =
   show "not a JWT" "abc";
   show "claims not in base64url" "a.b*c.d";
   show "claims not an object" (jwt "[1]")
+
+(* Every request of the flows above, and its response, holds secrets. *)
+let () =
+  Printf.printf "Requests whose bodies stay out of the logs: %d of %d\n" !secret
+    !sent

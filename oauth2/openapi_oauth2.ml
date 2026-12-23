@@ -868,7 +868,9 @@ let token_of_answer ~now (a : answer) =
             id_token = a.id_token;
           }
 
-(* An operation, and its endpoint's URL for errors. *)
+(* An operation, and its endpoint's URL for errors. Its bodies hold the
+   client secret, refresh tokens, assertions and the tokens of the
+   response: they stay out of the log events. *)
 let request ?(client_auth = true) ?(idempotent = false) client endpoint fields =
   let fields =
     if not client_auth then fields
@@ -883,7 +885,7 @@ let request ?(client_auth = true) ?(idempotent = false) client endpoint fields =
   ( endpoint.base ^ endpoint.path,
     Openapi_runtime.make ~meth:`POST ~base_url:endpoint.base ~path:endpoint.path
       ~headers:[ ("Accept", "application/json") ]
-      ~body:(Form_body fields) ~idempotent ~response:Raw () )
+      ~body:(Form_body fields) ~idempotent ~secret:true ~response:Raw () )
 
 (* Requests *)
 

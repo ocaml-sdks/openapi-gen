@@ -35,6 +35,12 @@
     secret would go to the API's host. A client made for these requests
     will do: [Client.make (Openapi_runner.Headers [])].
 
+    These requests carry the client secret, refresh tokens or assertions,
+    and their responses the tokens. They are marked as such
+    ({!Openapi_runtime.op.secret}): the client's log events leave out their
+    bodies, even at the [trace] level, which prints the bodies of an API's
+    calls.
+
     A server may answer an error with a 400 or 401 status, as RFC 6749
     says, or with a 200, as GitHub does. Both give {!Refused}. So does the
     error object of Google's other credential endpoints (IAM Credentials,

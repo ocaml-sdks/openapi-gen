@@ -1137,7 +1137,8 @@ module Log : sig
         url : string;
         attempt : int;
         body : string option;
-            (** The body, unless there is none or it is streamed. *)
+            (** The body, unless there is none, it is streamed, or it holds
+                secrets ({!Openapi_runtime.op.secret}). *)
       }  (** A request about to be sent, where [attempt] counts from 1. *)
     | Response of {
         meth : string;
@@ -1155,7 +1156,9 @@ module Log : sig
             (** The body as received: decompressed where the backend
                 decompresses it, and, for a 304 answered from the cache,
                 the 304's. A streamed response has none, unless it is an
-                error, whose body is read up to what the error keeps. *)
+                error, whose body is read up to what the error keeps. The
+                response to an operation whose bodies hold secrets has none
+                ({!Openapi_runtime.op.secret}). *)
       }  (** A response received. *)
     | Retry of {
         meth : string;
@@ -1180,11 +1183,17 @@ module Log : sig
   (** {2 Bodies}
 
       Request and response events carry their bodies, which may hold
-      secrets: an OAuth token request's client secret, the tokens of its
-      response, Stripe's [client_secret]. Only the [trace] level of
+      secrets, such as Stripe's [client_secret]. Only the [trace] level of
       {!from_env} prints them: it is for debugging, not for production
       logs. A logger of one's own that keeps bodies should be just as
-      careful. *)
+      careful.
+
+      An operation can say that its bodies hold secrets
+      ({!Openapi_runtime.op.secret}): its events then carry none, whatever
+      the logger. [openapi-oauth2]'s requests do, since they carry the
+      client secret, refresh tokens and assertions, and their responses
+      the tokens: a program debugged with [trace] does not print its
+      credentials. *)
 
   val body : event -> string option
   (** The body of a request or response event. *)
@@ -1256,6 +1265,11 @@ module Log : sig
     string list -> (event -> unit) option -> (event -> unit) option
   (** [redacting names log] is the logger [log], receiving events whose
       URLs are redacted ({!redact_url}), also when [names] is empty. *)
+
+  val without_bodies : (event -> unit) option -> (event -> unit) option
+  (** [without_bodies log] is the logger [log], receiving events without
+      their bodies. The runners log the events of an operation whose bodies
+      hold secrets ({!Openapi_runtime.op.secret}) through it. *)
 end
 
 (** The settings of a runner's client: [Openapi_lwt.Client],
@@ -1636,8 +1650,9 @@ val add_credentials :
    rejected headers, and the request sent again at once, one time.
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
-   the GET's). [verdict], the client's, changes the verdict on each failure
-   before it is decided. [once] reports a response with [response], with
+   the GET's). With [secret], the operation's [secret], the events carry
+   no bodies ({!Log.without_bodies}). [verdict], the client's, changes the
+   verdict on each failure before it is decided. [once] reports a response with [response], with
    its body when it has it whole (for the log's [trace] level), or with
    [received], which also answers from the cache. *)
 module Loop (M : sig
@@ -1662,6 +1677,7 @@ end) : sig
       (?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
     ?keep:string list ->
     ?mutation:bool ->
+    ?secret:bool ->
     ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->

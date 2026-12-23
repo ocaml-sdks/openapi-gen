@@ -1809,52 +1809,57 @@ let log_bodies () =
     (Format.asprintf "%a" (R.Log.pp_body ~limit:5) "abcd\xc3\xa9fgh");
   Printf.printf "  limit 0: %s\n"
     (Format.asprintf "%a" (R.Log.pp_body ~limit:0) "abc");
-  (* The loop's events carry the request's body and the response's. *)
-  let events = ref [] in
-  let log e =
-    events :=
-      Format.asprintf "%a | %s" R.Log.pp e
-        (match R.Log.body e with Some b -> show b | None -> "-")
-      :: !events
+  (* The loop's events carry the request's body and the response's,
+     unless the operation's bodies hold secrets. *)
+  let logged ~secret =
+    let events = ref [] in
+    let log e =
+      events :=
+        Format.asprintf "%a | %s" R.Log.pp e
+          (match R.Log.body e with Some b -> show b | None -> "-")
+        :: !events
+    in
+    let script =
+      ref
+        [
+          (fun ~response ~received:_ ~redirect:_ ->
+            response ~status:503 ~headers:[] ~body:(Some "busy");
+            L.Failed (R.Transport "503", R.Retry.transport));
+          (fun ~response:_ ~received ~redirect:_ ->
+            let _, _, body = received ~status:200 ~headers:[] "{\"id\": 1}" in
+            L.Done body);
+        ]
+    in
+    let once ~attempt:_ ~time_left:_ ~response ~received ~redirect
+        (_ : R.http_request) =
+      match !script with
+      | [] -> L.Done "out of script"
+      | step :: rest ->
+          script := rest;
+          step ~response ~received ~redirect
+    in
+    let result =
+      L.run ~secret ~log:(Some log)
+        ~retry:(R.Retry.make ~initial_delay:0. ())
+        ~rules:R.Retry.default_rules ~idempotent:true
+        ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+        ~follow:true ~credentials:[]
+        ~now:(fun () -> 0.)
+        ~sleep:ignore
+        ~pace:(fun ~mutation:_ f -> f ())
+        {
+          R.meth = "PUT";
+          url = "https://api.example.com/v1/things/1";
+          headers = [ ("Authorization", "Bearer secret") ];
+          body = Some "{\"name\": \"x\"}";
+        }
+        once
+    in
+    Printf.printf "  result%s: %s\n" (if secret then ", secret" else "") result;
+    List.iter (Printf.printf "    %s\n") (List.rev !events)
   in
-  let script =
-    ref
-      [
-        (fun ~response ~received:_ ~redirect:_ ->
-          response ~status:503 ~headers:[] ~body:(Some "busy");
-          L.Failed (R.Transport "503", R.Retry.transport));
-        (fun ~response:_ ~received ~redirect:_ ->
-          let _, _, body = received ~status:200 ~headers:[] "{\"id\": 1}" in
-          L.Done body);
-      ]
-  in
-  let once ~attempt:_ ~time_left:_ ~response ~received ~redirect
-      (_ : R.http_request) =
-    match !script with
-    | [] -> L.Done "out of script"
-    | step :: rest ->
-        script := rest;
-        step ~response ~received ~redirect
-  in
-  let result =
-    L.run ~log:(Some log)
-      ~retry:(R.Retry.make ~initial_delay:0. ())
-      ~rules:R.Retry.default_rules ~idempotent:true
-      ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
-      ~follow:true ~credentials:[]
-      ~now:(fun () -> 0.)
-      ~sleep:ignore
-      ~pace:(fun ~mutation:_ f -> f ())
-      {
-        R.meth = "PUT";
-        url = "https://api.example.com/v1/things/1";
-        headers = [ ("Authorization", "Bearer secret") ];
-        body = Some "{\"name\": \"x\"}";
-      }
-      once
-  in
-  Printf.printf "  result: %s\n" result;
-  List.iter (Printf.printf "    %s\n") (List.rev !events)
+  logged ~secret:false;
+  logged ~secret:true
 
 (* Secrets out of logged URLs. *)
 let redact () =

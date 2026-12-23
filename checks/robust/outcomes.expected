@@ -61,6 +61,7 @@ truncated chunked body, exchange error
 truncated body after a POST error
 truncated once, then retried ok
 logged URL, key redacted ok
+logged bodies, but not a secret request's ok
 conditional GET: 304, cached body ok
 cache: another token, a fresh 200 ok
 per-call Accept header ok

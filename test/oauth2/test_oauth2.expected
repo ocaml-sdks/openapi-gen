@@ -324,3 +324,4 @@ ID tokens:
   not a JWT: ID token: not a JWT (three parts separated by dots)
   claims not in base64url: ID token: its claims are not in base64url
   claims not an object: ID token: its claims are not a JSON object
+Requests whose bodies stay out of the logs: 244 of 244

@@ -651,6 +651,21 @@ let main () =
                 ~query:[ ("key", "secret"); ("a", "b") ]
                 ~response:(R.Json hits_jsont) ())))
   in
+  let* () =
+    scase "logged bodies, but not a secret request's" (fun () ->
+        let run ~secret =
+          let bodies, log = Check_headers.body_log () in
+          Deferred.map
+            ~f:(fun _ -> !bodies)
+            (Openapi_async.run
+               (Openapi_async.Client.with_ ~timeout:5.
+                  (Openapi_async.Client.make ~base_url ~log auth))
+               (Check_headers.secret_op ~secret ("/token/" ^ id)))
+        in
+        let* plain = run ~secret:false in
+        let* secret = run ~secret:true in
+        return (Check_headers.secret_bodies ~plain ~secret))
+  in
   (* GitHub: conditional requests, per-call headers. *)
   let etag_op path =
     R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) ()

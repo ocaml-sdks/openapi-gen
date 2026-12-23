@@ -1527,6 +1527,14 @@ module Log = struct
     match log with
     | None -> None
     | Some f -> Some (fun e -> f (map_url (redact_url names) e))
+
+  let without_body = function
+    | Request r -> Request { r with body = None }
+    | Response r -> Response { r with body = None }
+    | (Retry _ | Failure _ | Redirect _) as e -> e
+
+  let without_bodies log =
+    match log with None -> None | Some f -> Some (fun e -> f (without_body e))
 end
 
 module Config = struct
@@ -1704,8 +1712,10 @@ struct
     norm a = norm b
 
   let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider
-      ?(keep = []) ?mutation ?verdict ~log ~retry ~rules ~idempotent ~on_retry
-      ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+      ?(keep = []) ?mutation ?(secret = false) ?verdict ~log ~retry ~rules
+      ~idempotent ~on_retry ~follow ~credentials ~now ~sleep ~pace
+      (request : http_request) once =
+    let log = if secret then Log.without_bodies log else log in
     (* The operation's own classification holds for its method; a 303's
        GET is classified by its method. *)
     let mutating meth =

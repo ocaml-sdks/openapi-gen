@@ -654,6 +654,21 @@ let run ~now ~sleep ~base_url =
                 ~query:[ ("key", "secret"); ("a", "b") ]
                 ~response:(R.Json hits_jsont) ())))
   in
+  let* () =
+    scase "logged bodies, but not a secret request's" (fun () ->
+        let run ~secret =
+          let bodies, log = Check_headers.body_log () in
+          Lwt.map
+            (fun _ -> !bodies)
+            (Openapi_lwt.run
+               (Openapi_lwt.Client.with_ ~timeout:5.
+                  (Openapi_lwt.Client.make ~base_url ~log auth))
+               (Check_headers.secret_op ~secret ("/token/" ^ id)))
+        in
+        let* plain = run ~secret:false in
+        let* secret = run ~secret:true in
+        Lwt.return (Check_headers.secret_bodies ~plain ~secret))
+  in
   (* Downloads left unread (more than the threads of a pool), then a request. *)
   (* GitHub: conditional requests, per-call headers. *)
   let etag_op path =

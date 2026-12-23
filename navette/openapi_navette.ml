@@ -474,7 +474,7 @@ module Make_driver (C : Httpc.Client.S) = struct
       in
       Loop.run ?cache ?on_response:c.call.on_response
         ?provider:(Client.provider c) ~keep:(keep headers) ?mutation:op.mutation
-        ~log:(redact c.config.log)
+        ~secret:op.secret ~log:(redact c.config.log)
         ~retry:(Option.value retry ~default:c.config.retry) ~rules ~idempotent
         ~on_retry:(Option.value c.call.on_retry ~default:no_on_retry)
         ?verdict:c.call.verdict ~follow

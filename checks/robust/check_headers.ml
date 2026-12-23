@@ -32,6 +32,32 @@ let contains sub s =
   let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
   go 0
 
+(* A token request's form: [secret_op] marks it as holding secrets. *)
+let secret_op ~secret path =
+  Openapi_runtime.make ~meth:`POST ~path
+    ~body:(Form_body [ ("client_secret", "s3cret") ])
+    ~secret ~response:Openapi_runtime.Text ()
+
+(* A logger that keeps the bodies of the events, as the trace level of
+   [Openapi_runner.Log.from_env] prints them. *)
+let body_log () =
+  let bodies = ref [] in
+  let log e =
+    Option.iter (fun b -> bodies := b :: !bodies) (Openapi_runner.Log.body e)
+  in
+  (bodies, log)
+
+(* The bodies logged for the same request, [plain] and [secret]: the
+   request's and the response's for the first, none for the second. *)
+let secret_bodies ~plain ~secret =
+  match (List.rev plain, secret) with
+  | [ request; _response ], [] when contains "s3cret" request ->
+      "ok, only the plain request's bodies"
+  | plain, secret ->
+      Printf.sprintf "error: logged [%s] and, marked secret, [%s]"
+        (String.concat " | " plain)
+        (String.concat " | " secret)
+
 (* An upload that failed, after [d] seconds, with message [m]: at once
    (well within its 5 s timeout), not by timing out. *)
 let failed_at_once d m =

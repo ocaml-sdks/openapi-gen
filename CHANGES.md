@@ -1,5 +1,13 @@
 ## Unreleased
 
+- An operation can say that its bodies hold secrets
+  (`Openapi_runtime.make ~secret:true`, the new field `secret`): the
+  runners' log events then carry neither its request's body nor its
+  response's. openapi-oauth2's requests are marked so, since they carry
+  the client secret, refresh tokens and assertions, and their responses
+  the tokens: a program debugged with a client's `trace` log level, which
+  prints bodies, no longer prints its credentials. `Log.without_bodies`
+  does the same for a logger.
 - The runners' redirect rules, their reading of `Retry-After` and of HTTP
   dates, and their reading of the `Link` header of paged lists are
   navette-kit's (ocaml-sdks/navette), which httpc's sessions follow too:

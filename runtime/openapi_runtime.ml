@@ -225,10 +225,12 @@ type 'a op = {
   paging : paging;
   idempotent : bool option;
   mutation : bool option;
+  secret : bool;
 }
 
 let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body
-    ?(paging = default_paging) ?idempotent ?mutation ~response () =
+    ?(paging = default_paging) ?idempotent ?mutation ?(secret = false) ~response
+    () =
   {
     meth;
     base_url;
@@ -240,6 +242,7 @@ let make ~meth ?base_url ~path ?(query = []) ?(headers = []) ?body
     paging;
     idempotent;
     mutation;
+    secret;
   }
 
 let request_base_url ?override ~default (op : _ op) =

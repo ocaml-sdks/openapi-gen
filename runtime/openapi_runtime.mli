@@ -177,6 +177,13 @@ type 'a op = {
           it to the method: any method but [GET], [HEAD] and [OPTIONS] is a
           mutation. Generated operations leave it [None]. A GraphQL query,
           sent with [POST], sets it to [Some false]. *)
+  secret : bool;
+      (** Whether the request's and the response's bodies hold secrets, as
+          an OAuth token request's do: its client secret or refresh token,
+          and the tokens in its response. The runners then leave these
+          bodies out of their log events ({!Openapi_runner.Log}), so that
+          not even a logger that prints bodies sees them. Generated
+          operations leave it [false]. *)
 }
 (** An operation: a request that returns a value of type ['a] on
     success. Make one with {!make}, or from another one with
@@ -193,11 +200,12 @@ val make :
   ?paging:paging ->
   ?idempotent:bool ->
   ?mutation:bool ->
+  ?secret:bool ->
   response:'a response ->
   unit ->
   'a op
 (** [make ~meth ~path ~response ()] is an operation. [paging] defaults to
-    {!default_paging}. *)
+    {!default_paging}, and [secret] to [false]. *)
 
 val request_base_url :
   ?override:string -> default:string option -> 'a op -> string option
