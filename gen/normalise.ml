@@ -254,6 +254,9 @@ type op = {
       (** the media type it asks for ([Accept]): one of the others that its
           response may have, besides JSON (see [alternative_responses]) *)
   fixed_headers : (string * string) list;  (** [Profile.operation_headers] *)
+  secret : bool;
+      (** its bodies hold secrets ([x-openapi-gen-secret]): the runners
+          leave them out of their log events *)
 }
 
 type skipped = {
@@ -2596,6 +2599,7 @@ let operations st ~group =
                         merge_patch;
                         accept = None;
                         fixed_headers = st.profile.operation_headers profile_op;
+                        secret = bool "x-openapi-gen-secret" o;
                       }
                     in
                     let alternative (mt, suffix, response) =

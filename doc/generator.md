@@ -599,6 +599,24 @@ When the generator cannot handle an operation, it leaves it out. It
 prints the operation and the reason, and lists them in the group's
 documentation under "Not generated".
 
+### Secrets
+
+At the `trace` level, a client's log prints the bodies of requests and
+responses. Some bodies hold secrets: a token endpoint's answer, or the
+value of a secret that an API stores. An operation marked with
+`"x-openapi-gen-secret": true` keeps them out of the log: the runners
+leave its bodies out of every log event, whatever the logger. The
+function's documentation says so.
+
+Specifications rarely say which operations these are. An override can
+mark one without editing the specification:
+
+```json
+{
+  "/paths/~1secrets~1{name}:access/get": { "x-openapi-gen-secret": true }
+}
+```
+
 ## Merge patches
 
 A **merge patch** is a JSON object that lists only the members to change:

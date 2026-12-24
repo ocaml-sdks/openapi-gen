@@ -1528,6 +1528,12 @@ let op_doc ?patch (op : op) =
             | None -> "."))
         op.fixed_headers
     @ op.extra_docs
+    @ (if op.secret then
+         [
+           "{b Secrets:} the bodies of its request and of its response stay \
+            out of the runners' log events.";
+         ]
+       else [])
     @
     match patch with
     | None -> []
@@ -1691,6 +1697,7 @@ let emit_op env entries mli ml (op : op) =
   | Some (Form_body m) ->
       Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" env.rt m
   | None -> ());
+  if op.secret then Buffer.add_string ml "    ~secret:true\n";
   (match op.response with
   | Json_response t ->
       Printf.bprintf ml "    ~response:(%s.Json %s)\n" env.rt (codec env t)

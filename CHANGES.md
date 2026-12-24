@@ -14,6 +14,8 @@
   `to_http` sets from the operation and redirects keep: a layer that
   sends the request through an operation of its own can mark it the same.
   Code that builds an `http_request` as a record must set it.
+- The generator marks an operation as holding secrets when the
+  specification, or an override, gives it `"x-openapi-gen-secret": true`.
 - The runners' redirect rules, their reading of `Retry-After` and of HTTP
   dates, and their reading of the `Link` header of paged lists are
   navette-kit's (ocaml-sdks/navette), which httpc's sessions follow too:
