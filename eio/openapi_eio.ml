@@ -11,10 +11,17 @@ module N = Openapi_navette.Make_driver (Httpc_eio)
 
 type t = Httpc_eio.t
 
-let make ?authenticator ?config ~sw ~net ~clock () =
+(* Plain http to any host: each client's [allow_http] decides. *)
+let default_config =
+  {
+    Httpc.Client.default_config with
+    cleartext = Httpc.Client.Cleartext_anywhere;
+  }
+
+let make ?authenticator ?(config = default_config) ~sw ~net ~clock () =
   Httpc_eio.create
     ?tls:(Option.map (fun a -> Httpc.Client.Ocaml_tls a) authenticator)
-    ?config ~sw ~net ~clock ()
+    ~config ~sw ~net ~clock ()
 
 let of_httpc http = http
 let http t = t
@@ -183,6 +190,7 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
+      ?allow_http:bool ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -196,6 +204,7 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
+      ?allow_http:bool ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       conn ->
@@ -309,14 +318,15 @@ module Make (A : R.API) = struct
     type credentials =
       ?rejected:(string * string) list -> unit -> (string * string) list
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
-        ?(credentials : credentials option) auth conn =
-      M.Client.make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
-        ?credentials conn auth
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+        ?headers ?(credentials : credentials option) auth conn =
+      M.Client.make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http
+        ?cache ?headers ?credentials conn auth
 
-    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers conn =
-      M.Client.from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers
-        conn
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+        ?headers conn =
+      M.Client.from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http
+        ?cache ?headers conn
 
     let of_config ?cache ?headers ?(credentials : credentials option) config
         conn =

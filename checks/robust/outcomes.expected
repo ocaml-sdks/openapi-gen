@@ -80,6 +80,7 @@ Link headers: two lines, REL=NEXT ok
 items, two pages ok
 a derived client's callbacks ok
 a redirect, seen by on_response ok
+plain http to another host ok
 URL with a fragment, not sent ok
 upload, negative length ok
 download, body answered early (401) error

@@ -3,6 +3,12 @@ module R = struct
   include Openapi_runner
 end
 
+(* [from_env]'s [allow_http], over the environment's settings. *)
+let with_allow_http allow_http (config : R.Config.t) =
+  match allow_http with
+  | None -> config
+  | Some allow_http -> { config with allow_http }
+
 module Make_driver (C : Httpc.Client.S) = struct
   module Io_base = struct
     include C.Io
@@ -113,6 +119,7 @@ module Make_driver (C : Httpc.Client.S) = struct
         ?retry:retry ->
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
+        ?allow_http:bool ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->
@@ -126,6 +133,7 @@ module Make_driver (C : Httpc.Client.S) = struct
         ?retry:retry ->
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
+        ?allow_http:bool ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         C.t ->
@@ -416,19 +424,20 @@ module Make_driver (C : Httpc.Client.S) = struct
           call = R.Call.default;
         }
 
-      let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
-          ?credentials http auth =
+      let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+          ?headers ?credentials http auth =
         of_config ?cache ?headers ?credentials http
           (R.Config.make ?base_url
              ~timeout:(Option.value timeout ~default:A.timeout)
-             ?retry ?log:(A.log log) ?user_agent auth)
+             ?retry ?log:(A.log log) ?user_agent ?allow_http auth)
 
-      let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers http
-          =
+      let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+          ?headers http =
         of_config ?cache ?headers http
-          (A.config_from_env ?getenv
-             ~timeout:(Option.value timeout ~default:A.timeout)
-             ?retry ?log ?user_agent ())
+          (with_allow_http allow_http
+             (A.config_from_env ?getenv
+                ~timeout:(Option.value timeout ~default:A.timeout)
+                ?retry ?log ?user_agent ()))
 
       let http c = c.http
       let config c = c.config
@@ -478,7 +487,7 @@ module Make_driver (C : Httpc.Client.S) = struct
         ~log:(redact c.config.log)
         ~retry:(Option.value retry ~default:c.config.retry) ~rules ~idempotent
         ~on_retry:(Option.value c.call.on_retry ~default:no_on_retry)
-        ?verdict:c.call.verdict ~follow
+        ?verdict:c.call.verdict ~allow_http:c.config.allow_http ~follow
         ~credentials:(R.Redirect.credentials auth)
         ~now:wall_now ~sleep:(C.Io.sleep c.http) ~pace:(pace c.http c.limiter)
         request (fun ~attempt ~time_left ~response ~received ~redirect req ->
@@ -733,62 +742,68 @@ module Make_driver (C : Httpc.Client.S) = struct
         with e -> fail e
       in
       let meth = request.meth and url = request.url in
-      pace c.http c.limiter
-        ~mutation:(Option.value op.mutation ~default:(R.Pacing.mutating meth))
-        (fun () ->
-          let* request =
-            match Client.provider c with
-            | None -> return request
-            | Some f -> (
-                let* provided = f () in
-                try
-                  return
-                    (R.add_credentials ~keep:(List.map fst headers) provided
-                       request)
-                with e -> fail e)
-          in
-          report log (fun () ->
-              R.Log.Request { meth; url; attempt = 1; body = None });
-          let started = wall_now () in
-          let failed error =
-            report log (fun () ->
-                R.Log.Failure { meth; url; attempt = 1; error });
-            fail (Error error)
-          in
-          let body =
-            C.stream ?length:(Option.map Int64.of_int length) next_chunk
-          in
-          let* res =
-            with_resp c.http ~response_timeout:timeout ~read_timeout:timeout
-              ~idempotent:false ~decompress:false request body (fun resp ->
-                let* b = read_body_for_status resp in
-                return
-                  (Result.map
-                     (fun body -> `Body (resp.status, resp.headers, body))
-                     b))
-          in
-          match res with
-          | Error e -> failed (error_of ~timeout e)
-          | Ok (`Body (status, headers, body)) -> (
+      match R.cleartext_refusal ~allow_http:c.config.allow_http url with
+      | Some error ->
+          report log (fun () -> R.Log.Failure { meth; url; attempt = 1; error });
+          fail (R.Error error)
+      | None ->
+          pace c.http c.limiter
+            ~mutation:
+              (Option.value op.mutation ~default:(R.Pacing.mutating meth))
+            (fun () ->
+              let* request =
+                match Client.provider c with
+                | None -> return request
+                | Some f -> (
+                    let* provided = f () in
+                    try
+                      return
+                        (R.add_credentials ~keep:(List.map fst headers) provided
+                           request)
+                    with e -> fail e)
+              in
               report log (fun () ->
-                  R.Log.Response
-                    {
-                      meth;
-                      url;
-                      attempt = 1;
-                      status;
-                      duration = wall_now () -. started;
-                      headers = R.rate_limit_headers headers;
-                      cached = false;
-                      body = Some body;
-                    });
-              Option.iter (fun f -> f ~status ~headers) c.call.on_response;
-              match
-                R.Retry.decode ~rules ~now:(wall_now ()) ~headers op ~status
-                  body
-              with
-              | `Ok v -> return v
-              | `Error (e, _) -> failed e))
+                  R.Log.Request { meth; url; attempt = 1; body = None });
+              let started = wall_now () in
+              let failed error =
+                report log (fun () ->
+                    R.Log.Failure { meth; url; attempt = 1; error });
+                fail (Error error)
+              in
+              let body =
+                C.stream ?length:(Option.map Int64.of_int length) next_chunk
+              in
+              let* res =
+                with_resp c.http ~response_timeout:timeout ~read_timeout:timeout
+                  ~idempotent:false ~decompress:false request body (fun resp ->
+                    let* b = read_body_for_status resp in
+                    return
+                      (Result.map
+                         (fun body -> `Body (resp.status, resp.headers, body))
+                         b))
+              in
+              match res with
+              | Error e -> failed (error_of ~timeout e)
+              | Ok (`Body (status, headers, body)) -> (
+                  report log (fun () ->
+                      R.Log.Response
+                        {
+                          meth;
+                          url;
+                          attempt = 1;
+                          status;
+                          duration = wall_now () -. started;
+                          headers = R.rate_limit_headers headers;
+                          cached = false;
+                          body = Some body;
+                        });
+                  Option.iter (fun f -> f ~status ~headers) c.call.on_response;
+                  match
+                    R.Retry.decode ~rules ~now:(wall_now ()) ~headers op ~status
+                      body
+                  with
+                  | `Ok v -> return v
+                  | `Error (e, _) -> failed e))
 
     let with_stream_dl ~dl ?(count_pauses = false) ?whole (c : Client.t)
         make_decoder op f =

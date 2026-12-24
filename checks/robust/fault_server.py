@@ -48,6 +48,8 @@ Redirects:
   PUT /r307/ID   reads the body, then 307 to /echo/ID
   /loop/ID       302 to itself
   /moved/ID, /dl302/ID  302 to /x/ID
+  /away/ID       302 to http://not-local.invalid/x/ID, plain http to a
+                 host that is not local
 Truncated bodies (the connection closed early):
   /truncchunked/ID  200, chunked: one 1000-byte chunk, no last chunk
   /truncshort/ID    200, Content-Length: 2000, 1000 bytes
@@ -359,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(302, self.path)
         if kind in ("moved", "dl302"):
             return self.redirect(302, "/x/" + rest)
+        if kind == "away":
+            return self.redirect(302, "http://not-local.invalid/x/" + rest)
         if kind == "inflight":
             with lock:
                 cur = inflight[self.path] = inflight.get(self.path, 0) + 1

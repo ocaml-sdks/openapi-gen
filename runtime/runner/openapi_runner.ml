@@ -1560,12 +1560,128 @@ module Config = struct
     retry : Retry.t;
     log : (Log.event -> unit) option;
     user_agent : string option;
+    allow_http : bool;
   }
 
   let make ?base_url ?(timeout = 60.) ?(retry = Retry.default) ?log ?user_agent
-      auth =
-    { auth; base_url; timeout; retry; log; user_agent }
+      ?(allow_http = false) auth =
+    { auth; base_url; timeout; retry; log; user_agent; allow_http }
 end
+
+(* Plain http: the hosts that it reaches without [allow_http], this
+   machine and its local link, told by their names alone, since the
+   runtime resolves none. *)
+module Cleartext = struct
+  let is_digit c = c >= '0' && c <= '9'
+  let is_hex c = is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+  (* The parts of [s] around its "::", if it has one. *)
+  let double_colon s =
+    let n = String.length s in
+    let rec find i =
+      if i + 1 >= n then None
+      else if s.[i] = ':' && s.[i + 1] = ':' then Some i
+      else find (i + 1)
+    in
+    match find 0 with
+    | None -> [ s ]
+    | Some i -> (
+        let after = String.sub s (i + 2) (n - i - 2) in
+        match find (i + 2) with
+        | Some _ -> [ s; ""; "" ] (* two of them: not an address *)
+        | None -> [ String.sub s 0 i; after ])
+
+  let ipv4 s =
+    match String.split_on_char '.' s with
+    | [ _; _; _; _ ] as parts -> (
+        let byte p =
+          if p <> "" && String.length p <= 3 && String.for_all is_digit p then
+            let n = int_of_string p in
+            if n <= 255 then Some n else None
+          else None
+        in
+        match List.map byte parts with
+        | [ Some a; Some b; Some c; Some d ] -> Some (a, b, c, d)
+        | _ -> None)
+    | _ -> None
+
+  let local_ipv4 (a, b, _, _) = a = 127 || (a = 169 && b = 254)
+
+  (* The eight groups of an IPv6 address, an IPv4 address at its end
+     counting for two. *)
+  let ipv6 s =
+    let hex g =
+      if g <> "" && String.length g <= 4 && String.for_all is_hex g then
+        Some (int_of_string ("0x" ^ g))
+      else None
+    in
+    let groups part =
+      if part = "" then Some []
+      else
+        let gs = String.split_on_char ':' part in
+        let rec go = function
+          | [] -> Some []
+          | [ last ] when String.contains last '.' -> (
+              match ipv4 last with
+              | Some (a, b, c, d) -> Some [ (a lsl 8) lor b; (c lsl 8) lor d ]
+              | None -> None)
+          | g :: rest -> (
+              match (hex g, go rest) with
+              | Some n, Some l -> Some (n :: l)
+              | _ -> None)
+        in
+        go gs
+    in
+    let all l = if List.length l = 8 then Some l else None in
+    match double_colon s with
+    | [ whole ] -> Option.bind (groups whole) all
+    | [ before; after ] -> (
+        match (groups before, groups after) with
+        | Some b, Some a when List.length b + List.length a < 8 ->
+            Some
+              (b
+              @ List.init (8 - List.length b - List.length a) (fun _ -> 0)
+              @ a)
+        | _ -> None)
+    | _ -> None
+
+  let local_ipv6 = function
+    | [ 0; 0; 0; 0; 0; 0; 0; 1 ] -> true
+    | first :: _ when first land 0xffc0 = 0xfe80 -> true
+    | [ 0; 0; 0; 0; 0; 0xffff; ab; cd ] ->
+        local_ipv4 (ab lsr 8, ab land 0xff, cd lsr 8, cd land 0xff)
+    | _ -> false
+
+  let local host =
+    let host = String.lowercase_ascii host in
+    (* A zone, as in fe80::1%eth0 (written %25 in a URL). *)
+    let host =
+      match String.index_opt host '%' with
+      | Some i -> String.sub host 0 i
+      | None -> host
+    in
+    host = "localhost"
+    || String.ends_with ~suffix:".localhost" host
+    || (match ipv4 host with Some a -> local_ipv4 a | None -> false)
+    || String.contains host ':'
+       && match ipv6 host with Some g -> local_ipv6 g | None -> false
+
+  let refusal ~allow_http url =
+    if allow_http then None
+    else
+      match Navette_kit.Url.parse url with
+      | Ok { https = false; host; _ } when not (local host) ->
+          Some
+            (Transport
+               (Printf.sprintf
+                  "plain http to %s, which is not this machine: the request \
+                   would travel unencrypted, which a client allows with \
+                   ~allow_http:true"
+                  host))
+      | Ok _ | Error _ -> None
+end
+
+let cleartext_refusal = Cleartext.refusal
 
 (* GitHub support: poll intervals, conditional requests. *)
 
@@ -1727,8 +1843,9 @@ struct
     norm a = norm b
 
   let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider
-      ?(keep = []) ?mutation ?verdict ~log ~retry ~rules ~idempotent ~on_retry
-      ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+      ?(keep = []) ?mutation ?verdict ?(allow_http = false) ~log ~retry ~rules
+      ~idempotent ~on_retry ~follow ~credentials ~now ~sleep ~pace
+      (request : http_request) once =
     let log = if request.secret then Log.without_bodies log else log in
     (* The operation's own classification holds for its method; a 303's
        GET is classified by its method. *)
@@ -1761,142 +1878,151 @@ struct
     let rec loop ~attempt ~hops ~idempotent ~provide ~rejected ~renewed
         (request : http_request) =
       let meth = request.meth and url = request.url in
-      let redirect ~status ~headers =
-        if follow then Redirect.next ~credentials request ~status ~headers
-        else None
-      in
-      let provided = ref []
-      and status_seen = ref None
-      and declined = ref None in
-      let attempt_once () =
-        (* Asked for once the pacing allows the attempt, just before it; a
+      (* Checked for each request: the first, and each redirect's. *)
+      match Cleartext.refusal ~allow_http url with
+      | Some error -> fail ~meth ~url ~attempt error
+      | None ->
+          let redirect ~status ~headers =
+            if follow then Redirect.next ~credentials request ~status ~headers
+            else None
+          in
+          let provided = ref []
+          and status_seen = ref None
+          and declined = ref None in
+          let attempt_once () =
+            (* Asked for once the pacing allows the attempt, just before it; a
            failure of the provider is not an attempt. After a 401, the
            provider declines to renew the credentials by giving the same
            headers again: the request is not sent again. *)
-        let with_provider k =
-          match (provider, rejected) with
-          | Some f, Some (headers, previous) when provide ->
-              M.bind (f ?rejected:(Some headers) ()) (fun renewed ->
-                  if same_headers renewed headers then (
-                    declined := Some previous;
-                    M.return previous)
-                  else
-                    let error =
-                      match previous with
-                      | Failed (error, _) -> error
-                      | Done _ | Redirect _ | Continue _ -> rejected_error
-                    in
-                    report log (fun () ->
-                        Log.Retry
-                          {
-                            meth;
-                            url;
-                            attempt = attempt - 1;
-                            delay = 0.;
-                            error;
-                          });
-                    on_retry ~attempt:(attempt - 1) ~delay:0. error;
-                    k renewed)
-          | Some f, None when provide -> M.bind (f ?rejected:None ()) k
-          | Some _, _ | None, _ -> k []
-        in
-        with_provider @@ fun headers ->
-        let request = add_credentials ~keep headers request in
-        provided := headers;
-        report log (fun () ->
-            Log.Request { meth; url; attempt; body = request.body });
-        let started = now () in
-        let report_response ~cached ~status ~headers ~body =
-          status_seen := Some status;
-          report log (fun () ->
-              Log.Response
-                {
-                  meth;
-                  url;
-                  attempt;
-                  status;
-                  duration = now () -. started;
-                  headers = rate_limit_headers headers;
-                  cached;
-                  body;
-                });
-          on_response ~status ~headers
-        in
-        let response ~status ~headers ~body =
-          report_response ~cached:false ~status ~headers ~body
-        in
-        (* Validators go in the request sent, not in [request] (redirects,
+            let with_provider k =
+              match (provider, rejected) with
+              | Some f, Some (headers, previous) when provide ->
+                  M.bind (f ?rejected:(Some headers) ()) (fun renewed ->
+                      if same_headers renewed headers then (
+                        declined := Some previous;
+                        M.return previous)
+                      else
+                        let error =
+                          match previous with
+                          | Failed (error, _) -> error
+                          | Done _ | Redirect _ | Continue _ -> rejected_error
+                        in
+                        report log (fun () ->
+                            Log.Retry
+                              {
+                                meth;
+                                url;
+                                attempt = attempt - 1;
+                                delay = 0.;
+                                error;
+                              });
+                        on_retry ~attempt:(attempt - 1) ~delay:0. error;
+                        k renewed)
+              | Some f, None when provide -> M.bind (f ?rejected:None ()) k
+              | Some _, _ | None, _ -> k []
+            in
+            with_provider @@ fun headers ->
+            let request = add_credentials ~keep headers request in
+            provided := headers;
+            report log (fun () ->
+                Log.Request { meth; url; attempt; body = request.body });
+            let started = now () in
+            let report_response ~cached ~status ~headers ~body =
+              status_seen := Some status;
+              report log (fun () ->
+                  Log.Response
+                    {
+                      meth;
+                      url;
+                      attempt;
+                      status;
+                      duration = now () -. started;
+                      headers = rate_limit_headers headers;
+                      cached;
+                      body;
+                    });
+              on_response ~status ~headers
+            in
+            let response ~status ~headers ~body =
+              report_response ~cached:false ~status ~headers ~body
+            in
+            (* Validators go in the request sent, not in [request] (redirects,
            retries). *)
-        let sent, from_cache = Cache.prepare cache request in
-        let received ~status ~headers body =
-          let effective, cached = from_cache ~status ~headers body in
-          report_response ~cached ~status ~headers ~body:(Some body);
-          effective
-        in
-        once ~attempt ~time_left:(time_left ()) ~response ~received ~redirect
-          sent
-      in
-      (* The retries' count leaves out the attempt after a 401. *)
-      let counted = if renewed then attempt - 1 else attempt in
-      (* [Continue k]: the attempt goes on with [k], out of the pacing. *)
-      let rec settled outcome =
-        match outcome with
-        | Continue k -> M.bind (k ()) settled
-        | o -> M.return o
-      in
-      M.bind
-        (M.bind (pace ~mutation:(mutating meth) attempt_once) settled)
-        (fun outcome ->
-          match outcome with
-          | _ when Option.is_some !declined -> (
-              (* The previous attempt's answer, the 401, as it was. *)
+            let sent, from_cache = Cache.prepare cache request in
+            let received ~status ~headers body =
+              let effective, cached = from_cache ~status ~headers body in
+              report_response ~cached ~status ~headers ~body:(Some body);
+              effective
+            in
+            once ~attempt ~time_left:(time_left ()) ~response ~received
+              ~redirect sent
+          in
+          (* The retries' count leaves out the attempt after a 401. *)
+          let counted = if renewed then attempt - 1 else attempt in
+          (* [Continue k]: the attempt goes on with [k], out of the pacing. *)
+          let rec settled outcome =
+            match outcome with
+            | Continue k -> M.bind (k ()) settled
+            | o -> M.return o
+          in
+          M.bind
+            (M.bind (pace ~mutation:(mutating meth) attempt_once) settled)
+            (fun outcome ->
               match outcome with
-              | Done v -> M.return v
-              | Failed (error, _) ->
-                  fail ~meth ~url ~attempt:(attempt - 1) error
-              | Redirect _ | Continue _ ->
-                  fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
-          | (Done _ | Failed _)
-            when !status_seen = Some 401 && Option.is_some provider && provide
-                 && (not renewed) && fits 0. ->
-              (* The credentials were rejected: the provider renews them, and
+              | _ when Option.is_some !declined -> (
+                  (* The previous attempt's answer, the 401, as it was. *)
+                  match outcome with
+                  | Done v -> M.return v
+                  | Failed (error, _) ->
+                      fail ~meth ~url ~attempt:(attempt - 1) error
+                  | Redirect _ | Continue _ ->
+                      fail ~meth ~url ~attempt:(attempt - 1) rejected_error)
+              | (Done _ | Failed _)
+                when !status_seen = Some 401 && Option.is_some provider
+                     && provide && (not renewed) && fits 0. ->
+                  (* The credentials were rejected: the provider renews them, and
                  the request, which was not performed, is sent again without
                  a retry delay, whatever its method (the Retry event and
                  on_retry come once the provider has given new headers). *)
-              loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide
-                ~rejected:(Some (!provided, outcome))
-                ~renewed:true request
-          | Done v -> M.return v
-          | Redirect (status, next) ->
-              if hops >= Redirect.max then
-                fail ~meth ~url ~attempt (Redirect.too_many ~status)
-              else (
-                report log (fun () ->
-                    Log.Redirect
-                      { meth; url; attempt; status; location = next.url });
-                (* A 303 turns a POST into a GET, which may be sent again. *)
-                let idempotent =
-                  idempotent
-                  || (next.meth <> meth && not (Pacing.mutating next.meth))
-                in
-                let provide = provide && Redirect.same_origin url next.url in
-                loop ~attempt ~hops:(hops + 1) ~idempotent ~provide
-                  ~rejected:None ~renewed next)
-          | Failed (error, v) -> (
-              let v = match verdict with Some f -> f error v | None -> v in
-              match
-                Retry.decide_within retry rules ~idempotent ~attempt:counted
-                  ~time_left:(time_left ()) v
-              with
-              | Some delay ->
-                  report log (fun () ->
-                      Log.Retry { meth; url; attempt; delay; error });
-                  on_retry ~attempt ~delay error;
-                  M.bind (sleep delay) (fun () ->
-                      loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide
-                        ~rejected:None ~renewed request)
-              | None -> fail ~meth ~url ~attempt error)
-          | Continue _ -> (* [settled] has gone through them. *) assert false)
+                  loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide
+                    ~rejected:(Some (!provided, outcome))
+                    ~renewed:true request
+              | Done v -> M.return v
+              | Redirect (status, next) ->
+                  if hops >= Redirect.max then
+                    fail ~meth ~url ~attempt (Redirect.too_many ~status)
+                  else (
+                    report log (fun () ->
+                        Log.Redirect
+                          { meth; url; attempt; status; location = next.url });
+                    (* A 303 turns a POST into a GET, which may be sent again. *)
+                    let idempotent =
+                      idempotent
+                      || (next.meth <> meth && not (Pacing.mutating next.meth))
+                    in
+                    let provide =
+                      provide && Redirect.same_origin url next.url
+                    in
+                    loop ~attempt ~hops:(hops + 1) ~idempotent ~provide
+                      ~rejected:None ~renewed next)
+              | Failed (error, v) -> (
+                  let v =
+                    match verdict with Some f -> f error v | None -> v
+                  in
+                  match
+                    Retry.decide_within retry rules ~idempotent ~attempt:counted
+                      ~time_left:(time_left ()) v
+                  with
+                  | Some delay ->
+                      report log (fun () ->
+                          Log.Retry { meth; url; attempt; delay; error });
+                      on_retry ~attempt ~delay error;
+                      M.bind (sleep delay) (fun () ->
+                          loop ~attempt:(attempt + 1) ~hops ~idempotent ~provide
+                            ~rejected:None ~renewed request)
+                  | None -> fail ~meth ~url ~attempt error)
+              | Continue _ ->
+                  (* [settled] has gone through them. *) assert false)
     in
     loop ~attempt:1 ~hops:0 ~idempotent ~provide:true ~rejected:None
       ~renewed:false request
@@ -2174,6 +2300,7 @@ struct
       retry;
       log;
       user_agent;
+      allow_http = false;
     }
 end
 

@@ -14,9 +14,8 @@
   - `openapi-eio` is openapi-navette's runner with httpc's Eio driver,
     under its own API, in place of cohttp's HTTP/1.1 codec and a
     connection per request. Its `make` takes a switch, which owns the
-    connections, and an httpc configuration, and raises `Failure` when
-    the system's CA certificates cannot be read; `of_httpc` takes a
-    client that the program made. Its requests now ask for compressed
+    connections, and an httpc configuration; `of_httpc` takes a client
+    that the program made. Its requests now ask for compressed
     responses, as with the other runners. When a `download`'s body or a
     `with_stream`'s stalls or its deadline passes, the body is aborted and
     the next read raises, rather than the function being cancelled.
@@ -30,6 +29,22 @@
     whatever the operations say of their secrets: keep it above debug in
     production, as the guide's Logs section shows. libcurl logged nothing
     through Logs.
+  - httpc reads the system's CA certificates at the first https
+    connection, so a program that only speaks plain http, to an emulator
+    in a container without CA certificates, needs none. It also reads
+    the directories of `SSL_CERT_DIR`, as OpenSSL does.
+  - The httpc clients that the runners make send plain http to any host,
+    as libcurl did, and leave the choice to the new `allow_http` of each
+    client (below).
+- A client sends plain http only to this machine and its local link
+  (`localhost`, loopback and link-local addresses), unless it is made
+  with `~allow_http:true` (`Client.make`, `Client.from_env`,
+  `Openapi_runner.Config.make`, the new `allow_http` field). Any other
+  http URL, the first or a redirect's, fails with a `Transport` error
+  before it is sent, so that a base URL written `http://` by mistake does
+  not send credentials unencrypted. An emulator or a fake API on another
+  host needs `~allow_http:true`. The rule holds for every runner and
+  backend, libcurl, cohttp and `fetch` included.
 - openapi-navette, and so openapi-eio, report a redirect's response to
   `on_response` and in a `Response` event, as the other runners do.
 - An operation can say that its bodies hold secrets

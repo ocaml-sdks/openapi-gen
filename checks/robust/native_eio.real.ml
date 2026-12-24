@@ -223,11 +223,10 @@ let () =
   case "429 with Retry-After: 1" "/ratelimit";
   case "always 503 (2 retries)" "/always503";
   case "400 (not retried)" "/bad";
-  case "slow (3s), timeout 1s, no retry" ~timeout:1. ~retry:Openapi_eio.no_retry
-    "/slow";
+  case "slow (3s), timeout 1s, no retry" ~timeout:1. ~retry:R.Retry.none "/slow";
   case "slow (3s), timeout 5s" ~timeout:5. "/slow";
   case "503, Retry-After as an HTTP date" "/retrydate";
-  case "always 503, no retry" ~retry:Openapi_eio.no_retry "/always503";
+  case "always 503, no retry" ~retry:R.Retry.none "/always503";
   case "User-Agent" ~user_agent:"robust-check/1" "/ua";
   case "Client.from_env, User-Agent" ~via_client:true
     ~user_agent:"robust-check/1" "/ua";
@@ -280,7 +279,7 @@ let () =
         (raw "/stall") read_all);
   scase "stalled error body, timeout 1s" (fun () ->
       Openapi_eio.download
-        (Openapi_eio.Client.with_ ~timeout:1. ~retry:Openapi_eio.no_retry
+        (Openapi_eio.Client.with_ ~timeout:1. ~retry:R.Retry.none
            (Openapi_eio.Client.make ~base_url auth client))
         (raw "/stallerr") read_all);
   scase "download unread past its timeout" (fun () ->
@@ -531,8 +530,7 @@ let () =
       Eio.Time.sleep clock 0.5;
       Printf.sprintf "ok, server saw %d request(s)"
         (Serial.run
-           (Serial.Client.with_ ~timeout:5. ~retry:Openapi_eio.no_retry
-              serial_client)
+           (Serial.Client.with_ ~timeout:5. ~retry:R.Retry.none serial_client)
            (R.make ~meth:`GET ~path:("/x/serial/" ^ id)
               ~response:(R.Json hits_jsont) ())));
   scase "paced upload answered early (401)" (fun () ->
@@ -799,6 +797,24 @@ let () =
       seen := [];
       ignore (Openapi_eio.download c (raw "/dl302") read_all);
       Check_headers.redirect_statuses ~run ~download:(List.rev !seen));
+  scase "plain http to another host" (fun () ->
+      let attempt ?(allow_http = false) ~base_url path =
+        match
+          Openapi_eio.run
+            (Openapi_eio.Client.with_ ~timeout:5. ~retry:R.Retry.none
+               ~follow_redirects:true
+               (Openapi_eio.Client.make ~allow_http ~base_url auth client))
+            (R.make ~meth:`GET ~path ~response:R.Raw ())
+        with
+        | (_ : R.raw) -> Ok ()
+        | exception Openapi_eio.Error e -> Error e
+      in
+      let direct =
+        attempt ~base_url:"http://not-local.invalid:8" ("/x/" ^ id)
+      in
+      let redirect = attempt ~base_url ("/away/" ^ id) in
+      let allowed = attempt ~allow_http:true ~base_url ("/away/" ^ id) in
+      Check_headers.cleartext ~direct ~redirect ~allowed);
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   scase "URL with a fragment, not sent" (fun () ->
@@ -949,7 +965,7 @@ let () =
           Check_headers.downloaded
             (Eio.Buf_read.(parse_exn take_all) d.body ~max_size:max_int)
             d.headers));
-  case "URL without a host" ~retry:Openapi_eio.no_retry
+  case "URL without a host" ~retry:R.Retry.none
     ~base_url:("http://:" ^ Check_headers.port base_url)
     "/x";
   scase "6 unread downloads, then a request" (fun () ->
@@ -967,7 +983,7 @@ let () =
       Eio.Time.sleep clock 0.5;
       Printf.sprintf "ok, server saw %d request(s)"
         (Openapi_eio.run
-           (Openapi_eio.Client.with_ ~timeout:5. ~retry:Openapi_eio.no_retry
+           (Openapi_eio.Client.with_ ~timeout:5. ~retry:R.Retry.none
               (Openapi_eio.Client.make ~base_url auth client))
            (R.make ~meth:`GET ~path:("/x/" ^ id) ~response:(R.Json hits_jsont)
               ())))

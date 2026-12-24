@@ -907,6 +907,29 @@ let main () =
             Check_headers.redirect_statuses ~run ~download:(List.rev !seen))
           (read_all d))
   in
+  let* () =
+    scase "plain http to another host" (fun () ->
+        let attempt ?(allow_http = false) ~base_url path =
+          let* r =
+            Monitor.try_with ~extract_exn:true (fun () ->
+                Openapi_async.run
+                  (Openapi_async.Client.with_ ~timeout:5.
+                     ~retry:Openapi_async.no_retry ~follow_redirects:true
+                     (Openapi_async.Client.make ~allow_http ~base_url auth))
+                  (R.make ~meth:`GET ~path ~response:R.Raw ()))
+          in
+          match r with
+          | Ok (_ : R.raw) -> return (Ok ())
+          | Error (Openapi_async.Error e) -> return (Error e)
+          | Error e -> raise e
+        in
+        let* direct =
+          attempt ~base_url:"http://not-local.invalid:8" ("/x/" ^ id)
+        in
+        let* redirect = attempt ~base_url ("/away/" ^ id) in
+        let* allowed = attempt ~allow_http:true ~base_url ("/away/" ^ id) in
+        return (Check_headers.cleartext ~direct ~redirect ~allowed))
+  in
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   let* () =

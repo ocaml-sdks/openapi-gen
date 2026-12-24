@@ -2,10 +2,14 @@
 
     Every request of the program goes through one httpc client, made at
     the first request with httpc's defaults: ocaml-tls with the system's
-    CA certificates, the proxies of the environment ([HTTPS_PROXY] and
-    the like), and a pool of at most 8 connections to each host. A
-    program that wants other settings, or that sends requests of its own
-    with httpc, gives its client before the first request:
+    CA certificates, read at the first https connection, the proxies of
+    the environment ([HTTPS_PROXY] and the like), and a pool of at most 8
+    connections to each host. Plain http may go to any host
+    ([Cleartext_anywhere]), where httpc's default is this machine and its
+    local link: each SDK client says whether it allows plain http, with
+    its [allow_http] ({!Openapi_runner.Config.t}). A program that wants
+    other settings, or that sends requests of its own with httpc, gives
+    its client before the first request:
     {[
       let () =
         Openapi_lwt_navette.set_client
@@ -13,7 +17,10 @@
              ~config:{ Httpc.Client.default_config with max_connections = 16 }
              ())
     ]}
-    It then links [openapi-lwt.navette], which has this module.
+    It then links [openapi-lwt.navette], which has this module. The
+    client's own [cleartext] applies on top of the SDK clients'
+    [allow_http]: with httpc's default, as here, plain http only reaches
+    local hosts, whatever [allow_http] says.
 
     TLS is done by ocaml-tls, whose [Logs] source ["tls.tracing"] shows
     every decrypted record at debug level, credentials and bodies
@@ -21,8 +28,7 @@
 
 val client : unit -> Httpc_lwt.t
 (** The client that sends the requests: the one given to {!set_client},
-    or else one made now with httpc's defaults. It raises [Failure] when
-    it makes one and cannot read the system's CA certificates. *)
+    or else one made now with httpc's defaults, but for [cleartext]. *)
 
 val set_client : Httpc_lwt.t -> unit
 (** [set_client c] makes [c] the client of the requests made from now

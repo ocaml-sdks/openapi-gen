@@ -910,6 +910,28 @@ let run ~now ~sleep ~base_url =
             Check_headers.redirect_statuses ~run ~download:(List.rev !seen))
           (read_all d))
   in
+  let* () =
+    scase "plain http to another host" (fun () ->
+        let attempt ?(allow_http = false) ~base_url path =
+          Lwt.catch
+            (fun () ->
+              Lwt.map
+                (fun (_ : R.raw) -> Ok ())
+                (Openapi_lwt.run
+                   (Openapi_lwt.Client.with_ ~timeout:5.
+                      ~retry:Openapi_lwt.no_retry ~follow_redirects:true
+                      (Openapi_lwt.Client.make ~allow_http ~base_url auth))
+                   (R.make ~meth:`GET ~path ~response:R.Raw ())))
+            (function
+              | Openapi_lwt.Error e -> Lwt.return (Error e) | e -> Lwt.fail e)
+        in
+        let* direct =
+          attempt ~base_url:"http://not-local.invalid:8" ("/x/" ^ id)
+        in
+        let* redirect = attempt ~base_url ("/away/" ^ id) in
+        let* allowed = attempt ~allow_http:true ~base_url ("/away/" ^ id) in
+        Lwt.return (Check_headers.cleartext ~direct ~redirect ~allowed))
+  in
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   let* () =

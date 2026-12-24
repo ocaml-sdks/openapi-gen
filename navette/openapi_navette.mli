@@ -201,6 +201,7 @@ module Make_driver (C : Httpc.Client.S) : sig
         ?retry:retry ->
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
+        ?allow_http:bool ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->
@@ -216,6 +217,7 @@ module Make_driver (C : Httpc.Client.S) : sig
         ?retry:retry ->
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
+        ?allow_http:bool ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         C.t ->

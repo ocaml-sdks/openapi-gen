@@ -32,14 +32,15 @@ module Wrap (M : D.S) = struct
   module Client = struct
     include M.Client
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
-        ?credentials auth =
-      M.Client.make ?base_url ?timeout ?retry ?log ?user_agent ?cache ?headers
-        ?credentials (Lazy.force the_http) auth
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+        ?headers ?credentials auth =
+      M.Client.make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http
+        ?cache ?headers ?credentials (Lazy.force the_http) auth
 
-    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers () =
-      M.Client.from_env ?getenv ?timeout ?retry ?log ?user_agent ?cache ?headers
-        (Lazy.force the_http)
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
+        ?headers () =
+      M.Client.from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http
+        ?cache ?headers (Lazy.force the_http)
   end
 
   let download ?deadline c op =

@@ -349,6 +349,36 @@ followed fails with a `Redirected` error, which gives the status and the
 `Location` header as the server sent it. `exchange` is the exception,
 since it returns any response.
 
+## Plain http
+
+A base URL written `http://` by mistake would send every request, and its
+credentials, unencrypted. So by default, a client only sends plain http
+to this machine and its local link: `localhost`, a name that ends in
+`.localhost`, or a loopback or link-local address, such as `127.0.0.1`,
+`[::1]` or `169.254.169.254`. Any other http URL, the first or a
+redirect's, fails with a `Transport` error before it is sent. Names are
+not resolved: `metadata.google.internal`, though it stands for a
+link-local address, is another host here.
+
+An emulator or a fake API on another host, such as a service of a
+docker-compose file, needs `~allow_http:true`:
+
+```ocaml
+let emulator_client token =
+  Notes_lwt.Client.make ~allow_http:true ~base_url:"http://notes-emulator:8085"
+    (Openapi_runner.Token token)
+```
+
+`from_env` takes it too, as does `Openapi_runner.Config.make`, whose
+`allow_http` field holds it. This rule is the runners'. It holds with
+every backend, while the backends' own rules, such as httpc's, come on
+top. The httpc clients that the runners make allow plain http to any
+host, and leave the choice to each client's `allow_http`. A client that
+the program makes, and gives to `set_client` or to `Openapi_eio`'s
+`of_httpc`, keeps its own `cleartext` setting. With httpc's default,
+that setting only lets plain http reach local hosts, whatever
+`allow_http` says.
+
 ## Pacing
 
 An API's `Api` module can **pace** requests: cap how many are in flight,
@@ -514,6 +544,21 @@ responses everywhere, and hands over the decompressed body. The libcurl
 backends use the proxies named by libcurl's environment variables, such
 as `https_proxy` and `no_proxy`, and check certificates against the
 system's CA certificates.
+
+A program that moves from libcurl to httpc may see a few other
+differences. httpc reads the system's CA certificates at the first https
+connection, so a program that only speaks plain http, to an emulator in
+a container without CA certificates, needs none. It reads them from the
+file in `SSL_CERT_FILE` and the directories in `SSL_CERT_DIR`, as
+OpenSSL does, or else from the system's usual places. It refuses
+servers whose RSA keys have fewer than 2048 bits, and before TLS 1.3,
+key exchanges with parameters that the server chooses (finite-field
+Diffie-Hellman), as OpenSSL does at its default security level. Some
+proxies that intercept TLS still use them. A compressed response that
+`run`, `fold_pages`, `all` or `items` reads may not decompress to more
+than 64 MiB. httpc ignores the uppercase `HTTP_PROXY`, as libcurl does,
+since a CGI program gets the request's `Proxy` header under that name.
+It goes through http, https and SOCKS5 proxies, but not SOCKS4 ones.
 
 ## Eio
 

@@ -398,6 +398,7 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
+      ?allow_http:bool ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -416,6 +417,12 @@ module type S = sig
           environment variable turns on.
         - [user_agent], an application's name and version, goes before the
           library's part of the [User-Agent].
+        - [allow_http] lets requests go in plain http to any host, such as
+          an emulator's in another container. By default, plain http only
+          reaches this machine and its local link
+          ({!Openapi_runner.Config.t}), so that a base URL written
+          [http://] by mistake does not send credentials unencrypted.
+          [from_env] takes it too.
 
         With [cache], such as [Openapi_runner.Cache.lru ()], [run],
         [fold_pages], [all] and [items] send conditional requests
@@ -445,6 +452,7 @@ module type S = sig
       ?retry:retry ->
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
+      ?allow_http:bool ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       unit ->

@@ -818,6 +818,95 @@ let poll_loop () =
     ~no_response:(function Sdk_timeout -> true | _ -> false)
     "the same, with the SDK's no_response"
 
+(* Plain http without allow_http: the hosts that it reaches, by their
+   names; and the loop, which checks the first request and each
+   redirect's, before sending it. *)
+let cleartext () =
+  print_endline "== Plain http";
+  List.iter
+    (fun url ->
+      let show allow_http =
+        match R.cleartext_refusal ~allow_http url with
+        | None -> "allowed"
+        | Some e -> Format.asprintf "%a" R.pp_error e
+      in
+      Printf.printf "  %s: %s%s\n" url (show false)
+        (if show true = "allowed" then "" else "; refused with allow_http?!"))
+    [
+      "http://localhost:8080/";
+      "http://LocalHost/";
+      "http://api.localhost/";
+      "http://127.0.0.1/";
+      "http://127.9.8.7:99/";
+      "http://169.254.169.254/computeMetadata/v1/";
+      "http://[::1]:8080/";
+      "http://[0:0:0:0:0:0:0:1]/";
+      "http://[fe80::1]/";
+      "http://[::ffff:127.0.0.1]/";
+      "http://[::ffff:10.0.0.1]/";
+      "http://[::2]/";
+      "http://10.0.0.1/";
+      "http://127.0.0.1.example.com/";
+      "http://localhost.example.com/";
+      "http://pubsub-emulator:8085/";
+      "http://metadata.google.internal/";
+      "https://api.example.com/";
+    ];
+  let run name ~allow_http ~first ~location =
+    let request =
+      R.to_http ~base_url:first ~auth:(R.Headers [])
+        (R.make ~meth:`GET ~path:"/x" ~response:R.Text ())
+    in
+    let sent = ref [] and events = ref [] in
+    let once ~attempt:_ ~time_left:_ ~response:_ ~received:_ ~redirect
+        (r : R.http_request) =
+      sent := r.url :: !sent;
+      match location with
+      | Some l when List.length !sent = 1 -> (
+          match redirect ~status:302 ~headers:[ ("Location", l) ] with
+          | Some next -> L.Redirect (302, next)
+          | None -> L.Done "not followed (a downgrade)")
+      | _ -> L.Done "done"
+    in
+    let result =
+      match
+        L.run ~allow_http
+          ~log:
+            (Some
+               (fun e ->
+                 events :=
+                   (match e with
+                   | R.Log.Request _ -> "Request"
+                   | Redirect _ -> "Redirect"
+                   | Failure _ -> "Failure"
+                   | _ -> "other")
+                   :: !events))
+          ~retry:R.Retry.default ~rules:R.Retry.default_rules ~idempotent:true
+          ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
+          ~follow:true ~credentials:[]
+          ~now:(fun () -> 0.)
+          ~sleep:(fun _ -> ())
+          ~pace:(fun ~mutation:_ f -> f ())
+          request once
+      with
+      | r -> r
+      | exception R.Error e -> Format.asprintf "%a" R.pp_error e
+    in
+    Printf.printf "  %s: %s; sent %s; events %s\n" name result
+      (String.concat ", " (List.rev !sent))
+      (String.concat ", " (List.rev !events))
+  in
+  run "to another host" ~allow_http:false ~first:"http://emulator:8085"
+    ~location:None;
+  run "to another host, allowed" ~allow_http:true ~first:"http://emulator:8085"
+    ~location:None;
+  run "redirected from localhost to another host" ~allow_http:false
+    ~first:"http://localhost:8085" ~location:(Some "http://emulator:8085/y");
+  run "redirected from https to another host's http" ~allow_http:true
+    ~first:"https://api.example.com" ~location:(Some "http://emulator/y");
+  run "redirected from localhost to localhost" ~allow_http:false
+    ~first:"http://localhost:8085" ~location:(Some "/y")
+
 (* A call's time budget (Retry.max_elapsed), with a clock of its own:
    each attempt takes 1 s and fails with a transport error; the delays are
    0.75 s to 1 s. *)
@@ -2541,6 +2630,7 @@ let () =
   redirects ();
   loop ();
   budget ();
+  cleartext ();
   poll_loop ();
   credentials ();
   cache ();

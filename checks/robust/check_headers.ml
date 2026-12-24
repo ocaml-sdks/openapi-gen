@@ -258,3 +258,25 @@ let renewed ?(logged = []) p answer =
   if List.exists (contains "Bearer") logged then "error: a token in the log"
   else if p.renewals <> 1 then Printf.sprintf "error: %d renewals" p.renewals
   else answer ^ ", 1 renewal"
+
+(* Plain http to a host that is not local (not-local.invalid): without
+   allow_http, refused before it is sent, as the first request and as a
+   redirect's; with it, tried, and failing otherwise (there is no such
+   host). *)
+let cleartext ~direct ~redirect ~allowed =
+  let refused = function
+    | Error (Openapi_runner.Transport m) ->
+        String.starts_with ~prefix:"plain http to not-local.invalid" m
+    | _ -> false
+  in
+  let show = function
+    | Ok () -> "done"
+    | Error e -> Format.asprintf "%a" Openapi_runner.pp_error e
+  in
+  match allowed with
+  | Error (Openapi_runner.Transport _)
+    when refused direct && refused redirect && not (refused allowed) ->
+      "ok, refused twice, tried with allow_http"
+  | _ ->
+      Printf.sprintf "error: direct %s; redirect %s; allowed %s" (show direct)
+        (show redirect) (show allowed)

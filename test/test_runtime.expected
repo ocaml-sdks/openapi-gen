@@ -343,6 +343,30 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   poll, 10 s before the deadline: budget 10 s
   poll, 0.1 s before the deadline: budget 1 s (min_timeout)
   poll, no deadline: budget none
+== Plain http
+  http://localhost:8080/: allowed
+  http://LocalHost/: allowed
+  http://api.localhost/: allowed
+  http://127.0.0.1/: allowed
+  http://127.9.8.7:99/: allowed
+  http://169.254.169.254/computeMetadata/v1/: allowed
+  http://[::1]:8080/: allowed
+  http://[0:0:0:0:0:0:0:1]/: allowed
+  http://[fe80::1]/: allowed
+  http://[::ffff:127.0.0.1]/: allowed
+  http://[::ffff:10.0.0.1]/: transport error: plain http to ::ffff:10.0.0.1, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://[::2]/: transport error: plain http to ::2, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://10.0.0.1/: transport error: plain http to 10.0.0.1, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://127.0.0.1.example.com/: transport error: plain http to 127.0.0.1.example.com, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://localhost.example.com/: transport error: plain http to localhost.example.com, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://pubsub-emulator:8085/: transport error: plain http to pubsub-emulator, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  http://metadata.google.internal/: transport error: plain http to metadata.google.internal, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true
+  https://api.example.com/: allowed
+  to another host: transport error: plain http to emulator, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true; sent ; events Failure
+  to another host, allowed: done; sent http://emulator:8085/x; events Request
+  redirected from localhost to another host: transport error: plain http to emulator, which is not this machine: the request would travel unencrypted, which a client allows with ~allow_http:true; sent http://localhost:8085/x; events Request, Redirect, Failure
+  redirected from https to another host's http: not followed (a downgrade); sent https://api.example.com/x; events Request
+  redirected from localhost to localhost: done; sent http://localhost:8085/x, http://localhost:8085/y; events Request, Redirect, Request
 == Poll.Make
   done at the third request: done at request 3; requests: 60 s (budget none), 60 s (budget none), 60 s (budget none)
   an answer in hand, done: done at request 0; requests: 

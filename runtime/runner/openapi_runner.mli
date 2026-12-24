@@ -1296,6 +1296,19 @@ module Config : sig
     log : (Log.event -> unit) option;
     user_agent : string option;
         (** An application's name and version, put before the library's in the [User-Agent], such as ["my-app/1.2"]. *)
+    allow_http : bool;
+        (** Whether requests may go in plain http to any host. Without it,
+            the default, an http URL may only name this machine or its
+            local link: [localhost], a name that ends in [.localhost], or a
+            loopback or link-local address, such as [127.0.0.1], [[::1]] or
+            [169.254.169.254]. Its names are not resolved: a name that
+            stands for such an address, such as
+            [metadata.google.internal], needs [allow_http] too. Other http
+            URLs, the first or a redirect's, fail with a [Transport] error,
+            without being sent, so that a base URL written [http://] by
+            mistake does not send the credentials unencrypted. An emulator
+            or a fake API on another host, such as a container's
+            [http://pubsub-emulator:8085], needs [allow_http]. *)
   }
 
   val make :
@@ -1304,6 +1317,7 @@ module Config : sig
     ?retry:Retry.t ->
     ?log:(Log.event -> unit) ->
     ?user_agent:string ->
+    ?allow_http:bool ->
     auth ->
     t
   (** [make auth] is the settings with the credentials [auth] and the
@@ -1660,7 +1674,9 @@ val add_credentials :
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
    the GET's). The events of a request whose bodies hold secrets
-   ([secret]) carry none ({!Log.without_bodies}). [verdict], the client's, changes the
+   ([secret]) carry none ({!Log.without_bodies}). A request in plain http
+   that [allow_http] (false by default) does not allow fails, as
+   {!cleartext_refusal} says. [verdict], the client's, changes the
    verdict on each failure before it is decided. [once] reports a response with [response], with
    its body when it has it whole (for the log's [trace] level), or with
    [received], which also answers from the cache. *)
@@ -1687,6 +1703,7 @@ end) : sig
     ?keep:string list ->
     ?mutation:bool ->
     ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
+    ?allow_http:bool ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->
     rules:Retry.rules ->
@@ -1716,6 +1733,10 @@ end) : sig
     'a outcome M.t) ->
     'a M.t
 end
+
+(* The error of a request to [url] that {!Config.t}'s [allow_http] refuses:
+   plain http to a host that is not local. *)
+val cleartext_refusal : allow_http:bool -> string -> error option
 
 (* The Content-Type of a runner's upload: [content_type], else the
    operation's raw body's, else [application/octet-stream]. Raises
