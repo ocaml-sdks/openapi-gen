@@ -13,7 +13,11 @@
              ~config:{ Httpc.Client.default_config with max_connections = 16 }
              ())
     ]}
-    It then links [openapi-async.navette], which has this module. *)
+    It then links [openapi-async.navette], which has this module.
+
+    TLS is done by ocaml-tls, whose [Logs] source ["tls.tracing"] shows
+    every decrypted record at debug level, credentials and bodies
+    included: keep it above debug in production. *)
 
 val client : unit -> Httpc_async.t
 (** The client that sends the requests: the one given to {!set_client},

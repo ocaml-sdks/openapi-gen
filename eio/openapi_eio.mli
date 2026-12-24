@@ -196,7 +196,7 @@ module type CALLS = sig
       [on_item]'s time included. [deadline] limits the whole call, in
       seconds from its start: its retries, the wait for the response, and
       the body. Once it has passed, no retry starts, no more items are
-      given, the connection is closed, and [stream_with] fails with
+      given, the body is closed, and [stream_with] fails with
       {!Openapi_runner.constructor-Deadline}, at once, also while
       [on_item] waits; that [on_item] is cancelled. There is no deadline by
       default. *)
@@ -214,7 +214,7 @@ module type CALLS = sig
       items read as they are wanted rather than given as they come: [f r]
       reads them with [r.next ()] ({!Openapi_eio.type-reader}). [f] is
       called once the first item has come, or the body has ended, after
-      retries as for [stream_with]. The connection is closed once [f]
+      retries as for [stream_with]. The body is closed once [f]
       returns, whether the body has been read to its end or not: to stop
       early, return. Cancelling the fiber closes it too.
 
@@ -636,7 +636,7 @@ module type S = sig
   (** [download client op f] sends the request of [op] and calls [f] with
       the response, whose body is streamed. It is meant for operations with
       large raw bodies, such as reading an R2 object or a KV value. The
-      connection is closed when [f] returns, so read the body within [f].
+      body is closed when [f] returns, so read it within [f].
       Retries apply until the response's status and headers arrive, within
       the client's [timeout] for each attempt. A response that is still not a 2xx once
       redirects are followed raises {!Error}. The error comes from the

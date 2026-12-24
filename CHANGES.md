@@ -22,6 +22,16 @@
     the next read raises, rather than the function being cancelled.
   - The three packages depend on httpc's, which are not on opam yet:
     pin them, as the README says.
+  - A program compiled with js_of_ocaml or wasm_of_ocaml that links no
+    backend of `openapi-lwt` gets httpc's, which is native only: it stops
+    at startup, saying to link `openapi-lwt-js`.
+  - TLS is ocaml-tls's, whose Logs source `tls.tracing` shows the
+    decrypted records at debug level, credentials and bodies included,
+    whatever the operations say of their secrets: keep it above debug in
+    production, as the guide's Logs section shows. libcurl logged nothing
+    through Logs.
+- openapi-navette, and so openapi-eio, report a redirect's response to
+  `on_response` and in a `Response` event, as the other runners do.
 - An operation can say that its bodies hold secrets
   (`Openapi_runtime.make ~secret:true`, the new field `secret`): the
   runners' log events then carry neither its request's body nor its

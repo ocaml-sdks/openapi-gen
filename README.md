@@ -139,11 +139,13 @@ Anthropic are built that way.
 `openapi-eio` and `openapi-async` need OCaml 5.1 or later. The other
 packages work with OCaml 4.14 or later.
 
-With `openapi-eio`, the `tls` library logs the handshake secrets and
-every decrypted TLS record, credentials and response bodies included. It
-logs them through the Logs source `tls.tracing`, at debug level. In
-production, do not set every Logs source to debug, or keep `tls.tracing`
-above debug. See [Logs](doc/runners.md#logs).
+With httpc, the native runners' default client, TLS is done by the `tls`
+library, which logs the handshake secrets and every decrypted TLS
+record, credentials and response bodies included, through the Logs
+source `tls.tracing` at debug level. That is out of the runners' reach:
+it ignores, for instance, the operations that say their bodies hold
+secrets. In production, do not set every Logs source to debug, or keep
+`tls.tracing` above debug. See [Logs](doc/runners.md#logs).
 
 ## Repository layout
 

@@ -447,12 +447,17 @@ parameters that usually hold secrets, such as `key`, `access_token` or
 `signature`, are replaced by `REDACTED`, and so is a user name and
 password, as in `https://user:password@host/`.
 
-With `openapi-eio`, TLS is done by the `tls` library, which logs through
-the Logs library. At debug level, its source `tls.tracing` logs every
-decrypted TLS record and the handshake secrets, which include credentials
-and response bodies. In production, do not set every Logs source to debug,
-or keep `tls.tracing` above debug. Call this after `Logs.set_level`,
-which sets the level of every source:
+With httpc, the default of `openapi-lwt` and `openapi-async` and the
+client of `openapi-eio` and `openapi-navette`, TLS is done by the `tls`
+library, which logs through the Logs library. At debug level, its source
+`tls.tracing` logs every decrypted TLS record and the handshake secrets.
+Over HTTP/1.1, the records show the request headers, credentials
+included, and the bodies; over HTTP/2, the bodies. The runners have no
+say in it: an operation that says its bodies hold secrets
+(`Openapi_runtime.make ~secret:true`) keeps them out of the runners'
+events only. In production, do not set every Logs source to debug, or
+keep `tls.tracing` above debug. Call this after `Logs.set_level`, which
+sets the level of every source:
 
 ```ocaml
 let quiet_tls () =
