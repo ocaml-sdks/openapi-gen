@@ -666,6 +666,22 @@ let main () =
         let* secret = run ~secret:true in
         return (Check_headers.secret_bodies ~plain ~secret))
   in
+  let* () =
+    scase "logged error body, but not a secret request's" (fun () ->
+        let run ~secret =
+          let bodies, log = Check_headers.error_log () in
+          Deferred.map
+            ~f:(fun _ -> !bodies)
+            (Monitor.try_with ~extract_exn:true (fun () ->
+                 Openapi_async.run
+                   (Openapi_async.Client.with_ ~timeout:5.
+                      (Openapi_async.Client.make ~base_url ~log auth))
+                   (Check_headers.bad_op ~secret ("/bad/" ^ id))))
+        in
+        let* plain = run ~secret:false in
+        let* secret = run ~secret:true in
+        return (Check_headers.secret_error_bodies ~plain ~secret))
+  in
   (* GitHub: conditional requests, per-call headers. *)
   let etag_op path =
     R.make ~meth:`GET ~path:(path ^ "/" ^ id) ~response:(R.Json hits_jsont) ()

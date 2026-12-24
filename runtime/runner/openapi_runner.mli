@@ -1268,8 +1268,11 @@ module Log : sig
 
   val without_bodies : (event -> unit) option -> (event -> unit) option
   (** [without_bodies log] is the logger [log], receiving events without
-      their bodies. The runners log the events of an operation whose bodies
-      hold secrets ({!Openapi_runtime.op.secret}) through it. *)
+      their bodies: those of requests and responses, and those that the
+      errors of [Retry] and [Failure] events keep of an answer ([body] is
+      then empty). The runners log the events of an operation whose bodies
+      hold secrets ({!Openapi_runtime.op.secret}) through it. The error
+      that the call returns keeps its body. *)
 end
 
 (** The settings of a runner's client: [Openapi_lwt.Client],

@@ -1528,10 +1528,23 @@ module Log = struct
     | None -> None
     | Some f -> Some (fun e -> f (map_url (redact_url names) e))
 
+  (* The error without the body of the answer it may hold. *)
+  let rec error_without_body = function
+    | Status s -> Status { s with body = "" }
+    | Unexpected u -> Unexpected { u with body = "" }
+    | Redirected r -> Redirected { r with body = "" }
+    | Rate_limited r ->
+        Rate_limited { r with error = error_without_body r.error }
+    | ( Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _
+      | Deadline _ ) as e ->
+        e
+
   let without_body = function
     | Request r -> Request { r with body = None }
     | Response r -> Response { r with body = None }
-    | (Retry _ | Failure _ | Redirect _) as e -> e
+    | Retry r -> Retry { r with error = error_without_body r.error }
+    | Failure r -> Failure { r with error = error_without_body r.error }
+    | Redirect _ as e -> e
 
   let without_bodies log =
     match log with None -> None | Some f -> Some (fun e -> f (without_body e))

@@ -58,6 +58,44 @@ let secret_bodies ~plain ~secret =
         (String.concat " | " plain)
         (String.concat " | " secret)
 
+(* A request answered with a 400 and an error body. *)
+let bad_op ~secret path =
+  Openapi_runtime.make ~meth:`GET ~path ~secret ~response:Openapi_runtime.Text
+    ()
+
+(* The body of an answer that an error keeps. *)
+let rec error_body = function
+  | Openapi_runner.Status { body; _ }
+  | Unexpected { body; _ }
+  | Redirected { body; _ } ->
+      body
+  | Rate_limited { error; _ } -> error_body error
+  | Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ | Deadline _
+    ->
+      ""
+
+(* A logger that keeps the error bodies of [Retry] and [Failure] events. *)
+let error_log () =
+  let bodies = ref [] in
+  let log = function
+    | Openapi_runner.Log.Retry { error; _ } | Failure { error; _ } ->
+        let b = error_body error in
+        if b <> "" then bodies := b :: !bodies
+    | Request _ | Response _ | Redirect _ -> ()
+  in
+  (bodies, log)
+
+(* The error bodies logged for the same failed request, [plain] and
+   [secret]: the 400's for the first, none for the second. *)
+let secret_error_bodies ~plain ~secret =
+  match (plain, secret) with
+  | [ b ], [] when contains "bad request" b ->
+      "ok, only the plain request's error body"
+  | plain, secret ->
+      Printf.sprintf "error: logged [%s] and, marked secret, [%s]"
+        (String.concat " | " plain)
+        (String.concat " | " secret)
+
 (* An upload that failed, after [d] seconds, with message [m]: at once
    (well within its 5 s timeout), not by timing out. *)
 let failed_at_once d m =
