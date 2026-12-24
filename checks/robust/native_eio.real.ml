@@ -784,6 +784,21 @@ let () =
       in
       let l = Openapi_eio.all c (Check_headers.links_op id) in
       Check_headers.callbacks l (List.rev !seen));
+  scase "a redirect, seen by on_response" (fun () ->
+      let seen = ref [] in
+      let c =
+        Openapi_eio.Client.with_ ~timeout:5. ~follow_redirects:true
+          ~on_response:(fun ~status ~headers:_ -> seen := status :: !seen)
+          (Openapi_eio.Client.make ~base_url auth client)
+      in
+      let (_ : R.raw) =
+        Openapi_eio.run c
+          (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())
+      in
+      let run = List.rev !seen in
+      seen := [];
+      ignore (Openapi_eio.download c (raw "/dl302") read_all);
+      Check_headers.redirect_statuses ~run ~download:(List.rev !seen));
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   scase "URL with a fragment, not sent" (fun () ->

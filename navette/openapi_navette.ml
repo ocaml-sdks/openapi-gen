@@ -494,7 +494,7 @@ module Make_driver (C : Httpc.Client.S) = struct
           ~idempotent
           ~attempt:_
           ~time_left
-          ~response:_
+          ~response
           ~received
           ~redirect
           request
@@ -504,7 +504,12 @@ module Make_driver (C : Httpc.Client.S) = struct
             with_resp c.http ~total_timeout:timeout ~idempotent ~decompress:true
               request (string_body request) (fun resp ->
                 match redirect ~status:resp.status ~headers:resp.headers with
-                | Some next -> return (Ok (`Redirect (resp.status, next)))
+                | Some next ->
+                    (* Reported, as the other runners do, without its
+                       body, which is not read. *)
+                    response ~status:resp.status ~headers:resp.headers
+                      ~body:None;
+                    return (Ok (`Redirect (resp.status, next)))
                 | None ->
                     let* b = read_body_for_status resp in
                     return
@@ -543,7 +548,10 @@ module Make_driver (C : Httpc.Client.S) = struct
             with_resp c.http ~total_timeout:timeout ~idempotent
               ~decompress:false request (string_body request) (fun resp ->
                 match redirect ~status:resp.status ~headers:resp.headers with
-                | Some next -> return (Ok (`Redirect (resp.status, next)))
+                | Some next ->
+                    response ~status:resp.status ~headers:resp.headers
+                      ~body:None;
+                    return (Ok (`Redirect (resp.status, next)))
                 | None ->
                     let* b = C.Body.to_string resp.body in
                     return
@@ -647,6 +655,8 @@ module Make_driver (C : Httpc.Client.S) = struct
                   match redirect ~status:resp.status ~headers:resp.headers with
                   | Some next ->
                       C.Body.abort resp.body;
+                      response ~status:resp.status ~headers:resp.headers
+                        ~body:None;
                       return (Loop.Redirect (resp.status, next))
                   | None when resp.status >= 200 && resp.status < 300 ->
                       response ~status:resp.status ~headers:resp.headers
@@ -817,6 +827,8 @@ module Make_driver (C : Httpc.Client.S) = struct
                     with
                     | Some next ->
                         C.Body.abort resp.body;
+                        response ~status:resp.status ~headers:resp.headers
+                          ~body:None;
                         return (Loop.Redirect (resp.status, next))
                     | None when resp.status >= 200 && resp.status < 300 -> (
                         match whole with

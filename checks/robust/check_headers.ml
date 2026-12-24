@@ -145,6 +145,14 @@ let callbacks l seen =
       "ok, both callbacks, in order"
   | p -> Printf.sprintf "error: %s, callbacks %s" p (String.concat " " seen)
 
+(* The statuses that on_response saw: a run and a download, each through
+   a 302 that is followed. *)
+let redirect_statuses ~run ~download =
+  let s l = String.concat " " (List.map string_of_int l) in
+  if run = [ 302; 200 ] && download = [ 302; 200 ] then
+    "ok, 302 then 200, twice"
+  else Printf.sprintf "error: run %s, download %s" (s run) (s download)
+
 (* Two GETs of /etag through a cache: the second a 304, answered with the
    first's body, its X-Poll-Interval seen by the hook. *)
 let conditional a b poll =

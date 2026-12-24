@@ -890,6 +890,26 @@ let run ~now ~sleep ~base_url =
           (fun l -> Check_headers.callbacks l (List.rev !seen))
           (Openapi_lwt.all c (Check_headers.links_op id)))
   in
+  let* () =
+    scase "a redirect, seen by on_response" (fun () ->
+        let seen = ref [] in
+        let c =
+          Openapi_lwt.Client.with_ ~timeout:5. ~follow_redirects:true
+            ~on_response:(fun ~status ~headers:_ -> seen := status :: !seen)
+            (Openapi_lwt.Client.make ~base_url auth)
+        in
+        let* (_ : R.raw) =
+          Openapi_lwt.run c
+            (R.make ~meth:`GET ~path:("/moved/" ^ id) ~response:R.Raw ())
+        in
+        let run = List.rev !seen in
+        seen := [];
+        let* d = Openapi_lwt.download c (raw "/dl302") in
+        Lwt.map
+          (fun (_ : int) ->
+            Check_headers.redirect_statuses ~run ~download:(List.rev !seen))
+          (read_all d))
+  in
   (* Review fixes (2): fragments, upload lengths, downloads' error and
      redirect bodies. *)
   let* () =
