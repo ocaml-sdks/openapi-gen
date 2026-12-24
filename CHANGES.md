@@ -74,14 +74,9 @@
   behaves as the other runners, with the outcomes of openapi-lwt on the
   fault-injection checks, and a request that httpc did not send, or that
   the server refused, is sent again whatever its method.
-- `Openapi_eio.make` takes a `transport`, which sends the requests
-  instead of cohttp.
 - `Retry.not_sent` is the verdict on a network error that left the
-  request unperformed: it is retried whatever its method. openapi-eio's
-  transports say so by raising `Transport.Not_sent`, and openapi-lwt's
-  backends by raising `Openapi_http.Not_sent`. The transport's
-  `exchange` is told whether the request may be sent twice
-  (`idempotent`).
+  request unperformed: it is retried whatever its method. openapi-lwt's
+  backends say so by raising `Openapi_http.Not_sent`.
 - openapi-async is now a dune virtual library, whose transfer,
   `Transfer`, comes from the backend that the program links, as with
   openapi-lwt. libcurl's moves to the new package openapi-async-curl, so
@@ -89,7 +84,7 @@
   openapi-async must now link openapi-async-curl, or another backend.
   Libraries, such as the SDKs, need not change. A transfer may report
   that a request was not sent, which is then retried whatever its
-  method, as with openapi-eio's transports.
+  method, as with openapi-lwt's backends.
 
 ## 0.1.0
 

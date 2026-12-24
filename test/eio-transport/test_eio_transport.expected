@@ -1,4 +1,0 @@
-POST, not sent, then sent: ok after 2 attempt(s)
-POST, reset: error after 1 attempt(s): transport error: connection reset
-GET, reset, then sent: ok after 2 attempt(s)
-POST, never sent: error after 3 attempt(s): transport error: refused
