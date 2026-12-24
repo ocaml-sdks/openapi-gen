@@ -306,6 +306,21 @@ let () =
               (Openapi_eio.Client.make ~base_url auth client))
            (slow_source ~clock ~every:3. ~n:2)
            upload_op));
+  scase "logged upload response, but not a secret one's" (fun () ->
+      let run ~secret =
+        let bodies, log = Check_headers.body_log () in
+        let _ =
+          Openapi_eio.upload
+            (Openapi_eio.Client.with_ ~timeout:5.
+               (Openapi_eio.Client.make ~base_url ~log auth client))
+            (slow_source ~clock ~every:0. ~n:2)
+            { upload_op with R.secret }
+        in
+        !bodies
+      in
+      let plain = run ~secret:false in
+      let secret = run ~secret:true in
+      Check_headers.secret_upload_bodies ~plain ~secret);
   scase "upload answered early (401)" (fun () ->
       Printf.sprintf "ok, server saw %d bytes"
         (Openapi_eio.upload

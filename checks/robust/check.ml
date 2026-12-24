@@ -276,6 +276,22 @@ let run ~now ~sleep ~base_url =
              (chunks ~every:3. ~n:2) upload_op))
   in
   let* () =
+    scase "logged upload response, but not a secret one's" (fun () ->
+        let run ~secret =
+          let bodies, log = Check_headers.body_log () in
+          Lwt.map
+            (fun _ -> !bodies)
+            (Openapi_lwt.upload
+               (Openapi_lwt.Client.with_ ~timeout:5.
+                  (Openapi_lwt.Client.make ~base_url ~log auth))
+               (chunks ~every:0. ~n:2)
+               { upload_op with R.secret })
+        in
+        let* plain = run ~secret:false in
+        let* secret = run ~secret:true in
+        Lwt.return (Check_headers.secret_upload_bodies ~plain ~secret))
+  in
+  let* () =
     scase "upload answered early (401)" (fun () ->
         let big =
           Lwt_stream.of_list (List.init 320 (fun _ -> String.make 65536 'u'))

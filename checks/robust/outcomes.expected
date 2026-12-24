@@ -28,6 +28,7 @@ stalled error body, timeout 1s error
 download unread past its timeout error
 upload of 2.5s, progressing, timeout 1s ok
 upload stalling, timeout 1s error
+logged upload response, but not a secret one's ok
 upload answered early (401) error
 request body, accepted ok
 request body answered early (401) error

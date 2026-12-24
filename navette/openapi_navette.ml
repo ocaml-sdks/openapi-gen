@@ -475,7 +475,7 @@ module Make_driver (C : Httpc.Client.S) = struct
       in
       Loop.run ?cache ?on_response:c.call.on_response
         ?provider:(Client.provider c) ~keep:(keep headers) ?mutation:op.mutation
-        ~secret:op.secret ~log:(redact c.config.log)
+        ~log:(redact c.config.log)
         ~retry:(Option.value retry ~default:c.config.retry) ~rules ~idempotent
         ~on_retry:(Option.value c.call.on_retry ~default:no_on_retry)
         ?verdict:c.call.verdict ~follow
@@ -700,6 +700,9 @@ module Make_driver (C : Httpc.Client.S) = struct
       let op = Client.client_op c op in
       let headers = Option.value (R.Call.headers c.call) ~default:[] in
       let log = redact c.config.log and timeout = c.config.timeout in
+      (* Not through the loop: its own events, without the bodies of an
+         operation whose bodies hold secrets. *)
+      let log = if op.secret then R.Log.without_bodies log else log in
       let* request =
         try
           (* The call's headers, but its [content_type] wins. *)

@@ -167,6 +167,7 @@ type http_request = {
   url : string;
   headers : (string * string) list;
   body : string option;
+  secret : bool;
 }
 
 (* "%%VERSION_NUM%%" is replaced by dune subst in releases. *)
@@ -238,7 +239,7 @@ let to_http ~base_url ?(agent = default_user_agent) ?user_agent ~auth
       check_header_value ~what:"Openapi_runner.to_http" v)
     headers;
   let base_url = strip_trailing_slash base_url in
-  { meth; url = base_url ^ op.path ^ query; headers; body }
+  { meth; url = base_url ^ op.path ^ query; headers; body; secret = op.secret }
 
 (* What errors keep of a body, and of a decoding error (jsont styles its
    messages with ANSI escapes, which do not belong in logs). *)
@@ -1319,6 +1320,7 @@ module Redirect = struct
             url = without_fragment n.url;
             headers = n.headers;
             body = n.body;
+            secret = r.secret;
           }
     | Ok None | Error (`Downgrade | `Bad_location _ | `Cross_origin_body) ->
         None
@@ -1725,10 +1727,9 @@ struct
     norm a = norm b
 
   let run ?cache ?(on_response = fun ~status:_ ~headers:_ -> ()) ?provider
-      ?(keep = []) ?mutation ?(secret = false) ?verdict ~log ~retry ~rules
-      ~idempotent ~on_retry ~follow ~credentials ~now ~sleep ~pace
-      (request : http_request) once =
-    let log = if secret then Log.without_bodies log else log in
+      ?(keep = []) ?mutation ?verdict ~log ~retry ~rules ~idempotent ~on_retry
+      ~follow ~credentials ~now ~sleep ~pace (request : http_request) once =
+    let log = if request.secret then Log.without_bodies log else log in
     (* The operation's own classification holds for its method; a 303's
        GET is classified by its method. *)
     let mutating meth =

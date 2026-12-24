@@ -605,7 +605,13 @@ let redirects () =
       ("https://user@h/a", "https://h/a");
     ];
   let request ?(meth = "POST") ?(body = Some "{}") headers =
-    { R.meth; url = "https://api.example.com/v1/things"; headers; body }
+    {
+      R.meth;
+      url = "https://api.example.com/v1/things";
+      headers;
+      body;
+      secret = false;
+    }
   in
   let show_request = function
     | None -> "not followed"
@@ -939,6 +945,7 @@ let loop () =
       url = "https://api.example.com/v1/jobs";
       headers = [];
       body = Some "{}";
+      secret = false;
     }
   in
   run "POST, 303, then a transport error"
@@ -985,6 +992,7 @@ let loop () =
       url = "https://api.github.com/notifications";
       headers = [ ("Authorization", "Bearer a") ];
       body = None;
+      secret = false;
     }
   in
   let on_response ~status ~headers =
@@ -1118,6 +1126,7 @@ let credentials () =
       url = "https://api.example.com/v1/jobs";
       headers = [ ("User-Agent", "a") ];
       body = Some "{}";
+      secret = false;
     }
   in
   let get = { post with meth = "GET"; body = None } in
@@ -1191,7 +1200,7 @@ let cache () =
       ?(headers =
         [ ("Authorization", "Bearer a"); ("Accept", "application/json") ])
       ?(meth = "GET") url =
-    { R.meth; url; headers; body = None }
+    { R.meth; url; headers; body = None; secret = false }
   in
   (* [exchange c r ~status ~headers body]: what is sent, and what is
      decoded. *)
@@ -1461,6 +1470,7 @@ let pacing_by_operation () =
         url = "https://api.example.com/graphql";
         headers = [];
         body = Some "{}";
+        secret = false;
       }
     in
     ignore
@@ -1839,7 +1849,7 @@ let log_bodies () =
           step ~response ~received ~redirect
     in
     let result =
-      L.run ~secret ~log:(Some log)
+      L.run ~log:(Some log)
         ~retry:(R.Retry.make ~initial_delay:0. ())
         ~rules:R.Retry.default_rules ~idempotent:true
         ~on_retry:(fun ~attempt:_ ~delay:_ _ -> ())
@@ -1852,6 +1862,7 @@ let log_bodies () =
           url = "https://api.example.com/v1/things/1";
           headers = [ ("Authorization", "Bearer secret") ];
           body = Some "{\"name\": \"x\"}";
+          secret;
         }
         once
     in
@@ -1860,6 +1871,31 @@ let log_bodies () =
   in
   logged ~secret:false;
   logged ~secret:true
+
+(* A secret operation's request says so, and so does the request that a
+   redirect gives. *)
+let secret_requests () =
+  print_endline "== Secret requests";
+  let op secret =
+    R.make ~meth:`POST ~path:"/token"
+      ~body:(R.Form_body [ ("client_secret", "s") ])
+      ~secret ~response:R.Raw ()
+  in
+  List.iter
+    (fun secret ->
+      let r =
+        R.to_http ~base_url:"https://auth.example.com" ~auth:(R.Headers [])
+          (op secret)
+      in
+      let next =
+        R.Redirect.next r ~status:307
+          ~headers:[ ("Location", "https://auth.example.com/v2/token") ]
+      in
+      Printf.printf "  secret %b: request %b, after a 307 %s\n" secret r.secret
+        (match next with
+        | Some n -> string_of_bool n.secret
+        | None -> "not followed"))
+    [ false; true ]
 
 (* Secrets out of logged URLs. *)
 let redact () =
@@ -2515,6 +2551,7 @@ let () =
   config ();
   log ();
   log_bodies ();
+  secret_requests ();
   redact ();
   exists ()
 

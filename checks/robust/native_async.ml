@@ -282,6 +282,22 @@ let main () =
              (chunks ~every:3. ~n:2) upload_op))
   in
   let* () =
+    scase "logged upload response, but not a secret one's" (fun () ->
+        let run ~secret =
+          let bodies, log = Check_headers.body_log () in
+          Deferred.map
+            ~f:(fun _ -> !bodies)
+            (Openapi_async.upload
+               (Openapi_async.Client.with_ ~timeout:5.
+                  (Openapi_async.Client.make ~base_url ~log auth))
+               (chunks ~every:0. ~n:2)
+               { upload_op with R.secret })
+        in
+        let* plain = run ~secret:false in
+        let* secret = run ~secret:true in
+        return (Check_headers.secret_upload_bodies ~plain ~secret))
+  in
+  let* () =
     scase "upload answered early (401)" (fun () ->
         let big =
           Pipe.of_list (List.init 320 (fun _ -> String.make 65536 'u'))

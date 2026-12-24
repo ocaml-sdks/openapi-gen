@@ -260,11 +260,11 @@ let keep headers = List.map fst (Option.value headers ~default:[])
 
 (* The retry and redirect loop (Openapi_runner.Loop). [paced] gets the
    function that gives back an attempt's pacing slots (see [pace]). *)
-let loop ?mutation ?secret ?committed ?(paced = ignore) ?cache ?on_response
-    ?provider ?headers t ~log ~retry ~rules ~idempotent ~on_retry ?verdict
-    ~follow ~auth ~limiter request once =
-  L.run ?cache ?on_response ?provider ~keep:(keep headers) ?mutation ?secret
-    ~log ~retry ~rules ~idempotent ~on_retry ?verdict ~follow
+let loop ?mutation ?committed ?(paced = ignore) ?cache ?on_response ?provider
+    ?headers t ~log ~retry ~rules ~idempotent ~on_retry ?verdict ~follow ~auth
+    ~limiter request once =
+  L.run ?cache ?on_response ?provider ~keep:(keep headers) ?mutation ~log ~retry
+    ~rules ~idempotent ~on_retry ?verdict ~follow
     ~credentials:(R.Redirect.credentials auth)
     ~now:(fun () -> Eio.Time.now t.clock)
     ~sleep:(Eio.Time.sleep t.clock)
@@ -737,10 +737,9 @@ let run_with_log ?provider ?base_url ?(timeout = 60.) ?(retry = default_retry)
     prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op
   in
   let follow = Option.value follow_redirects ~default:(R.Redirect.follows op) in
-  loop ?mutation:(op : _ R.op).mutation ~secret:op.secret ?provider ?headers
-    ?cache ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ?verdict
-    ~follow ~auth ~limiter request
-    (fun ~sw ~time_left ~response:_ ~received ~redirect request ->
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?cache ?on_response t
+    ~log ~retry ~rules ~idempotent ~on_retry ?verdict ~follow ~auth ~limiter
+    request (fun ~sw ~time_left ~response:_ ~received ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
       | Error (e, verdict) -> `Outcome (L.Failed (e, verdict))
@@ -767,9 +766,9 @@ let exchange_with_log ?provider ?base_url ?(timeout = 60.)
   let request, idempotent =
     prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op
   in
-  loop ?mutation:(op : _ R.op).mutation ~secret:op.secret ?provider ?headers
-    ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ?verdict
-    ~follow:follow_redirects ~auth ~limiter request
+  loop ?mutation:(op : _ R.op).mutation ?provider ?headers ?on_response t ~log
+    ~retry ~rules ~idempotent ~on_retry ?verdict ~follow:follow_redirects ~auth
+    ~limiter request
     (fun ~sw ~time_left ~response ~received:_ ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
       match send_once t ~sw ~timeout request with
@@ -856,7 +855,7 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
       prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op
     in
     let committed = ref false and release = ref ignore in
-    loop ?mutation:(op : _ R.op).mutation ~secret:op.secret ?provider ?headers
+    loop ?mutation:(op : _ R.op).mutation ?provider ?headers
       ~committed:(fun () -> !committed)
       ~paced:(fun r -> release := r)
       ?on_response t ~log ~retry ~rules ~idempotent ~on_retry ?verdict
@@ -920,6 +919,9 @@ let download_with_log ?provider ?base_url ?(timeout = 60.)
 let upload_with_log ?provider ?base_url ?(timeout = 60.) ?content_type ?length
     ?(headers = []) ?(on_response = fun ~status:_ ~headers:_ -> ()) ~limiter
     ~rules ~log ~agent ?user_agent ~auth t source op =
+  (* Not through the loop: its own events, without the bodies of an
+     operation whose bodies hold secrets. *)
+  let log = if (op : _ R.op).secret then R.Log.without_bodies log else log in
   (* The call's headers, but its [content_type] wins. *)
   let op = R.add_headers headers op in
   let content_type = R.upload_content_type ?content_type op in

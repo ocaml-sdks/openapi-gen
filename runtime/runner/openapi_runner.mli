@@ -172,6 +172,12 @@ type http_request = {
   url : string;
   headers : (string * string) list;
   body : string option;
+  secret : bool;
+      (** Whether its body and its response's hold secrets, as its
+          operation says ({!Openapi_runtime.op.secret}): the runners leave
+          them out of their log events. A layer that sends the request
+          through an operation of its own should mark that operation the
+          same. *)
 }
 (** An HTTP request: its method in uppercase, its absolute URL with the
     query, its headers and its body. *)
@@ -1653,8 +1659,8 @@ val add_credentials :
    rejected headers, and the request sent again at once, one time.
    [mutation] is the operation's [mutation]: [pace] gets whether an attempt
    is a mutation, that or {!Pacing.mutating} of its method (after a 303,
-   the GET's). With [secret], the operation's [secret], the events carry
-   no bodies ({!Log.without_bodies}). [verdict], the client's, changes the
+   the GET's). The events of a request whose bodies hold secrets
+   ([secret]) carry none ({!Log.without_bodies}). [verdict], the client's, changes the
    verdict on each failure before it is decided. [once] reports a response with [response], with
    its body when it has it whole (for the log's [trace] level), or with
    [received], which also answers from the cache. *)
@@ -1680,7 +1686,6 @@ end) : sig
       (?rejected:(string * string) list -> unit -> (string * string) list M.t) ->
     ?keep:string list ->
     ?mutation:bool ->
-    ?secret:bool ->
     ?verdict:(error -> Retry.verdict -> Retry.verdict) ->
     log:(Log.event -> unit) option ->
     retry:Retry.t ->

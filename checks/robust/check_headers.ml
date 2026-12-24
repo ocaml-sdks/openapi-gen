@@ -96,6 +96,17 @@ let secret_error_bodies ~plain ~secret =
         (String.concat " | " plain)
         (String.concat " | " secret)
 
+(* The bodies logged for the same upload, [plain] and [secret]: the
+   response's for the first, none for the second. *)
+let secret_upload_bodies ~plain ~secret =
+  match (plain, secret) with
+  | [ response ], [] when contains "hits" response ->
+      "ok, only the plain upload's response body"
+  | plain, secret ->
+      Printf.sprintf "error: logged [%s] and, marked secret, [%s]"
+        (String.concat " | " plain)
+        (String.concat " | " secret)
+
 (* An upload that failed, after [d] seconds, with message [m]: at once
    (well within its 5 s timeout), not by timing out. *)
 let failed_at_once d m =

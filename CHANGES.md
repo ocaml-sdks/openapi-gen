@@ -6,10 +6,14 @@
   response's. openapi-oauth2's requests are marked so, since they carry
   the client secret, refresh tokens and assertions, and their responses
   the tokens: a program debugged with a client's `trace` log level, which
-  prints bodies, no longer prints its credentials. Nor do the errors of
-  its `Retry` and `Failure` events keep the body of an error answer; the
-  error that the call returns does. `Log.without_bodies` does the same
-  for a logger.
+  prints bodies, no longer prints its credentials. The errors of its
+  `Retry` and `Failure` events keep no body of an error answer either,
+  though the error that the call returns does, and an upload's events are
+  filtered the same. `Log.without_bodies` does the same for a logger.
+- `Openapi_runner.http_request` has a new field, `secret`, which
+  `to_http` sets from the operation and redirects keep: a layer that
+  sends the request through an operation of its own can mark it the same.
+  Code that builds an `http_request` as a record must set it.
 - The runners' redirect rules, their reading of `Retry-After` and of HTTP
   dates, and their reading of the `Link` header of paged lists are
   navette-kit's (ocaml-sdks/navette), which httpc's sessions follow too:
