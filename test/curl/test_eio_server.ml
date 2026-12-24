@@ -68,8 +68,9 @@ let form_op =
 
 let () =
   Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
-  let conn = Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock () in
+  let conn = Openapi_eio.make ~sw ~net:(Eio.Stdenv.net env) ~clock () in
   let c = Openapi_eio.Client.make ~base_url (R.Token "unused") conn in
   (let c =
      Openapi_eio.Client.make ~base_url ~log:log_body (R.Token "unused") conn

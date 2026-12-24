@@ -1,0 +1,7 @@
+; The default backend: httpc (ocaml-sdks/navette), with its Lwt driver. In
+; openapi-lwt's own package, as dune wants of a default implementation.
+(library
+ (name openapi_lwt_navette_backend)
+ (public_name openapi-lwt.navette-backend)
+ (implements openapi_lwt)
+ (libraries openapi_runtime openapi_runner openapi_lwt_navette httpc navette-kit navette-lwt.httpc lwt lwt.unix unix))

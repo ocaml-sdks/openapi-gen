@@ -1,0 +1,6 @@
+; The httpc client of the default backend (backend/), which a program may
+; give itself.
+(library
+ (name openapi_async_navette)
+ (public_name openapi-async.navette)
+ (libraries httpc navette-async.httpc))

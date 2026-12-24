@@ -1,0 +1,7 @@
+; The default backend: httpc (ocaml-sdks/navette), with its Async driver. In
+; openapi-async's own package, as dune wants of a default implementation.
+(library
+ (name openapi_async_navette_backend)
+ (public_name openapi-async.navette-backend)
+ (implements openapi-async)
+ (libraries openapi_runtime openapi_runner openapi_async_navette httpc navette-kit navette-async.httpc async_kernel))

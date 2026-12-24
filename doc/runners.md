@@ -5,13 +5,16 @@ A generated function returns an **operation**: a value of type
 response. A **runner** sends operations, and there is one for each I/O
 library:
 
-- `Openapi_lwt`, package `openapi-lwt`, for Lwt. It needs one of three
-  **backends**: `openapi-lwt-curl` uses libcurl, `openapi-lwt-cohttp`
-  uses cohttp, and `openapi-lwt-js` uses `fetch`, for programs compiled
-  with js_of_ocaml or wasm_of_ocaml.
-- `Openapi_eio`, package `openapi-eio`, for Eio.
-- `Openapi_async`, package `openapi-async`, for Async. It needs a
-  backend too: `openapi-async-curl` uses libcurl.
+- `Openapi_lwt`, package `openapi-lwt`, for Lwt. Its **backend**, which
+  sends the requests, is chosen when the program is linked. By default,
+  it is httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)),
+  natively. A program can link another one instead: `openapi-lwt-curl`
+  uses libcurl, `openapi-lwt-cohttp` uses cohttp, and `openapi-lwt-js`
+  uses `fetch`, for programs compiled with js_of_ocaml or
+  wasm_of_ocaml.
+- `Openapi_eio`, package `openapi-eio`, for Eio, with httpc.
+- `Openapi_async`, package `openapi-async`, for Async, with httpc by
+  default too, or libcurl when the program links `openapi-async-curl`.
 - `Openapi_navette`, package `openapi-navette`, for any of the three,
   over httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)).
   It is written once over httpc's client, and
@@ -45,8 +48,9 @@ let print_note ~note_id =
 ```
 
 `Notes_api.Notes.get` builds the operation. `Notes_lwt.run` sends it,
-with the API's base URL, and decodes the response. The program links
-`openapi-lwt-curl`, or another backend.
+with the API's base URL, and decodes the response. Natively, the program
+needs no other library: the requests go through httpc. Compiled to
+JavaScript or WebAssembly, it links `openapi-lwt-js`.
 
 ## Clients and credentials
 
@@ -461,21 +465,33 @@ let quiet_tls () =
 
 How connections are reused depends on the backend:
 
+- httpc, the default of `openapi-lwt` and `openapi-async`, and the client
+  of `openapi-eio` and `openapi-navette`, keeps a pool of connections,
+  over HTTP/1.1 or HTTP/2. A request that must not be sent twice goes on
+  an HTTP/1.1 connection only if that connection was used a moment ago,
+  or else on a new one. A request that httpc did not send, or that the
+  server refused without processing it, is sent again whatever its
+  method. It asks for compressed responses for `run`, `fold_pages`,
+  `all` and `items`, and httpc decodes them; their headers then lose
+  `Content-Encoding` and `Content-Length`. It goes through the proxies
+  named by the environment, such as `HTTPS_PROXY` and `NO_PROXY`, and
+  checks certificates against the system's CA certificates.
 - The libcurl backends, `openapi-lwt-curl` and `openapi-async-curl`,
   share a pool of connections within a program, and send concurrent
   requests to the same host over one HTTP/2 connection. A request that must not be
   sent twice, and a streamed upload, get a connection of their own.
-- The cohttp and Eio backends open a connection for each request.
-- `openapi-navette` shares the pool of the httpc client that the program
-  gives it, over HTTP/1.1 or HTTP/2. A request that must not be sent
-  twice goes on an HTTP/1.1 connection only if that connection was used
-  a moment ago, or else on a new one. A request that httpc did not send,
-  or that the server refused without processing it, is sent again
-  whatever its method. It asks for compressed responses for `run`,
-  `fold_pages`, `all` and `items`, and httpc decodes them; their headers
-  then lose `Content-Encoding` and `Content-Length`.
+- The cohttp backend opens a connection for each request.
 - `fetch` manages its own connections. In a browser, it hides redirects,
   which then fail.
+
+With Lwt and Async, httpc's client is made at the first request, with
+httpc's defaults. A program that wants other settings, such as more
+connections per host, or that sends requests of its own with httpc and
+wants them to share the pool, gives its client before the first request,
+with `Openapi_lwt_navette.set_client` (library `openapi-lwt.navette`) or
+`Openapi_async_navette.set_client` (library `openapi-async.navette`).
+With Eio, the program makes the client: `make` makes one, and
+`of_httpc` takes one made by the program.
 
 With the libcurl backends, a transfer that is cancelled or times out
 closes its connection at once. A test server in the same process that is
@@ -503,17 +519,21 @@ hold a connection context, made from Eio's network and clock:
 module Notes_eio = Openapi_eio.Make (Notes_api.Api)
 
 let print_titles env =
-  let conn = Notes_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
+  Eio.Switch.run @@ fun sw ->
+  let conn = Notes_eio.make ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
   let client = Notes_eio.Client.from_env conn in
   let notes = Notes_eio.all client (Notes_api.Notes.list ()) in
   List.iter (fun (n : Notes_api.Note.t) -> print_endline n.title) notes
 ```
 
-Pass it the environment of `Eio_main.run`. TLS is done by tls-eio, in
-OCaml, and certificates are checked against the system's CA
-certificates. `?authenticator` changes that. With `download`, you read
-the body inside the function you pass, which is cancelled if nothing is
-read for `timeout` seconds. `items` gives a `Seq.t`, which requests a
+Pass it a switch and the environment of `Eio_main.run`. The requests go
+through httpc's Eio driver, whose connections belong to the switch: they
+are kept and reused, over HTTP/1.1 or HTTP/2, until the switch ends.
+TLS is done by ocaml-tls, and certificates are checked against the
+system's CA certificates. `?authenticator` changes that. With
+`download`, you read the body inside the function you pass; if nothing
+is read for `timeout` seconds, the body is aborted, and reading it
+raises. `items` gives a `Seq.t`, which requests a
 page when the sequence reaches it, and raises when the page cannot be
 fetched. Beware of the `tls.tracing` logs described in [Logs](#logs).
 

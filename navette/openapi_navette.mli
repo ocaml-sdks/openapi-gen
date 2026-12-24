@@ -4,7 +4,7 @@
     their responses. This one sends them with httpc (ocaml-sdks/navette),
     whose connections are kept, reused and shared, over HTTP/1.1 or
     HTTP/2. It is written once, over httpc's client signature
-    ({!Httpc.Client.S}), so that it runs with each of httpc's drivers:
+    ([Httpc.Client.S]), so that it runs with each of httpc's drivers:
     [Httpc_eio], [Httpc_lwt] and [Httpc_async], with ocaml-tls, their
     OpenSSL variants, or a virtual runtime in tests. Its functions return
     the driver's [io]: an Lwt promise with [Httpc_lwt], a value with

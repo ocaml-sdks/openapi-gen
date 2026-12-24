@@ -1,5 +1,27 @@
 ## Unreleased
 
+- httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)) is
+  the native runners' default HTTP client: one pool of connections for
+  the program, kept and reused, over HTTP/1.1 or HTTP/2, through the
+  proxies of the environment, with TLS from ocaml-tls.
+  - `openapi-lwt` and `openapi-async` have a default backend, httpc's,
+    which a program that links no other one gets: a native program needs
+    only `openapi-lwt` or `openapi-async`. The libcurl, cohttp and `fetch`
+    backends are still there, to link instead. `Openapi_lwt_navette`
+    (library `openapi-lwt.navette`) and `Openapi_async_navette` (library
+    `openapi-async.navette`) give the client to use, made by the program,
+    in place of the one made at the first request with httpc's defaults.
+  - `openapi-eio` is openapi-navette's runner with httpc's Eio driver,
+    under its own API, in place of cohttp's HTTP/1.1 codec and a
+    connection per request. Its `make` takes a switch, which owns the
+    connections, and an httpc configuration, and raises `Failure` when
+    the system's CA certificates cannot be read; `of_httpc` takes a
+    client that the program made. Its requests now ask for compressed
+    responses, as with the other runners. When a `download`'s body or a
+    `with_stream`'s stalls or its deadline passes, the body is aborted and
+    the next read raises, rather than the function being cancelled.
+  - The three packages depend on httpc's, which are not on opam yet:
+    pin them, as the README says.
 - An operation can say that its bodies hold secrets
   (`Openapi_runtime.make ~secret:true`, the new field `secret`): the
   runners' log events then carry neither its request's body nor its

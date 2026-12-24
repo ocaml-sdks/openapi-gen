@@ -1,7 +1,7 @@
-(** The HTTP backend of {!Openapi_lwt}. This virtual module has one
-    implementation for each environment: [openapi-lwt-curl],
-    [openapi-lwt-cohttp] and [openapi-lwt-js]. A program links one of
-    them. *)
+(** The HTTP backend of {!Openapi_lwt}. This virtual module has several
+    implementations: httpc's, the default ([openapi-lwt.navette-backend]),
+    [openapi-lwt-curl], [openapi-lwt-cohttp] and [openapi-lwt-js]. A
+    program that links none of them gets httpc's. *)
 
 type response = {
   status : int;
@@ -16,7 +16,7 @@ exception Not_sent of string
     server refused it without processing it (HTTP/2's [REFUSED_STREAM], or
     a [GOAWAY] before its stream). The runner then sends it again whatever
     its method ({!Openapi_runner.Retry.not_sent}). A backend that can
-    tell raises it; those of openapi-gen report every failure as
+    tell raises it, as httpc's does; the others report every failure as
     [Error]. *)
 
 val send :

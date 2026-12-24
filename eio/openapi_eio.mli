@@ -2,13 +2,15 @@
 
     A {b runner} sends the operations of a generated library and decodes
     their responses. This one runs natively, in direct style: its
-    functions return their results, and raise exceptions. It writes
-    requests and reads responses with cohttp's HTTP/1.1 codec, over Eio's
-    network. TLS is done by tls-eio, in OCaml, which checks certificates
-    against the system's CA certificates, or with [make]'s
-    [authenticator]. Each request uses a connection of its own, closed
-    when the request is over. It does not go through proxies, nor ask for
-    compressed responses.
+    functions return their results, and raise exceptions. It sends the
+    requests with httpc (ocaml-sdks/navette) and its Eio driver
+    ([Httpc_eio]), which keeps connections in a pool, reuses them, and
+    shares HTTP/2 ones. TLS is done by ocaml-tls, which checks
+    certificates against the system's CA certificates, or with [make]'s
+    [authenticator]. Requests go through the proxies of the environment
+    ([HTTPS_PROXY] and the like), and [run], [fold_pages], [all] and
+    [items] ask for compressed responses. It is openapi-navette's runner
+    ({!Openapi_navette}) with that driver, under this module's API.
 
     {{:https://github.com/ocaml-sdks/openapi-gen/blob/0.1.0/doc/runners.md}Running
     operations} shows how to use it.
@@ -43,9 +45,8 @@
     The runner's own log events never contain request headers. *)
 
 type t
-(** A connection context: the network and the clock to use, and the TLS
-    configuration. A client ({!S.Client.t}) holds it
-    with the other settings. *)
+(** A connection context: an httpc client, whose pool of connections the
+    clients ({!S.Client.t}) that hold it share. *)
 
 type download = {
   status : int;
@@ -221,10 +222,10 @@ module type CALLS = sig
       as long as it needs between two reads. With [~count_pauses:true],
       the time between two reads counts too, as in [download]: [f] must
       ask for the next item within [timeout] seconds of the last piece
-      of the body. As with [download], [f] is
-      cancelled when a read waits for [timeout] seconds, or once the
-      [deadline] has passed, and [with_stream] raises
-      the timeout's error or {!Openapi_runner.constructor-Deadline}. With
+      of the body. As with [download], the body is aborted when a read
+      waits for [timeout] seconds, or once the [deadline] has passed, and
+      [next] raises the timeout's error or
+      {!Openapi_runner.constructor-Deadline}. With
       [whole], a response that is not [text/event-stream] gives no item,
       and its [result] is [whole] of the decoded response. *)
 end
@@ -286,18 +287,30 @@ module type S = sig
 
   val make :
     ?authenticator:X509.Authenticator.t ->
+    ?config:Httpc.Client.config ->
+    sw:Eio.Switch.t ->
     net:_ Eio.Net.t ->
     clock:_ Eio.Time.clock ->
     unit ->
     t
-  (** [make ~net ~clock ()] is a connection context, such as [make
-      ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ()].
+  (** [make ~sw ~net ~clock ()] is a connection context, such as [make
+      ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ()]: a
+      new httpc client ([Httpc_eio.create]), whose connections stay open
+      until [sw] ends, or until they have been idle for a while.
       [authenticator] checks server certificates, by default against the
-      system's CA certificates, with [Ca_certs.authenticator ()]. [make]
-      seeds the random number generator of mirage-crypto, which TLS needs,
-      with [Mirage_crypto_rng_unix.use_default], unless it is seeded
-      already. Raises [Invalid_argument] when the system's CA certificates
-      cannot be read. *)
+      system's CA certificates. [config] is httpc's
+      ([Httpc.Client.default_config] by default): its proxies, the limits
+      of its pool. [make] seeds the random number generator of
+      mirage-crypto, which TLS needs, unless it is seeded already. Raises
+      [Failure] when the system's CA certificates cannot be read. *)
+
+  val of_httpc : Httpc_eio.t -> t
+  (** [of_httpc http] is the connection context of an httpc client that
+      the program made itself, such as to share its connections with
+      requests of its own. *)
+
+  val http : t -> Httpc_eio.t
+  (** The httpc client of a connection context. *)
 
   type retry = Openapi_runner.Retry.t = {
     max_retries : int;
@@ -347,7 +360,8 @@ module type S = sig
       a response cache. Every function below takes one:
       {[
         let fetch_all env op =
-          let conn = Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
+          Eio.Switch.run @@ fun sw ->
+          let conn = Openapi_eio.make ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) () in
           let client = Client.from_env ~user_agent:"my-app/1.0" conn in
           all client op
       ]} *)
@@ -631,15 +645,15 @@ module type S = sig
 
       For the body, the client's [timeout] applies to inactivity. [f] may take as long
       as it needs while the body keeps moving, but if nothing is read for
-      [timeout] seconds, because the body stalls or [f] stops reading, [f]
-      is cancelled and {!Error} is raised, with a timeout. What [f] raises
-      is not retried.
+      [timeout] seconds, because the body stalls or [f] stops reading, the
+      body is aborted: reading it then raises {!Error}, with a timeout.
+      What [f] raises is not retried.
 
       [deadline] limits the whole call, in seconds from its start: its
       retries, the wait for the response, and the body. Once it has passed,
-      no retry starts and [f] is cancelled: {!Error} is raised with
-      {!Openapi_runner.constructor-Deadline}, as it is if no response had
-      come. A response that came in time, such as a 404, fails as usual.
+      no retry starts and the body is aborted: reading it raises {!Error}
+      with {!Openapi_runner.constructor-Deadline}, as the call does if no
+      response had come. A response that came in time, such as a 404, fails as usual.
       There is no deadline by default.
 
       Redirects are followed by default. *)

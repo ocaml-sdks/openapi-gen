@@ -6,10 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
-# navette-kit, which openapi-runtime depends on, is not on opam yet: it
-# comes from ocaml-sdks/navette, at the commit this branch is tested with,
-# as the version that the opam files ask for. The navette job takes the
-# other packages it needs from the same commit.
+# navette's packages, which openapi-runtime and the runners depend on (httpc
+# sends their requests), are not on opam yet: they come from
+# ocaml-sdks/navette, at the commit this branch is tested with, as the
+# version that the opam files ask for.
 env:
   NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#cfa5d2721f63fee231a308793e2e1016c93c007a
 
@@ -21,19 +21,22 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
-          ./openapi-eio.opam ./openapi-async.opam ./openapi-async-curl.opam ./openapi-gen.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
+          ./openapi-navette.opam ./openapi-eio.opam ./openapi-async.opam ./openapi-async-curl.opam ./openapi-gen.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
           ./openapi-jwt-webcrypto.opam
       # The opam files (generated from dune-project) as opam-repository
       # checks them.
       - run: opam lint *.opam
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-async-curl,openapi-gen,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-navette,openapi-eio,openapi-async,openapi-async-curl,openapi-gen,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
           @install
       - run: opam exec -- dune build ./checks/anthropic/models.exe ./checks/anthropic/stream.exe
       # The guides' examples (README.md, doc/*.md) are checked by mdx in
@@ -73,9 +76,12 @@ jobs:
       # fault-injection server: the same outcomes with every native runner.
       - run: opam install eio_main
       - run: >
-          opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
-          ./checks/robust/native_eio.exe ./checks/robust/native_async.exe
-      - run: checks/robust/run.sh native native_cohttp native_eio native_async
+          opam exec -- dune build ./checks/robust/native_default.exe ./checks/robust/native.exe
+          ./checks/robust/native_cohttp.exe ./checks/robust/native_eio.exe
+          ./checks/robust/native_async_default.exe ./checks/robust/native_async.exe
+      - run: >
+          checks/robust/run.sh native_default native native_cohttp native_eio
+          native_async_default native_async
 
   navette:
     # openapi-navette, the runner over httpc, with each of its drivers
@@ -114,14 +120,17 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam
           ./openapi-lwt.opam ./openapi-lwt-curl.opam ./openapi-lwt-cohttp.opam
-          ./openapi-eio.opam ./openapi-async.opam ./openapi-async-curl.opam ./openapi-gen.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
+          ./openapi-navette.opam ./openapi-eio.opam ./openapi-async.opam ./openapi-async-curl.opam ./openapi-gen.opam ./openapi-oauth2.opam ./openapi-oauth2-loopback.opam ./openapi-jwt.opam
       - run: >
           opam exec -- dune build
-          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-eio,openapi-async,openapi-async-curl,openapi-gen,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
+          -p openapi-runtime,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-navette,openapi-eio,openapi-async,openapi-async-curl,openapi-gen,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt
           @install @runtest
 
   js:
@@ -134,7 +143,10 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-jwt-webcrypto.opam
       - run: opam exec -- dune build -p openapi-runtime,openapi-lwt,openapi-lwt-js,openapi-oauth2,openapi-jwt-webcrypto @install
       # Binaryen: wasm_of_ocaml needs version 119 or later, and Ubuntu 24.04
@@ -163,7 +175,10 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "4.14"
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: >
           opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-gen.opam
@@ -175,9 +190,9 @@ jobs:
           -p openapi-runtime,openapi-gen,openapi-lwt,openapi-lwt-curl,openapi-lwt-cohttp,openapi-lwt-js,openapi-oauth2,openapi-oauth2-loopback,openapi-jwt,openapi-jwt-webcrypto
           @install @runtest
       - run: >
-          opam exec -- dune build ./checks/robust/native.exe ./checks/robust/native_cohttp.exe
-          ./checks/robust/node.bc.js
-      - run: checks/robust/run.sh native native_cohttp node
+          opam exec -- dune build ./checks/robust/native_default.exe ./checks/robust/native.exe
+          ./checks/robust/native_cohttp.exe ./checks/robust/node.bc.js
+      - run: checks/robust/run.sh native_default native native_cohttp node
 
   lower-bounds:
     # The oldest versions the opam files allow (as opam-repository's
@@ -197,7 +212,7 @@ jobs:
           - ocaml: "4.14"
             packages: openapi-runtime,openapi-oauth2,openapi-jwt-webcrypto
           - ocaml: "5.1"
-            packages: openapi-runtime,openapi-eio,openapi-async,openapi-async-curl
+            packages: openapi-runtime,openapi-navette,openapi-eio,openapi-async,openapi-async-curl
     runs-on: ubuntu-24.04
     env:
       OPAMCRITERIA: "+removed,+count[version-lag,solution]"
@@ -208,7 +223,10 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: ${{ matrix.ocaml }}
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - run: opam install --deps-only --with-test $(echo "${{ matrix.packages }}" | sed 's/\([^,]*\)/.\/\1.opam/g; s/,/ /g')
       # What the solver chose, to compare with the opam files' bounds.
@@ -233,6 +251,7 @@ jobs:
           - openapi-lwt-curl
           - openapi-lwt-cohttp
           - openapi-lwt-js
+          - openapi-navette
           - openapi-eio
           - openapi-async
           - openapi-async-curl
@@ -246,7 +265,10 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: opam pin add -n --yes navette-kit.0.1 "$NAVETTE_KIT"
+      - run: |
+          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+            opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
+          done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       # Every package of the checkout pinned (the package's siblings are not
       # on opam yet), none installed.

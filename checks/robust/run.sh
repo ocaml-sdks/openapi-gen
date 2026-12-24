@@ -1,7 +1,8 @@
 #!/bin/sh
 # run.sh [PORT] VARIANT...: run the robustness checks against
 # fault_server.py (on PORT and PORT+1), after `dune build` of the variants
-# (native, native_cohttp, native_eio, native_async, native_navette: .exe;
+# (native, native_default, native_cohttp, native_eio, native_async,
+# native_async_default, native_navette: .exe;
 # node: node.bc.js, run with node). Prints each output, and fails unless
 # every variant has the outcome (ok or error) of
 # checks/robust/outcomes.expected for each case.
@@ -39,10 +40,11 @@ for v in "$@"; do
     *) re='HTTP 401' ;;
   esac
   grep -Eq "^download, body answered early \(401\) *error: $re" "$TMP/$v.txt"
-  # Compressed bodies: asked for by libcurl (run) and fetch, decoded. A
+  # Compressed bodies: asked for by libcurl and httpc (run) and fetch,
+  # decoded. A
   # download asked for gzip gets the bytes as sent, but with fetch.
   case $v in
-    native|native_async|node)
+    native|native_default|native_eio|native_async|native_async_default|node)
       grep -Eq '^compressed body, run +ok, 100000 bytes, sent gzip' "$TMP/$v.txt" ;;
   esac
   case $v in

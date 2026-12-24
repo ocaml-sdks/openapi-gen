@@ -147,8 +147,10 @@ let () =
             "a log message carries the token or a response body: %s\n%!" m;
           exit 1);
   Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
   let client =
-    Openapi_eio.make ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ()
+    Openapi_eio.make ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+      ()
   in
   let base_url = Sys.argv.(1) in
   Random.self_init ();

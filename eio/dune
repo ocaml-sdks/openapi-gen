@@ -1,10 +1,9 @@
-; Run OpenAPI operations with Eio (natively): cohttp's HTTP/1.1 codec, with TLS
-; from tls-eio (pure OCaml) and the system's CA certificates.
+; Run OpenAPI operations with Eio: openapi-navette's runner, with httpc's
+; Eio driver (ocaml-sdks/navette).
 (library
  (name openapi_eio)
  (public_name openapi-eio)
- (libraries openapi_runtime openapi_runner cstruct eio cohttp http uri tls tls-eio x509 ca-certs domain-name
-  mirage-crypto-rng mirage-crypto-rng.unix unix))
+ (libraries openapi_runtime openapi_runner openapi_navette httpc navette-eio.httpc cstruct eio x509))
 
 (documentation
  (package openapi-eio)

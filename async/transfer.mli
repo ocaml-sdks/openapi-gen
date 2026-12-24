@@ -1,6 +1,7 @@
 (** How {!Openapi_async} sends a request and receives its response. This
-    virtual module has one implementation, libcurl's, in
-    [openapi-async-curl], which a program links.
+    virtual module has two implementations: httpc's, the default
+    ([openapi-async.navette-backend]), and libcurl's, in
+    [openapi-async-curl], which a program may link instead.
 
     The runner calls these functions from Async, and the callbacks run in
     Async. It times the transfers itself, and stops them with {!abort}. *)

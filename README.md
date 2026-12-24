@@ -25,27 +25,29 @@ on Anthropic's and Stripe's specifications.
 ## Installing
 
 The packages are not on opam yet. Once they are released, this command
-will install the generator and a runner, openapi-lwt with its libcurl
-backend:
+will install the generator and a runner, openapi-lwt:
 
 ```shell
-opam install openapi-gen openapi-lwt-curl
+opam install openapi-gen openapi-lwt
 ```
 
 Until then, and for the development version, pin them from this
-repository. The runtime uses
-[navette-kit](https://github.com/ocaml-sdks/navette), which is not on
-opam yet either: pin it too, with the version that the runtime asks
+repository. The runners send their requests with
+[httpc](https://github.com/ocaml-sdks/navette), which is not on opam yet
+either: pin its packages too, with the version that the runners ask
 for:
 
 ```shell
-opam pin add -n navette-kit.0.1 git+https://github.com/ocaml-sdks/navette.git
+for p in navette-kit navette-wire httpc httpd navette-lwt navette-eio navette-async; do
+  opam pin add -n $p.0.1 git+https://github.com/ocaml-sdks/navette.git
+done
 opam pin add -n git+https://github.com/ocaml-sdks/openapi-gen.git
-opam install openapi-gen openapi-lwt-curl
+opam install openapi-gen openapi-lwt
 ```
 
-The libcurl backends, `openapi-lwt-curl` and `openapi-async-curl`, build
-against the system's libcurl. On Debian and Ubuntu, install its OpenSSL
+The libcurl backends, `openapi-lwt-curl` and `openapi-async-curl`, which
+a program may link instead of httpc, build against the system's
+libcurl. On Debian and Ubuntu, install its OpenSSL
 flavour, `libcurl4-openssl-dev`. opam's `conf-libcurl` asks for the
 GnuTLS flavour, `libcurl4-gnutls-dev`, instead. With
 `--assume-depexts`, `opam install` goes on without that package. Built
@@ -67,13 +69,16 @@ $ openapi-gen default notes.json notes notes_api
 a `dune` file, a module for each group of operations (here only
 `Notes_api.Notes`), and an `Api` module that says where the API is and
 where to find credentials. A program that uses these bindings with Lwt
-and libcurl needs these libraries:
+needs these libraries:
 
 ```
 (executable
  (name notes)
- (libraries notes_api openapi-lwt openapi-lwt-curl lwt.unix))
+ (libraries notes_api openapi-lwt lwt.unix))
 ```
+
+openapi-lwt sends the requests with httpc, unless the program links
+another of its backends, such as `openapi-lwt-curl` for libcurl.
 
 `Notes_api.Notes.list` builds the request that lists notes. A runner
 sends it, and `Openapi_lwt.Make` makes the runner for the API:
@@ -118,12 +123,12 @@ Anthropic are built that way.
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library, `Openapi_gen`, for other front ends |
 | `openapi-runtime` | `Openapi_runtime`, which generated code uses: operations, codecs, pages, server-sent events. `Openapi_runner` (library `openapi-runtime.runner`), which the runners share: errors, credentials, retries, logs, settings |
-| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. It is a dune virtual library, so link one of the three backends below |
+| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. It is a dune virtual library whose backend, by default, is httpc: one pool of connections for the program, over HTTP/1.1 or HTTP/2. A program may link one of the three backends below instead |
 | `openapi-lwt-curl` | Native backend of `openapi-lwt`, with libcurl. It reuses connections and speaks HTTP/2 |
 | `openapi-lwt-cohttp` | Native backend of `openapi-lwt`, with cohttp. With OpenSSL 4, it needs ssl 0.8.1 or later |
 | `openapi-lwt-js` | Backend of `openapi-lwt` with `fetch`, for js_of_ocaml and wasm_of_ocaml 6.4.0 or later |
-| `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs. It uses cohttp's HTTP/1.1 codec and TLS from tls-eio |
-| `openapi-async` | `Openapi_async`, the runner for Async. It is a dune virtual library, so link a backend |
+| `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs, with httpc |
+| `openapi-async` | `Openapi_async`, the runner for Async. It is a dune virtual library whose backend, by default, is httpc |
 | `openapi-async-curl` | Backend of `openapi-async`, with libcurl. It reuses connections and speaks HTTP/2 |
 | `openapi-navette` | `Openapi_navette`, a runner over [httpc](https://github.com/ocaml-sdks/navette), for Lwt, Eio or Async: one pool of connections for the program, over HTTP/1.1 or HTTP/2 |
 | `openapi-oauth2` | `Openapi_oauth2`, OAuth 2.0 tokens that act for a user or for the program, with any runner |
@@ -146,8 +151,11 @@ above debug. See [Logs](doc/runners.md#logs).
 - `runtime/`: `Openapi_runtime`, and `Openapi_runner` in
   `runtime/runner/`.
 - `lwt/`, `eio/` and `async/`: the runners. The backends of the Lwt
-  runner are in `lwt/curl/`, `lwt/cohttp/` and `lwt/js/`.
-- `navette/`: the runner over httpc, for any runtime.
+  runner are in `lwt/navette/` (the default), `lwt/curl/`, `lwt/cohttp/`
+  and `lwt/js/`, those of the Async runner in `async/navette/` (the
+  default) and `async/curl/`.
+- `navette/`: the runner over httpc, for any runtime, on which the Eio
+  runner is built.
 - `test/`: the tests of the runtime.
 - `checks/robust/`: tests every runner's retries, rate limits,
   redirects, pacing, timeouts and streamed bodies against a server that

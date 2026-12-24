@@ -1,7 +1,7 @@
 ; Retries, Retry-After, timeouts and streamed bodies of the runners against
-; a local fault-injection server (fault_server.py): openapi-lwt with curl,
-; cohttp and fetch (node), openapi-eio, openapi-async, and openapi-navette
-; with httpc. Each prints one line per case; the outcomes must be the same
+; a local fault-injection server (fault_server.py): openapi-lwt with httpc
+; (its default), curl, cohttp and fetch (node), openapi-eio, openapi-async
+; with httpc (its default) and curl, and openapi-navette. Each prints one line per case; the outcomes must be the same
 ; for all.
 (library
  (name robust_check_headers)
@@ -21,6 +21,14 @@
  (libraries robust_check openapi-lwt-curl lwt.unix unix logs))
 
 (rule (copy native.ml native_cohttp.ml))
+
+; openapi-lwt with no backend linked: its default, httpc.
+(rule (copy native.ml native_default.ml))
+
+(executable
+ (name native_default)
+ (modules native_default)
+ (libraries robust_check lwt.unix unix logs))
 
 (executable
  (name native_cohttp)
@@ -45,6 +53,14 @@
  (name native_async)
  (modules native_async)
  (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async openapi-async-curl jsont async_kernel async_unix core unix))
+
+; openapi-async with no backend linked: its default, httpc.
+(rule (copy native_async.ml native_async_default.ml))
+
+(executable
+ (name native_async_default)
+ (modules native_async_default)
+ (libraries robust_check_headers openapi-runtime openapi-runtime.runner openapi-async jsont async_kernel async_unix core unix))
 
 ; check.ml with Openapi_navette over Httpc_lwt (navette_lwt_adapter.ml) in
 ; place of Openapi_lwt: the runner that replaces the httpc backends.
