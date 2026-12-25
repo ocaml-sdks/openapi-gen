@@ -44,7 +44,7 @@ jobs:
       # package's siblings, such as openapi-navette for openapi-eio.
       - run: |
           foreach ($p in 'navette-kit', 'navette-wire', 'httpc', 'httpd', 'navette-eio', 'navette-lwt', 'navette-async') {
-            opam pin add -n --yes "$p.0.1" 'git+https://github.com/ocaml-sdks/navette.git#c6aaab2bcca2656af711fd644020076b22a693fb'
+            opam pin add -n --yes "$p.0.1" 'git+https://github.com/ocaml-sdks/navette.git#3dbb69bcbc1fe30068c9e5199c58bc0f8befd322'
           }
         shell: pwsh
       - run: opam pin add -n --yes --kind=path .

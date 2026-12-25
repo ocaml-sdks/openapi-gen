@@ -203,7 +203,48 @@ module Suite (C : Httpc.Client.S) = struct
     in
     Printf.printf "  download pause timeout: %s\n%!" dl_pause_res;
     return ()
+
+  (* A connection that does not open: [http] speaks HTTP/2 from the first
+     byte, with a connect_timeout of 0.3 s, to a server that never answers.
+     Past the connection's limit, the attempt's is not what ran out; past
+     the attempt's own, it is. *)
+  let connect_timeouts ~base_url http =
+    let attempt timeout =
+      let client =
+        Run.Client.make ~base_url ~timeout ~retry:R.Retry.none http
+          (R.Token "tok-ok")
+      in
+      C.Io.catch
+        (fun () ->
+          let* _ = Run.run client (string_op "/ok") in
+          return "ok")
+        (function
+          | Run.Error e -> return (Format.asprintf "%a" R.pp_error e)
+          | e -> C.Io.fail e)
+    in
+    let* past_connection = attempt 5. in
+    Printf.printf "  connect_timeout 0.3 s, timeout 5 s: %s\n%!" past_connection;
+    let* past_attempt = attempt 0.1 in
+    Printf.printf "  connect_timeout 0.3 s, timeout 0.1 s: %s\n%!" past_attempt;
+    return ()
 end
+
+(* A port that takes connections, which nobody reads. *)
+let silent_socket () =
+  let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen s 16;
+  match Unix.getsockname s with
+  | Unix.ADDR_INET (_, p) -> (s, Printf.sprintf "http://127.0.0.1:%d" p)
+  | _ -> assert false
+
+let silent_config =
+  {
+    Httpc.Client.default_config with
+    connect_timeout = 0.3;
+    fail_fast = 0.;
+    protocols = [ `Http2_cleartext ];
+  }
 
 (* Shared server handler parameterized over any Httpd.Server.S *)
 module Server_handler (S : Httpd.Server.S) = struct
@@ -360,6 +401,11 @@ let run_eio () =
     ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
     http;
   Httpc_eio.close http;
+  let silent, silent_url = silent_socket () in
+  let http = Httpc_eio.create ~sw ~net ~clock ~config:silent_config () in
+  Eio_suite.connect_timeouts ~base_url:silent_url http;
+  Httpc_eio.close http;
+  Unix.close silent;
   Httpd_eio.close server;
   Eio.Promise.await done_
 
@@ -386,6 +432,11 @@ let run_lwt () =
          http
      in
      Httpc_lwt.close http;
+     let silent, silent_url = silent_socket () in
+     let http = Httpc_lwt.create ~config:silent_config () in
+     let* () = Lwt_suite.connect_timeouts ~base_url:silent_url http in
+     Httpc_lwt.close http;
+     Unix.close silent;
      Httpd_lwt.close server;
      let* () = listening in
      Lwt_unix.close sock)
@@ -413,6 +464,11 @@ let run_async () =
           http
       in
       Httpc_async.close http;
+      let silent, silent_url = silent_socket () in
+      let http = Httpc_async.create ~config:silent_config () in
+      let* () = Async_suite.connect_timeouts ~base_url:silent_url http in
+      Httpc_async.close http;
+      Unix.close silent;
       Httpd_async.close server;
       let* () = listening in
       Async_unix.Fd.close (Socket.fd sock))

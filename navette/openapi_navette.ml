@@ -248,18 +248,28 @@ module Make_driver (C : Httpc.Client.S) = struct
     else use_sem lim.all f
 
   (* httpc's error as the runner's: a limit passed is the attempt's
-     [timeout], as with the other runners, whose backends time nothing. *)
-  let error_of ?timeout (e : Httpc.Client.error) =
+     [timeout], as with the other runners, whose backends time nothing.
+     Except a connection that did not open within the client's
+     [connect_timeout], which fails its requests with [`Timeout `Connect]
+     too: that one is the attempt's only if the attempt's time, from
+     [started], ran out. *)
+  let error_of ?timeout ?started (e : Httpc.Client.error) =
+    let attempt_ran_out t =
+      match (e.reason, started) with
+      | `Timeout `Connect, None -> false
+      | `Timeout `Connect, Some s -> C.Io.now () -. s >= t -. 0.01
+      | _ -> true
+    in
     match (e.reason, timeout) with
-    | `Timeout _, Some t -> R.Retry.timed_out t
+    | `Timeout _, Some t when attempt_ran_out t -> R.Retry.timed_out t
     | _ -> R.Transport (Httpc.Client.error_to_string e)
 
-  let http_failure ?timeout (e : Httpc.Client.error) =
+  let http_failure ?timeout ?started (e : Httpc.Client.error) =
     let verdict =
       if Httpc.Client.is_retryable_unsent e then R.Retry.not_sent
       else R.Retry.transport
     in
-    Loop.Failed (error_of ?timeout e, verdict)
+    Loop.Failed (error_of ?timeout ?started e, verdict)
 
   let report log event = match log with Some f -> f (event ()) | None -> ()
 
@@ -509,6 +519,7 @@ module Make_driver (C : Httpc.Client.S) = struct
           request
         ->
           let timeout = R.Retry.cut c.config.timeout time_left in
+          let started = C.Io.now () in
           let* res =
             with_resp c.http ~total_timeout:timeout ~idempotent ~decompress:true
               request (string_body request) (fun resp ->
@@ -527,7 +538,7 @@ module Make_driver (C : Httpc.Client.S) = struct
                          b))
           in
           match res with
-          | Error e -> return (http_failure ~timeout e)
+          | Error e -> return (http_failure ~timeout ~started e)
           | Ok (`Redirect (status, next)) ->
               return (Loop.Redirect (status, next))
           | Ok (`Body (status, headers, body)) -> (
@@ -553,6 +564,7 @@ module Make_driver (C : Httpc.Client.S) = struct
           request
         ->
           let timeout = R.Retry.cut c.config.timeout time_left in
+          let started = C.Io.now () in
           let* res =
             with_resp c.http ~total_timeout:timeout ~idempotent
               ~decompress:false request (string_body request) (fun resp ->
@@ -569,7 +581,7 @@ module Make_driver (C : Httpc.Client.S) = struct
                          b))
           in
           match res with
-          | Error e -> return (http_failure ~timeout e)
+          | Error e -> return (http_failure ~timeout ~started e)
           | Ok (`Redirect (status, next)) ->
               return (Loop.Redirect (status, next))
           | Ok (`Body (status, headers, body)) ->
@@ -653,13 +665,14 @@ module Make_driver (C : Httpc.Client.S) = struct
               request
             ->
               let timeout = R.Retry.cut c.config.timeout time_left in
+              let started = C.Io.now () in
               let* res =
                 send_req c.http ~timeout ~response_timeout:timeout
                   ~read_timeout:timeout ?total_timeout:(deadline_left dl)
                   ~idempotent ~decompress:false request
               in
               match res with
-              | Error e -> return (http_failure ~timeout e)
+              | Error e -> return (http_failure ~timeout ~started e)
               | Ok resp -> (
                   match redirect ~status:resp.status ~headers:resp.headers with
                   | Some next ->
@@ -829,13 +842,14 @@ module Make_driver (C : Httpc.Client.S) = struct
                 request
               ->
                 let timeout = R.Retry.cut c.config.timeout time_left in
+                let started = C.Io.now () in
                 let* res =
                   send_req c.http ~timeout ~response_timeout:timeout
                     ~read_timeout:timeout ?total_timeout:(deadline_left dl)
                     ~idempotent ~decompress:false request
                 in
                 match res with
-                | Error e -> return (http_failure ~timeout e)
+                | Error e -> return (http_failure ~timeout ~started e)
                 | Ok resp -> (
                     match
                       redirect ~status:resp.status ~headers:resp.headers

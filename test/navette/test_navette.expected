@@ -12,6 +12,8 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
+  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
 == navette-lwt
   flaky: recovered
   big-error prefix len=65536 (capped=true)
@@ -26,6 +28,8 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
+  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
 == navette-async
   flaky: recovered
   big-error prefix len=65536 (capped=true)
@@ -40,3 +44,5 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
+  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
