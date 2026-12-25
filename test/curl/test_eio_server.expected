@@ -45,3 +45,4 @@ with_stream ~timeout, before the first item        Transport, requests: 1
   with a verdict that retries it                   Transport, requests: 3
 with_stream, cancelled before the first item       cancelled, the connection closed
 with_stream of a derived client                    items 1 2, then None again, stopped true
+Io.protect, cancelled                              cancelled, finally done true

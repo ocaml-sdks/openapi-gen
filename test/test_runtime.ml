@@ -2916,6 +2916,7 @@ module Direct = struct
   let map f x = f x
   let fail e = raise e
   let catch f h = match f () with v -> v | exception e -> h e
+  let protect f ~finally = Fun.protect ~finally f
 end
 
 module Retries = R.Retry_loop (Direct)

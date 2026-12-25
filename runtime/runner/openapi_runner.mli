@@ -76,7 +76,20 @@ type error =
           64 KiB of the body. A 3xx answer to an operation whose response
           is [Raw] is not an error. *)
   | Transport of string
-      (** No HTTP response came: a network or TLS error, or a timeout. *)
+      (** No HTTP response came: a network or TLS error, or a timeout.
+          The request may have reached the server, which may have acted
+          on it. *)
+  | Not_sent of string
+      (** No HTTP response came, and the request never left this machine:
+          no byte of it was written, so the server cannot have acted on
+          it, and sending it again is safe whatever its method. The
+          connection could not be opened, or closed before it carried the
+          request, for example. A runner gives it only when its HTTP
+          client can tell: httpc, the native runners' default, can for
+          such failures; the libcurl, cohttp and [fetch] backends cannot,
+          and give [Transport]. The runners retry it as {!Retry.not_sent}
+          says; a program that makes a single attempt can send the
+          request again itself. *)
   | Runtime of string
       (** A failure outside HTTP, reported by the platform. For example, a
           call to a Cloudflare Worker binding such as KV or R2 failed, with
@@ -732,9 +745,9 @@ module Poll : sig
     error
   (** [failed ?deadline ~started ~now ~path e] is the error of a poll
       whose request failed with [e]: {!constructor-Poll_timeout} if no
-      response came ({!constructor-Transport}, such as the timeout that
-      {!timeout} cut to the time left) and the deadline has passed, [e]
-      otherwise. A response that came, such as a 404, stays an error of
+      response came ({!constructor-Transport} or {!constructor-Not_sent},
+      such as the timeout that {!timeout} cut to the time left) and the
+      deadline has passed, [e] otherwise. A response that came, such as a 404, stays an error of
       its own. *)
 
   (** The runners' [poll], once for any monad: the runners' [poll] is
@@ -772,8 +785,9 @@ module Poll : sig
         [no_response] says that no response came, as for the timeout that
         [timeout] cut to the time left; others go through. By default,
         [no_response] recognises {!exception-Error} with
-        {!constructor-Transport} ({!val-failed}); an SDK whose [send]
-        raises exceptions of its own gives its own. *)
+        {!constructor-Transport} or {!constructor-Not_sent}
+        ({!val-failed}); an SDK whose [send] raises exceptions of its own
+        gives its own. *)
   end
 
   val next :
@@ -823,8 +837,8 @@ module Deadline : sig
 
   val failed : t option -> now:float -> error -> error
   (** [failed d ~now e] is the error of a call that failed with [e]:
-      {!constructor-Deadline} if no response came ([Transport]) and the
-      deadline has passed, else [e]. *)
+      {!constructor-Deadline} if no response came ([Transport] or
+      [Not_sent]) and the deadline has passed, else [e]. *)
 end
 
 module Stream : sig
@@ -1345,6 +1359,17 @@ module type IO = sig
 
   val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
+
+  val protect : (unit -> 'a t) -> finally:(unit -> unit) -> 'a t
+  (** [protect f ~finally] is [f ()], and then [finally ()], whether [f ()]
+      succeeded, failed or was cancelled: an Lwt promise that was
+      cancelled, an Eio fibre that was, or a wait of httpc's Async driver
+      that was interrupted. [finally] does not wait, so that it can run at
+      any of those moments, even in a cancelled fibre: it releases what
+      [f] holds, such as a lock, or aborts a download or a stream. It has
+      [f ()]'s result, or [finally]'s exception if [finally] raises. It is
+      httpc's [protect] ([Httpc.Client.S]), which openapi-navette uses as
+      it is. *)
 end
 
 (** A retry loop, written once for every runner over its {!IO}, for a
@@ -1509,6 +1534,23 @@ module type RUNNER = sig
   (** [run client op] runs the operation [op] with the client's settings.
       A failure that the runner reports with {!Openapi_runner.exception-Error}
       gives [Error]. *)
+
+  val with_ :
+    ?timeout:float ->
+    ?retry:Retry.t ->
+    ?headers:(string * string) list ->
+    ?follow_redirects:bool ->
+    ?base_url:string ->
+    client ->
+    client
+  (** [with_ client] is [client] with other settings for its calls, as
+      the runner's [Client.with_] gives, for code that does not know the
+      runner: the timeout of each attempt, in seconds, the retry policy
+      ({!Openapi_runner.Retry.none} for a single attempt), headers that
+      replace those of the same names, whether to follow redirects, and
+      the base URL of the requests. The copy shares the pacing, the cache and the credentials
+      of [client], whose credentials go to the new base URL too: give a
+      URL that the program chose, never one that a response gave. *)
 end
 
 (** {1 APIs}

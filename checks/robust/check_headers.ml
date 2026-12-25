@@ -70,8 +70,8 @@ let rec error_body = function
   | Redirected { body; _ } ->
       body
   | Rate_limited { error; _ } -> error_body error
-  | Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _ | Deadline _
-    ->
+  | Api _ | Transport _ | Not_sent _ | Runtime _ | Page_cycle _ | Poll_timeout _
+  | Deadline _ ->
       ""
 
 (* A logger that keeps the error bodies of [Retry] and [Failure] events. *)
@@ -186,7 +186,7 @@ let same_target id got =
 let http_status status e =
   let m = Format.asprintf "%a" Openapi_runner.pp_error e in
   match e with
-  | Openapi_runner.Transport _ -> "error: " ^ m
+  | Openapi_runner.Transport _ | Not_sent _ -> "error: " ^ m
   | _ when String.starts_with ~prefix:(Printf.sprintf "HTTP %d" status) m ->
       "ok, HTTP " ^ string_of_int status
   | _ -> "error: " ^ m
@@ -274,7 +274,7 @@ let cleartext ~direct ~redirect ~allowed =
     | Error e -> Format.asprintf "%a" Openapi_runner.pp_error e
   in
   match allowed with
-  | Error (Openapi_runner.Transport _)
+  | Error (Openapi_runner.Transport _ | Not_sent _)
     when refused direct && refused redirect && not (refused allowed) ->
       "ok, refused twice, tried with allow_http"
   | _ ->

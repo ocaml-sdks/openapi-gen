@@ -130,7 +130,7 @@ let backend p =
 (* A transport failure, as an error and its verdict. *)
 let transport_failure = function
   | `Transport msg -> (R.Transport msg, R.Retry.transport)
-  | `Not_sent msg -> (R.Transport msg, R.Retry.not_sent)
+  | `Not_sent msg -> (R.Not_sent msg, R.Retry.not_sent)
 
 (* One attempt's exchange: the response, or the error and its verdict. *)
 let send_once ?decode ~idempotent ~timeout request =
@@ -480,8 +480,8 @@ let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
             (R.Error (R.Deadline.failed deadline ~now:(Openapi_http.now ()) e))
       | e -> Lwt.fail e)
 
-(* A stream being read, as every runner reads it. *)
-module Reader = R.Stream_reader (struct
+(* Lwt as code written once for every runner sees it. *)
+module Lwt_io = struct
   type 'a t = 'a Lwt.t
 
   let return = Lwt.return
@@ -489,7 +489,16 @@ module Reader = R.Stream_reader (struct
   let map = Lwt.map
   let fail = Lwt.fail
   let catch = Lwt.catch
-end)
+
+  (* Lwt.finalize also runs [finally] when the promise is cancelled. *)
+  let protect f ~finally =
+    Lwt.finalize f (fun () ->
+        finally ();
+        Lwt.return ())
+end
+
+(* A stream being read, as every runner reads it. *)
+module Reader = R.Stream_reader (Lwt_io)
 
 (* [stream_with]'s and [with_stream]'s [ready]: an event stream (or any
    response, without [whole]) read up to its first item within the
@@ -596,7 +605,8 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
       in
       match result with
       | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
-      | Stdlib.Error (`Transport msg | `Not_sent msg) -> fail (R.Transport msg)
+      | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)
+      | Stdlib.Error (`Not_sent msg) -> fail (R.Not_sent msg)
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
           let* body_res = read_error_body ~timeout ~abort chunks in
           match body_res with
@@ -747,6 +757,7 @@ module type S = sig
       ?retry:retry ->
       ?headers:(string * string) list ->
       ?follow_redirects:bool ->
+      ?base_url:string ->
       ?credentials:bool ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
@@ -832,15 +843,7 @@ module Make (A : R.API) = struct
 
   (* For code written once for every runner. *)
 
-  module Io = struct
-    type 'a t = 'a Lwt.t
-
-    let return = Lwt.return
-    let bind = Lwt.bind
-    let map = Lwt.map
-    let fail = Lwt.fail
-    let catch = Lwt.catch
-  end
+  module Io = Lwt_io
 
   module Client = struct
     (* Its settings, its own pacing, its cache (conditional requests), its
@@ -907,7 +910,7 @@ module Make (A : R.API) = struct
 
     let headers c = c.headers
 
-    let with_ ?timeout ?retry ?headers ?follow_redirects ?credentials
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url ?credentials
         ?on_response ?on_retry ?verdict c =
       {
         c with
@@ -916,6 +919,10 @@ module Make (A : R.API) = struct
             c.config with
             timeout = Option.value timeout ~default:c.config.timeout;
             retry = Option.value retry ~default:c.config.retry;
+            base_url =
+              (match base_url with
+              | Some _ -> base_url
+              | None -> c.config.base_url);
           };
         call =
           R.Call.derive ?headers ?follow_redirects ?credentials ?on_response
@@ -1166,6 +1173,9 @@ module Make (A : R.API) = struct
       Lwt.catch
         (fun () -> Lwt.map Result.ok (run client op))
         (function Error e -> Lwt.return (Stdlib.Error e) | e -> Lwt.fail e)
+
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
+      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
   end
 end
 

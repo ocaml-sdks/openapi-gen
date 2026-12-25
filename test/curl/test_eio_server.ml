@@ -478,4 +478,18 @@ let () =
     (try_ (fun () ->
          Openapi_eio.with_stream
            (Openapi_eio.Client.with_ ~timeout:5. c)
-           sse (stream_op "/stream/sse") all))
+           sse (stream_op "/stream/sse") all));
+  (* [Io.protect]'s [finally] runs when the fibre is cancelled. *)
+  let finished = ref false in
+  let r =
+    Eio.Fiber.first
+      (fun () ->
+        Openapi_eio.Runner.Io.protect
+          ~finally:(fun () -> finished := true)
+          (fun () -> Eio.Fiber.await_cancel ()))
+      (fun () ->
+        Eio.Fiber.yield ();
+        "cancelled")
+  in
+  line "Io.protect, cancelled"
+    (Printf.sprintf "%s, finally done %b" r !finished)

@@ -37,9 +37,10 @@ let body (r : Openapi_runner.http_request) : Httpc_lwt.body =
 (* httpc's error as the backend's: [Not_sent] when the request was not
    performed, and may be sent again whatever its method. *)
 let failed e =
-  let m = Httpc.Client.error_to_string e in
-  if Httpc.Client.is_retryable_unsent e then Lwt.fail (Not_sent m)
-  else Lwt.return (Error m)
+  if Httpc.Client.is_retryable_unsent e then
+    (* The runner's error says that it was not sent. *)
+    Lwt.fail (Not_sent (Httpc.Client.error_to_string { e with sent = true }))
+  else Lwt.return (Error (Httpc.Client.error_to_string e))
 
 (* The client, made at the first request: a failure to read the CA
    certificates is that request's. *)
@@ -120,9 +121,10 @@ let send_stream ?idempotent ?body:upload_body r =
       | Ok () -> ()
       | Error e ->
           if Lwt.is_sleeping head then
-            let m = Httpc.Client.error_to_string e in
             if Httpc.Client.is_retryable_unsent e then
-              Lwt.wakeup_later_exn head_w (Not_sent m)
-            else Lwt.wakeup_later head_w (Error m))
+              Lwt.wakeup_later_exn head_w
+                (Not_sent (Httpc.Client.error_to_string { e with sent = true }))
+            else
+              Lwt.wakeup_later head_w (Error (Httpc.Client.error_to_string e)))
     (fun e -> if Lwt.is_sleeping head then Lwt.wakeup_later_exn head_w e);
   head

@@ -26,6 +26,7 @@ type error =
   | Unexpected of { status : int; reason : string; body : string }
   | Redirected of { status : int; location : string; body : string }
   | Transport of string
+  | Not_sent of string
   | Runtime of string
   | Rate_limited of {
       error : error;
@@ -120,6 +121,7 @@ let rec pp_error ppf = function
   | Redirected { status; location; _ } ->
       Format.fprintf ppf "HTTP %d, redirect to %s not followed" status location
   | Transport msg -> Format.fprintf ppf "transport error: %s" msg
+  | Not_sent msg -> Format.fprintf ppf "transport error, not sent: %s" msg
   | Runtime msg -> Format.fprintf ppf "%s" msg
   | Rate_limited { error; retry_after; reset; _ } ->
       Format.fprintf ppf "%a (rate limited%s%s)" pp_error error
@@ -994,7 +996,7 @@ module Poll = struct
 
   let failed ?deadline ~started ~now ~path e =
     match (deadline, e) with
-    | Some d, Transport _ when now -. started >= d ->
+    | Some d, (Transport _ | Not_sent _) when now -. started >= d ->
         Poll_timeout { path; waited = now -. started }
     | _ -> e
 
@@ -1015,7 +1017,9 @@ module Poll = struct
   end) =
   struct
     (* openapi-gen's failures without a response. *)
-    let transport = function Error (Transport _) -> true | _ -> false
+    let transport = function
+      | Error (Transport _ | Not_sent _) -> true
+      | _ -> false
 
     let poll ~sleep ~now ?deadline ?min_timeout ?(backoff = default_backoff)
         ?first ?(no_response = transport) ~path ~send ready =
@@ -1078,7 +1082,7 @@ module Deadline = struct
 
   let failed d ~now e =
     match (d, e) with
-    | Some d', Transport _ when passed d ~now -> error d' ~now
+    | Some d', (Transport _ | Not_sent _) when passed d ~now -> error d' ~now
     | _ -> e
 end
 
@@ -1537,8 +1541,8 @@ module Log = struct
     | Redirected r -> Redirected { r with body = "" }
     | Rate_limited r ->
         Rate_limited { r with error = error_without_body r.error }
-    | ( Api _ | Transport _ | Runtime _ | Page_cycle _ | Poll_timeout _
-      | Deadline _ ) as e ->
+    | ( Api _ | Transport _ | Not_sent _ | Runtime _ | Page_cycle _
+      | Poll_timeout _ | Deadline _ ) as e ->
         e
 
   let without_body = function
@@ -2040,6 +2044,8 @@ module type IO = sig
 
   val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
   (** [catch f h] is [f ()], or [h e] if it fails with [e]. *)
+
+  val protect : (unit -> 'a t) -> finally:(unit -> unit) -> 'a t
 end
 
 module Retry_loop (M : IO) = struct
@@ -2218,6 +2224,15 @@ module type RUNNER = sig
 
   val run : client -> 'a op -> ('a, error) result Io.t
   (** Run an operation, with the client's settings. *)
+
+  val with_ :
+    ?timeout:float ->
+    ?retry:Retry.t ->
+    ?headers:(string * string) list ->
+    ?follow_redirects:bool ->
+    ?base_url:string ->
+    client ->
+    client
 end
 
 module type API = sig

@@ -12,8 +12,13 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
-  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
-  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
+  RUNNER.with_ ~base_url: ok:hello
+  RUNNER.with_ ~retry:none, a closed port: Not_sent
+  Io.protect: failed, finally ran 2 times
+  attempts: 2
+  Io.protect, cancelled: finally ran true
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s
 == navette-lwt
   flaky: recovered
   big-error prefix len=65536 (capped=true)
@@ -28,8 +33,13 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
-  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
-  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
+  RUNNER.with_ ~base_url: ok:hello
+  RUNNER.with_ ~retry:none, a closed port: Not_sent
+  Io.protect: failed, finally ran 2 times
+  attempts: 2
+  Io.protect, cancelled: finally ran true
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s
 == navette-async
   flaky: recovered
   big-error prefix len=65536 (capped=true)
@@ -44,5 +54,9 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
-  connect_timeout 0.3 s, timeout 5 s: transport error: timeout while connecting (the request was not sent)
-  connect_timeout 0.3 s, timeout 0.1 s: transport error: timed out after 0.1s
+  RUNNER.with_ ~base_url: ok:hello
+  RUNNER.with_ ~retry:none, a closed port: Not_sent
+  Io.protect: failed, finally ran 2 times
+  attempts: 2
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s

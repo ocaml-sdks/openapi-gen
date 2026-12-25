@@ -236,7 +236,13 @@ Failures raise `Openapi_runner.Error`, also available as
 - `Unexpected`: a response that could not be decoded.
 - `Redirected`: a redirect that was not followed, with its `Location`.
 - `Transport`: no HTTP response at all, such as a network error, a TLS
-  error or a timeout.
+  error or a timeout. The server may have received the request.
+- `Not_sent`: no HTTP response either, but the request never left the
+  machine, for example because the connection could not be opened. The
+  server cannot have acted on it, so it is safe to send again, whatever
+  its method. httpc, the native runners' default, can tell this case
+  apart; with the libcurl, cohttp and `fetch` backends, every failure
+  without a response is a `Transport` error.
 
 `Openapi_runner.pp_error` prints them. This function deletes a note, and
 treats "already gone" as success:
@@ -283,6 +289,8 @@ The runners retry requests that failed for a reason that may go away:
 - **A rate limit** is retried whatever the method, since the request was
   not performed. This means a 429, and, with GitHub's rules, a GitHub
   403 that reports a rate limit.
+- **A request that was not sent** (`Not_sent`) is retried whatever the
+  method, since the server never saw it.
 - **A network error, a timeout, a 408 or a 5xx** is retried only when the
   request is idempotent, since it may have been performed. By default,
   `GET`, `PUT` and `DELETE` are, and `POST` and `PATCH` are not.
@@ -607,6 +615,32 @@ Errors are raised to the current monitor. Catch them with
 `items` gives a pipe of results. Each item comes as `Ok`, followed by an
 `Error` if a page cannot be fetched. Closing the pipe stops the
 requests.
+
+## Code written once for every runner
+
+A layer over the operations, such as an SDK's services, can be written
+once for every runner, as a functor over `Openapi_runner.RUNNER`. That
+signature gives the runner's promises, `Io`, its `run`, which returns a
+result rather than raising, and `with_`, which copies a client with
+another timeout, retry policy, headers, redirect setting or base URL.
+`Io.protect` runs a function and then a finaliser, even when the call
+fails or is cancelled. The finaliser does not wait, so that it can run
+at any of those moments: it releases a lock, or aborts a download.
+
+This function makes a single attempt, and sends the request once more
+only if it never left the machine, which is safe whatever its method:
+
+```ocaml
+module Create (R : Openapi_runner.RUNNER) = struct
+  let once client op =
+    let client = R.with_ ~retry:Openapi_runner.Retry.none client in
+    R.Io.bind (R.run client op) (function
+      | Error (Openapi_runner.Not_sent _) -> R.run client op
+      | result -> R.Io.return result)
+end
+
+module Create_lwt = Create (Notes_lwt.Runner)
+```
 
 ## SDKs with a client of their own
 

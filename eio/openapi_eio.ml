@@ -229,6 +229,7 @@ module type S = sig
       ?retry:retry ->
       ?headers:(string * string) list ->
       ?follow_redirects:bool ->
+      ?base_url:string ->
       ?credentials:bool ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
@@ -393,6 +394,18 @@ module Make (A : R.API) = struct
       | v -> v
       | exception (Eio.Cancel.Cancelled _ as e) -> raise e
       | exception e -> h e
+
+    (* [finally] runs also when the fibre is cancelled: it does not wait.
+       Its own exception wins, as with the other runners. *)
+    let protect f ~finally =
+      match f () with
+      | v ->
+          finally ();
+          v
+      | exception e ->
+          let bt = Printexc.get_raw_backtrace () in
+          finally ();
+          Printexc.raise_with_backtrace e bt
   end
 
   module Runner = struct
@@ -402,6 +415,9 @@ module Make (A : R.API) = struct
 
     let run client op =
       try Ok (run client op) with R.Error e -> Stdlib.Error e
+
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
+      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
   end
 end
 

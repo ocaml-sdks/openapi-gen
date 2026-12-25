@@ -248,6 +248,7 @@ module Make_driver (C : Httpc.Client.S) : sig
         ?retry:retry ->
         ?headers:(string * string) list ->
         ?follow_redirects:bool ->
+        ?base_url:string ->
         ?credentials:bool ->
         ?on_response:(status:int -> headers:(string * string) list -> unit) ->
         ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
@@ -258,7 +259,9 @@ module Make_driver (C : Httpc.Client.S) : sig
         t ->
         t
       (** A copy of the client with other settings, which shares its
-          pacing, its cache and its credentials provider. *)
+          pacing, its cache and its credentials provider. [base_url]
+          replaces the client's, and its credentials go there too: give
+          a URL that the program chose, never one that a response gave. *)
     end
 
     (** {1 Running operations} *)

@@ -204,6 +204,68 @@ module Suite (C : Httpc.Client.S) = struct
     Printf.printf "  download pause timeout: %s\n%!" dl_pause_res;
     return ()
 
+  (* Code written once over Openapi_runner.RUNNER: a client derived with
+     another base URL, a single attempt to a closed port, and [Io.protect]
+     after a result and after a failure. *)
+  module Generic (G : Openapi_runner.RUNNER) = struct
+    let ( let* ) = G.Io.bind
+
+    let check ~base_url client =
+      let finally_runs = ref 0 in
+      let finally () = incr finally_runs in
+      let* moved =
+        G.Io.protect ~finally (fun () ->
+            G.run (G.with_ ~base_url client) (string_op "/ok"))
+      in
+      Printf.printf "  RUNNER.with_ ~base_url: %s\n%!"
+        (match moved with
+        | Ok s -> "ok:" ^ s
+        | Error e -> Format.asprintf "%a" R.pp_error e);
+      let* single =
+        G.run (G.with_ ~retry:R.Retry.none client) (string_op "/ok")
+      in
+      Printf.printf "  RUNNER.with_ ~retry:none, a closed port: %s\n%!"
+        (match single with
+        | Error (R.Not_sent _) -> "Not_sent"
+        | Error e -> Format.asprintf "%a" R.pp_error e
+        | Ok _ -> "ok?!");
+      let* failed =
+        G.Io.catch
+          (fun () -> G.Io.protect ~finally (fun () -> G.Io.fail Exit))
+          (function Exit -> G.Io.return "failed" | e -> G.Io.fail e)
+      in
+      Printf.printf "  Io.protect: %s, finally ran %d times\n%!" failed
+        !finally_runs;
+      G.Io.return ()
+  end
+
+  module Gen = Generic (Run.Runner)
+
+  (* [Gen.check] with a client whose base URL is a closed port, its
+     attempts counted. *)
+  let generic ~base_url http =
+    let attempts = ref 0 in
+    let log = function R.Log.Request _ -> incr attempts | _ -> () in
+    let closed =
+      let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+      let port =
+        match Unix.getsockname s with
+        | Unix.ADDR_INET (_, p) -> p
+        | _ -> assert false
+      in
+      Unix.close s;
+      Printf.sprintf "http://127.0.0.1:%d" port
+    in
+    let client =
+      Run.Client.make ~base_url:closed ~timeout:5.
+        ~retry:{ Run.default_retry with initial_delay = 0.01; max_delay = 0.05 }
+        ~log http (R.Token "tok-ok")
+    in
+    let* () = Gen.check ~base_url client in
+    Printf.printf "  attempts: %d\n%!" !attempts;
+    return ()
+
   (* A connection that does not open: [http] speaks HTTP/2 from the first
      byte, with a connect_timeout of 0.3 s, to a server that never answers.
      Past the connection's limit, the attempt's is not what ran out; past
@@ -400,6 +462,16 @@ let run_eio () =
   Eio_suite.run_suite ~label:"navette-eio"
     ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
     http;
+  Eio_suite.generic ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port) http;
+  (* [Io.protect]'s [finally] when the fibre is cancelled. *)
+  (let finished = ref false in
+   Eio.Fiber.first
+     (fun () ->
+       Eio_suite.Run.Runner.Io.protect
+         ~finally:(fun () -> finished := true)
+         (fun () -> Eio.Fiber.await_cancel ()))
+     (fun () -> Eio.Fiber.yield ());
+   Printf.printf "  Io.protect, cancelled: finally ran %b\n%!" !finished);
   Httpc_eio.close http;
   let silent, silent_url = silent_socket () in
   let http = Httpc_eio.create ~sw ~net ~clock ~config:silent_config () in
@@ -431,6 +503,20 @@ let run_lwt () =
          ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
          http
      in
+     let* () =
+       Lwt_suite.generic
+         ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+         http
+     in
+     (* [Io.protect]'s [finally] when the promise is cancelled. *)
+     let finished = ref false in
+     let p =
+       Lwt_suite.Run.Runner.Io.protect
+         ~finally:(fun () -> finished := true)
+         (fun () -> fst (Lwt.task ()))
+     in
+     Lwt.cancel p;
+     Printf.printf "  Io.protect, cancelled: finally ran %b\n%!" !finished;
      Httpc_lwt.close http;
      let silent, silent_url = silent_socket () in
      let http = Httpc_lwt.create ~config:silent_config () in
@@ -460,6 +546,11 @@ let run_async () =
       let http = Httpc_async.create () in
       let* () =
         Async_suite.run_suite ~label:"navette-async"
+          ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+          http
+      in
+      let* () =
+        Async_suite.generic
           ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
           http
       in

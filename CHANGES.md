@@ -45,6 +45,24 @@
   not send credentials unencrypted. An emulator or a fake API on another
   host needs `~allow_http:true`. The rule holds for every runner and
   backend, libcurl, cohttp and `fetch` included.
+- A new error, `Not_sent`, says that a request failed without leaving
+  the machine, so that the server cannot have acted on it: the
+  connection could not be opened, for example. httpc, the native
+  runners' default, tells these failures apart, which were `Transport`
+  errors; the libcurl, cohttp and `fetch` backends cannot, and still give
+  `Transport`. The runners retry such a request whatever its method, as
+  before; a program that makes a single attempt can now send it again
+  itself. Code that matches every case of `Openapi_runner.error` needs
+  one for it.
+- Code written once for every runner has more of the runner:
+  `Openapi_runner.IO` has `protect f ~finally`, httpc's, which runs
+  `finally`, a function that does not wait, after `f`, also when it
+  fails or is cancelled, and
+  `Openapi_runner.RUNNER` has `with_`, which copies a client with
+  another timeout, retry policy, headers, redirect setting or base URL.
+  A module of either type made outside openapi-gen, such as a test's
+  runner, must add them. The runners' `Client.with_` take `?base_url`
+  too.
 - openapi-navette, and so openapi-eio, report a redirect's response to
   `on_response` and in a `Response` event, as the other runners do.
 - An operation can say that its bodies hold secrets

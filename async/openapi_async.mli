@@ -520,6 +520,7 @@ module type S = sig
       ?retry:retry ->
       ?headers:(string * string) list ->
       ?follow_redirects:bool ->
+      ?base_url:string ->
       ?credentials:bool ->
       ?on_response:(status:int -> headers:(string * string) list -> unit) ->
       ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
@@ -532,8 +533,9 @@ module type S = sig
     (** [with_ c] is the client [c] with other settings for its calls, such
         as [run (Client.with_ ~timeout:600. c) op] for a long export. It
         shares the pacing, the cache and the credentials provider of [c],
-        and has its credentials, its base URL and its headers: its requests
-        wait for their turn among those of [c], and use the same tokens.
+        and has its credentials, its headers and, unless [base_url] is
+        given, its base URL: its requests wait for their turn among those
+        of [c], and use the same tokens.
         The settings not given are those of [c].
         - [timeout] is the timeout of each attempt, in seconds.
         - [retry] is the retry policy.
@@ -547,6 +549,10 @@ module type S = sig
           does, and [exchange] does not. A redirect that is not followed
           fails with {!Openapi_runner.constructor-Redirected}. [upload]
           never follows them.
+        - [base_url] is the base URL of its requests, in place of [c]'s,
+          such as another region or the upload host of the same API. The
+          credentials go there too: give a URL that the program chose,
+          never one that a response gave.
         - With [~credentials:false], requests send no credentials at all:
           neither the client's [auth] nor its provider's headers. That is
           for a URL that carries its own authorization, such as a signed URL

@@ -12,6 +12,7 @@ module Io = struct
   let map f x = f x
   let fail e = raise e
   let catch f h = try f () with e -> h e
+  let protect f ~finally = Fun.protect ~finally f
 end
 
 (* The answers to come, in order. *)
@@ -36,6 +37,8 @@ module Runner = struct
   module Io = Io
 
   type client = unit
+
+  let with_ ?timeout:_ ?retry:_ ?headers:_ ?follow_redirects:_ ?base_url:_ c = c
 
   let run () op =
     let base_url =

@@ -159,6 +159,7 @@ module Make_driver (C : Httpc.Client.S) = struct
         ?retry:retry ->
         ?headers:(string * string) list ->
         ?follow_redirects:bool ->
+        ?base_url:string ->
         ?credentials:bool ->
         ?on_response:(status:int -> headers:(string * string) list -> unit) ->
         ?on_retry:(attempt:int -> delay:float -> Openapi_runner.error -> unit) ->
@@ -252,7 +253,8 @@ module Make_driver (C : Httpc.Client.S) = struct
      Except a connection that did not open within the client's
      [connect_timeout], which fails its requests with [`Timeout `Connect]
      too: that one is the attempt's only if the attempt's time, from
-     [started], ran out. *)
+     [started], ran out. A request that httpc did not send, and that may
+     be sent again, gives [Not_sent], whose message need not say so. *)
   let error_of ?timeout ?started (e : Httpc.Client.error) =
     let attempt_ran_out t =
       match (e.reason, started) with
@@ -260,8 +262,14 @@ module Make_driver (C : Httpc.Client.S) = struct
       | `Timeout `Connect, Some s -> C.Io.now () -. s >= t -. 0.01
       | _ -> true
     in
+    let unsent = Httpc.Client.is_retryable_unsent e in
     match (e.reason, timeout) with
-    | `Timeout _, Some t when attempt_ran_out t -> R.Retry.timed_out t
+    | `Timeout _, Some t when attempt_ran_out t -> (
+        match R.Retry.timed_out t with
+        | R.Transport m when unsent -> R.Not_sent m
+        | error -> error)
+    | _ when unsent ->
+        R.Not_sent (Httpc.Client.error_to_string { e with sent = true })
     | _ -> R.Transport (Httpc.Client.error_to_string e)
 
   let http_failure ?timeout ?started (e : Httpc.Client.error) =
@@ -462,8 +470,8 @@ module Make_driver (C : Httpc.Client.S) = struct
 
       let headers c = c.headers
 
-      let with_ ?timeout ?retry ?headers ?follow_redirects ?credentials
-          ?on_response ?on_retry ?verdict c =
+      let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+          ?credentials ?on_response ?on_retry ?verdict c =
         {
           c with
           config =
@@ -471,6 +479,10 @@ module Make_driver (C : Httpc.Client.S) = struct
               c.config with
               timeout = Option.value timeout ~default:c.config.timeout;
               retry = Option.value retry ~default:c.config.retry;
+              base_url =
+                (match base_url with
+                | Some _ -> base_url
+                | None -> c.config.base_url);
             };
           call =
             R.Call.derive ?headers ?follow_redirects ?credentials ?on_response
@@ -984,6 +996,9 @@ module Make_driver (C : Httpc.Client.S) = struct
         C.Io.catch
           (fun () -> C.Io.map Result.ok (run c op))
           (function Error e -> return (Stdlib.Error e) | e -> fail e)
+
+      let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
+        Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
     end
   end
 
