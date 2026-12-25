@@ -747,8 +747,8 @@ module Poll : sig
       whose request failed with [e]: {!constructor-Poll_timeout} if no
       response came ({!constructor-Transport} or {!constructor-Not_sent},
       such as the timeout that {!timeout} cut to the time left) and the
-      deadline has passed, [e] otherwise. A response that came, such as a 404, stays an error of
-      its own. *)
+      deadline has passed, [e] otherwise. A response that came, such as a
+      404, stays an error of its own. *)
 
   (** The runners' [poll], once for any monad: the runners' [poll] is
       this loop, and so can be an SDK's that sends its requests itself.
@@ -1367,7 +1367,8 @@ module type IO = sig
       that was interrupted. [finally] does not wait, so that it can run at
       any of those moments, even in a cancelled fibre: it releases what
       [f] holds, such as a lock, or aborts a download or a stream. It has
-      [f ()]'s result, or [finally]'s exception if [finally] raises. It is
+      [f ()]'s result, or [finally]'s exception if [finally] raises, which
+      replaces even a cancellation: a [finally] should not raise. It is
       httpc's [protect] ([Httpc.Client.S]), which openapi-navette uses as
       it is. *)
 end
@@ -1548,9 +1549,10 @@ module type RUNNER = sig
       runner: the timeout of each attempt, in seconds, the retry policy
       ({!Openapi_runner.Retry.none} for a single attempt), headers that
       replace those of the same names, whether to follow redirects, and
-      the base URL of the requests. The copy shares the pacing, the cache and the credentials
-      of [client], whose credentials go to the new base URL too: give a
-      URL that the program chose, never one that a response gave. *)
+      the base URL of the requests. The copy shares the pacing, the cache
+      and the credentials of [client], whose credentials go to the new
+      base URL too: give a URL that the program chose, never one that a
+      response gave. *)
 end
 
 (** {1 APIs}
