@@ -22,7 +22,6 @@ jobs:
           - openapi-gen
           - openapi-lwt
           - openapi-lwt-curl
-          - openapi-lwt-cohttp
           - openapi-lwt-js
           - openapi-eio
           - openapi-oauth2

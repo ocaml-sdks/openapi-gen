@@ -1,6 +1,6 @@
 ; One Lwt API for the generated bindings, natively and in JavaScript.
 ; Virtual library: httpc (navette/, openapi-lwt.navette-backend) unless the
-; program links another backend: openapi-lwt-curl, openapi-lwt-cohttp, or
+; program links another backend: openapi-lwt-curl (libcurl), or
 ; openapi-lwt-js (fetch, for js_of_ocaml / wasm_of_ocaml).
 (library
  (name openapi_lwt)

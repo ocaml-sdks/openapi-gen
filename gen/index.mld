@@ -29,8 +29,7 @@ v}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-runtime/index.html}openapi-runtime}: what generated code
    uses, and what the runners share.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt/index.html}openapi-lwt}, with a backend:
-   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-curl/index.html}openapi-lwt-curl},
-   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-cohttp/index.html}openapi-lwt-cohttp} or
+   {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-curl/index.html}openapi-lwt-curl} or
    {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-js/index.html}openapi-lwt-js}: the runner for Lwt.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-eio/index.html}openapi-eio}: the runner for Eio.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-async/index.html}openapi-async}: the runner for Async.}

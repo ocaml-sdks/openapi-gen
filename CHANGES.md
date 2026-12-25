@@ -6,11 +6,14 @@
   proxies of the environment, with TLS from ocaml-tls.
   - `openapi-lwt` and `openapi-async` have a default backend, httpc's,
     which a program that links no other one gets: a native program needs
-    only `openapi-lwt` or `openapi-async`. The libcurl, cohttp and `fetch`
+    only `openapi-lwt` or `openapi-async`. The libcurl and `fetch`
     backends are still there, to link instead. `Openapi_lwt_navette`
     (library `openapi-lwt.navette`) and `Openapi_async_navette` (library
     `openapi-async.navette`) give the client to use, made by the program,
     in place of the one made at the first request with httpc's defaults.
+  - `openapi-lwt-cohttp` is gone: httpc, the default, does what it did,
+    and keeps connections where it opened one for each request. A
+    program that linked it links nothing instead, or `openapi-lwt-curl`.
   - `openapi-eio` is openapi-navette's runner with httpc's Eio driver,
     under its own API, in place of cohttp's HTTP/1.1 codec and a
     connection per request. Its `make` takes a switch, which owns the
@@ -44,7 +47,7 @@
   before it is sent, so that a base URL written `http://` by mistake does
   not send credentials unencrypted. An emulator or a fake API on another
   host needs `~allow_http:true`. The rule holds for every runner and
-  backend, libcurl, cohttp and `fetch` included.
+  backend, libcurl and `fetch` included.
 - A new error, `Not_sent`, says that a request failed without leaving
   the machine, so that the server cannot have acted on it: the
   connection could not be opened, or the attempt's timeout ran out
@@ -56,7 +59,7 @@
   timer half a second later as a backstop), as openapi-navette does. A
   streamed upload, which the runners time while it progresses, gives
   `Not_sent` too when it cannot get a connection within the timeout
-  (httpc's `start_timeout`). The libcurl, cohttp and `fetch` backends
+  (httpc's `start_timeout`). The libcurl and `fetch` backends
   cannot tell, and still give `Transport`. The runners retry such a request whatever its method, as
   before; a program that makes a single attempt can now send it again
   itself. Code that matches every case of `Openapi_runner.error` needs

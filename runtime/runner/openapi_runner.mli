@@ -87,7 +87,7 @@ type error =
           request, or the attempt's timeout ran out before the request
           could go out, for example. A runner gives it only when its HTTP
           client can tell: httpc, the native runners' default, can for
-          such failures; the libcurl, cohttp and [fetch] backends cannot,
+          such failures; the libcurl and [fetch] backends cannot,
           and give [Transport]. The runners retry it as {!Retry.not_sent}
           says; a program that makes a single attempt can send the
           request again itself. *)

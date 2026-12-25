@@ -10,7 +10,6 @@
       and, for the operations whose result it decodes ([run],
       [fold_pages], [all], [items]), asks for compressed responses, which
       it decodes;
-    - [openapi-lwt-cohttp] uses cohttp, without compression;
     - [openapi-lwt-js] uses fetch, for programs compiled with js_of_ocaml
       or wasm_of_ocaml, in a browser, in Node.js or in a Cloudflare Worker.
       fetch asks for compressed responses, and decodes them, downloads
@@ -41,7 +40,7 @@ type download = {
   status : int;
   headers : (string * string) list;
       (** The response headers. The case of their names depends on the
-          backend: compare them in any case. With libcurl or cohttp, the
+          backend: compare them in any case. With libcurl, the
           body is the bytes as sent, still encoded if the server sent a
           [Content-Encoding]. fetch decodes it, while [Content-Length]
           stays its encoded size: do not compare them. *)
@@ -188,7 +187,7 @@ module type CALLS = sig
       To stop early, such as when a reader no longer wants the rest of an
       answer, raise from [on_item]: the body is closed, and [stream_with]
       fails with that exception. Cancelling the promise closes it too,
-      also while [on_item] waits, with libcurl and cohttp.
+      also while [on_item] waits, with libcurl.
 
       The client's [timeout] bounds each wait for the body: the stream may last as
       long as it keeps moving, and the time [on_item] takes does not

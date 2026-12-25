@@ -1,6 +1,6 @@
 (* Retries, Retry-After, timeouts and streamed bodies with Openapi_lwt,
-   against a local fault-injection server (base_url): natively (curl,
-   cohttp) and with fetch (node). [now] gives the time in seconds. *)
+   against a local fault-injection server (base_url): natively (httpc,
+   curl) and with fetch (node). [now] gives the time in seconds. *)
 
 let ( let* ) = Lwt.bind
 

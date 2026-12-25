@@ -123,9 +123,8 @@ Anthropic are built that way.
 |---|---|
 | `openapi-gen` | The `openapi-gen` command, and the generator as a library, `Openapi_gen`, for other front ends |
 | `openapi-runtime` | `Openapi_runtime`, which generated code uses: operations, codecs, pages, server-sent events. `Openapi_runner` (library `openapi-runtime.runner`), which the runners share: errors, credentials, retries, logs, settings |
-| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. It is a dune virtual library whose backend, by default, is httpc: one pool of connections for the program, over HTTP/1.1 or HTTP/2. A program may link one of the three backends below instead |
+| `openapi-lwt` | `Openapi_lwt`, the runner for Lwt. It is a dune virtual library whose backend, by default, is httpc: one pool of connections for the program, over HTTP/1.1 or HTTP/2. A program may link one of the two backends below instead |
 | `openapi-lwt-curl` | Native backend of `openapi-lwt`, with libcurl. It reuses connections and speaks HTTP/2 |
-| `openapi-lwt-cohttp` | Native backend of `openapi-lwt`, with cohttp. With OpenSSL 4, it needs ssl 0.8.1 or later |
 | `openapi-lwt-js` | Backend of `openapi-lwt` with `fetch`, for js_of_ocaml and wasm_of_ocaml 6.4.0 or later |
 | `openapi-eio` | `Openapi_eio`, the runner for Eio, for native programs, with httpc |
 | `openapi-async` | `Openapi_async`, the runner for Async. It is a dune virtual library whose backend, by default, is httpc |
@@ -152,8 +151,7 @@ client asks for the traces. See [Logs](doc/runners.md#logs).
 - `runtime/`: `Openapi_runtime`, and `Openapi_runner` in
   `runtime/runner/`.
 - `lwt/`, `eio/` and `async/`: the runners. The backends of the Lwt
-  runner are in `lwt/navette/` (the default), `lwt/curl/`, `lwt/cohttp/`
-  and `lwt/js/`, those of the Async runner in `async/navette/` (the
+  runner are in `lwt/navette/` (the default), `lwt/curl/` and `lwt/js/`, those of the Async runner in `async/navette/` (the
   default) and `async/curl/`.
 - `navette/`: the runner over httpc, for any runtime, on which the Eio
   runner is built.

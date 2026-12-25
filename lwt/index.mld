@@ -21,7 +21,6 @@ other library. A program may link another backend instead:
 
 {ul
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-curl/index.html}openapi-lwt-curl}: libcurl, natively.}
-{- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-cohttp/index.html}openapi-lwt-cohttp}: cohttp, natively.}
 {- {{:https://ocaml-sdks.github.io/openapi-gen/openapi-lwt-js/index.html}openapi-lwt-js}: fetch, with
    js_of_ocaml or wasm_of_ocaml.}}
 

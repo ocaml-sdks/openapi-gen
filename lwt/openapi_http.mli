@@ -1,6 +1,6 @@
 (** The HTTP backend of {!Openapi_lwt}. This virtual module has several
     implementations: httpc's, the default ([openapi-lwt.navette-backend]),
-    [openapi-lwt-curl], [openapi-lwt-cohttp] and [openapi-lwt-js]. A
+    [openapi-lwt-curl] and [openapi-lwt-js]. A
     program that links none of them gets httpc's. *)
 
 type response = {
@@ -43,8 +43,8 @@ val send :
     With [decode] ([false] by default), the libcurl backend asks for a
     compressed response and hands over its body decoded, while the headers
     still describe it encoded ([Content-Encoding], [Content-Length]).
-    Otherwise the body is the bytes as sent. cohttp never asks for
-    compression; fetch always does, and decodes. [send_stream] does not
+    Otherwise the body is the bytes as sent. fetch always asks for
+    compression, and decodes. [send_stream] does not
     decode.
 
     [timeout] is the attempt's time limit, in seconds, up to the end of

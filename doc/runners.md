@@ -9,8 +9,7 @@ library:
   sends the requests, is chosen when the program is linked. By default,
   it is httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)),
   natively. A program can link another one instead: `openapi-lwt-curl`
-  uses libcurl, `openapi-lwt-cohttp` uses cohttp, and `openapi-lwt-js`
-  uses `fetch`, for programs compiled with js_of_ocaml or
+  uses libcurl, and `openapi-lwt-js` uses `fetch`, for programs compiled with js_of_ocaml or
   wasm_of_ocaml.
 - `Openapi_eio`, package `openapi-eio`, for Eio, with httpc.
 - `Openapi_async`, package `openapi-async`, for Async, with httpc by
@@ -242,7 +241,7 @@ Failures raise `Openapi_runner.Error`, also available as
   the attempt's timeout ran out before it could. The server cannot have
   acted on it, so it is safe to send again, whatever its method. httpc,
   the native runners' default, can tell this case apart, on every
-  runner; with the libcurl, cohttp and `fetch` backends, every failure
+  runner; with the libcurl and `fetch` backends, every failure
   without a response is a `Transport` error.
 
 `Openapi_runner.pp_error` prints them. This function deletes a note, and
@@ -524,7 +523,6 @@ How connections are reused depends on the backend:
   share a pool of connections within a program, and send concurrent
   requests to the same host over one HTTP/2 connection. A request that must not be
   sent twice, and a streamed upload, get a connection of their own.
-- The cohttp backend opens a connection for each request.
 - `fetch` manages its own connections. In a browser, it hides redirects,
   which then fail.
 

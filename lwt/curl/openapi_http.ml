@@ -1,13 +1,7 @@
 (* libcurl (through ocurl): the transfers of the whole program share one
    multi handle, driven by a worker thread (Openapi_curl), so they reuse
    connections and multiplex HTTP/2 ones. libcurl verifies the certificate
-   chain and the host name by default; only HTTP and HTTPS are allowed.
-
-   An alternative is openapi-lwt-cohttp (cohttp-lwt-unix). With
-   OpenSSL 4 it needs ssl >= 0.8.1: ssl 0.8.0 asks OpenSSL for SSLv3 as the
-   minimum protocol of [SSLv23] contexts, which OpenSSL 4 rejects, so
-   conduit fails at startup with [Invalid_argument "Failed to set protocol
-   version"] (savonet/ocaml-ssl#188, fixed by #189). *)
+   chain and the host name by default; only HTTP and HTTPS are allowed. *)
 
 exception Not_sent of string
 

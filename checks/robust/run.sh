@@ -1,7 +1,7 @@
 #!/bin/sh
 # run.sh [PORT] VARIANT...: run the robustness checks against
 # fault_server.py (on PORT and PORT+1), after `dune build` of the variants
-# (native, native_default, native_cohttp, native_eio, native_async,
+# (native, native_default, native_eio, native_async,
 # native_async_default, native_navette: .exe;
 # node: node.bc.js, run with node). Prints each output, and fails unless
 # every variant has the outcome (ok or error) of

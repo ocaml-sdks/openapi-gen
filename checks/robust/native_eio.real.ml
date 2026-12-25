@@ -109,7 +109,7 @@ let slow_source =
       :> Eio.Flow.source_ty Eio.Resource.t)
 
 (* Every message logged at any level, to check that none carries the
-   token or a response body (cohttp-eio's IO logged both at debug level). *)
+   token or a response body. *)
 let logged = ref []
 
 let () =

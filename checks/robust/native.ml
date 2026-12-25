@@ -1,5 +1,5 @@
 (* Every message logged at any level, to check that none carries the token
-   or a response body (cohttp-lwt-unix's IO logs both at debug level). *)
+   or a response body. *)
 let logged = ref []
 
 let () =

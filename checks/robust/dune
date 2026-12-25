@@ -1,8 +1,8 @@
 ; Retries, Retry-After, timeouts and streamed bodies of the runners against
 ; a local fault-injection server (fault_server.py): openapi-lwt with httpc
-; (its default), curl, cohttp and fetch (node), openapi-eio, openapi-async
-; with httpc (its default) and curl, and openapi-navette. Each prints one line per case; the outcomes must be the same
-; for all.
+; (its default), curl and fetch (node), openapi-eio, openapi-async with
+; httpc (its default) and curl, and openapi-navette. Each prints one line
+; per case; the outcomes must be the same for all.
 (library
  (name robust_check_headers)
  (modules check_headers)
@@ -20,8 +20,6 @@
  (modules native)
  (libraries robust_check openapi-lwt-curl lwt.unix unix logs))
 
-(rule (copy native.ml native_cohttp.ml))
-
 ; openapi-lwt with no backend linked: its default, httpc.
 (rule (copy native.ml native_default.ml))
 
@@ -29,11 +27,6 @@
  (name native_default)
  (modules native_default)
  (libraries robust_check lwt.unix unix logs))
-
-(executable
- (name native_cohttp)
- (modules native_cohttp)
- (libraries robust_check openapi-lwt-cohttp lwt.unix unix logs))
 
 (executable
  (name node)
