@@ -229,12 +229,8 @@ let read_body_prefix t ~idle ~max =
   loop ()
 
 (* The whole response, or the error and its verdict. *)
-let send ?upload ?decode ~idempotent ~timeout r =
-  let t =
-    start ?upload ?decode ~idempotent
-      ?timeout:(if upload = None then Some (`Total timeout) else None)
-      r
-  in
+let send ?decode ~idempotent ~timeout r =
+  let t = start ?decode ~idempotent ~timeout:(`Total timeout) r in
   with_timeout t timeout
     (let* h = Ivar.read t.head in
      match h with
