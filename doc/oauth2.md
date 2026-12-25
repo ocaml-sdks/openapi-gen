@@ -291,6 +291,31 @@ own headers with those of the request that was refused, so that other
 headers, such as a project to bill, may differ from one client to
 another.
 
+`Oauth.Cache` comes with the runner given to `Openapi_oauth2.Make`, but
+does not use it. Code that wants the cache alone, such as an SDK's
+authentication layer written once for every runner, makes it from the
+runner's promises and lock:
+
+```ocaml
+module Token_cache =
+  Openapi_oauth2.Cache (Openapi_lwt.Runner.Io) (Openapi_lwt.Lock)
+```
+
+The cache's clock and times are `Ptime.t`. A program that counts seconds
+since the epoch, as `Unix.gettimeofday` does, converts them with
+`Openapi_oauth2.time_of_seconds`, both the clock and the tokens'
+`expires_at`:
+
+```ocaml
+let my_clock () = Unix.gettimeofday ()
+
+let seconds_cache =
+  Token_cache.make
+    ~now:(fun () -> Openapi_oauth2.time_of_seconds (my_clock ()))
+    ~expired:"the token has already expired"
+    (fun _ -> metadata_token ())
+```
+
 ## OAuth in JavaScript
 
 `openapi-oauth2` works in programs compiled with js_of_ocaml or

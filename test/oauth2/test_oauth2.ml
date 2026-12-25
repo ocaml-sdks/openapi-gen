@@ -1021,6 +1021,49 @@ let () =
   try_creds "a provider's ?error" (fun () ->
       own ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
 
+  section "The cache alone, without a runner, with a clock in seconds:";
+  let module C = O.Cache (Io) (Lock) in
+  let seconds = ref 1_800_000_000. and renewals = ref 0 in
+  let alone =
+    C.make
+      ~now:(fun () -> O.time_of_seconds !seconds)
+      ~expired:"already expired"
+      (fun _ ->
+        incr renewals;
+        Ok
+          (tok
+             (Printf.sprintf "ya29.S%d" !renewals)
+             (Some (O.time_of_seconds (!seconds +. 3600.)))))
+  in
+  let show_alone what =
+    match C.token alone with
+    | Ok (t : O.token) ->
+        Printf.printf "  %s: %s, renewals: %d\n" what t.access_token !renewals
+    | Error e -> Printf.printf "  %s: error %s\n" what e
+  in
+  show_alone "the first token";
+  seconds := !seconds +. 3000.;
+  show_alone "50 minutes later";
+  seconds := !seconds +. 400.;
+  show_alone "within the margin";
+  List.iter
+    (fun (what, s) ->
+      let t = O.time_of_seconds s in
+      Printf.printf "  time_of_seconds %s: %s\n" what
+        (if Ptime.equal t Ptime.min then "the earliest"
+         else if Ptime.equal t Ptime.max then "the latest"
+         else Printf.sprintf "%.3f" (Ptime.to_float_s t)))
+    [
+      ("1.8e9", 1.8e9);
+      ("0.25", 0.25);
+      ("-1", -1.);
+      ("1e12", 1e12);
+      ("-1e12", -1e12);
+      ("infinity", infinity);
+      ("neg_infinity", neg_infinity);
+      ("nan", nan);
+    ];
+
   section "Revocation (RFC 7009):";
   let google_r =
     O.client ~client_secret:"GSECRET"

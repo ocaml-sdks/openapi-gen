@@ -67,10 +67,12 @@ let endpoint what url =
 (* The system's time. Not ptime.clock, which has no implementation for
    wasm_of_ocaml: js_of_ocaml and wasm_of_ocaml both implement
    Unix.gettimeofday. *)
-let system_now () =
-  match Ptime.of_float_s (Unix.gettimeofday ()) with
+let time_of_seconds s =
+  match Ptime.of_float_s s with
   | Some t -> t
-  | None -> Ptime.epoch
+  | None -> if s < 0. then Ptime.min else Ptime.max
+
+let system_now () = time_of_seconds (Unix.gettimeofday ())
 
 let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
     ?revocation_endpoint ?(now = system_now) ~token_endpoint client_id =
@@ -906,16 +908,18 @@ let request ?(client_auth = true) ?(idempotent = false) client endpoint fields =
 
 (* Requests *)
 
-module type RUNNER = sig
-  module Io : sig
-    type 'a t
+module type IO = sig
+  type 'a t
 
-    val return : 'a -> 'a t
-    val bind : 'a t -> ('a -> 'b t) -> 'b t
-    val map : ('a -> 'b) -> 'a t -> 'b t
-    val fail : exn -> 'a t
-    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
-  end
+  val return : 'a -> 'a t
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val map : ('a -> 'b) -> 'a t -> 'b t
+  val fail : exn -> 'a t
+  val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+end
+
+module type RUNNER = sig
+  module Io : IO
 
   type client
 
@@ -930,6 +934,236 @@ module type LOCK = sig
   val create : unit -> t
   val with_lock : t -> (unit -> 'a io) -> 'a io
   val protect : (unit -> 'a io) -> 'a io
+end
+
+module type CACHE = sig
+  type 'a io
+
+  type credentials =
+    ?rejected:(string * string) list -> unit -> (string * string) list io
+
+  type 'e t
+
+  val make :
+    ?margin:float ->
+    ?cooldown:float ->
+    ?now:(unit -> Ptime.t) ->
+    ?on_renewal:(token -> unit io) ->
+    ?token:token ->
+    expired:'e ->
+    (token option -> (token, 'e) result io) ->
+    'e t
+
+  val static : token -> 'e t
+  val token : 'e t -> (token, 'e) result io
+  val current : 'e t -> token option
+  val invalidate : 'e t -> token -> unit
+
+  val credentials :
+    ?headers:(token -> (string * string) list) ->
+    error:('e -> exn) ->
+    'e t ->
+    credentials
+end
+
+module Cache (Io : IO) (L : LOCK with type 'a io := 'a Io.t) = struct
+  let ( let* ) = Io.bind
+
+  type credentials =
+    ?rejected:(string * string) list -> unit -> (string * string) list Io.t
+
+  (* One renewal at a time: the requests that wait find the token that the
+     first one got, as [f] checks again. A failure leaves the lock as a
+     result, and is raised once it is released: Eio's mutexes and Async's
+     sequencers stop working when an exception crosses them. *)
+  let one_at_a_time lock f =
+    let* r =
+      L.with_lock lock (fun () ->
+          Io.catch
+            (fun () -> Io.map (fun h -> Ok h) (f ()))
+            (fun e -> Io.return (Error e)))
+    in
+    match r with Ok h -> Io.return h | Error e -> Io.fail e
+
+  (* Whether the headers [mine] are among [sent], names in any case. *)
+  let among mine sent =
+    let norm (k, v) = (String.lowercase_ascii k, v) in
+    let sent = List.map norm sent in
+    mine <> [] && List.for_all (fun h -> List.mem (norm h) sent) mine
+
+  type 'e failure = Failed of 'e | Raised of exn
+
+  type 'e t = {
+    now : unit -> Ptime.t;
+    margin : float;
+    cooldown : float;
+    renew : ('e * (token option -> (token, 'e) result Io.t)) option;
+        (** The error of a new token that has already expired, and the
+            renewal; none for a token that is never renewed. *)
+    on_renewal : (token -> unit Io.t) option;
+    lock : L.t;
+    mutable current : token option;
+    mutable invalid : bool;  (** The server refused [current]. *)
+    mutable until : Ptime.t option;
+        (** The end of a cooldown, when a token that is still valid is
+            sent without trying to renew it. *)
+    mutable renewals : int;  (** The renewals that ended. *)
+    mutable failure : 'e failure option;
+        (** The last renewal's, if it failed with no token to send. *)
+  }
+
+  let make ?(margin = 300.) ?(cooldown = 30.) ?(now = system_now) ?on_renewal
+      ?token ~expired renew =
+    {
+      now;
+      margin;
+      cooldown;
+      renew = Some (expired, renew);
+      on_renewal;
+      lock = L.create ();
+      current = token;
+      invalid = false;
+      until = None;
+      renewals = 0;
+      failure = None;
+    }
+
+  let static token =
+    {
+      now = system_now;
+      margin = 0.;
+      cooldown = 0.;
+      renew = None;
+      on_renewal = None;
+      lock = L.create ();
+      current = Some token;
+      invalid = false;
+      until = None;
+      renewals = 0;
+      failure = None;
+    }
+
+  let current c = c.current
+
+  let invalidate c (t : token) =
+    match c.current with
+    | Some cur when cur.access_token = t.access_token -> c.invalid <- true
+    | _ -> ()
+
+  (* Whether [t] has more than [margin] seconds left. *)
+  let lasts c ~margin (t : token) =
+    match t.expires_at with
+    | Some e -> Ptime.Span.to_float_s (Ptime.diff e (c.now ())) > margin
+    | None -> true
+
+  let cooling c =
+    match c.until with
+    | Some u -> Ptime.is_later u ~than:(c.now ())
+    | None -> false
+
+  let cool_down c =
+    c.until <- Some (add_seconds (c.now ()) (Float.max 0. c.cooldown))
+
+  (* The current token, if it can be sent without a renewal. *)
+  let ready c =
+    match c.current with
+    | Some t when (not c.invalid) && lasts c ~margin:c.margin t -> Some t
+    | Some t when (not c.invalid) && cooling c && lasts c ~margin:0. t -> Some t
+    | _ -> None
+
+  let save c t = match c.on_renewal with None -> Io.return () | Some f -> f t
+
+  (* A renewal that failed: the current token while it is valid, and the
+     server did not refuse it, for [cooldown] seconds; or else the
+     failure, for this request and those that waited for the renewal. *)
+  let failed c f =
+    match c.current with
+    | Some t when (not c.invalid) && lasts c ~margin:0. t ->
+        cool_down c;
+        Io.return (Ok t)
+    | _ -> (
+        c.failure <- Some f;
+        match f with Failed e -> Io.return (Error e) | Raised x -> Io.fail x)
+
+  let renew_now c (expired, renew) =
+    let* r =
+      Io.catch
+        (fun () -> Io.map (fun r -> Ok r) (renew c.current))
+        (fun x -> Io.return (Error x))
+    in
+    c.renewals <- c.renewals + 1;
+    c.failure <- None;
+    match r with
+    | Ok (Ok n) when lasts c ~margin:0. n ->
+        c.current <- Some n;
+        c.invalid <- false;
+        if lasts c ~margin:c.margin n then c.until <- None else cool_down c;
+        let* () = save c n in
+        Io.return (Ok n)
+    | Ok (Ok n) ->
+        (* A token that has already expired, by the cache's clock, as a
+           grant of the program's may give: a failure, which leaves the
+           current token in place. A new refresh token, which may have
+           replaced the old one, is kept, and saved. *)
+        let* () =
+          match (c.current, n.refresh_token) with
+          | Some t, Some _ when n.refresh_token <> t.refresh_token ->
+              let t =
+                {
+                  t with
+                  refresh_token = n.refresh_token;
+                  refresh_token_expires_at = n.refresh_token_expires_at;
+                }
+              in
+              c.current <- Some t;
+              save c t
+          | _ -> Io.return ()
+        in
+        failed c (Failed expired)
+    | Ok (Error e) -> failed c (Failed e)
+    | Error x -> failed c (Raised x)
+
+  let token c =
+    match (ready c, c.renew, c.current) with
+    | Some t, _, _ -> Io.return (Ok t)
+    | None, None, Some t -> Io.return (Ok t)
+    | None, None, None -> assert false
+    | None, Some renew, _ ->
+        let seen = c.renewals in
+        one_at_a_time c.lock (fun () ->
+            match (ready c, c.failure) with
+            | Some t, _ -> Io.return (Ok t)
+            | None, Some (Failed e) when c.renewals > seen ->
+                (* A renewal failed while this request waited. *)
+                Io.return (Error e)
+            | None, Some (Raised x) when c.renewals > seen -> Io.fail x
+            | None, _ ->
+                (* The renewal, and the saving of its token, go on if the
+                   request that started it is cancelled: the server may
+                   have replaced the refresh token already. *)
+                L.protect (fun () -> renew_now c renew))
+
+  let credentials ?(headers = headers) ~error c : credentials =
+   fun ?rejected () ->
+    (* The token whose headers the server refused, if it is the current
+       one: it is renewed, once for all the requests refused with it. *)
+    let refused =
+      match (rejected, c.current) with
+      | Some sent, Some t when among (headers t) sent ->
+          invalidate c t;
+          true
+      | _ -> false
+    in
+    match (c.renew, rejected) with
+    | None, Some sent when refused ->
+        (* Nothing to renew it with: the rejected headers as they were,
+           and the request fails with its 401. *)
+        Io.return sent
+    | _ -> (
+        let* r = token c in
+        match r with
+        | Ok t -> Io.return (headers t)
+        | Error e -> Io.fail (error e))
 end
 
 (* Make's result, documented in the interface. *)
@@ -976,30 +1210,8 @@ module type S = sig
   type credentials =
     ?rejected:(string * string) list -> unit -> (string * string) list io
 
-  module Cache : sig
-    type 'e t
-
-    val make :
-      ?margin:float ->
-      ?cooldown:float ->
-      ?now:(unit -> Ptime.t) ->
-      ?on_renewal:(token -> unit io) ->
-      ?token:token ->
-      expired:'e ->
-      (token option -> (token, 'e) result io) ->
-      'e t
-
-    val static : token -> 'e t
-    val token : 'e t -> (token, 'e) result io
-    val current : 'e t -> token option
-    val invalidate : 'e t -> token -> unit
-
-    val credentials :
-      ?headers:(token -> (string * string) list) ->
-      error:('e -> exn) ->
-      'e t ->
-      credentials
-  end
+  module Cache :
+    CACHE with type 'a io := 'a io and type credentials := credentials
 
   val credentials :
     ?margin:float ->
@@ -1231,204 +1443,7 @@ module Make (R : RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
   type credentials =
     ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
-  (* One renewal at a time: the requests that wait find the token that the
-     first one got, as [f] checks again. A failure leaves the lock as a
-     result, and is raised once it is released: Eio's mutexes and Async's
-     sequencers stop working when an exception crosses them. *)
-  let one_at_a_time lock f =
-    let* r =
-      L.with_lock lock (fun () ->
-          R.Io.catch
-            (fun () -> R.Io.map (fun h -> Ok h) (f ()))
-            (fun e -> R.Io.return (Error e)))
-    in
-    match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
-
-  (* Whether the headers [mine] are among [sent], names in any case. *)
-  let among mine sent =
-    let norm (k, v) = (String.lowercase_ascii k, v) in
-    let sent = List.map norm sent in
-    mine <> [] && List.for_all (fun h -> List.mem (norm h) sent) mine
-
-  module Cache = struct
-    type 'e failure = Failed of 'e | Raised of exn
-
-    type 'e t = {
-      now : unit -> Ptime.t;
-      margin : float;
-      cooldown : float;
-      renew : ('e * (token option -> (token, 'e) result R.Io.t)) option;
-          (** The error of a new token that has already expired, and the
-              renewal; none for a token that is never renewed. *)
-      on_renewal : (token -> unit R.Io.t) option;
-      lock : L.t;
-      mutable current : token option;
-      mutable invalid : bool;  (** The server refused [current]. *)
-      mutable until : Ptime.t option;
-          (** The end of a cooldown, when a token that is still valid is
-              sent without trying to renew it. *)
-      mutable renewals : int;  (** The renewals that ended. *)
-      mutable failure : 'e failure option;
-          (** The last renewal's, if it failed with no token to send. *)
-    }
-
-    let make ?(margin = 300.) ?(cooldown = 30.) ?(now = system_now) ?on_renewal
-        ?token ~expired renew =
-      {
-        now;
-        margin;
-        cooldown;
-        renew = Some (expired, renew);
-        on_renewal;
-        lock = L.create ();
-        current = token;
-        invalid = false;
-        until = None;
-        renewals = 0;
-        failure = None;
-      }
-
-    let static token =
-      {
-        now = system_now;
-        margin = 0.;
-        cooldown = 0.;
-        renew = None;
-        on_renewal = None;
-        lock = L.create ();
-        current = Some token;
-        invalid = false;
-        until = None;
-        renewals = 0;
-        failure = None;
-      }
-
-    let current c = c.current
-
-    let invalidate c (t : token) =
-      match c.current with
-      | Some cur when cur.access_token = t.access_token -> c.invalid <- true
-      | _ -> ()
-
-    (* Whether [t] has more than [margin] seconds left. *)
-    let lasts c ~margin (t : token) =
-      match t.expires_at with
-      | Some e -> Ptime.Span.to_float_s (Ptime.diff e (c.now ())) > margin
-      | None -> true
-
-    let cooling c =
-      match c.until with
-      | Some u -> Ptime.is_later u ~than:(c.now ())
-      | None -> false
-
-    let cool_down c =
-      c.until <- Some (add_seconds (c.now ()) (Float.max 0. c.cooldown))
-
-    (* The current token, if it can be sent without a renewal. *)
-    let ready c =
-      match c.current with
-      | Some t when (not c.invalid) && lasts c ~margin:c.margin t -> Some t
-      | Some t when (not c.invalid) && cooling c && lasts c ~margin:0. t ->
-          Some t
-      | _ -> None
-
-    let save c t =
-      match c.on_renewal with None -> R.Io.return () | Some f -> f t
-
-    (* A renewal that failed: the current token while it is valid, and the
-       server did not refuse it, for [cooldown] seconds; or else the
-       failure, for this request and those that waited for the renewal. *)
-    let failed c f =
-      match c.current with
-      | Some t when (not c.invalid) && lasts c ~margin:0. t ->
-          cool_down c;
-          R.Io.return (Ok t)
-      | _ -> (
-          c.failure <- Some f;
-          match f with
-          | Failed e -> R.Io.return (Error e)
-          | Raised x -> R.Io.fail x)
-
-    let renew_now c (expired, renew) =
-      let* r =
-        R.Io.catch
-          (fun () -> R.Io.map (fun r -> Ok r) (renew c.current))
-          (fun x -> R.Io.return (Error x))
-      in
-      c.renewals <- c.renewals + 1;
-      c.failure <- None;
-      match r with
-      | Ok (Ok n) when lasts c ~margin:0. n ->
-          c.current <- Some n;
-          c.invalid <- false;
-          if lasts c ~margin:c.margin n then c.until <- None else cool_down c;
-          let* () = save c n in
-          R.Io.return (Ok n)
-      | Ok (Ok n) ->
-          (* A token that has already expired, by the cache's clock, as a
-             grant of the program's may give: a failure, which leaves the
-             current token in place. A new refresh token, which may have
-             replaced the old one, is kept, and saved. *)
-          let* () =
-            match (c.current, n.refresh_token) with
-            | Some t, Some _ when n.refresh_token <> t.refresh_token ->
-                let t =
-                  {
-                    t with
-                    refresh_token = n.refresh_token;
-                    refresh_token_expires_at = n.refresh_token_expires_at;
-                  }
-                in
-                c.current <- Some t;
-                save c t
-            | _ -> R.Io.return ()
-          in
-          failed c (Failed expired)
-      | Ok (Error e) -> failed c (Failed e)
-      | Error x -> failed c (Raised x)
-
-    let token c =
-      match (ready c, c.renew, c.current) with
-      | Some t, _, _ -> R.Io.return (Ok t)
-      | None, None, Some t -> R.Io.return (Ok t)
-      | None, None, None -> assert false
-      | None, Some renew, _ ->
-          let seen = c.renewals in
-          one_at_a_time c.lock (fun () ->
-              match (ready c, c.failure) with
-              | Some t, _ -> R.Io.return (Ok t)
-              | None, Some (Failed e) when c.renewals > seen ->
-                  (* A renewal failed while this request waited. *)
-                  R.Io.return (Error e)
-              | None, Some (Raised x) when c.renewals > seen -> R.Io.fail x
-              | None, _ ->
-                  (* The renewal, and the saving of its token, go on if the
-                     request that started it is cancelled: the server may
-                     have replaced the refresh token already. *)
-                  L.protect (fun () -> renew_now c renew))
-
-    let credentials ?(headers = headers) ~error c : credentials =
-     fun ?rejected () ->
-      (* The token whose headers the server refused, if it is the current
-         one: it is renewed, once for all the requests refused with it. *)
-      let refused =
-        match (rejected, c.current) with
-        | Some sent, Some t when among (headers t) sent ->
-            invalidate c t;
-            true
-        | _ -> false
-      in
-      match (c.renew, rejected) with
-      | None, Some sent when refused ->
-          (* Nothing to renew it with: the rejected headers as they were,
-             and the request fails with its 401. *)
-          R.Io.return sent
-      | _ -> (
-          let* r = token c in
-          match r with
-          | Ok t -> R.Io.return (headers t)
-          | Error e -> R.Io.fail (error e))
-  end
+  module Cache = Cache (R.Io) (L)
 
   let runner_exn e = Openapi_runner.Error (runner_error e)
   let expired_token = Invalid "the new token has already expired"

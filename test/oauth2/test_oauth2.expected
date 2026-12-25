@@ -375,6 +375,19 @@ A cache with the program's own errors and clock:
   a static token, refused: Authorization: Bearer ya29.FIXED
   a provider's ?error: mine: OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Token has been expired or revoked.
 
+The cache alone, without a runner, with a clock in seconds:
+  the first token: ya29.S1, renewals: 1
+  50 minutes later: ya29.S1, renewals: 1
+  within the margin: ya29.S2, renewals: 2
+  time_of_seconds 1.8e9: 1800000000.000
+  time_of_seconds 0.25: 0.250
+  time_of_seconds -1: -1.000
+  time_of_seconds 1e12: the latest
+  time_of_seconds -1e12: the earliest
+  time_of_seconds infinity: the latest
+  time_of_seconds neg_infinity: the earliest
+  time_of_seconds nan: the latest
+
 Revocation (RFC 7009):
   > POST https://oauth2.googleapis.com/revoke
     Content-Type: application/x-www-form-urlencoded

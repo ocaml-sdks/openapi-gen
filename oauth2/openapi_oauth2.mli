@@ -91,6 +91,15 @@ val now : client -> Ptime.t
 (** [now c] is the current time of the client's clock ({!val-client}'s
     [now]). *)
 
+val time_of_seconds : float -> Ptime.t
+(** [time_of_seconds s] is the time [s] seconds after the epoch, for a
+    program whose clock and times are in seconds, as [Unix.gettimeofday]
+    gives them: [~now:(fun () -> time_of_seconds (now ()))], or a token's
+    [expires_at]. [Ptime.to_float_s] gives such a time back as it was
+    between years 0 and 9999. Times before are the earliest time, and times
+    after, infinity and [nan] the latest: a token whose expiry is [nan]
+    does not expire by the clock, as one whose expiry is unknown. *)
+
 val client_secret : client -> string option
 (** The client secret, as {!val-client} got it, for a program that saves
     the client with its tokens, as Google's [authorized_user] files do. *)
@@ -397,20 +406,23 @@ val device_expires_at : device -> Ptime.t
 
 (** {1 Requests} *)
 
+(** A runner's promises. *)
+module type IO = sig
+  type 'a t
+
+  val return : 'a -> 'a t
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  val map : ('a -> 'b) -> 'a t -> 'b t
+  val fail : exn -> 'a t
+  val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+end
+
 (** What this library needs of a runner: its promises, and [run]. Every
     {!Openapi_runner.RUNNER} is one, such as [Openapi_lwt.Runner], and
     so is a test's runner that answers from a script, which needs nothing
     more. *)
 module type RUNNER = sig
-  module Io : sig
-    type 'a t
-
-    val return : 'a -> 'a t
-    val bind : 'a t -> ('a -> 'b t) -> 'b t
-    val map : ('a -> 'b) -> 'a t -> 'b t
-    val fail : exn -> 'a t
-    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
-  end
+  module Io : IO
 
   type client
 
@@ -430,7 +442,14 @@ end
     [with_lock] is [Lwt.protected (Lwt_mutex.with_lock m f)]. With
     [Openapi_eio.Lock], [protect] is [Eio.Cancel.protect]: the fibre that
     runs the renewal is cancelled once it ends, and those that wait for it
-    at once. Async cannot cancel. *)
+    at once. Async cannot cancel.
+
+    A lock of your own whose [protect] is [fun f -> f ()] makes another
+    choice: the renewal is cancelled with the request that runs it, at
+    once, and the next request that needs a token starts another. A
+    refresh cancelled after the server answered loses the new refresh
+    token, which matters only to servers that replace it at each refresh,
+    such as GitHub's. *)
 module type LOCK = sig
   type 'a io
   type t
@@ -439,6 +458,92 @@ module type LOCK = sig
   val with_lock : t -> (unit -> 'a io) -> 'a io
   val protect : (unit -> 'a io) -> 'a io
 end
+
+(** A token, renewed before it expires: what the credentials providers
+    of {!S} are made of, for a program that needs more of it than headers,
+    such as an SDK whose errors and clock are its own. *)
+module type CACHE = sig
+  type 'a io
+  (** The runner's promises. *)
+
+  type credentials =
+    ?rejected:(string * string) list -> unit -> (string * string) list io
+  (** The runner's credentials provider. *)
+
+  type 'e t
+  (** A token cache whose renewals fail with ['e]. *)
+
+  val make :
+    ?margin:float ->
+    ?cooldown:float ->
+    ?now:(unit -> Ptime.t) ->
+    ?on_renewal:(token -> unit io) ->
+    ?token:token ->
+    expired:'e ->
+    (token option -> (token, 'e) result io) ->
+    'e t
+  (** [make ~expired renew] keeps a token, [token] at first if given,
+      and asks [renew current] for a new one when a request needs one:
+      the first time, [margin] seconds (300 by default) before the token
+      expires by the clock [now] (the system's by default), and once
+      the server has refused it ({!invalidate}). One renewal at a time:
+      the requests that need a token meanwhile wait for it, and get its
+      failure if it fails. [on_renewal t] is called with each new token,
+      before the waiting requests get it, to save it.
+
+      A renewal fails when [renew] gives [Error], raises an exception,
+      or gives a token that has already expired, whose failure is
+      [Error expired]; the latter's new refresh token, if any, is kept,
+      and given to [on_renewal]. While the current token has not
+      expired, and the server did not refuse it, it is then kept, and no
+      renewal is tried for [cooldown] seconds (30 by default). So is a
+      new token that already expires within [margin] seconds: a server
+      that gives the same token until shortly before it expires, as
+      Google's metadata server does, is asked every [cooldown] seconds,
+      not at each request. *)
+
+  val static : token -> 'e t
+  (** [static token] is never renewed: a token without a refresh token,
+      or one that the program got elsewhere. *)
+
+  val token : 'e t -> (token, 'e) result io
+  (** [token c] is the current token, renewed first if it is due, or
+      the renewal's failure: [Error], or the exception that [renew]
+      raised. *)
+
+  val current : 'e t -> token option
+  (** [current c] is the token that [c] holds, if any, without renewing
+      it: it may have expired. *)
+
+  val invalidate : 'e t -> token -> unit
+  (** [invalidate c t] says that the server refused [t], with a 401: if
+      [t] is still the current token, the next {!val-token} renews it,
+      and it is not kept if the renewal fails. Requests refused with the
+      same token thus renew it once, and a request refused with an older
+      token gets the current one. *)
+
+  val credentials :
+    ?headers:(token -> (string * string) list) ->
+    error:('e -> exn) ->
+    'e t ->
+    credentials
+  (** [credentials ~error c] is the runner's credentials provider over
+      [c]: the [headers] of its {!val-token}, by default
+      {!Openapi_oauth2.headers}. With [rejected], the headers that a
+      request sent and the server refused with a 401: if they include
+      the current token's [headers], whatever other headers they have,
+      that token is {!invalidate}d first. A {!static} token's rejected
+      headers are given back as they were, which the runners take as
+      final: the request fails with its 401. A renewal's failure fails
+      the request with [error e], or with the exception that [renew]
+      raised. *)
+end
+
+(** The token cache over the promises [Io] and the lock [L], for a
+    program that needs it alone: [Make]'s [Cache] is [Cache (R.Io) (L)],
+    but this one needs no runner. *)
+module Cache (Io : IO) (_ : LOCK with type 'a io := 'a Io.t) :
+  CACHE with type 'a io := 'a Io.t
 
 (** The flows' requests, through a runner's client, [http]. *)
 module type S = sig
@@ -561,78 +666,9 @@ module type S = sig
     ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)
 
-  (** A token, renewed before it expires: what the credentials providers
-      below are made of, for a program that needs more of it than headers,
-      such as an SDK whose errors and clock are its own. *)
-  module Cache : sig
-    type 'e t
-    (** A token cache whose renewals fail with ['e]. *)
-
-    val make :
-      ?margin:float ->
-      ?cooldown:float ->
-      ?now:(unit -> Ptime.t) ->
-      ?on_renewal:(token -> unit io) ->
-      ?token:token ->
-      expired:'e ->
-      (token option -> (token, 'e) result io) ->
-      'e t
-    (** [make ~expired renew] keeps a token, [token] at first if given,
-        and asks [renew current] for a new one when a request needs one:
-        the first time, [margin] seconds (300 by default) before the token
-        expires by the clock [now] (the system's by default), and once
-        the server has refused it ({!invalidate}). One renewal at a time:
-        the requests that need a token meanwhile wait for it, and get its
-        failure if it fails. [on_renewal t] is called with each new token,
-        before the waiting requests get it, to save it.
-
-        A renewal fails when [renew] gives [Error], raises an exception,
-        or gives a token that has already expired, whose failure is
-        [Error expired]; the latter's new refresh token, if any, is kept,
-        and given to [on_renewal]. While the current token has not
-        expired, and the server did not refuse it, it is then kept, and no
-        renewal is tried for [cooldown] seconds (30 by default). So is a
-        new token that already expires within [margin] seconds: a server
-        that gives the same token until shortly before it expires, as
-        Google's metadata server does, is asked every [cooldown] seconds,
-        not at each request. *)
-
-    val static : token -> 'e t
-    (** [static token] is never renewed: a token without a refresh token,
-        or one that the program got elsewhere. *)
-
-    val token : 'e t -> (token, 'e) result io
-    (** [token c] is the current token, renewed first if it is due, or
-        the renewal's failure: [Error], or the exception that [renew]
-        raised. *)
-
-    val current : 'e t -> token option
-    (** [current c] is the token that [c] holds, if any, without renewing
-        it: it may have expired. *)
-
-    val invalidate : 'e t -> token -> unit
-    (** [invalidate c t] says that the server refused [t], with a 401: if
-        [t] is still the current token, the next {!val-token} renews it,
-        and it is not kept if the renewal fails. Requests refused with the
-        same token thus renew it once, and a request refused with an older
-        token gets the current one. *)
-
-    val credentials :
-      ?headers:(token -> (string * string) list) ->
-      error:('e -> exn) ->
-      'e t ->
-      credentials
-    (** [credentials ~error c] is the runner's credentials provider over
-        [c]: the [headers] of its {!val-token}, by default
-        {!Openapi_oauth2.headers}. With [rejected], the headers that a
-        request sent and the server refused with a 401: if they include
-        the current token's [headers], whatever other headers they have,
-        that token is {!invalidate}d first. A {!static} token's rejected
-        headers are given back as they were, which the runners take as
-        final: the request fails with its 401. A renewal's failure fails
-        the request with [error e], or with the exception that [renew]
-        raised. *)
-  end
+  (** {!Openapi_oauth2.Cache} over the runner's promises and lock. *)
+  module Cache :
+    CACHE with type 'a io := 'a io and type credentials := credentials
 
   val credentials :
     ?margin:float ->

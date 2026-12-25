@@ -480,7 +480,10 @@ runners do.
   cache that a program can use with its own error type and clock: its
   current token (`token`, `current`), `invalidate` for a token that the
   server refused, and a credentials provider that matches a refused
-  request on the token's own headers only. The providers take `?error`,
+  request on the token's own headers only. Code that wants the cache
+  alone makes it with `Openapi_oauth2.Cache`, from the promises and a
+  lock, without a runner, and `Openapi_oauth2.time_of_seconds` converts a
+  clock or an expiry in seconds since the epoch. The providers take `?error`,
   the exception of a renewal's failure. Each runner has a lock for
   `Make`: `Openapi_lwt.Lock`, whose cancelled requests return at once
   while the renewal goes on, `Openapi_eio.Lock` and
