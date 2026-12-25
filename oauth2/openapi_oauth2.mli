@@ -448,8 +448,9 @@ end
     choice: the renewal is cancelled with the request that runs it, at
     once, and the next request that needs a token starts another. A
     refresh cancelled after the server answered loses the new refresh
-    token, which matters only to servers that replace it at each refresh,
-    such as GitHub's. *)
+    token: neither [on_renewal] nor the cache gets it, nor a renewal
+    function that keeps the refresh token itself. That matters only with
+    servers that replace it at each refresh, such as GitHub's. *)
 module type LOCK = sig
   type 'a io
   type t
