@@ -38,7 +38,7 @@ val start :
   ?upload:int option * ((chunk -> unit) -> unit) ->
   ?idempotent:bool ->
   ?decode:bool ->
-  ?timeout:[ `Headers of float | `Total of float ] ->
+  ?timeout:[ `Start of float | `Headers of float | `Total of float ] ->
   on_head:(int * (string * string) list -> unit) ->
   on_data:(string -> (unit -> unit) -> unit) ->
   on_done:((unit, failure) result -> unit) ->
@@ -62,8 +62,10 @@ val start :
     idempotent. With [decode], the transfer may ask for a compressed
     response, and then hands over its body decoded.
 
-    [timeout] is the attempt's time limit, in seconds, up to the
-    response's headers or to its end. A backend that {!times_attempts}
+    [timeout] is the attempt's time limit, in seconds: up to the moment
+    the request has its connection ([`Start], for a streamed body, which
+    the runner times while it progresses), up to the response's headers,
+    or up to its end. A backend that {!times_attempts}
     ends the transfer with [`Not_sent], or [`Transport], whose message is
     {!Openapi_runner.Retry.timed_out}'s, when it runs out; the others
     ignore it. *)

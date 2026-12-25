@@ -33,16 +33,11 @@
     and headers arrive.
 
     {b Logs.} At debug level, the [tls] library's [Logs] source
-    ["tls.tracing"] logs every decrypted TLS record and the handshake
-    secrets, credentials and response bodies included. In production, do
-    not set every [Logs] source to debug, or keep that one above debug. Do
-    so after any [Logs.set_level], which sets the level of every source:
-    {[
-      List.iter
-        (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
-        (Logs.Src.list ())
-    ]}
-    The runner's own log events never contain request headers. *)
+    ["tls.tracing"] would log every decrypted TLS record and the handshake
+    secrets, credentials and response bodies included. httpc keeps it
+    above debug, even after [Logs.set_level (Some Logs.Debug)], unless the
+    client's config says [tls_tracing = true]. The runner's own log events
+    never contain request headers. *)
 
 type t
 (** A connection context: an httpc client, whose pool of connections the

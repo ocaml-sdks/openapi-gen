@@ -17,7 +17,7 @@
   Io.protect: failed, finally ran 2 times
   attempts: 2
   Io.protect, cancelled: finally ran true
-  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
   connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s
 == navette-lwt
   flaky: recovered
@@ -38,7 +38,7 @@
   Io.protect: failed, finally ran 2 times
   attempts: 2
   Io.protect, cancelled: finally ran true
-  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
   connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s
 == navette-async
   flaky: recovered
@@ -58,5 +58,5 @@
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
   attempts: 2
-  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting
+  connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
   connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s

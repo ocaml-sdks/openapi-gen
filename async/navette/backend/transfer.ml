@@ -21,19 +21,18 @@ let times_attempts = true
    A longer one, or [nan], is left to the runner. *)
 let limit t = if t < 0. then Some 0. else if t < 1e9 then Some t else None
 
-(* httpc's error as the backend's, for an attempt that started at
-   [started] with [timeout] seconds: the runner's message when that time
-   ran out, rather than a connection's [connect_timeout], and [`Not_sent]
+(* httpc's error as the backend's: the runner's message when a limit of
+   the request's ran out, which is the attempt's [timeout], rather than
+   the client's own [queue_timeout] or [connect_timeout], and [`Not_sent]
    when the request was not performed, and may be sent again whatever its
    method. httpc's "(the request was not sent)" goes, since the runner's
    error says so. *)
-let failure ?timeout ~started (e : Httpc.Client.error) : failure =
+let failure ?timeout (e : Httpc.Client.error) : failure =
   let unsent = Httpc.Client.is_retryable_unsent e in
   let m =
     match (e.reason, timeout) with
-    | `Timeout phase, Some t
-      when phase <> `Connect || Httpc_async.Io.now () -. started >= t -. 0.01
-      -> (
+    | `Timeout { limit; _ }, Some t
+      when limit <> `Queue_timeout && limit <> `Connect_timeout -> (
         match Openapi_runner.Retry.timed_out t with
         | Openapi_runner.Transport m -> m
         | _ -> Httpc.Client.error_to_string e)
@@ -63,11 +62,11 @@ let body ?upload (r : Openapi_runner.http_request) : Httpc_async.body =
       Httpc_async.stream ?length:(Option.map Int64.of_int length) next
   | None -> ( match r.body with None -> Empty | Some s -> String s)
 
-let exchange c ~stop ?upload ?idempotent ?headers_timeout ?total_timeout ~decode
-    ~on_head ~on_data r =
+let exchange c ~stop ?upload ?idempotent ?start_timeout ?headers_timeout
+    ?total_timeout ~decode ~on_head ~on_data r =
   Httpc_async.with_response c ~response_timeout:infinity ~read_timeout:infinity
-    ?headers_timeout ?total_timeout ?idempotent ~decompress:decode
-    ~headers:(headers r) ~body:(body ?upload r)
+    ?start_timeout ?headers_timeout ?total_timeout ?idempotent
+    ~decompress:decode ~headers:(headers r) ~body:(body ?upload r)
     (Httpc.Client.meth_of_string r.meth) r.url (fun resp ->
       on_head (resp.status, resp.headers);
       let rec read () =
@@ -87,18 +86,18 @@ let exchange c ~stop ?upload ?idempotent ?headers_timeout ?total_timeout ~decode
 let start ?upload ?idempotent ?(decode = false) ?timeout ~on_head ~on_data
     ~on_done r =
   let stop = Ivar.create () in
-  let headers_timeout, total_timeout =
+  let start_timeout, headers_timeout, total_timeout =
     match timeout with
-    | Some (`Headers t) -> (limit t, None)
-    | Some (`Total t) -> (None, limit t)
-    | None -> (None, None)
+    | Some (`Start t) -> (limit t, None, None)
+    | Some (`Headers t) -> (None, limit t, None)
+    | Some (`Total t) -> (None, None, limit t)
+    | None -> (None, None, None)
   in
   let timeout =
-    match (headers_timeout, total_timeout) with
-    | Some t, _ | _, Some t -> Some t
-    | None, None -> None
+    match (start_timeout, headers_timeout, total_timeout) with
+    | Some t, _, _ | _, Some t, _ | _, _, Some t -> Some t
+    | None, None, None -> None
   in
-  let started = Httpc_async.Io.now () in
   let done_ = ref false in
   let on_done res =
     if not !done_ then begin
@@ -111,13 +110,13 @@ let start ?upload ?idempotent ?(decode = false) ?timeout ~on_head ~on_data
        Monitor.try_with ~extract_exn:true (fun () ->
            let c = Openapi_async_navette.client () in
            Httpc_async.with_interrupt ~interrupt:(Ivar.read stop) (fun () ->
-               exchange c ~stop ?upload ?idempotent ?headers_timeout
-                 ?total_timeout ~decode ~on_head ~on_data r))
+               exchange c ~stop ?upload ?idempotent ?start_timeout
+                 ?headers_timeout ?total_timeout ~decode ~on_head ~on_data r))
      in
      on_done
        (match res with
        | Ok (`Ok (Ok ())) -> Ok ()
-       | Ok (`Ok (Error e)) -> Error (failure ?timeout ~started e)
+       | Ok (`Ok (Error e)) -> Error (failure ?timeout e)
        | Ok `Interrupted -> Error (`Transport "aborted")
        | Error (Failure m) -> Error (`Transport m)
        | Error e -> Error (`Transport (Printexc.to_string e)));

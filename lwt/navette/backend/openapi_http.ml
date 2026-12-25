@@ -45,14 +45,14 @@ let limit = function
   | Some t when t < 1e9 -> Some t
   | _ -> None
 
-(* The message of httpc's error, for an attempt that started at [started]
-   with [timeout] seconds: the runner's when that time ran out, rather
-   than a connection's [connect_timeout]. httpc's "(the request was not
-   sent)" goes, since the runner's error says so. *)
-let message ?timeout ~started (e : Httpc.Client.error) =
+(* The message of httpc's error: the runner's when a limit of the
+   request's ran out, which is the attempt's [timeout], rather than the
+   client's own [queue_timeout] or [connect_timeout]. httpc's "(the request
+   was not sent)" goes, since the runner's error says so. *)
+let message ?timeout (e : Httpc.Client.error) =
   match (e.reason, timeout) with
-  | `Timeout phase, Some t
-    when phase <> `Connect || Httpc_lwt.Io.now () -. started >= t -. 0.01 -> (
+  | `Timeout { limit; _ }, Some t
+    when limit <> `Queue_timeout && limit <> `Connect_timeout -> (
       match Openapi_runner.Retry.timed_out t with
       | Openapi_runner.Transport m -> m
       | _ -> Httpc.Client.error_to_string e)
@@ -62,8 +62,8 @@ let message ?timeout ~started (e : Httpc.Client.error) =
 
 (* httpc's error as the backend's: [Not_sent] when the request was not
    performed, and may be sent again whatever its method. *)
-let failed ?timeout ~started e =
-  let m = message ?timeout ~started e in
+let failed ?timeout e =
+  let m = message ?timeout e in
   if Httpc.Client.is_retryable_unsent e then Lwt.fail (Not_sent m)
   else Lwt.return (Error m)
 
@@ -77,7 +77,6 @@ let with_client f =
 let send ?idempotent ?(decode = false) ?timeout r =
   let timeout = limit timeout in
   with_client @@ fun c ->
-  let started = Httpc_lwt.Io.now () in
   let* res =
     Httpc_lwt.request c ~response_timeout:infinity ~read_timeout:infinity
       ?total_timeout:timeout ?idempotent ~decompress:decode ~headers:(headers r)
@@ -85,7 +84,7 @@ let send ?idempotent ?(decode = false) ?timeout r =
   in
   match res with
   | Ok { status; headers; body } -> Lwt.return (Ok { status; headers; body })
-  | Error e -> failed ?timeout ~started e
+  | Error e -> failed ?timeout e
 
 let sleep = Lwt_unix.sleep
 let now = Unix.gettimeofday
@@ -106,14 +105,14 @@ let upload (length, chunks) =
 let send_stream ?idempotent ?timeout ?body:upload_body r =
   let timeout = limit timeout in
   with_client @@ fun c ->
-  let started = Httpc_lwt.Io.now () in
   let head, head_w = Lwt.task () in
   let over, over_w = Lwt.wait () in
   let finish () = if Lwt.is_sleeping over then Lwt.wakeup_later over_w () in
   let exchange =
     Httpc_lwt.with_response c ~response_timeout:infinity ~read_timeout:infinity
-      ?headers_timeout:timeout ?idempotent ~decompress:false
-      ~headers:(headers r)
+      ?headers_timeout:(if upload_body = None then timeout else None)
+      ?start_timeout:(if upload_body = None then None else timeout)
+      ?idempotent ~decompress:false ~headers:(headers r)
       ~body:(match upload_body with Some b -> upload b | None -> body r)
       (meth r) r.url
       (fun resp ->
@@ -151,7 +150,7 @@ let send_stream ?idempotent ?timeout ?body:upload_body r =
       | Ok () -> ()
       | Error e ->
           if Lwt.is_sleeping head then
-            let m = message ?timeout ~started e in
+            let m = message ?timeout e in
             if Httpc.Client.is_retryable_unsent e then
               Lwt.wakeup_later_exn head_w (Not_sent m)
             else Lwt.wakeup_later head_w (Error m))

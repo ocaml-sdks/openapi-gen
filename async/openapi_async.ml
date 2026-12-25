@@ -638,8 +638,11 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
       in
       (* The timeout is an idle timeout: the body is sent for as long as it
      progresses, then the response must come within [timeout]. *)
-      let t = start ~upload:(length, chunks) request in
-      watch t ~idle:timeout;
+      let t =
+        start ~upload:(length, chunks) ~timeout:(`Start timeout) request
+      in
+      watch t
+        ~idle:(if Transfer.times_attempts then timeout +. 0.5 else timeout);
       let* h =
         Deferred.choose
           [

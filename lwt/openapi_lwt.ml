@@ -586,7 +586,12 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
       (* The timeout is an idle timeout: the body is sent for as long as it
      progresses (the backend takes chunks), then the response must come
      within [timeout]. *)
-      let w = watchdog ~idle:timeout ~on_fire:ignore () in
+      let w =
+        watchdog
+          ~idle:
+            (if Openapi_http.times_attempts then timeout +. 0.5 else timeout)
+          ~on_fire:ignore ()
+      in
       let chunks =
         Lwt_stream.from (fun () ->
             Lwt.map
@@ -602,7 +607,8 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
             Lwt.pick
               [
                 backend
-                  (Openapi_http.send_stream ~body:(length, chunks) request);
+                  (Openapi_http.send_stream ~timeout ~body:(length, chunks)
+                     request);
                 Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
               ])
           (fun () ->

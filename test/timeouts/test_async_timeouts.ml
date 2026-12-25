@@ -33,14 +33,20 @@ let h2c connect_timeout =
 let get = R.make ~meth:`GET ~path:"/" ~response:R.Text ()
 let post = R.make ~meth:`POST ~path:"/" ~response:R.Text ()
 
-let case name http ~base_url ~timeout op =
+(* [upload]: the body is streamed, and the runner times it while it
+   progresses, but the wait for a connection is the attempt's [timeout]. *)
+let case ?(upload = false) name http ~base_url ~timeout op =
   Openapi_async_navette.set_client http;
   let client =
     Run.Client.make ~base_url ~timeout ~retry:R.Retry.none (R.Token "t")
   in
   let* r =
     Deferred.map
-      (Monitor.try_with ~extract_exn:true (fun () -> Run.run client op))
+      (Monitor.try_with ~extract_exn:true (fun () ->
+           if upload then
+             Run.upload ~content_type:"text/plain" client
+               (Pipe.of_list [ "hello" ]) op
+           else Run.run client op))
       ~f:(function
         | Ok _ -> "a response"
         | Error (R.Error e) -> Format.asprintf "%a" R.pp_error e
@@ -64,6 +70,10 @@ let () =
       let* () =
         case "connect_timeout 10 s, timeout 0.2 s, POST" (h2c 10.) ~base_url
           ~timeout:0.2 post
+      in
+      let* () =
+        case ~upload:true "connect_timeout 10 s, timeout 0.2 s, upload"
+          (h2c 10.) ~base_url ~timeout:0.2 post
       in
       case "HTTP/1.1, sent, timeout 0.2 s" (Httpc_async.create ()) ~base_url
         ~timeout:0.2 get);

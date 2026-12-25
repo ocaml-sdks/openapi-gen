@@ -140,12 +140,11 @@ Anthropic are built that way.
 packages work with OCaml 4.14 or later.
 
 With httpc, the native runners' default client, TLS is done by the `tls`
-library, which logs the handshake secrets and every decrypted TLS
+library, which would log the handshake secrets and every decrypted TLS
 record, credentials and response bodies included, through the Logs
-source `tls.tracing` at debug level. That is out of the runners' reach:
-it ignores, for instance, the operations that say their bodies hold
-secrets. In production, do not set every Logs source to debug, or keep
-`tls.tracing` above debug. See [Logs](doc/runners.md#logs).
+source `tls.tracing` at debug level. httpc keeps that source above
+debug, even when a program sets every Logs source to debug, unless its
+client asks for the traces. See [Logs](doc/runners.md#logs).
 
 ## Repository layout
 

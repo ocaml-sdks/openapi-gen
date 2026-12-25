@@ -489,21 +489,21 @@ password, as in `https://user:password@host/`.
 With httpc, the default of `openapi-lwt` and `openapi-async` and the
 client of `openapi-eio` and `openapi-navette`, TLS is done by the `tls`
 library, which logs through the Logs library. At debug level, its source
-`tls.tracing` logs every decrypted TLS record and the handshake secrets.
-Over HTTP/1.1, the records show the request headers, credentials
-included, and the bodies; over HTTP/2, the bodies. The runners have no
-say in it: an operation that says its bodies hold secrets
-(`Openapi_runtime.make ~secret:true`) keeps them out of the runners'
-events only. In production, do not set every Logs source to debug, or
-keep `tls.tracing` above debug. Call this after `Logs.set_level`, which
-sets the level of every source:
+`tls.tracing` would log every decrypted TLS record and the handshake
+secrets. Over HTTP/1.1, the records show the request headers,
+credentials included, and the bodies; over HTTP/2, the bodies. The
+runners have no say in it: an operation that says its bodies hold
+secrets (`Openapi_runtime.make ~secret:true`) keeps them out of the
+runners' events only. So httpc keeps that source above debug: before
+each call to the `tls` library that may log, it puts the source back to
+info if it is at debug, so that `Logs.set_level (Some Logs.Debug)` does
+not turn the traces on.
 
-```ocaml
-let quiet_tls () =
-  List.iter
-    (fun src -> if Logs.Src.name src = "tls.tracing" then Logs.Src.set_level src (Some Logs.Info))
-    (Logs.Src.list ())
-```
+A program that wants them, to debug a TLS handshake, sets `tls_tracing`
+in the config of its httpc client, as `Openapi_lwt_navette.set_client`
+takes it. The source is the program's, not the client's: every httpc
+client, and every httpd server, must ask for the traces, or one that
+does not silences them for all.
 
 ## Connections
 
@@ -592,9 +592,8 @@ TLS is done by ocaml-tls, and certificates are checked against the
 system's CA certificates. `?authenticator` changes that. With
 `download`, you read the body inside the function you pass; if nothing
 is read for `timeout` seconds, the body is aborted, and reading it
-raises. `items` gives a `Seq.t`, which requests a
-page when the sequence reaches it, and raises when the page cannot be
-fetched. Beware of the `tls.tracing` logs described in [Logs](#logs).
+raises. `items` gives a `Seq.t`, which requests a page when the sequence
+reaches it, and raises when the page cannot be fetched.
 
 ## Async
 

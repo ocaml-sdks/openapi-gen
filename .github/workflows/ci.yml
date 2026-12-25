@@ -11,7 +11,7 @@ on:
 # ocaml-sdks/navette, at the commit this branch is tested with, as the
 # version that the opam files ask for.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#3dbb69bcbc1fe30068c9e5199c58bc0f8befd322
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#4af34cdb241a360467918ecaafd2f19edd47c2ac
 
 jobs:
   native:
@@ -156,7 +156,7 @@ jobs:
           v=version_134.a
           f=binaryen-$v-x86_64-linux.tar.gz
           curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/WebAssembly/binaryen/releases/download/$v/$f"
-          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $RUNNER_TEMP/$f" | sha256sum -c -
+          echo "4af34cdb241a360467918ecaafd2f19edd47c2ac141e469397cdcdc33d46f6dd  $RUNNER_TEMP/$f" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/binaryen-$v/bin" >> "$GITHUB_PATH"
       - run: opam install wasm_of_ocaml-compiler

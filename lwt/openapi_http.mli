@@ -83,4 +83,6 @@ val send_stream :
     soon as the status and headers are known, with the body as a stream.
     With [body], a length if known and the chunks, the request body is
     streamed instead of [r.body]. [timeout] is as {!send}'s, up to the
-    response's headers. *)
+    response's headers; with [body], up to the moment the request has its
+    connection, since the runner times a streamed body while it
+    progresses. *)

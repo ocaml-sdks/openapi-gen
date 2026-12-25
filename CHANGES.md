@@ -26,9 +26,9 @@
     at startup, saying to link `openapi-lwt-js`.
   - TLS is ocaml-tls's, whose Logs source `tls.tracing` shows the
     decrypted records at debug level, credentials and bodies included,
-    whatever the operations say of their secrets: keep it above debug in
-    production, as the guide's Logs section shows. libcurl logged nothing
-    through Logs.
+    whatever the operations say of their secrets. httpc keeps that source
+    above debug, even after `Logs.set_level (Some Debug)`, unless its
+    client's config says `tls_tracing = true`.
   - httpc reads the system's CA certificates at the first https
     connection, so a program that only speaks plain http, to an emulator
     in a container without CA certificates, needs none. It also reads
@@ -53,8 +53,11 @@
   runner: openapi-lwt's and openapi-async's httpc backends time each
   attempt with httpc (`Openapi_http.send ?timeout`,
   `Transfer.start ?timeout`, and `times_attempts`, with the runner's own
-  timer half a second later as a backstop), as openapi-navette does; the libcurl, cohttp and `fetch` backends cannot, and still give
-  `Transport`. The runners retry such a request whatever its method, as
+  timer half a second later as a backstop), as openapi-navette does. A
+  streamed upload, which the runners time while it progresses, gives
+  `Not_sent` too when it cannot get a connection within the timeout
+  (httpc's `start_timeout`). The libcurl, cohttp and `fetch` backends
+  cannot tell, and still give `Transport`. The runners retry such a request whatever its method, as
   before; a program that makes a single attempt can now send it again
   itself. Code that matches every case of `Openapi_runner.error` needs
   one for it.
@@ -430,9 +433,9 @@ runners do.
   pause a response body that is not read. They only allow HTTP and HTTPS.
 - The cohttp backends, `openapi-lwt-cohttp` and `openapi-eio`, log
   nothing through Logs, and treat a body cut short as an error.
-- With `openapi-eio`, the `tls` library logs decrypted TLS records,
-  credentials included, through the Logs source `tls.tracing` at debug
-  level: see [Logs](doc/runners.md#logs).
+- The `tls` library's Logs source `tls.tracing`, which logs decrypted TLS
+  records, credentials included, at debug level, stays above debug with
+  httpc unless a program asks for it: see [Logs](doc/runners.md#logs).
 
 ### User tokens: openapi-oauth2
 

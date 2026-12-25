@@ -22,9 +22,10 @@
     [allow_http]: with httpc's default, as here, plain http only reaches
     local hosts, whatever [allow_http] says.
 
-    TLS is done by ocaml-tls, whose [Logs] source ["tls.tracing"] shows
-    every decrypted record at debug level, credentials and bodies
-    included: keep it above debug in production. *)
+    TLS is done by ocaml-tls, whose [Logs] source ["tls.tracing"] would
+    show every decrypted record at debug level, credentials and bodies
+    included. httpc keeps it above debug, unless the client's config says
+    [tls_tracing = true]. *)
 
 val client : unit -> Httpc_async.t
 (** The client that sends the requests: the one given to {!set_client},
