@@ -84,7 +84,8 @@ type error =
           no byte of it was written, so the server cannot have acted on
           it, and sending it again is safe whatever its method. The
           connection could not be opened, or closed before it carried the
-          request, for example. A runner gives it only when its HTTP
+          request, or the attempt's timeout ran out before the request
+          could go out, for example. A runner gives it only when its HTTP
           client can tell: httpc, the native runners' default, can for
           such failures; the libcurl, cohttp and [fetch] backends cannot,
           and give [Transport]. The runners retry it as {!Retry.not_sent}

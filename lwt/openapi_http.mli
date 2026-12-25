@@ -19,9 +19,17 @@ exception Not_sent of string
     tell raises it, as httpc's does; the others report every failure as
     [Error]. *)
 
+val times_attempts : bool
+(** Whether {!send} and {!send_stream} honour their [timeout]: httpc's
+    backend does, so that a request whose time ran out before it went out
+    gives {!Not_sent}. The runner gives the others no more than [timeout]
+    itself, and a backend that times attempts a little more, in case it
+    overruns. *)
+
 val send :
   ?idempotent:bool ->
   ?decode:bool ->
+  ?timeout:float ->
   Openapi_runner.http_request ->
   (response, string) result Lwt.t
 (** [send r] sends the request [r], or returns [Error] with a message when
@@ -37,7 +45,13 @@ val send :
     still describe it encoded ([Content-Encoding], [Content-Length]).
     Otherwise the body is the bytes as sent. cohttp never asks for
     compression; fetch always does, and decodes. [send_stream] does not
-    decode. *)
+    decode.
+
+    [timeout] is the attempt's time limit, in seconds, up to the end of
+    the response. A backend that {!times_attempts} fails with
+    {!Not_sent}, or [Error], whose message is
+    {!Openapi_runner.Retry.timed_out}'s, when it runs out; the others
+    ignore it. *)
 
 val sleep : float -> unit Lwt.t
 (** [sleep s] waits for [s] seconds. *)
@@ -61,10 +75,12 @@ type stream_response = {
 
 val send_stream :
   ?idempotent:bool ->
+  ?timeout:float ->
   ?body:int option * string Lwt_stream.t ->
   Openapi_runner.http_request ->
   (stream_response, string) result Lwt.t
 (** [send_stream r] sends the request [r], as {!send} does, but returns as
     soon as the status and headers are known, with the body as a stream.
     With [body], a length if known and the chunks, the request body is
-    streamed instead of [r.body]. *)
+    streamed instead of [r.body]. [timeout] is as {!send}'s, up to the
+    response's headers. *)

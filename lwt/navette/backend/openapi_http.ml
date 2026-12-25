@@ -3,7 +3,9 @@
    HTTP/2 ones. ocaml-tls checks the certificate chain and the host name
    against the system's CA certificates.
 
-   httpc's own time limits are off: the runner times each attempt, and
+   httpc times each attempt, with the runner's timeout, so that its error
+   says whether the request went out. Its limits on the time without
+   progress are off: the runner's timeout is the only one, and the runner
    cancels the request's promise when it is over, which httpc takes for
    giving the request up. *)
 
@@ -34,13 +36,36 @@ let meth (r : Openapi_runner.http_request) = Httpc.Client.meth_of_string r.meth
 let body (r : Openapi_runner.http_request) : Httpc_lwt.body =
   match r.body with None -> Empty | Some s -> String s
 
+let times_attempts = true
+
+(* The runner's timeout as httpc takes it: a duration under 1e9 seconds.
+   A longer one, or [nan], is left to the runner. *)
+let limit = function
+  | Some t when t < 0. -> Some 0.
+  | Some t when t < 1e9 -> Some t
+  | _ -> None
+
+(* The message of httpc's error, for an attempt that started at [started]
+   with [timeout] seconds: the runner's when that time ran out, rather
+   than a connection's [connect_timeout]. httpc's "(the request was not
+   sent)" goes, since the runner's error says so. *)
+let message ?timeout ~started (e : Httpc.Client.error) =
+  match (e.reason, timeout) with
+  | `Timeout phase, Some t
+    when phase <> `Connect || Httpc_lwt.Io.now () -. started >= t -. 0.01 -> (
+      match Openapi_runner.Retry.timed_out t with
+      | Openapi_runner.Transport m -> m
+      | _ -> Httpc.Client.error_to_string e)
+  | _ when Httpc.Client.is_retryable_unsent e ->
+      Httpc.Client.error_to_string { e with sent = true }
+  | _ -> Httpc.Client.error_to_string e
+
 (* httpc's error as the backend's: [Not_sent] when the request was not
    performed, and may be sent again whatever its method. *)
-let failed e =
-  if Httpc.Client.is_retryable_unsent e then
-    (* The runner's error says that it was not sent. *)
-    Lwt.fail (Not_sent (Httpc.Client.error_to_string { e with sent = true }))
-  else Lwt.return (Error (Httpc.Client.error_to_string e))
+let failed ?timeout ~started e =
+  let m = message ?timeout ~started e in
+  if Httpc.Client.is_retryable_unsent e then Lwt.fail (Not_sent m)
+  else Lwt.return (Error m)
 
 (* The client, made at the first request: a failure to read the CA
    certificates is that request's. *)
@@ -49,16 +74,18 @@ let with_client f =
   | c -> f c
   | exception Failure m -> Lwt.return (Error m)
 
-let send ?idempotent ?(decode = false) r =
+let send ?idempotent ?(decode = false) ?timeout r =
+  let timeout = limit timeout in
   with_client @@ fun c ->
+  let started = Httpc_lwt.Io.now () in
   let* res =
     Httpc_lwt.request c ~response_timeout:infinity ~read_timeout:infinity
-      ?idempotent ~decompress:decode ~headers:(headers r) ~body:(body r)
-      (meth r) r.url
+      ?total_timeout:timeout ?idempotent ~decompress:decode ~headers:(headers r)
+      ~body:(body r) (meth r) r.url
   in
   match res with
   | Ok { status; headers; body } -> Lwt.return (Ok { status; headers; body })
-  | Error e -> failed e
+  | Error e -> failed ?timeout ~started e
 
 let sleep = Lwt_unix.sleep
 let now = Unix.gettimeofday
@@ -76,14 +103,17 @@ let upload (length, chunks) =
    cancelled request then never leaves a response that nobody reads, as
    [Httpc_lwt.send]'s may when it comes just as the request is
    cancelled. *)
-let send_stream ?idempotent ?body:upload_body r =
+let send_stream ?idempotent ?timeout ?body:upload_body r =
+  let timeout = limit timeout in
   with_client @@ fun c ->
+  let started = Httpc_lwt.Io.now () in
   let head, head_w = Lwt.task () in
   let over, over_w = Lwt.wait () in
   let finish () = if Lwt.is_sleeping over then Lwt.wakeup_later over_w () in
   let exchange =
     Httpc_lwt.with_response c ~response_timeout:infinity ~read_timeout:infinity
-      ?idempotent ~decompress:false ~headers:(headers r)
+      ?headers_timeout:timeout ?idempotent ~decompress:false
+      ~headers:(headers r)
       ~body:(match upload_body with Some b -> upload b | None -> body r)
       (meth r) r.url
       (fun resp ->
@@ -121,10 +151,9 @@ let send_stream ?idempotent ?body:upload_body r =
       | Ok () -> ()
       | Error e ->
           if Lwt.is_sleeping head then
+            let m = message ?timeout ~started e in
             if Httpc.Client.is_retryable_unsent e then
-              Lwt.wakeup_later_exn head_w
-                (Not_sent (Httpc.Client.error_to_string { e with sent = true }))
-            else
-              Lwt.wakeup_later head_w (Error (Httpc.Client.error_to_string e)))
+              Lwt.wakeup_later_exn head_w (Not_sent m)
+            else Lwt.wakeup_later head_w (Error m))
     (fun e -> if Lwt.is_sleeping head then Lwt.wakeup_later_exn head_w e);
   head

@@ -1,0 +1,15 @@
+; An attempt's timeout with httpc, openapi-lwt's and openapi-async's
+; default backend: one that runs out before the request went out gives
+; Not_sent, as with openapi-navette, and one that runs out after gives
+; Transport. Against a port that takes connections and never answers.
+(test
+ (name test_lwt_timeouts)
+ (modules test_lwt_timeouts)
+ (package openapi-lwt)
+ (libraries openapi-lwt openapi-lwt.navette httpc navette-lwt.httpc openapi-runtime openapi-runtime.runner lwt lwt.unix unix))
+
+(test
+ (name test_async_timeouts)
+ (modules test_async_timeouts)
+ (package openapi-async)
+ (libraries openapi-async openapi-async.navette httpc navette-async.httpc openapi-runtime openapi-runtime.runner async_kernel async_unix core unix))

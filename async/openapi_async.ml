@@ -47,7 +47,7 @@ type transfer = {
 
 (* Progress, for the idle timeout: data arriving, the reader taking it
    (a write into the pipe completing), and upload chunks being taken. *)
-let start ?upload ?idempotent ?decode (r : R.http_request) =
+let start ?upload ?idempotent ?decode ?timeout (r : R.http_request) =
   let head = Ivar.create () in
   let chunks, writer = Pipe.create () in
   Pipe.set_size_budget writer 16;
@@ -97,7 +97,8 @@ let start ?upload ?idempotent ?decode (r : R.http_request) =
   in
   let on_done res = Ivar.fill_if_empty finished res in
   let transfer =
-    Transfer.start ?upload ?idempotent ?decode ~on_head ~on_data ~on_done r
+    Transfer.start ?upload ?idempotent ?decode ?timeout ~on_head ~on_data
+      ~on_done r
   in
   let finished =
     Deferred.map (Ivar.read finished) ~f:(fun res ->
@@ -186,10 +187,12 @@ let watch ?deadline t ~idle =
   end
 
 (* [d] within [timeout] seconds, else abort [t]: an error and its
-   verdict. *)
+   verdict. A backend that times its attempts, and tells a request that did
+   not go out, gets half a second more, in case it overruns. *)
 let with_timeout t timeout d =
+  let limit = if Transfer.times_attempts then timeout +. 0.5 else timeout in
   Deferred.map
-    (Clock_ns.with_timeout (Core.Time_ns.Span.of_sec (Float.max 0. timeout)) d)
+    (Clock_ns.with_timeout (Core.Time_ns.Span.of_sec (Float.max 0. limit)) d)
     ~f:(function
       | `Result r -> r
       | `Timeout ->
@@ -227,7 +230,11 @@ let read_body_prefix t ~idle ~max =
 
 (* The whole response, or the error and its verdict. *)
 let send ?upload ?decode ~idempotent ~timeout r =
-  let t = start ?upload ?decode ~idempotent r in
+  let t =
+    start ?upload ?decode ~idempotent
+      ?timeout:(if upload = None then Some (`Total timeout) else None)
+      r
+  in
   with_timeout t timeout
     (let* h = Ivar.read t.head in
      match h with
@@ -467,7 +474,7 @@ let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
         ~follow:follow_redirects ~auth ~limiter request
         (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
           let timeout = R.Retry.cut timeout time_left in
-          let t = start ~idempotent request in
+          let t = start ~idempotent ~timeout:(`Headers timeout) request in
           let* h =
             with_timeout t timeout
               (Deferred.map (Ivar.read t.head)

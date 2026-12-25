@@ -21,7 +21,9 @@ type t = Curl_transfer.t
 type chunk = Openapi_curl.chunk = Chunk of string | End | Failed
 type failure = [ `Transport of string | `Not_sent of string ]
 
-let start ?upload ?idempotent ?decode ~on_head ~on_data ~on_done r =
+let times_attempts = false
+
+let start ?upload ?idempotent ?decode ?timeout:_ ~on_head ~on_data ~on_done r =
   (* Async's scheduler, made now (in Async) if need be, so that the
      worker's jobs wake it up. *)
   ignore (Async_unix.Thread_safe.am_holding_async_lock () : bool);

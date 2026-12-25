@@ -47,9 +47,13 @@
   backend, libcurl, cohttp and `fetch` included.
 - A new error, `Not_sent`, says that a request failed without leaving
   the machine, so that the server cannot have acted on it: the
-  connection could not be opened, for example. httpc, the native
-  runners' default, tells these failures apart, which were `Transport`
-  errors; the libcurl, cohttp and `fetch` backends cannot, and still give
+  connection could not be opened, or the attempt's timeout ran out
+  before it could, for example. httpc, the native runners' default,
+  tells these failures apart, which were `Transport` errors, on every
+  runner: openapi-lwt's and openapi-async's httpc backends time each
+  attempt with httpc (`Openapi_http.send ?timeout`,
+  `Transfer.start ?timeout`, and `times_attempts`, with the runner's own
+  timer half a second later as a backstop), as openapi-navette does; the libcurl, cohttp and `fetch` backends cannot, and still give
   `Transport`. The runners retry such a request whatever its method, as
   before; a program that makes a single attempt can now send it again
   itself. Code that matches every case of `Openapi_runner.error` needs

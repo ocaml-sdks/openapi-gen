@@ -77,7 +77,9 @@ let opaque_redirect_error =
     "fetch: a redirect, hidden by the browser (opaqueredirect); it cannot be \
      followed"
 
-let send ?idempotent:_ ?decode:_ (r : Openapi_runner.http_request) =
+let times_attempts = false
+
+let send ?idempotent:_ ?decode:_ ?timeout:_ (r : Openapi_runner.http_request) =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   init##.headers := Fetch.headers_of_list r.headers;
@@ -179,7 +181,8 @@ let lwt_stream_of_readable rs =
                 release ();
                 Lwt.fail e))
 
-let send_stream ?idempotent:_ ?body (r : Openapi_runner.http_request) =
+let send_stream ?idempotent:_ ?timeout:_ ?body (r : Openapi_runner.http_request)
+    =
   let init = Fetch.empty_request_init () in
   init##._method := Js.string r.meth;
   Js.Unsafe.set init "redirect" (Js.string "manual");

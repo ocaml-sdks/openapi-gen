@@ -238,10 +238,11 @@ Failures raise `Openapi_runner.Error`, also available as
 - `Transport`: no HTTP response at all, such as a network error, a TLS
   error or a timeout. The server may have received the request.
 - `Not_sent`: no HTTP response either, but the request never left the
-  machine, for example because the connection could not be opened. The
-  server cannot have acted on it, so it is safe to send again, whatever
-  its method. httpc, the native runners' default, can tell this case
-  apart; with the libcurl, cohttp and `fetch` backends, every failure
+  machine, for example because the connection could not be opened, or
+  the attempt's timeout ran out before it could. The server cannot have
+  acted on it, so it is safe to send again, whatever its method. httpc,
+  the native runners' default, can tell this case apart, on every
+  runner; with the libcurl, cohttp and `fetch` backends, every failure
   without a response is a `Transport` error.
 
 `Openapi_runner.pp_error` prints them. This function deletes a note, and

@@ -23,7 +23,13 @@ type retry = R.Retry.t = {
 let default_retry = R.Retry.default
 let no_retry = R.Retry.none
 
+(* [p], an attempt given [timeout] seconds, or [`Timeout]. A backend that
+   times its attempts, and tells a request that did not go out, gets half a
+   second more, in case it overruns. *)
 let with_timeout timeout p =
+  let timeout =
+    if Openapi_http.times_attempts then timeout +. 0.5 else timeout
+  in
   Lwt.pick
     [
       p;
@@ -136,7 +142,7 @@ let transport_failure = function
 let send_once ?decode ~idempotent ~timeout request =
   let* result =
     with_timeout timeout
-      (backend (Openapi_http.send ?decode ~idempotent request))
+      (backend (Openapi_http.send ?decode ~idempotent ~timeout request))
   in
   match result with
   | Stdlib.Error `Timeout ->
@@ -427,7 +433,7 @@ let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
           let timeout = R.Retry.cut timeout time_left in
           let* result =
             with_timeout timeout
-              (backend (Openapi_http.send_stream ~idempotent request))
+              (backend (Openapi_http.send_stream ~idempotent ~timeout request))
           in
           match result with
           | Stdlib.Error `Timeout ->

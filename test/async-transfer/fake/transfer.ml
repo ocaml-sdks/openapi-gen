@@ -10,9 +10,10 @@ type chunk = Chunk of string | End | Failed
 type failure = [ `Transport of string | `Not_sent of string ]
 
 let attempts = Hashtbl.create 8
+let times_attempts = false
 
-let start ?upload:_ ?idempotent:_ ?decode:_ ~on_head ~on_data ~on_done
-    (r : Openapi_runner.http_request) =
+let start ?upload:_ ?idempotent:_ ?decode:_ ?timeout:_ ~on_head ~on_data
+    ~on_done (r : Openapi_runner.http_request) =
   let path = List.hd (String.split_on_char '?' r.url) in
   let script =
     String.split_on_char '.'

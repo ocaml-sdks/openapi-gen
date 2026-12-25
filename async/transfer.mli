@@ -6,6 +6,13 @@
     The runner calls these functions from Async, and the callbacks run in
     Async. It times the transfers itself, and stops them with {!abort}. *)
 
+val times_attempts : bool
+(** Whether {!start} honours its [timeout]: httpc's backend does, so
+    that a request whose time ran out before it went out gives
+    [`Not_sent]. The runner gives the others no more than [timeout]
+    itself, and a backend that times attempts a little more, in case it
+    overruns. *)
+
 type t
 (** A request and its response. *)
 
@@ -31,6 +38,7 @@ val start :
   ?upload:int option * ((chunk -> unit) -> unit) ->
   ?idempotent:bool ->
   ?decode:bool ->
+  ?timeout:[ `Headers of float | `Total of float ] ->
   on_head:(int * (string * string) list -> unit) ->
   on_data:(string -> (unit -> unit) -> unit) ->
   on_done:((unit, failure) result -> unit) ->
@@ -52,7 +60,13 @@ val start :
     [idempotent] says whether [r] may be sent twice, as the runner decides
     ({!Openapi_runner.Retry.prepare}); by default, whether its method is
     idempotent. With [decode], the transfer may ask for a compressed
-    response, and then hands over its body decoded. *)
+    response, and then hands over its body decoded.
+
+    [timeout] is the attempt's time limit, in seconds, up to the
+    response's headers or to its end. A backend that {!times_attempts}
+    ends the transfer with [`Not_sent], or [`Transport], whose message is
+    {!Openapi_runner.Retry.timed_out}'s, when it runs out; the others
+    ignore it. *)
 
 val abort : t -> unit
 (** [abort t] stops [t] at once, and releases what it holds. [on_done]
