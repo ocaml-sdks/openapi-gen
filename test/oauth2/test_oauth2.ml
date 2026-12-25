@@ -910,6 +910,50 @@ let () =
   script := [ short ];
   try_ "after 30 seconds" (fun () -> creds ());
 
+  section "A grant that gives an expired token, or raises:";
+  let next : (unit -> O.token) ref = ref (fun () -> assert false) in
+  let grants = ref 0 in
+  let tok name at : O.token =
+    {
+      access_token = name;
+      token_type = "bearer";
+      expires_at = at;
+      refresh_token = None;
+      refresh_token_expires_at = None;
+      scope = None;
+      id_token = None;
+    }
+  in
+  let grant =
+    M.grant_credentials google (fun () ->
+        incr grants;
+        Ok (!next ()))
+  in
+  let try_grant what =
+    let before = !grants in
+    (match grant () with
+    | h -> show what h
+    | exception Openapi_runner.Error e ->
+        Format.printf "  %s: %a@." what Openapi_runner.pp_error e
+    | exception Failure m -> Printf.printf "  %s: exception %s\n" what m);
+    Printf.printf "    grants: %d\n" (!grants - before)
+  in
+  (next := fun () -> tok "ya29.ONE" (in_ 3600));
+  try_grant "the first token";
+  advance 3400;
+  (next := fun () -> tok "ya29.PAST" (in_ (-10)));
+  try_grant "due, the new one has expired";
+  try_grant "again, within the cooldown";
+  advance 31;
+  (next := fun () -> failwith "the grant raised");
+  try_grant "after 30 seconds, the grant raises";
+  advance 200;
+  try_grant "expired, the grant raises";
+  (next := fun () -> tok "ya29.PAST" (in_ (-10)));
+  try_grant "expired, the new one has expired too";
+  (next := fun () -> tok "ya29.TWO" (in_ 3600));
+  try_grant "the next request";
+
   section "Revocation (RFC 7009):";
   let google_r =
     O.client ~client_secret:"GSECRET"

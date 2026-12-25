@@ -1263,8 +1263,8 @@ module Make (R : RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
       renew : credentials =
     let lock = L.create () in
     let c = { until = None } in
-    (* The renewals that ended, and the error of the last one if it failed
-       with no token to send. *)
+    (* The renewals that ended, and the exception of the last one if it
+       failed with no token to send. *)
     let renewals = ref 0 and failure = ref None in
     let ready rejected =
       match !current with
@@ -1275,28 +1275,64 @@ module Make (R : RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
           Some (headers t)
       | _ -> None
     in
+    (* [renew]'s outcome, with an exception that it raised as a failure. *)
+    let attempt () =
+      R.Io.catch
+        (fun () ->
+          R.Io.map
+            (Result.map_error (fun e -> Openapi_runner.Error e))
+            (renew !current))
+        (fun e -> R.Io.return (Error e))
+    in
+    let save t =
+      match on_renewal with None -> R.Io.return () | Some f -> f t
+    in
+    (* A renewal that failed: the current token while it is valid, for
+       [cooldown] seconds, or else [exn], for this request and those that
+       waited for the renewal. *)
+    let failed rejected exn =
+      match !current with
+      | Some t when still_valid ~headers client rejected t ->
+          cool_down ~cooldown client c;
+          R.Io.return (headers t)
+      | _ ->
+          failure := Some exn;
+          R.Io.fail exn
+    in
     let renew rejected =
-      let* r = renew !current in
+      let* r = attempt () in
       incr renewals;
       failure := None;
       match r with
-      | Ok n -> (
+      | Ok n when still_valid ~headers client None n ->
           current := Some n;
           if usable ~margin ~headers client None n then c.until <- None
           else cool_down ~cooldown client c;
-          match on_renewal with
-          | None -> R.Io.return (headers n)
-          | Some f ->
-              let* () = f n in
-              R.Io.return (headers n))
-      | Error e -> (
-          match !current with
-          | Some t when still_valid ~headers client rejected t ->
-              cool_down ~cooldown client c;
-              R.Io.return (headers t)
-          | _ ->
-              failure := Some e;
-              R.Io.fail (Openapi_runner.Error e))
+          let* () = save n in
+          R.Io.return (headers n)
+      | Ok n ->
+          (* A token that has already expired, by the client's clock, as a
+             grant of the program's may give: a failure, which leaves the
+             current token in place. A new refresh token, which may have
+             replaced the old one, is kept, and saved. *)
+          let* () =
+            match (!current, n.refresh_token) with
+            | Some t, Some _ when n.refresh_token <> t.refresh_token ->
+                let t =
+                  {
+                    t with
+                    refresh_token = n.refresh_token;
+                    refresh_token_expires_at = n.refresh_token_expires_at;
+                  }
+                in
+                current := Some t;
+                save t
+            | _ -> R.Io.return ()
+          in
+          failed rejected
+            (Openapi_runner.Error
+               (runner_error (Invalid "the new token has already expired")))
+      | Error exn -> failed rejected exn
     in
     fun ?rejected () ->
       match ready rejected with
@@ -1313,9 +1349,9 @@ module Make (R : RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
               one_at_a_time lock (fun () ->
                   match (ready rejected, !failure) with
                   | Some h, _ -> R.Io.return h
-                  | None, Some e when !renewals > seen ->
+                  | None, Some exn when !renewals > seen ->
                       (* A renewal failed while this request waited. *)
-                      R.Io.fail (Openapi_runner.Error e)
+                      R.Io.fail exn
                   | None, _ ->
                       (* The renewal, and the saving of its token, go on if
                          the request that started it is cancelled: the

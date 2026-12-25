@@ -469,7 +469,9 @@ runners do.
 - The credentials providers keep sending a token that is still valid
   when its renewal fails, and try again after a cooldown (`?cooldown`,
   30 seconds), as they do for a new token that already expires within
-  the margin, as a metadata server's may. A renewal that fails with no
+  the margin, as a metadata server's may. A renewal fails too when it
+  raises, or gives a token that has already expired by the client's
+  clock, which never replaces a valid one. A renewal that fails with no
   token to send fails the requests that waited for it too, rather than
   each trying again. `Make.revoke` revokes a token (RFC 7009) at the
   client's `revocation_endpoint`. `Make` takes any runner with

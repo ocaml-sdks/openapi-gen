@@ -601,18 +601,21 @@ module type S = sig
       above): [Client.make (Openapi_runner.Headers [])].
 
       A token without a refresh token is never refreshed: when the server
-      rejects it, the request fails with the 401. When the refresh fails
-      while the token has not expired, and the server did not reject it,
-      the provider keeps sending it, and tries again [cooldown] seconds
+      rejects it, the request fails with the 401. A refresh fails when the
+      server refuses it, when it raises an exception, or when it gives a
+      token that has already expired by the client's clock (whose new
+      refresh token, if any, is kept and given to [on_refresh]). While the
+      token has not expired, and the server did not reject it, the
+      provider then keeps sending it, and tries again [cooldown] seconds
       later (30 by default): a server that is down for a minute does not
       fail requests, and is not asked again by each of them. So is a new
       token that already expires within [margin] seconds: a server that
       gives the same token until shortly before it expires, as Google's
       metadata server does, is asked every [cooldown] seconds, not at
-      each request. Otherwise, the provider fails with
-      {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}), and so do
-      the request that wanted the token and those that waited for the
-      refresh. The next request tries again. When [on_refresh] fails,
+      each request. Otherwise, the request that wanted the token fails,
+      with {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}) or the
+      exception that the refresh raised, and so do those that waited for
+      the refresh. The next request tries again. When [on_refresh] fails,
       the request fails with its exception, and the provider keeps the new
       token.
 

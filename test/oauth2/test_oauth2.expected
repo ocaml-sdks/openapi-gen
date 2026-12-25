@@ -346,6 +346,22 @@ The provider when a refresh fails: a valid token kept a while:
   after 30 seconds: Authorization: Bearer ya29.SHORT
     requests: 1
 
+A grant that gives an expired token, or raises:
+  the first token: Authorization: Bearer ya29.ONE
+    grants: 1
+  due, the new one has expired: Authorization: Bearer ya29.ONE
+    grants: 1
+  again, within the cooldown: Authorization: Bearer ya29.ONE
+    grants: 0
+  after 30 seconds, the grant raises: Authorization: Bearer ya29.ONE
+    grants: 1
+  expired, the grant raises: exception the grant raised
+    grants: 1
+  expired, the new one has expired too: HTTP 400: OAuth: the new token has already expired
+    grants: 1
+  the next request: Authorization: Bearer ya29.TWO
+    grants: 1
+
 Revocation (RFC 7009):
   > POST https://oauth2.googleapis.com/revoke
     Content-Type: application/x-www-form-urlencoded
