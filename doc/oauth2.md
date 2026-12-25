@@ -40,7 +40,9 @@ let app =
 ```
 
 The requests to the server go through a runner's client, like an API's
-operations. `Openapi_oauth2.Make` takes the runner and a lock. With the
+operations. `Openapi_oauth2.Make` takes the runner and a lock. Of the
+runner, it needs only the promises and `run`, so a test can give it a
+runner that answers from a script. With the
 lock, the requests that need a new token wait for a single renewal
 instead of each starting its own. The lock also keeps a renewal going
 when the request that started it is cancelled, since the server may
@@ -190,8 +192,12 @@ before anything else. `Openapi_oauth2_loopback.save` writes it to a file
 that only its owner can read, and `load` reads it back when the program
 starts again.
 
-When the refresh fails, the request that needed the token fails with
-the server's error, and the next request tries again. A refresh is not
+When the refresh fails while the token is still valid, the provider
+keeps sending it, and tries again 30 seconds later (`~cooldown`). So a
+server that is down for a minute fails no request. When the token has
+expired, or the server rejected it, the request that needed the token
+fails with the server's error, and so do the requests that were waiting
+for the same refresh. The next request tries again. A refresh is not
 retried after a network error or a 5xx, since the server may have
 replaced the refresh token before the response was lost. If the server
 keeps its refresh tokens, as Google's does, pass `~retry:true` to
@@ -227,8 +233,35 @@ let shop_client ~shop ~client_id ~client_secret =
 
 Unlike a refresh, the grant is retried after a network error or a 5xx,
 since each request gets a new token and invalidates nothing. When the
-grant fails, the request that needed the token fails with the server's
-error, and the next request tries again.
+grant fails, the provider keeps a token that is still valid, as
+`Oauth.credentials` does. Otherwise the request that needed the token
+fails with the server's error, and the next request tries again.
+
+## Signing out
+
+When the user signs out, the program asks the server to revoke the
+token (RFC 7009), and deletes it where it was saved. Revoking the
+refresh token ends the grant: the access tokens that it gave stop
+working too. `Oauth.revoke` sends the refresh token if there is one,
+and the access token otherwise, to the client's revocation endpoint:
+
+```ocaml
+let sign_out token =
+  let app =
+    Openapi_oauth2.client ~revocation_endpoint:"https://auth.example.com/revoke"
+      ~token_endpoint:"https://auth.example.com/token" "my-client-id"
+  in
+  let open Lwt.Syntax in
+  let+ r = Oauth.revoke (auth_client ()) app token in
+  (match r with
+  | Ok () -> ()
+  | Error e -> Format.eprintf "%a@." Openapi_oauth2.pp_error e);
+  if Sys.file_exists "token.json" then Sys.remove "token.json"
+```
+
+A token that the server no longer knows needs nothing more. Some
+servers answer it with success, as RFC 7009 asks, and others, such as
+Google's, with an `invalid_token` error.
 
 ## Using Eio or Async
 

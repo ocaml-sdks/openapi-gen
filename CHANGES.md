@@ -449,7 +449,9 @@ runners do.
   `~retry:true`, for servers that keep their refresh tokens, such as
   Google's, and keeps the token's scopes when the answer gives none. An
   answer may write a member as `null`, and its scopes as an array; a
-  duration that is not finite, or negative, counts as missing. The scopes that the redirect grants are kept
+  token whose `expires_in` is negative or not a number is refused, since
+  it expired before it came, and another duration that is not finite,
+  or negative, counts as missing. The scopes that the redirect grants are kept
   (`code_scope`). `Failed` names the endpoint too. `Make`'s result has
   a name, `S`, for the interfaces of the SDKs' runners. The client's
   secret and authorization endpoint have accessors. An endpoint in
@@ -460,6 +462,15 @@ runners do.
   PKCE's SHA-256 is openapi-runtime's, in OCaml, so that the library
   needs no C and no choice of digestif's implementation, in JavaScript
   and WebAssembly as natively.
+- The credentials providers keep sending a token that is still valid
+  when its renewal fails, and try again after a cooldown (`?cooldown`,
+  30 seconds), as they do for a new token that already expires within
+  the margin, as a metadata server's may. A renewal that fails with no
+  token to send fails the requests that waited for it too, rather than
+  each trying again. `Make.revoke` revokes a token (RFC 7009) at the
+  client's `revocation_endpoint`. `Make` takes any runner with
+  promises and `run` (`Openapi_oauth2.RUNNER`), which every
+  `Openapi_runner.RUNNER` is.
 - `Openapi_oauth2.Id_token` reads the claims of an ID token (who the user
   is: `sub`, `email`, ...) without checking its signature, and checks its
   issuer (one of a list: Google writes its own two ways), audience,

@@ -12,7 +12,6 @@ module Io = struct
   let map f x = f x
   let fail e = raise e
   let catch f h = try f () with e -> h e
-  let protect f ~finally = Fun.protect ~finally f
 end
 
 (* The answers to come, in order. *)
@@ -37,8 +36,6 @@ module Runner = struct
   module Io = Io
 
   type client = unit
-
-  let with_ ?timeout:_ ?retry:_ ?headers:_ ?follow_redirects:_ ?base_url:_ c = c
 
   let run () op =
     let base_url =
@@ -820,6 +817,126 @@ let () =
   in
   ignore (creds ());
   Printf.printf "  the provider's, with ~retry:true: %s\n" (idem ());
+
+  section "A token that arrives expired:";
+  List.iter
+    (fun e ->
+      script :=
+        [
+          ( 200,
+            Printf.sprintf
+              {|{"access_token":"ya29.X","token_type":"Bearer","expires_in":%s}|}
+              e );
+        ];
+      match M.refresh ~retry:true () google t with
+      | Ok tk ->
+          Printf.printf "  expires_in %s: a token, expires %s\n" e
+            (opt time tk.expires_at)
+      | Error err -> Format.printf "  expires_in %s: %a@." e O.pp_error err)
+    [ "-5"; {|"-1"|}; {|"nan"|}; "0"; "3599" ];
+
+  section "The provider when a refresh fails: a valid token kept a while:";
+  let in_ s = Ptime.add_span (now ()) (Ptime.Span.of_int_s s) in
+  let show what h =
+    Printf.printf "  %s: %s\n" what
+      (String.concat "; " (List.map (fun (k, v) -> k ^ ": " ^ v) h))
+  in
+  let try_ what f =
+    let before = !sent in
+    (match f () with
+    | h -> show what h
+    | exception Openapi_runner.Error e ->
+        Format.printf "  %s: %a@." what Openapi_runner.pp_error e);
+    Printf.printf "    requests: %d\n" (!sent - before);
+    script := []
+  in
+  let down = (503, {|{"error":{"code":503,"message":"Unavailable."}}|}) in
+  let fresh name =
+    ( 200,
+      Printf.sprintf
+        {|{"access_token":"%s","expires_in":3599,"token_type":"Bearer"}|} name
+    )
+  in
+  let creds =
+    M.credentials () google
+      { t0 with access_token = "ya29.OLD"; expires_at = in_ 200 }
+  in
+  script := [ down ];
+  try_ "due, the refresh fails" (fun () -> creds ());
+  try_ "again, within the cooldown" (fun () -> creds ());
+  advance 31;
+  script := [ fresh "ya29.NEW" ];
+  try_ "after 30 seconds" (fun () -> creds ());
+  let creds =
+    M.credentials ~cooldown:60. () google
+      { t0 with access_token = "ya29.OLD"; expires_at = in_ 100 }
+  in
+  script := [ down ];
+  try_ "due, the refresh fails" (fun () -> creds ());
+  script := [ down ];
+  try_ "rejected" (fun () ->
+      creds ~rejected:[ ("Authorization", "Bearer ya29.OLD") ] ());
+  advance 120;
+  script := [ down ];
+  try_ "expired" (fun () -> creds ());
+  script := [ fresh "ya29.NEW" ];
+  try_ "the next request" (fun () -> creds ());
+  let grant =
+    M.grant_credentials google (fun () ->
+        M.client_credentials ~retry:false () google)
+  in
+  script := [ down ];
+  try_ "a grant, the first token" (fun () -> grant ());
+  script := [ fresh "ya29.G" ];
+  try_ "a grant, the next request" (fun () -> grant ());
+  advance 3400;
+  script := [ down ];
+  try_ "a grant, due, fails" (fun () -> grant ());
+  try_ "a grant, within the cooldown" (fun () -> grant ());
+
+  let creds =
+    M.credentials () google
+      { t0 with access_token = "ya29.OLD"; expires_at = in_ 200 }
+  in
+  let short =
+    ( 200,
+      {|{"access_token":"ya29.SHORT","expires_in":250,"token_type":"Bearer"}|}
+    )
+  in
+  script := [ short ];
+  try_ "a new token that is already due" (fun () -> creds ());
+  try_ "again, within the cooldown" (fun () -> creds ());
+  advance 31;
+  script := [ short ];
+  try_ "after 30 seconds" (fun () -> creds ());
+
+  section "Revocation (RFC 7009):";
+  let google_r =
+    O.client ~client_secret:"GSECRET"
+      ~revocation_endpoint:"https://oauth2.googleapis.com/revoke" ~now
+      ~token_endpoint:"https://oauth2.googleapis.com/token"
+      "1234.apps.googleusercontent.com"
+  in
+  let revoke what c tk answer =
+    script := [ answer ];
+    match M.revoke () c tk with
+    | Ok () -> Printf.printf "  %s: revoked\n" what
+    | Error e -> Format.printf "  %s: %a@." what O.pp_error e
+  in
+  verbose := true;
+  revoke "a token with a refresh token" google_r t (200, "");
+  verbose := false;
+  Printf.printf "  may be sent again: %s\n" (idem ());
+  revoke "an access token" google_r { t with refresh_token = None } (200, "{}");
+  revoke "already revoked" google_r t
+    ( 400,
+      {|{"error":"invalid_token","error_description":"Token expired or revoked"}|}
+    );
+  revoke "an error with a 200" google_r t
+    (200, {|{"error":"unsupported_token_type"}|});
+  revoke "the server is down" google_r t (503, "Unavailable");
+  revoke "no revocation endpoint" google t (200, "");
+  script := [];
   verbose := true
 
 (* ID tokens: their claims, read without the signature, and what check

@@ -60,6 +60,7 @@ val client :
   ?client_secret:string ->
   ?authorization_endpoint:string ->
   ?device_authorization_endpoint:string ->
+  ?revocation_endpoint:string ->
   ?now:(unit -> Ptime.t) ->
   token_endpoint:string ->
   string ->
@@ -71,6 +72,8 @@ val client :
     the device flow needs [device_authorization_endpoint]. Some servers
     need [client_secret] for some grants: GitHub needs it for the web
     flow, and for refreshing a token that the device flow did not give.
+    {!S.val-revoke} needs [revocation_endpoint], such as Google's
+    [https://oauth2.googleapis.com/revoke].
 
     [now] is the clock of the flows of this client, by default the
     system's: the times of its tokens and devices are computed from it,
@@ -119,7 +122,10 @@ type token = {
 }
 (** An access token, as a token endpoint gives it. Its times are computed
     from the durations in the response ([expires_in]), counted from when
-    the response came. *)
+    the response came. A response whose [expires_in] is negative, or not a
+    number, gives {!Invalid}: the token expired before it came, and would fail every
+    request. An [expires_in] of 0 is taken as unknown, as Go's oauth2
+    package takes it. *)
 
 val headers : token -> (string * string) list
 (** [headers t] is [[("Authorization", "Bearer " ^ t.access_token)]]: the
@@ -280,7 +286,7 @@ type error =
   | Invalid of string
       (** An answer that this library does not accept: a redirect without
           the session's [state], a token response without a token, a token
-          type other than [bearer]. *)
+          type other than [bearer], a token that has already expired. *)
   | Stopped of string
       (** The flow stopped before the server's answer: the loopback
           listener waited too long for the redirect, or was closed
@@ -390,6 +396,27 @@ val device_expires_at : device -> Ptime.t
 (** When the codes expire. *)
 
 (** {1 Requests} *)
+
+(** What this library needs of a runner: its promises, and [run]. Every
+    {!Openapi_runner.RUNNER} is one, such as [Openapi_lwt.Runner], and
+    so is a test's runner that answers from a script, which needs nothing
+    more. *)
+module type RUNNER = sig
+  module Io : sig
+    type 'a t
+
+    val return : 'a -> 'a t
+    val bind : 'a t -> ('a -> 'b t) -> 'b t
+    val map : ('a -> 'b) -> 'a t -> 'b t
+    val fail : exn -> 'a t
+    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  end
+
+  type client
+
+  val run :
+    client -> 'a Openapi_runtime.op -> ('a, Openapi_runner.error) result Io.t
+end
 
 (** A lock, for one renewal at a time. Each runner has one:
 
@@ -531,12 +558,28 @@ module type S = sig
       The request is retried by default after a network error or a 5xx,
       since each request gives a new token and uses nothing up. *)
 
+  val revoke : ?retry:bool -> http -> client -> token -> (unit, error) result io
+  (** [revoke http client token] asks the server to revoke [token] (RFC
+      7009), at the client's revocation endpoint: its refresh token if it
+      has one, which revokes the grant and the access tokens that it gave,
+      or else its access token. Revoke a token when the user signs out, and
+      delete it where it was saved. The result is
+      {!Openapi_oauth2.constructor-Invalid} if the client has no
+      revocation endpoint.
+
+      A server answers 200 for a token that it no longer knows (RFC 7009,
+      2.2), and some, such as Google's, refuse it with [invalid_token]:
+      either way, the token no longer works. The request is retried by
+      default after a network error or a 5xx, since revoking twice does
+      no harm. *)
+
   type credentials =
     ?rejected:(string * string) list -> unit -> (string * string) list io
   (** The runner's credentials provider. *)
 
   val credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->
@@ -558,18 +601,27 @@ module type S = sig
       above): [Client.make (Openapi_runner.Headers [])].
 
       A token without a refresh token is never refreshed: when the server
-      rejects it, the request fails with the 401. When the refresh fails,
-      the provider fails with {!Openapi_runner.Error}
-      ({!Openapi_oauth2.runner_error}), and so does the request that wanted
-      the token. The next request
-      tries again. When [on_refresh] fails, the request fails with its
-      exception, and the provider keeps the new token.
+      rejects it, the request fails with the 401. When the refresh fails
+      while the token has not expired, and the server did not reject it,
+      the provider keeps sending it, and tries again [cooldown] seconds
+      later (30 by default): a server that is down for a minute does not
+      fail requests, and is not asked again by each of them. So is a new
+      token that already expires within [margin] seconds: a server that
+      gives the same token until shortly before it expires, as Google's
+      metadata server does, is asked every [cooldown] seconds, not at
+      each request. Otherwise, the provider fails with
+      {!Openapi_runner.Error} ({!Openapi_oauth2.runner_error}), and so do
+      the request that wanted the token and those that waited for the
+      refresh. The next request tries again. When [on_refresh] fails,
+      the request fails with its exception, and the provider keeps the new
+      token.
 
       [headers] makes the headers that carry a token: by default
       {!Openapi_oauth2.headers}, a bearer token. *)
 
   val grant_credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     client ->
     (unit -> (token, error) result io) ->
@@ -593,12 +645,15 @@ module type S = sig
       ]}
 
       [http], which [grant] uses, is a client apart, as {!val-credentials}
-      needs. When the grant fails, the request that wanted the token fails
-      with {!Openapi_runner.Error}, the {!Openapi_oauth2.runner_error} of
-      its error. The next request tries again. *)
+      needs. When the grant fails while the current token is still valid,
+      it is kept for [cooldown] seconds, as {!val-credentials} does.
+      Otherwise the request that wanted the token fails with
+      {!Openapi_runner.Error}, the {!Openapi_oauth2.runner_error} of its
+      error, and the next request tries again. *)
 
   val jwt_credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
@@ -626,11 +681,14 @@ module type S = sig
       next token gets a new JWT.
 
       [http] is a client apart, as {!val-credentials} needs. When the
-      signing fails, the request that wanted the token fails with
-      {!Openapi_runner.Error} ([Runtime]); when the grant fails, with the
-      {!Openapi_oauth2.runner_error} of its error. The next request tries
-      again. A server whose tokens last less than [margin] seconds would
-      get a new JWT for each request: give a smaller [margin].
+      signing or the grant fails while the current token is still valid,
+      it is kept for [cooldown] seconds, as {!val-credentials} does.
+      Otherwise the request that wanted the token fails with
+      {!Openapi_runner.Error}: [Runtime] when the signing failed, or the
+      {!Openapi_oauth2.runner_error} of the grant's error. The next
+      request tries again. A server whose tokens last less than [margin]
+      seconds gets a new JWT every [cooldown] seconds: give a smaller
+      [margin].
 
       A Google service account's JWT, signed with openapi-jwt and the key
       of its file, given as
@@ -655,7 +713,5 @@ module type S = sig
 end
 
 (** The flows with the runner [R], and the lock of its promises. *)
-module Make
-    (R : Openapi_runner.RUNNER)
-    (_ : LOCK with type 'a io := 'a R.Io.t) :
+module Make (R : RUNNER) (_ : LOCK with type 'a io := 'a R.Io.t) :
   S with type 'a io := 'a R.Io.t and type http := R.client

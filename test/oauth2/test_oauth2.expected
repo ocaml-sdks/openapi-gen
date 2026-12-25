@@ -175,9 +175,9 @@ Refresh: a new refresh token, or the old one kept:
 Refresh: null members, scopes as an array, durations that make no sense:
   token ghu_NEW (bearer), expires -, refresh ghr_NEW (expires -), scope -, id_token -
   token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope "repo user", id_token -
-  expires_in "nan":  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
+  expires_in "nan":  error: OAuth: a token response whose expires_in is not a number
   expires_in "inf":  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
-  expires_in -60:  token ghu_NEW (bearer), expires -, refresh ghr_OLD (expires -), scope -, id_token -
+  expires_in -60:  error: OAuth: a token that has already expired (expires_in -60)
   expires_in 1e300:  token ghu_NEW (bearer), expires 9999-12-31T23:59:59.999999999Z, refresh ghr_OLD (expires -), scope -, id_token -
 
 Refresh: the scopes kept when the answer has none:
@@ -308,6 +308,56 @@ Refresh: retried only when asked:
   with ~retry:true: true
   an exchange: false
   the provider's, with ~retry:true: true
+
+A token that arrives expired:
+  expires_in -5: OAuth: a token that has already expired (expires_in -5)
+  expires_in "-1": OAuth: a token that has already expired (expires_in -1)
+  expires_in "nan": OAuth: a token response whose expires_in is not a number
+  expires_in 0: a token, expires -
+  expires_in 3599: a token, expires 2027-01-16T11:01:39Z
+
+The provider when a refresh fails: a valid token kept a while:
+  due, the refresh fails: Authorization: Bearer ya29.OLD
+    requests: 1
+  again, within the cooldown: Authorization: Bearer ya29.OLD
+    requests: 0
+  after 30 seconds: Authorization: Bearer ya29.NEW
+    requests: 1
+  due, the refresh fails: Authorization: Bearer ya29.OLD
+    requests: 1
+  rejected: HTTP 503, code 503: Unavailable.
+    requests: 1
+  expired: HTTP 503, code 503: Unavailable.
+    requests: 1
+  the next request: Authorization: Bearer ya29.NEW
+    requests: 1
+  a grant, the first token: HTTP 503, code 503: Unavailable.
+    requests: 1
+  a grant, the next request: Authorization: Bearer ya29.G
+    requests: 1
+  a grant, due, fails: Authorization: Bearer ya29.G
+    requests: 1
+  a grant, within the cooldown: Authorization: Bearer ya29.G
+    requests: 0
+  a new token that is already due: Authorization: Bearer ya29.SHORT
+    requests: 1
+  again, within the cooldown: Authorization: Bearer ya29.SHORT
+    requests: 0
+  after 30 seconds: Authorization: Bearer ya29.SHORT
+    requests: 1
+
+Revocation (RFC 7009):
+  > POST https://oauth2.googleapis.com/revoke
+    Content-Type: application/x-www-form-urlencoded
+    Accept: application/json
+    token=ghr_OLD&token_type_hint=refresh_token&client_id=1234.apps.googleusercontent.com&client_secret=GSECRET
+  a token with a refresh token: revoked
+  may be sent again: true
+  an access token: revoked
+  already revoked: OAuth error invalid_token (HTTP 400 from https://oauth2.googleapis.com/revoke): Token expired or revoked
+  an error with a 200: OAuth error unsupported_token_type (HTTP 200 from https://oauth2.googleapis.com/revoke)
+  the server is down: HTTP 503, unexpected response: Expected JSON value but found U (from https://oauth2.googleapis.com/revoke)
+  no revocation endpoint: OAuth: the client has no revocation endpoint
 ID tokens:
   Google's: ok, 1234, a@example.com, verified true, hd example.com
   several audiences, given to this client: ok, 1234, a@example.com, verified true, hd example.com
@@ -324,4 +374,4 @@ ID tokens:
   not a JWT: ID token: not a JWT (three parts separated by dots)
   claims not in base64url: ID token: its claims are not in base64url
   claims not an object: ID token: its claims are not a JSON object
-Requests whose bodies stay out of the logs: 244 of 244
+Requests whose bodies stay out of the logs: 265 of 265

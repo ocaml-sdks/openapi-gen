@@ -19,16 +19,9 @@ module Runner = struct
     let map = Lwt.map
     let fail = Lwt.fail
     let catch = Lwt.catch
-
-    let protect f ~finally =
-      Lwt.finalize f (fun () ->
-          finally ();
-          Lwt.return ())
   end
 
   type client = unit
-
-  let with_ ?timeout:_ ?retry:_ ?headers:_ ?follow_redirects:_ ?base_url:_ c = c
 
   let run () op =
     incr refreshes;
@@ -117,6 +110,35 @@ let main () =
   List.iter
     (fun (i, h) -> Printf.printf "  request %d: %s\n" i (auth h))
     results;
+  Printf.printf "  refreshes: %d\n" !refreshes;
+  print_endline
+    "Three requests rejected with the same token, at once, and the refresh \
+     fails:";
+  refreshes := 0;
+  let wait, go = Lwt.wait () in
+  gate := wait;
+  answer :=
+    ( 400,
+      {|{"error":"invalid_grant","error_description":"The refresh token is invalid."}|}
+    );
+  let all =
+    Lwt_list.map_p
+      (fun i ->
+        Lwt.catch
+          (fun () ->
+            Lwt.map
+              (fun h -> (i, auth h))
+              (provider ~rejected:[ ("Authorization", "Bearer ghu_2") ] ()))
+          (function
+            | Openapi_runner.Error _ -> Lwt.return (i, "failed")
+            | e -> Lwt.reraise e))
+      [ 1; 2; 3 ]
+  in
+  let* () = Lwt.pause () in
+  Lwt.wakeup go ();
+  gate := Lwt.return_unit;
+  let* results = all in
+  List.iter (fun (i, h) -> Printf.printf "  request %d: %s\n" i h) results;
   Printf.printf "  refreshes: %d\n" !refreshes;
   print_endline "The refresh fails, then the next request tries again:";
   answer :=

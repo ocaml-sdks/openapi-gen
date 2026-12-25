@@ -24,12 +24,9 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## openapi-oauth2
 
-- **What the gcloud SDK's switch may need later**: a credentials provider
-  that keeps serving a valid token for a while when a refresh fails and
-  refuses tokens that arrive expired; a word on shared machines, where another local
-  user could complete the flow; revocation (RFC 7009); a way to stop
-  `poll` under Async; and `Make` over a smaller signature than
-  `RUNNER`, which has grown `with_`, and `protect` in its `Io`.
+- **What the gcloud SDK's switch may need later**: a word on shared
+  machines, where another local user could complete the flow, and a way
+  to stop `poll` under Async.
 - **The JWT-bearer grant's retries**: `jwt_bearer` and `jwt_credentials`
   retry by default, sending the same JWT again. Google accepts it again
   until it expires. A server that refuses a `jti` it has seen (RFC 7523

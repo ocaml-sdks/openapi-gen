@@ -8,6 +8,7 @@ type client = {
   authorization_endpoint : string option;
   device_authorization_endpoint : string option;
   token_endpoint : endpoint;
+  revocation_endpoint : endpoint option;
   now : unit -> Ptime.t;  (** The clock of the flows of this client. *)
 }
 
@@ -72,7 +73,7 @@ let system_now () =
   | None -> Ptime.epoch
 
 let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
-    ?(now = system_now) ~token_endpoint client_id =
+    ?revocation_endpoint ?(now = system_now) ~token_endpoint client_id =
   let check what = Option.iter (fun u -> ignore (endpoint what u)) in
   check "authorization_endpoint" authorization_endpoint;
   check "device_authorization_endpoint" device_authorization_endpoint;
@@ -82,6 +83,8 @@ let client ?client_secret ?authorization_endpoint ?device_authorization_endpoint
     authorization_endpoint;
     device_authorization_endpoint;
     token_endpoint = endpoint "token_endpoint" token_endpoint;
+    revocation_endpoint =
+      Option.map (endpoint "revocation_endpoint") revocation_endpoint;
     now;
   }
 
@@ -702,7 +705,7 @@ let answer_jsont =
         error_uri;
         access_token;
         token_type;
-        expires_in = duration expires_in;
+        expires_in;
         refresh_token;
         refresh_token_expires_in = duration refresh_token_expires_in;
         scope;
@@ -847,7 +850,7 @@ let add_seconds now s =
 let token_of_answer ~now (a : answer) =
   match a.access_token with
   | None | Some "" -> Error (Invalid "the token response has no access_token")
-  | Some access_token ->
+  | Some access_token -> (
       let token_type = Option.value a.token_type ~default:"bearer" in
       if String.lowercase_ascii token_type <> "bearer" then
         Error
@@ -855,18 +858,32 @@ let token_of_answer ~now (a : answer) =
              (Printf.sprintf "a token of type %s, not bearer"
                 (sanitize ~max:32 token_type)))
       else
-        let at = Option.map (add_seconds now) in
-        Ok
-          {
-            access_token;
-            token_type;
-            expires_at = at a.expires_in;
-            refresh_token =
-              (match a.refresh_token with Some "" -> None | r -> r);
-            refresh_token_expires_at = at a.refresh_token_expires_in;
-            scope = a.scope;
-            id_token = a.id_token;
-          }
+        match a.expires_in with
+        | Some s when Float.is_nan s ->
+            Error (Invalid "a token response whose expires_in is not a number")
+        | Some s when s < 0. ->
+            (* A token that expired before it came would fail every
+               request, and a credentials provider would ask for another
+               one at each. 0 is taken as unknown, as Go's oauth2 package
+               takes it. *)
+            Error
+              (Invalid
+                 (Printf.sprintf
+                    "a token that has already expired (expires_in %g)" s))
+        | _ ->
+            let at d = Option.map (add_seconds now) (duration d) in
+            Ok
+              {
+                access_token;
+                token_type;
+                expires_at =
+                  (match a.expires_in with Some 0. -> None | e -> at e);
+                refresh_token =
+                  (match a.refresh_token with Some "" -> None | r -> r);
+                refresh_token_expires_at = at a.refresh_token_expires_in;
+                scope = a.scope;
+                id_token = a.id_token;
+              })
 
 (* An operation, and its endpoint's URL for errors. Its bodies hold the
    client secret, refresh tokens, assertions and the tokens of the
@@ -888,6 +905,23 @@ let request ?(client_auth = true) ?(idempotent = false) client endpoint fields =
       ~body:(Form_body fields) ~idempotent ~secret:true ~response:Raw () )
 
 (* Requests *)
+
+module type RUNNER = sig
+  module Io : sig
+    type 'a t
+
+    val return : 'a -> 'a t
+    val bind : 'a t -> ('a -> 'b t) -> 'b t
+    val map : ('a -> 'b) -> 'a t -> 'b t
+    val fail : exn -> 'a t
+    val catch : (unit -> 'a t) -> (exn -> 'a t) -> 'a t
+  end
+
+  type client
+
+  val run :
+    client -> 'a Openapi_runtime.op -> ('a, Openapi_runner.error) result Io.t
+end
 
 module type LOCK = sig
   type 'a io
@@ -937,11 +971,14 @@ module type S = sig
     client ->
     (token, error) result io
 
+  val revoke : ?retry:bool -> http -> client -> token -> (unit, error) result io
+
   type credentials =
     ?rejected:(string * string) list -> unit -> (string * string) list io
 
   val credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?on_refresh:(token -> unit io) ->
@@ -952,6 +989,7 @@ module type S = sig
 
   val grant_credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     client ->
     (unit -> (token, error) result io) ->
@@ -959,6 +997,7 @@ module type S = sig
 
   val jwt_credentials :
     ?margin:float ->
+    ?cooldown:float ->
     ?headers:(token -> (string * string) list) ->
     ?retry:bool ->
     ?scope:string list ->
@@ -969,8 +1008,7 @@ module type S = sig
     credentials
 end
 
-module Make (R : Openapi_runner.RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) =
-struct
+module Make (R : RUNNER) (L : LOCK with type 'a io := 'a R.Io.t) = struct
   let ( let* ) = R.Io.bind
   let send http (endpoint, op) = R.Io.map (classify ~endpoint) (R.run http op)
 
@@ -1027,7 +1065,7 @@ struct
                           GitHub's, if it is missing. *)
                        expires_at =
                          add_seconds (client.now ())
-                           (Option.value a.expires_in ~default:900.);
+                           (Option.value (duration a.expires_in) ~default:900.);
                        interval =
                          Float.max 1. (Option.value a.interval ~default:5.);
                      }
@@ -1132,24 +1170,72 @@ struct
                    })
              r)
 
+  let revoke ?(retry = true) http client (t : token) =
+    match client.revocation_endpoint with
+    | None ->
+        R.Io.return (Error (Invalid "the client has no revocation endpoint"))
+    | Some e ->
+        (* Revoking the refresh token revokes the grant, and with it the
+           access tokens that it gave (RFC 7009 2.1). *)
+        let value, hint =
+          match t.refresh_token with
+          | Some r -> (r, "refresh_token")
+          | None -> (t.access_token, "access_token")
+        in
+        let endpoint, op =
+          request ~idempotent:retry client e
+            [ ("token", value); ("token_type_hint", hint) ]
+        in
+        let* r = R.run http op in
+        R.Io.return
+          (match r with
+          | Ok raw when raw.status < 300 -> (
+              (* A success has no body to speak of (RFC 7009 2.2), but a
+                 server may answer an error with a 200, as GitHub does. *)
+              match
+                Option.bind (decode_answer raw.body)
+                  (refused ~status:(Some raw.status) ~endpoint)
+              with
+              | Some e -> Error e
+              | None -> Ok ())
+          | r -> Result.map ignore (classify ~endpoint r))
+
   type credentials =
     ?rejected:(string * string) list -> unit -> (string * string) list R.Io.t
 
-  (* Whether [t] can be sent: it does not expire within [margin] seconds,
-     and it is not the token that the server rejected, as the headers that
-     [hs] makes of it tell. *)
-  let usable ~margin ~headers:hs client rejected (t : token) =
+  (* Whether the server rejected [t]: [sent], the headers that it
+     rejected, are those that [hs] makes of [t]. *)
+  let rejected_token ~headers:hs rejected (t : token) =
     let norm l =
       List.sort compare
         (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) l)
     in
+    match rejected with Some sent -> norm sent = norm (hs t) | None -> false
+
+  (* Whether [t] can be sent: it does not expire within [margin] seconds,
+     and the server did not reject it. *)
+  let usable ~margin ~headers client rejected (t : token) =
     (match t.expires_at with
       | Some e -> Ptime.Span.to_float_s (Ptime.diff e (client.now ())) > margin
       | None -> true)
-    &&
-    match rejected with
-    | Some sent -> norm sent <> norm (hs t)
-    | None -> true
+    && not (rejected_token ~headers rejected t)
+
+  (* Whether [t] can still be sent once a renewal failed: it has not
+     expired, and the server did not reject it. *)
+  let still_valid ~headers client rejected t =
+    usable ~margin:0. ~headers client rejected t
+
+  (* After a renewal failed, the time before which a token that is still
+     valid is sent without trying again. *)
+  type cooldown = { mutable until : Ptime.t option }
+
+  let cooling client c =
+    match c.until with
+    | Some u -> Ptime.is_later u ~than:(client.now ())
+    | None -> false
+
+  let cool_down ~cooldown client c =
+    c.until <- Some (add_seconds (client.now ()) (Float.max 0. cooldown))
 
   (* One renewal at a time: the requests that wait find the token that the
      first one got, as [f] checks again. A failure leaves the lock as a
@@ -1164,89 +1250,106 @@ struct
     in
     match r with Ok h -> R.Io.return h | Error e -> R.Io.fail e
 
-  let credentials ?(margin = 300.) ?(headers = headers) ?retry ?on_refresh http
-      client t : credentials =
+  (* A provider over [renew], which gets a new token from the current one,
+     if any: the first when a request first needs one, then a new one
+     before it expires or once it is rejected. When a renewal fails while
+     the current token has not expired, nor was rejected, that token is
+     sent, and no renewal is tried for [cooldown] seconds; so is a new
+     token that already expires within [margin] seconds, as a metadata
+     server gives the same token until shortly before it expires. When a
+     renewal fails otherwise, the requests that waited for it fail with
+     its error, rather than each trying again. *)
+  let provider ~margin ~cooldown ~headers ?on_renewal client ~current ~fixed
+      renew : credentials =
     let lock = L.create () in
-    let current = ref t in
-    let usable = usable ~margin ~headers client in
-    let renew () =
-      let* r = refresh ?retry http client !current in
-      match r with
-      | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
-      | Ok n -> (
-          current := n;
-          match on_refresh with
-          | None -> R.Io.return (headers n)
-          | Some f ->
-              let* () = f n in
-              R.Io.return (headers n))
-    in
-    fun ?rejected () ->
-      let t = !current in
-      if usable rejected t then R.Io.return (headers t)
-      else if t.refresh_token = None then
-        (* Nothing to renew it with: the rejected headers as they were,
-           and the request fails with its 401. *)
-        R.Io.return
-          (match rejected with Some sent -> sent | None -> headers t)
-      else
-        one_at_a_time lock (fun () ->
-            let t = !current in
-            (* The refresh, and the saving of its token, go on if the
-               request that started it is cancelled: the server may have
-               replaced the refresh token already. *)
-            if usable rejected t then R.Io.return (headers t)
-            else L.protect renew)
-
-  (* A provider whose tokens come from [fetch], which fails with the
-     runner's error: the first when a request first needs one, then a new
-     one before it expires or once it is rejected. *)
-  let fetching ~margin ~headers client fetch : credentials =
-    let lock = L.create () in
-    let current = ref None in
+    let c = { until = None } in
+    (* The renewals that ended, and the error of the last one if it failed
+       with no token to send. *)
+    let renewals = ref 0 and failure = ref None in
     let ready rejected =
       match !current with
       | Some t when usable ~margin ~headers client rejected t ->
           Some (headers t)
+      | Some t when cooling client c && still_valid ~headers client rejected t
+        ->
+          Some (headers t)
       | _ -> None
     in
-    let renew () =
-      let* t = fetch () in
-      current := Some t;
-      R.Io.return (headers t)
+    let renew rejected =
+      let* r = renew !current in
+      incr renewals;
+      failure := None;
+      match r with
+      | Ok n -> (
+          current := Some n;
+          if usable ~margin ~headers client None n then c.until <- None
+          else cool_down ~cooldown client c;
+          match on_renewal with
+          | None -> R.Io.return (headers n)
+          | Some f ->
+              let* () = f n in
+              R.Io.return (headers n))
+      | Error e -> (
+          match !current with
+          | Some t when still_valid ~headers client rejected t ->
+              cool_down ~cooldown client c;
+              R.Io.return (headers t)
+          | _ ->
+              failure := Some e;
+              R.Io.fail (Openapi_runner.Error e))
     in
     fun ?rejected () ->
       match ready rejected with
       | Some h -> R.Io.return h
-      | None ->
-          one_at_a_time lock (fun () ->
-              match ready rejected with
-              | Some h -> R.Io.return h
-              | None -> renew ())
+      | None -> (
+          match (!current, fixed) with
+          | Some t, true ->
+              (* Nothing to renew it with: the rejected headers as they
+                 were, and the request fails with its 401. *)
+              R.Io.return
+                (match rejected with Some sent -> sent | None -> headers t)
+          | _ ->
+              let seen = !renewals in
+              one_at_a_time lock (fun () ->
+                  match (ready rejected, !failure) with
+                  | Some h, _ -> R.Io.return h
+                  | None, Some e when !renewals > seen ->
+                      (* A renewal failed while this request waited. *)
+                      R.Io.fail (Openapi_runner.Error e)
+                  | None, _ ->
+                      (* The renewal, and the saving of its token, go on if
+                         the request that started it is cancelled: the
+                         server may have replaced the refresh token
+                         already. *)
+                      L.protect (fun () -> renew rejected)))
 
-  let grant_credentials ?(margin = 300.) ?(headers = headers) client grant :
-      credentials =
-    fetching ~margin ~headers client (fun () ->
-        let* r = grant () in
-        match r with
-        | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
-        | Ok t -> R.Io.return t)
+  let credentials ?(margin = 300.) ?(cooldown = 30.) ?(headers = headers) ?retry
+      ?on_refresh http client t : credentials =
+    provider ~margin ~cooldown ~headers ?on_renewal:on_refresh client
+      ~current:(ref (Some t)) ~fixed:(t.refresh_token = None) (function
+      | None -> assert false
+      | Some t ->
+          R.Io.map
+            (Result.map_error runner_error)
+            (refresh ?retry http client t))
 
-  let jwt_credentials ?(margin = 300.) ?(headers = headers) ?retry ?scope ?now
-      http ~token_endpoint ~assertion : credentials =
+  let grant_credentials ?(margin = 300.) ?(cooldown = 30.) ?(headers = headers)
+      client grant : credentials =
+    provider ~margin ~cooldown ~headers client ~current:(ref None) ~fixed:false
+      (fun _ -> R.Io.map (Result.map_error runner_error) (grant ()))
+
+  let jwt_credentials ?(margin = 300.) ?(cooldown = 30.) ?(headers = headers)
+      ?retry ?scope ?now http ~token_endpoint ~assertion : credentials =
     let client = jwt_client ?now token_endpoint in
-    fetching ~margin ~headers client (fun () ->
+    provider ~margin ~cooldown ~headers client ~current:(ref None) ~fixed:false
+      (fun _ ->
         let* a = assertion (client.now ()) in
         match a with
         | Error m ->
-            R.Io.fail
-              (Openapi_runner.Error
-                 (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
-        | Ok assertion -> (
-            let* r =
-              jwt_bearer ?retry ?scope ?now http ~token_endpoint ~assertion
-            in
-            match r with
-            | Error e -> R.Io.fail (Openapi_runner.Error (runner_error e))
-            | Ok t -> R.Io.return t))
+            R.Io.return
+              (Error (Openapi_runner.Runtime ("OAuth: signing the JWT: " ^ m)))
+        | Ok assertion ->
+            R.Io.map
+              (Result.map_error runner_error)
+              (jwt_bearer ?retry ?scope ?now http ~token_endpoint ~assertion))
 end
