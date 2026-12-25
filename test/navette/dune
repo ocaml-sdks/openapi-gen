@@ -8,7 +8,7 @@
  (build_if
   (and
    %{lib-available:openapi-navette}
-   %{lib-available:httpd}
+   %{lib-available:navette-httpd}
    %{lib-available:navette-eio.httpd}
    %{lib-available:navette-lwt.httpd}
    %{lib-available:navette-async.httpd}))
