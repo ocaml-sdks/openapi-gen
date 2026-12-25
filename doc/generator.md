@@ -788,6 +788,45 @@ The Cloudflare and GitHub SDKs run it in `gen/update-spec.sh`, which
 fetches the latest specification, regenerates the bindings, and prints
 what changed, for a pull request.
 
+## Guides as odoc pages
+
+An SDK's guides are best written in Markdown, which GitHub shows, but
+its documentation on ocaml.org is made of odoc pages. `openapi-gen-guide`,
+installed with openapi-gen, turns a guide into such a page, so that each
+guide has one source. Headings become sections, tables tables, and OCaml
+code blocks highlighted code. Three kinds of things need to be told:
+
+- `--guide NAME` says that `NAME.md` is a guide, with a page of its own,
+  named as the file but with underscores for dashes (`--guide NAME=PAGE`
+  names it otherwise). Links to it become references to that page. All
+  the pages must be in one package, since dune's doc builds do not
+  resolve references across packages.
+- `--repository URL` sends the other relative links, such as one to an
+  example or to the README, to the repository, since they would lead
+  nowhere from ocaml.org. `--dir` says where the guide is in the
+  repository, for the links to start from.
+- `--reference NAME` turns a code span that is exactly `NAME`, such as
+  `` `Openapi_runner.Error` ``, into a reference to what it names.
+
+This rule makes the page of `doc/storage.md`:
+
+<!-- $MDX skip -->
+```
+(rule
+ (target storage.mld)
+ (deps ../storage.md)
+ (mode promote)
+ (enabled_if (= %{profile} dev))
+ (action
+  (with-stdout-to %{target}
+   (run openapi-gen-guide --guide storage --guide services
+    --repository https://github.com/ORG/SDK/blob/main --dir doc
+    --reference Openapi_runner.Error ../storage.md))))
+```
+
+The page is promoted, which commits it, so that a release build needs
+neither openapi-gen nor the rule.
+
 ## Profiles
 
 A profile is what the generator knows about an API beyond its
@@ -1092,7 +1131,8 @@ and other front ends, such as Cloudflare's and Google's, are built on:
   shared schemas.
 - `Overrides.apply` applies an overrides file, and `Openapi31.apply` and
   `Alternatives.lists` prepare a specification, as shown above.
-- `Markdown_odoc` converts Markdown to odoc.
+- `Markdown_odoc` converts Markdown to odoc: `convert` a description,
+  `page` a whole guide, as `openapi-gen-guide` does.
 
 A front end may also replace an operation's response after
 `Normalise.run` with a `Normalise.Custom_response`, whose OCaml type and

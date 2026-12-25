@@ -79,6 +79,12 @@
   `to_http` sets from the operation and redirects keep: a layer that
   sends the request through an operation of its own can mark it the same.
   Code that builds an `http_request` as a record must set it.
+- `openapi-gen-guide`, installed with openapi-gen, turns an SDK's guide
+  written in Markdown into an odoc page: links to the other guides
+  become references to their pages, other relative links URLs of the
+  repository, and the code spans it is given references. The SDKs no
+  longer need a script of their own. `Markdown_odoc.page` takes the
+  last two as `?url` and `?reference`.
 - The generator marks an operation as holding secrets when the
   specification, or an override, gives it `"x-openapi-gen-secret": true`.
 - The runners' redirect rules, their reading of `Retry-After` and of HTTP

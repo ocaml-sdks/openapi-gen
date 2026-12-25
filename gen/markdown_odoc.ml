@@ -130,7 +130,21 @@ type ctx = {
   page : (string -> string option) option;
       (** for whole pages ({!val-page}): maps links to other pages (".md") to
           odoc references *)
+  url : string -> string;
+      (** the URL of a relative link that is not to another page *)
+  reference : string -> bool;
+      (** whether a code span names something to refer to *)
 }
+
+(* What a reference may name: no spaces, braces or brackets. *)
+let reference_safe s =
+  s <> ""
+  && not
+       (String.exists
+          (function
+            | ' ' | '\t' | '\n' | '\r' | '{' | '}' | '[' | ']' -> true
+            | _ -> false)
+          s)
 
 let url_safe url =
   url <> ""
@@ -146,7 +160,10 @@ let rec inline ctx b (i : Inline.t) =
   | Inline.Break (br, _) -> (
       match Inline.Break.type' br with `Soft | `Hard -> Buffer.add_char b ' ')
   | Inline.Code_span (c, _) ->
-      Buffer.add_string b (code_span (Inline.Code_span.code c))
+      let code = Inline.Code_span.code c in
+      if (not ctx.in_link) && reference_safe code && ctx.reference code then
+        Buffer.add_string b ("{!" ^ code ^ "}")
+      else Buffer.add_string b (code_span code)
   | Inline.Emphasis (e, _) -> wrap ctx b "{e " (Inline.Emphasis.inline e)
   | Inline.Strong_emphasis (e, _) -> wrap ctx b "{b " (Inline.Emphasis.inline e)
   | Inline.Link (l, _) | Inline.Image (l, _) -> link ctx b l
@@ -192,6 +209,17 @@ and link ctx b l =
     match (ctx.page, dest) with
     | Some f, Some url when not (String.contains url ':') -> f url
     | _ -> None
+  in
+  (* A relative link to what is not a page, other than to a section of
+     this one. *)
+  let dest =
+    match dest with
+    | Some url
+      when page_ref = None && url <> ""
+           && (not (String.contains url ':'))
+           && url.[0] <> '#' ->
+        Some (ctx.url url)
+    | d -> d
   in
   let text_buf = Buffer.create 32 in
   inline { ctx with in_link = true } text_buf (Inline.Link.text l);
@@ -334,7 +362,15 @@ let rec block ctx (bl : Block.t) : string list =
     if it is empty. *)
 let convert md =
   let doc = Doc.of_string ~strict:false md in
-  let ctx = { defs = Doc.defs doc; in_link = false; page = None } in
+  let ctx =
+    {
+      defs = Doc.defs doc;
+      in_link = false;
+      page = None;
+      url = Fun.id;
+      reference = (fun _ -> false);
+    }
+  in
   match block ctx (Doc.block doc) with
   | [] -> None
   | paragraphs -> Some (resolve (String.concat "\n\n" paragraphs))
@@ -342,10 +378,17 @@ let convert md =
 (** [page ~link md] is an odoc page ([.mld]) for the Markdown document
     [md]: headings become sections ([#] is the title), tables tables, OCaml
     code blocks highlighted, and [link] maps links to other pages (their
-    destinations) to odoc references. *)
-let page ~link md =
+    destinations) to odoc references. [url] gives the URL of the other
+    relative links, such as one to the file in the repository, since a
+    relative URL does not lead where it did once the page is on another
+    site; by default they stay as they are. A code span that [reference]
+    accepts, such as [`Openapi_runner.Error`], becomes a reference to what
+    it names. *)
+let page ?(url = Fun.id) ?(reference = fun _ -> false) ~link md =
   let doc = Doc.of_string ~strict:false md in
-  let ctx = { defs = Doc.defs doc; in_link = false; page = Some link } in
+  let ctx =
+    { defs = Doc.defs doc; in_link = false; page = Some link; url; reference }
+  in
   resolve (String.concat "\n\n" (block ctx (Doc.block doc))) ^ "\n"
 
 (* Doc comments vs attributes. A doc comment is lexed by OCaml: "(*" opens

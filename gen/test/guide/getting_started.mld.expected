@@ -1,0 +1,10 @@
+{0 Getting started}
+
+Read {{!page-services} the services}, its {{!page-services} section on pacing}, and {{:#the-end} this page's end}. The {{:https://github.com/example/sdk/blob/main/README.md} README} and an {{:https://github.com/example/sdk/blob/main/examples/notes/main.ml} example} are in the repository, the {{:https://ocaml.org} odoc site} elsewhere. {{:https://github.com/example/sdk/blob/main/CHANGES.md} Changes} is not a guide.
+
+A failure raises {!Openapi_runner.Error}, whose argument is an {!Openapi_runner.error}; [Openapi_runner.Retry.make ()] is not a name, and [Not_listed] is not listed.
+
+{1 The end}
+
+{ul
+{- A {{!page-services} link with [Openapi_runner.Error]} as its text.}}

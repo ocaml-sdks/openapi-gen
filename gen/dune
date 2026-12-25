@@ -16,3 +16,11 @@
 (documentation
  (package openapi-gen)
  (mld_files index))
+
+; openapi-gen-guide: the odoc page of a guide written in Markdown.
+(executable
+ (name guide)
+ (public_name openapi-gen-guide)
+ (package openapi-gen)
+ (modules guide)
+ (libraries openapi_gen))
