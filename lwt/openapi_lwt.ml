@@ -1189,3 +1189,14 @@ include (
   Make
     (R.Default_api) :
       S with type download := download and type retry := retry)
+
+module Lock = struct
+  type t = Lwt_mutex.t
+
+  let create = Lwt_mutex.create
+
+  (* The work under the lock goes on when its caller is cancelled, which
+     returns at once, and holds the lock until it ends. *)
+  let with_lock m f = Lwt.protected (Lwt_mutex.with_lock m f)
+  let protect f = f ()
+end

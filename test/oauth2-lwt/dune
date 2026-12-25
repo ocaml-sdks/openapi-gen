@@ -2,5 +2,14 @@
 ; requests that need the token at once.
 (test
  (name test_oauth2_lwt)
+ (modules test_oauth2_lwt)
  (package openapi-oauth2)
  (libraries openapi-oauth2 openapi-runtime openapi-runtime.runner jsont ptime lwt lwt.unix))
+
+; Openapi_lwt.Lock: a request cancelled while a renewal runs returns at
+; once, and the renewal goes on, holding the lock.
+(test
+ (name test_lwt_lock)
+ (modules test_lwt_lock)
+ (package openapi-lwt)
+ (libraries openapi-lwt openapi-oauth2 openapi-runtime openapi-runtime.runner ptime lwt lwt.unix))

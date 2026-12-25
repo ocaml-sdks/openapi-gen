@@ -473,7 +473,15 @@ runners do.
   raises, or gives a token that has already expired by the client's
   clock, which never replaces a valid one. A renewal that fails with no
   token to send fails the requests that waited for it too, rather than
-  each trying again. `Make.revoke` revokes a token (RFC 7009) at the
+  each trying again. The providers are made of `Make.Cache`, a token
+  cache that a program can use with its own error type and clock: its
+  current token (`token`, `current`), `invalidate` for a token that the
+  server refused, and a credentials provider that matches a refused
+  request on the token's own headers only. The providers take `?error`,
+  the exception of a renewal's failure. Each runner has a lock for
+  `Make`: `Openapi_lwt.Lock`, whose cancelled requests return at once
+  while the renewal goes on, `Openapi_eio.Lock` and
+  `Openapi_async.Lock`. `Make.revoke` revokes a token (RFC 7009) at the
   client's `revocation_endpoint`. `Make` takes any runner with
   promises and `run` (`Openapi_oauth2.RUNNER`), which every
   `Openapi_runner.RUNNER` is.

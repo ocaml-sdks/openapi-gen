@@ -99,7 +99,7 @@ module type CALLS = sig
   (** What holds the credentials and the settings: a runner's
       {!Openapi_async.S.Client.t}. *)
 
-  val run : client -> 'a Openapi_runtime.op -> 'a Deferred.t
+  val run : client -> 'a Openapi_runtime.op -> 'a Async_kernel.Deferred.t
   (** [run client op] sends the request of the operation [op] with the
       credentials and settings of [client], and decodes the response. It
       retries and follows redirects as needed. When the request fails, it
@@ -647,7 +647,7 @@ module type S = sig
     Client.t ->
     string Pipe.Reader.t ->
     'a Openapi_runtime.op ->
-    'a Deferred.t
+    'a Async_kernel.Deferred.t
   (** [upload client chunks op] sends [op] with its body read from
       [chunks], and decodes the response. [content_type] defaults to the
       content type of [op]'s raw body, else [application/octet-stream], and
@@ -669,7 +669,7 @@ module type S = sig
       Such code, as the service layers of an SDK, is a
       functor over {!Openapi_runner.IO} and {!Openapi_runner.RUNNER}. *)
 
-  module Io : Openapi_runner.IO with type 'a t = 'a Deferred.t
+  module Io : Openapi_runner.IO with type 'a t = 'a Async_kernel.Deferred.t
   (** Async's deferreds. [fail e] raises [e] to the current monitor, and
       [catch] uses [Monitor.try_with ~extract_exn:true]. *)
 
@@ -684,3 +684,17 @@ module Make (Api : Openapi_runner.API) : S
 [@@warning "-67"]
 
 include S with type download := download
+
+(** A lock for [Openapi_oauth2.Make]: one renewal of a token at a time
+    (an Async sequencer). *)
+module Lock : sig
+  type t
+
+  val create : unit -> t
+
+  val with_lock :
+    t -> (unit -> 'a Async_kernel.Deferred.t) -> 'a Async_kernel.Deferred.t
+
+  val protect :
+    (unit -> 'a Async_kernel.Deferred.t) -> 'a Async_kernel.Deferred.t
+end

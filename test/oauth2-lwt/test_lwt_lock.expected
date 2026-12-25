@@ -1,0 +1,4 @@
+two requests, the token due: waiting, waiting; refreshes: 1
+both cancelled, at once: cancelled, cancelled
+the refresh ended: saved ghu_1
+the next request: Bearer ghu_1; refreshes: 1

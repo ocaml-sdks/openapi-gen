@@ -1255,3 +1255,11 @@ include (
   Make
     (R.Default_api) :
       S with type download := download and type retry := retry)
+
+module Lock = struct
+  type t = unit Throttle.Sequencer.t
+
+  let create () = Throttle.Sequencer.create ~continue_on_error:true ()
+  let with_lock t f = Throttle.enqueue t f
+  let protect f = f ()
+end

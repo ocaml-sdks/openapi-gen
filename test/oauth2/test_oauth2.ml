@@ -954,6 +954,73 @@ let () =
   (next := fun () -> tok "ya29.TWO" (in_ 3600));
   try_grant "the next request";
 
+  section "A cache with the program's own errors and clock:";
+  let renewals = ref 0 and outcome = ref (fun _ -> assert false) in
+  let cache =
+    M.Cache.make ~now ~expired:"already expired" (fun current ->
+        incr renewals;
+        !outcome current)
+  in
+  let show_token what r =
+    (match r with
+    | Ok (t : O.token) -> Printf.printf "  %s: %s" what t.access_token
+    | Error e -> Printf.printf "  %s: error %s" what e);
+    Printf.printf ", renewals: %d\n" !renewals
+  in
+  (outcome := fun _ -> Ok (tok "ya29.A" (in_ 3600)));
+  show_token "the first token" (M.Cache.token cache);
+  show_token "again" (M.Cache.token cache);
+  M.Cache.invalidate cache (tok "ya29.OLDER" None);
+  show_token "an older token invalidated" (M.Cache.token cache);
+  (outcome :=
+     fun current ->
+       Ok
+         (tok ("ya29.B, after " ^ (Option.get current).access_token) (in_ 3600)));
+  M.Cache.invalidate cache (tok "ya29.A" None);
+  show_token "the current token invalidated" (M.Cache.token cache);
+  let creds =
+    M.Cache.credentials ~error:(fun e -> Failure ("mine: " ^ e)) cache
+  in
+  let try_creds what f =
+    match f () with
+    | h -> show what h
+    | exception Failure m -> Printf.printf "  %s: %s\n" what m
+  in
+  (outcome := fun _ -> Ok (tok "ya29.C" (in_ 3600)));
+  try_creds "refused with other headers too" (fun () ->
+      creds
+        ~rejected:
+          [
+            ("authorization", "Bearer ya29.B, after ya29.A");
+            ("x-goog-user-project", "p");
+          ]
+        ());
+  try_creds "refused with an older token" (fun () ->
+      creds ~rejected:[ ("Authorization", "Bearer ya29.A") ] ());
+  (outcome := fun _ -> Error "down");
+  try_creds "refused, and the renewal fails" (fun () ->
+      creds ~rejected:[ ("Authorization", "Bearer ya29.C") ] ());
+  Printf.printf "  current: %s\n"
+    (opt (fun (t : O.token) -> t.access_token) (M.Cache.current cache));
+  let static = M.Cache.static (tok "ya29.FIXED" None) in
+  let fixed = M.Cache.credentials ~error:(fun e -> Failure e) static in
+  try_creds "a static token" (fun () -> fixed ());
+  try_creds "a static token, refused" (fun () ->
+      fixed ~rejected:[ ("Authorization", "Bearer ya29.FIXED") ] ());
+  script :=
+    [
+      ( 400,
+        {|{"error":"invalid_grant","error_description":"Token has been expired or revoked."}|}
+      );
+    ];
+  let own =
+    M.credentials
+      ~error:(fun e -> Failure (Format.asprintf "mine: %a" O.pp_error e))
+      () google t0
+  in
+  try_creds "a provider's ?error" (fun () ->
+      own ~rejected:[ ("Authorization", "Bearer ghu_ONE") ] ());
+
   section "Revocation (RFC 7009):";
   let google_r =
     O.client ~client_secret:"GSECRET"

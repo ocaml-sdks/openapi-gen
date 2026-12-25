@@ -675,3 +675,16 @@ module Make (Api : Openapi_runner.API) : S
 [@@warning "-67"]
 
 include S with type download := download
+
+(** A lock for [Openapi_oauth2.Make]: one renewal of a token at a time.
+    A request that is cancelled while it waits for a renewal, or runs it,
+    returns at once; the renewal goes on, holding the lock until it ends,
+    so that its token is saved, and the next request does not start
+    another. *)
+module Lock : sig
+  type t
+
+  val create : unit -> t
+  val with_lock : t -> (unit -> 'a Lwt.t) -> 'a Lwt.t
+  val protect : (unit -> 'a Lwt.t) -> 'a Lwt.t
+end

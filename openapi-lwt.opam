@@ -18,6 +18,7 @@ depends: [
   "httpc" {>= "0.1"}
   "navette-kit" {>= "0.1"}
   "navette-lwt" {>= "0.1"}
+  "openapi-oauth2" {= version & with-test}
   "odoc" {with-doc}
 ]
 build: [

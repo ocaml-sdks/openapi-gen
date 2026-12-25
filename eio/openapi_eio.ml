@@ -425,3 +425,11 @@ include (
   Make
     (R.Default_api) :
       S with type t := t and type download := download and type retry := retry)
+
+module Lock = struct
+  type t = Eio.Mutex.t
+
+  let create = Eio.Mutex.create
+  let with_lock = Eio.Mutex.use_ro
+  let protect = Eio.Cancel.protect
+end

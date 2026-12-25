@@ -42,22 +42,14 @@ let app =
 The requests to the server go through a runner's client, like an API's
 operations. `Openapi_oauth2.Make` takes the runner and a lock. Of the
 runner, it needs only the promises and `run`, so a test can give it a
-runner that answers from a script. With the
-lock, the requests that need a new token wait for a single renewal
-instead of each starting its own. The lock also keeps a renewal going
-when the request that started it is cancelled, since the server may
-already have replaced the refresh token:
+runner that answers from a script. With the lock, the requests that
+need a new token wait for a single renewal instead of each starting its
+own. Each runner has one. With Lwt's, a request that is cancelled while
+a renewal runs returns at once, and the renewal goes on, since the
+server may already have replaced the refresh token:
 
 ```ocaml
-module Lock = struct
-  type t = Lwt_mutex.t
-
-  let create = Lwt_mutex.create
-  let with_lock = Lwt_mutex.with_lock
-  let protect f = Lwt.no_cancel (f ())
-end
-
-module Oauth = Openapi_oauth2.Make (Openapi_lwt.Runner) (Lock)
+module Oauth = Openapi_oauth2.Make (Openapi_lwt.Runner) (Openapi_lwt.Lock)
 ```
 
 The client that talks to the server must have no credentials and no base
@@ -265,11 +257,39 @@ Google's, with an `invalid_token` error.
 
 ## Using Eio or Async
 
-With Eio, the lock is `Eio.Mutex`, `sleep` is `Eio.Time.sleep clock`,
-and the listener runs in `Eio_unix.run_in_systhread`. With Async, the
-lock is a `Throttle.Sequencer`, `sleep` is
+With Eio, the lock is `Openapi_eio.Lock`, `sleep` is
+`Eio.Time.sleep clock`, and the listener runs in
+`Eio_unix.run_in_systhread`. With Async, the lock is
+`Openapi_async.Lock`, `sleep` is
 `fun d -> Async.after (Time_float.Span.of_sec d)`, and the listener runs
-in `In_thread.run`. The interface of `Openapi_oauth2` shows each lock.
+in `In_thread.run`.
+
+## A token cache of your own
+
+The credentials providers are made of `Oauth.Cache`, a token that is
+renewed before it expires, which a program can use directly. An SDK
+whose errors are its own, or whose tokens come from somewhere this
+library does not know, such as a cloud's metadata server, gives it the
+function that gets a new token, with its own error type:
+
+```ocaml
+let metadata_token () = Lwt.return (Error "the metadata server is not reachable")
+
+let cache =
+  Oauth.Cache.make ~expired:"the token has already expired"
+    (fun _ -> metadata_token ())
+
+let credentials = Oauth.Cache.credentials ~error:(fun m -> Failure m) cache
+```
+
+`Oauth.Cache.token` gives the current token, renewed if it is due, for a
+request that a runner's client does not send. `Oauth.Cache.invalidate`
+says that the server refused a token, which the next request then
+renews, once for all the requests refused with it. The credentials
+provider does it for the runner's clients: it compares only the token's
+own headers with those of the request that was refused, so that other
+headers, such as a project to bill, may differ from one client to
+another.
 
 ## OAuth in JavaScript
 

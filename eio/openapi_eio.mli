@@ -720,3 +720,15 @@ module Make (Api : Openapi_runner.API) : S
 [@@warning "-67"]
 
 include S with type t := t and type download := download
+
+(** A lock for [Openapi_oauth2.Make]: one renewal of a token at a time.
+    The fibres that wait for a renewal are cancelled at once; the one
+    that runs it, once it ends ([Eio.Cancel.protect]), so that its token
+    is saved. *)
+module Lock : sig
+  type t
+
+  val create : unit -> t
+  val with_lock : t -> (unit -> 'a) -> 'a
+  val protect : (unit -> 'a) -> 'a
+end

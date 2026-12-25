@@ -362,6 +362,19 @@ A grant that gives an expired token, or raises:
   the next request: Authorization: Bearer ya29.TWO
     grants: 1
 
+A cache with the program's own errors and clock:
+  the first token: ya29.A, renewals: 1
+  again: ya29.A, renewals: 1
+  an older token invalidated: ya29.A, renewals: 1
+  the current token invalidated: ya29.B, after ya29.A, renewals: 2
+  refused with other headers too: Authorization: Bearer ya29.C
+  refused with an older token: Authorization: Bearer ya29.C
+  refused, and the renewal fails: mine: down
+  current: ya29.C
+  a static token: Authorization: Bearer ya29.FIXED
+  a static token, refused: Authorization: Bearer ya29.FIXED
+  a provider's ?error: mine: OAuth error invalid_grant (HTTP 400 from https://oauth2.googleapis.com/token): Token has been expired or revoked.
+
 Revocation (RFC 7009):
   > POST https://oauth2.googleapis.com/revoke
     Content-Type: application/x-www-form-urlencoded
@@ -390,4 +403,4 @@ ID tokens:
   not a JWT: ID token: not a JWT (three parts separated by dots)
   claims not in base64url: ID token: its claims are not in base64url
   claims not an object: ID token: its claims are not a JSON object
-Requests whose bodies stay out of the logs: 265 of 265
+Requests whose bodies stay out of the logs: 266 of 266
