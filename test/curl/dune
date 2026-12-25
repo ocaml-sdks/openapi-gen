@@ -52,4 +52,4 @@
  (action
   (run %{test} %{dep:test_navette.expected}))
  (package openapi-navette)
- (libraries reuse_server openapi-navette navette-lwt.httpc httpc openapi-runtime openapi-runtime.runner jsont lwt lwt.unix))
+ (libraries reuse_server openapi-navette navette-lwt.httpc navette-httpc openapi-runtime openapi-runtime.runner jsont lwt lwt.unix))

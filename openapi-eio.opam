@@ -15,7 +15,7 @@ depends: [
   "dune" {>= "3.18"}
   "openapi-runtime" {= version}
   "openapi-navette" {= version}
-  "httpc" {>= "0.1"}
+  "navette-httpc" {>= "0.1"}
   "navette-eio" {>= "0.1"}
   "eio" {>= "1.0"}
   "cstruct" {>= "6.0.1"}

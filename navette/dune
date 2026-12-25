@@ -3,4 +3,4 @@
 (library
  (name openapi_navette)
  (public_name openapi-navette)
- (libraries openapi-runtime openapi-runtime.runner httpc navette-kit unix))
+ (libraries openapi-runtime openapi-runtime.runner navette-httpc navette-kit unix))

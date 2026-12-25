@@ -6,4 +6,4 @@
  (implements openapi_lwt)
  (js_of_ocaml (javascript_files native_only.js))
  (wasm_of_ocaml (javascript_files native_only.js))
- (libraries openapi_runtime openapi_runner openapi_lwt_navette httpc navette-kit navette-lwt.httpc lwt lwt.unix unix))
+ (libraries openapi_runtime openapi_runner openapi_lwt_navette navette-httpc navette-kit navette-lwt.httpc lwt lwt.unix unix))

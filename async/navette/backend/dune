@@ -4,4 +4,4 @@
  (name openapi_async_navette_backend)
  (public_name openapi-async.navette-backend)
  (implements openapi-async)
- (libraries openapi_runtime openapi_runner openapi_async_navette httpc navette-kit navette-async.httpc async_kernel))
+ (libraries openapi_runtime openapi_runner openapi_async_navette navette-httpc navette-kit navette-async.httpc async_kernel))

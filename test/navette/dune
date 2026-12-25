@@ -17,8 +17,8 @@
   openapi-runtime
   openapi-runtime.runner
   openapi_navette
-  httpc
-  httpd
+  navette-httpc
+  navette-httpd
   navette-kit
   navette-eio.httpc
   navette-eio.httpd

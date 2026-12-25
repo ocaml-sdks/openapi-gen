@@ -3,7 +3,7 @@
 (library
  (name openapi_eio)
  (public_name openapi-eio)
- (libraries openapi_runtime openapi_runner openapi_navette httpc navette-eio.httpc cstruct eio x509))
+ (libraries openapi_runtime openapi_runner openapi_navette navette-httpc navette-eio.httpc cstruct eio x509))
 
 (documentation
  (package openapi-eio)

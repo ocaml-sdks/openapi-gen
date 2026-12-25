@@ -43,8 +43,8 @@ jobs:
       # navette's packages are not on opam yet (see ci.yml), nor the
       # package's siblings, such as openapi-navette for openapi-eio.
       - run: |
-          foreach ($p in 'navette-kit', 'navette-wire', 'httpc', 'httpd', 'navette-eio', 'navette-lwt', 'navette-async') {
-            opam pin add -n --yes "$p.0.1" 'git+https://github.com/ocaml-sdks/navette.git#4af34cdb241a360467918ecaafd2f19edd47c2ac'
+          foreach ($p in 'navette-kit', 'navette-wire', 'navette-httpc', 'navette-httpd', 'navette-eio', 'navette-lwt', 'navette-async') {
+            opam pin add -n --yes "$p.0.1" 'git+https://github.com/ocaml-sdks/navette.git#9abaee93ccb51c32dcb5ce2265c29eedcfd76fa7'
           }
         shell: pwsh
       - run: opam pin add -n --yes --kind=path .

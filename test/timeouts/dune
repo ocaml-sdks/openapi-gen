@@ -6,10 +6,10 @@
  (name test_lwt_timeouts)
  (modules test_lwt_timeouts)
  (package openapi-lwt)
- (libraries openapi-lwt openapi-lwt.navette httpc navette-lwt.httpc openapi-runtime openapi-runtime.runner lwt lwt.unix unix))
+ (libraries openapi-lwt openapi-lwt.navette navette-httpc navette-lwt.httpc openapi-runtime openapi-runtime.runner lwt lwt.unix unix))
 
 (test
  (name test_async_timeouts)
  (modules test_async_timeouts)
  (package openapi-async)
- (libraries openapi-async openapi-async.navette httpc navette-async.httpc openapi-runtime openapi-runtime.runner async_kernel async_unix core unix))
+ (libraries openapi-async openapi-async.navette navette-httpc navette-async.httpc openapi-runtime openapi-runtime.runner async_kernel async_unix core unix))

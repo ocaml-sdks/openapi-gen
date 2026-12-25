@@ -14,12 +14,12 @@ depends: [
   "ocaml" {>= "4.14"}
   "dune" {>= "3.18"}
   "openapi-runtime" {= version}
-  "httpc" {>= "0.1"}
+  "navette-httpc" {>= "0.1"}
   "navette-kit" {>= "0.1"}
   "navette-eio" {>= "0.1" & with-test}
   "navette-lwt" {>= "0.1" & with-test}
   "navette-async" {>= "0.1" & with-test}
-  "httpd" {>= "0.1" & with-test}
+  "navette-httpd" {>= "0.1" & with-test}
   "eio_main" {with-test}
   "lwt" {with-test}
   "async_unix" {with-test}

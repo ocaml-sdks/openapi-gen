@@ -11,7 +11,7 @@ on:
 # ocaml-sdks/navette, at the commit this branch is tested with, as the
 # version that the opam files ask for.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#4af34cdb241a360467918ecaafd2f19edd47c2ac
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#9abaee93ccb51c32dcb5ce2265c29eedcfd76fa7
 
 jobs:
   native:
@@ -22,7 +22,7 @@ jobs:
         with:
           ocaml-compiler: "5.4"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
@@ -95,7 +95,7 @@ jobs:
         with:
           ocaml-compiler: "5.4"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-navette.opam
@@ -121,7 +121,7 @@ jobs:
         with:
           ocaml-compiler: "5.4"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: >
@@ -144,7 +144,7 @@ jobs:
         with:
           ocaml-compiler: "5.4"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: opam install --deps-only --with-test ./openapi-runtime.opam ./openapi-lwt.opam ./openapi-lwt-js.opam ./openapi-oauth2.opam ./openapi-jwt-webcrypto.opam
@@ -156,7 +156,7 @@ jobs:
           v=version_134.a
           f=binaryen-$v-x86_64-linux.tar.gz
           curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/WebAssembly/binaryen/releases/download/$v/$f"
-          echo "4af34cdb241a360467918ecaafd2f19edd47c2ac141e469397cdcdc33d46f6dd  $RUNNER_TEMP/$f" | sha256sum -c -
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  $RUNNER_TEMP/$f" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/binaryen-$v/bin" >> "$GITHUB_PATH"
       - run: opam install wasm_of_ocaml-compiler
@@ -176,7 +176,7 @@ jobs:
         with:
           ocaml-compiler: "4.14"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
@@ -224,7 +224,7 @@ jobs:
         with:
           ocaml-compiler: ${{ matrix.ocaml }}
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
@@ -266,7 +266,7 @@ jobs:
         with:
           ocaml-compiler: "5.4"
       - run: |
-          for p in navette-kit navette-wire httpc httpd navette-eio navette-lwt navette-async; do
+          for p in navette-kit navette-wire navette-httpc navette-httpd navette-eio navette-lwt navette-async; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE_KIT"
           done
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
