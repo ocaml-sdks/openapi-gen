@@ -64,10 +64,14 @@
   before; a program that makes a single attempt can now send it again
   itself. Code that matches every case of `Openapi_runner.error` needs
   one for it.
-  A request that httpc did not send and cannot send if asked again, on
-  a closed client or with an invalid URL, fails at once with a
-  `Transport` error, rather than being retried for nothing
-  (`Openapi_http.Final`, `Transfer`'s `` `Final ``).
+- A new error, `Unsendable`, says that a request was not sent and cannot
+  be, as on a closed client or with an invalid URL: sending it again
+  would fail the same way. The runners give it at once, rather than
+  retrying for nothing, and a program's own loops can tell it from a
+  `Transport` error. httpc tells these failures apart on every runner
+  (`Openapi_http.Unsendable`, `Transfer`'s `` `Unsendable ``); the
+  libcurl and `fetch` backends give `Transport`. Code that matches every
+  case of `Openapi_runner.error` needs one for it.
 - Code written once for every runner has more of the runner:
   `Openapi_runner.IO` has `protect f ~finally`, httpc's, which runs
   `finally`, a function that does not wait, after `f`, also when it

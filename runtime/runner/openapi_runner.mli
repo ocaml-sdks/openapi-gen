@@ -91,6 +91,13 @@ type error =
           and give [Transport]. The runners retry it as {!Retry.not_sent}
           says; a program that makes a single attempt can send the
           request again itself. *)
+  | Unsendable of string
+      (** The request was not sent, and cannot be: sending it again would
+          fail the same way. Its client is closed, or its URL or the
+          request is invalid, for example. Unlike [Transport], it is final:
+          the runners do not retry it, and neither should a program's own
+          loops. httpc, the native runners' default, tells it apart; the
+          libcurl and [fetch] backends give [Transport]. *)
   | Runtime of string
       (** A failure outside HTTP, reported by the platform. For example, a
           call to a Cloudflare Worker binding such as KV or R2 failed, with

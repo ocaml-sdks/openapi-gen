@@ -4,7 +4,7 @@
    chain and the host name by default; only HTTP and HTTPS are allowed. *)
 
 exception Not_sent of string
-exception Final of string
+exception Unsendable of string
 
 type response = {
   status : int;

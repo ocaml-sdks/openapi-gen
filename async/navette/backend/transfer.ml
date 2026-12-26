@@ -13,8 +13,9 @@ let ( let* ) d f = Deferred.bind d ~f
 
 type t = { stop : unit Ivar.t }
 type chunk = Chunk of string | End | Failed
+
 type failure =
-  [ `Transport of string | `Not_sent of string | `Final of string ]
+  [ `Transport of string | `Not_sent of string | `Unsendable of string ]
 
 let times_attempts = true
 
@@ -37,14 +38,14 @@ let failure ?timeout (e : Httpc.Client.error) : failure =
         match Openapi_runner.Retry.timed_out t with
         | Openapi_runner.Transport m -> m
         | _ -> Httpc.Client.error_to_string e)
-    | _ when unsent -> Httpc.Client.error_to_string { e with sent = true }
+    | _ when not e.sent -> Httpc.Client.error_to_string { e with sent = true }
     | _ -> Httpc.Client.error_to_string e
   in
   if unsent then `Not_sent m
   else if not e.sent then
     (* A closed client, an invalid URL or request, an abort: no other
        attempt could send it. *)
-    `Final m
+    `Unsendable m
   else `Transport m
 
 (* The runner sends [Connection] for the backends that need it; httpc

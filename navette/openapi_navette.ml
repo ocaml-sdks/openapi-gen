@@ -252,7 +252,8 @@ module Make_driver (C : Httpc.Client.S) = struct
      is the attempt's [timeout], as with the other runners. The client's
      own [queue_timeout] and [connect_timeout] are not: they keep httpc's
      message. A request that httpc did not send, and that may be sent
-     again, gives [Not_sent], whose message need not say so. *)
+     again, gives [Not_sent], and one that it cannot send at all
+     [Unsendable]: their messages need not say so. *)
   let error_of ?timeout (e : Httpc.Client.error) =
     let unsent = Httpc.Client.is_retryable_unsent e in
     match (e.reason, timeout) with
@@ -263,6 +264,8 @@ module Make_driver (C : Httpc.Client.S) = struct
         | error -> error)
     | _ when unsent ->
         R.Not_sent (Httpc.Client.error_to_string { e with sent = true })
+    | _ when not e.sent ->
+        R.Unsendable (Httpc.Client.error_to_string { e with sent = true })
     | _ -> R.Transport (Httpc.Client.error_to_string e)
 
   (* A request that httpc did not send, and will not send if asked again

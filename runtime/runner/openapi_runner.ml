@@ -27,6 +27,7 @@ type error =
   | Redirected of { status : int; location : string; body : string }
   | Transport of string
   | Not_sent of string
+  | Unsendable of string
   | Runtime of string
   | Rate_limited of {
       error : error;
@@ -122,6 +123,7 @@ let rec pp_error ppf = function
       Format.fprintf ppf "HTTP %d, redirect to %s not followed" status location
   | Transport msg -> Format.fprintf ppf "transport error: %s" msg
   | Not_sent msg -> Format.fprintf ppf "transport error, not sent: %s" msg
+  | Unsendable msg -> Format.fprintf ppf "cannot be sent: %s" msg
   | Runtime msg -> Format.fprintf ppf "%s" msg
   | Rate_limited { error; retry_after; reset; _ } ->
       Format.fprintf ppf "%a (rate limited%s%s)" pp_error error
@@ -1541,8 +1543,8 @@ module Log = struct
     | Redirected r -> Redirected { r with body = "" }
     | Rate_limited r ->
         Rate_limited { r with error = error_without_body r.error }
-    | ( Api _ | Transport _ | Not_sent _ | Runtime _ | Page_cycle _
-      | Poll_timeout _ | Deadline _ ) as e ->
+    | ( Api _ | Transport _ | Not_sent _ | Unsendable _ | Runtime _
+      | Page_cycle _ | Poll_timeout _ | Deadline _ ) as e ->
         e
 
   let without_body = function

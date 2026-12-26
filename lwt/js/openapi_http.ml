@@ -5,7 +5,7 @@ open Js_of_ocaml
 open Js_of_ocaml_lwt
 
 exception Not_sent of string
-exception Final of string
+exception Unsendable of string
 
 type response = {
   status : int;

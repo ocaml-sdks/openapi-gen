@@ -243,6 +243,10 @@ Failures raise `Openapi_runner.Error`, also available as
   the native runners' default, can tell this case apart, on every
   runner; with the libcurl and `fetch` backends, every failure
   without a response is a `Transport` error.
+- `Unsendable`: the request was not sent, and cannot be, because its
+  client is closed or its URL is invalid, for example. Sending it again
+  would fail the same way, so the runners do not retry it, and neither
+  should a loop of your own. httpc tells this case apart too.
 
 `Openapi_runner.pp_error` prints them. This function deletes a note, and
 treats "already gone" as success:

@@ -10,7 +10,7 @@
    giving the request up. *)
 
 exception Not_sent of string
-exception Final of string
+exception Unsendable of string
 
 type response = {
   status : int;
@@ -57,19 +57,18 @@ let message ?timeout (e : Httpc.Client.error) =
       match Openapi_runner.Retry.timed_out t with
       | Openapi_runner.Transport m -> m
       | _ -> Httpc.Client.error_to_string e)
-  | _ when Httpc.Client.is_retryable_unsent e ->
-      Httpc.Client.error_to_string { e with sent = true }
+  | _ when not e.sent -> Httpc.Client.error_to_string { e with sent = true }
   | _ -> Httpc.Client.error_to_string e
 
 (* httpc's error as the backend's: [Not_sent] when the request was not
    performed, and may be sent again whatever its method. *)
 (* A request that httpc did not send, and will not send if asked again
-   (a closed client, an invalid URL or request, an abort), is [Final]: no
+   (a closed client, an invalid URL or request, an abort), is [Unsendable]: no
    other attempt could do better. *)
 let failed ?timeout (e : Httpc.Client.error) =
   let m = message ?timeout e in
   if Httpc.Client.is_retryable_unsent e then Lwt.fail (Not_sent m)
-  else if not e.sent then Lwt.fail (Final m)
+  else if not e.sent then Lwt.fail (Unsendable m)
   else Lwt.return (Error m)
 
 (* The client, made at the first request: a failure to read the CA

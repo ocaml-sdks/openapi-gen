@@ -755,8 +755,8 @@ let rec error_status = function
   | Redirected { status; _ } ->
       Some status
   | Rate_limited { error; _ } -> error_status error
-  | Api _ | Transport _ | Not_sent _ | Runtime _ | Page_cycle _ | Poll_timeout _
-  | Deadline _ ->
+  | Api _ | Transport _ | Not_sent _ | Unsendable _ | Runtime _ | Page_cycle _
+  | Poll_timeout _ | Deadline _ ->
       None
 
 (* A failure that may not happen again: no response, a 408, a 429 or a
@@ -831,8 +831,8 @@ let classify ~endpoint r =
         | Openapi_runner.Status { body; _ } | Unexpected { body; _ } ->
             Some body
         | Rate_limited { error; _ } -> body error
-        | Api _ | Redirected _ | Transport _ | Not_sent _ | Runtime _
-        | Page_cycle _ | Poll_timeout _ | Deadline _ ->
+        | Api _ | Redirected _ | Transport _ | Not_sent _ | Unsendable _
+        | Runtime _ | Page_cycle _ | Poll_timeout _ | Deadline _ ->
             None
       in
       match Option.bind (body e) decode_answer with

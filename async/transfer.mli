@@ -31,11 +31,11 @@ type failure =
         [REFUSED_STREAM], or a [GOAWAY] before its stream). The runner
         sends it again whatever its method
         ({!Openapi_runner.Retry.not_sent}). *)
-  | `Final of string
+  | `Unsendable of string
     (** The request was not performed, and another attempt cannot
         perform it either: its client is closed, or its URL or the request
-        is invalid. The runner gives a transport error, without trying
-        again. *)
+        is invalid. The runner gives
+        {!Openapi_runner.constructor-Unsendable}, without trying again. *)
   ]
 (** Why a transfer did not complete. *)
 
