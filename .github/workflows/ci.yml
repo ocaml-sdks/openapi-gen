@@ -11,7 +11,7 @@ on:
 # ocaml-sdks/navette, at the commit this branch is tested with, as the
 # version that the opam files ask for.
 env:
-  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#6ec2264d70f0e88a572f5294d23101cb46d184d8
+  NAVETTE_KIT: git+https://github.com/ocaml-sdks/navette.git#bc2b46c1d93f31af727482c5d74b8dfc0fd37399
 
 jobs:
   native:
