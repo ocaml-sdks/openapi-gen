@@ -289,6 +289,28 @@ module Suite (C : Httpc.Client.S) = struct
     let* past_attempt = attempt 0.1 in
     Printf.printf "  connect_timeout 0.3 s, timeout 0.1 s: %s\n%!" past_attempt;
     return ()
+
+  (* A GET on a closed client: no other attempt could send it, so it is
+     not retried, whatever the retry policy. *)
+  let closed_client ~base_url http =
+    let attempts = ref 0 in
+    let log = function R.Log.Request _ -> incr attempts | _ -> () in
+    let client =
+      Run.Client.make ~base_url ~timeout:5.
+        ~retry:{ Run.default_retry with initial_delay = 0.01; max_delay = 0.05 }
+        ~log http (R.Token "tok-ok")
+    in
+    let* r =
+      C.Io.catch
+        (fun () ->
+          let* _ = Run.run client (string_op "/ok") in
+          return "ok")
+        (function
+          | Run.Error e -> return (Format.asprintf "%a" R.pp_error e)
+          | e -> C.Io.fail e)
+    in
+    Printf.printf "  a closed client: %s; attempts: %d\n%!" r !attempts;
+    return ()
 end
 
 (* A port that takes connections, which nobody reads. *)
@@ -473,6 +495,9 @@ let run_eio () =
      (fun () -> Eio.Fiber.yield ());
    Printf.printf "  Io.protect, cancelled: finally ran %b\n%!" !finished);
   Httpc_eio.close http;
+  Eio_suite.closed_client
+    ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+    http;
   let silent, silent_url = silent_socket () in
   let http = Httpc_eio.create ~sw ~net ~clock ~config:silent_config () in
   Eio_suite.connect_timeouts ~base_url:silent_url http;
@@ -518,6 +543,11 @@ let run_lwt () =
      Lwt.cancel p;
      Printf.printf "  Io.protect, cancelled: finally ran %b\n%!" !finished;
      Httpc_lwt.close http;
+     let* () =
+       Lwt_suite.closed_client
+         ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+         http
+     in
      let silent, silent_url = silent_socket () in
      let http = Httpc_lwt.create ~config:silent_config () in
      let* () = Lwt_suite.connect_timeouts ~base_url:silent_url http in
@@ -555,6 +585,11 @@ let run_async () =
           http
       in
       Httpc_async.close http;
+      let* () =
+        Async_suite.closed_client
+          ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+          http
+      in
       let silent, silent_url = silent_socket () in
       let http = Httpc_async.create ~config:silent_config () in
       let* () = Async_suite.connect_timeouts ~base_url:silent_url http in

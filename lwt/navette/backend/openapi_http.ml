@@ -10,6 +10,7 @@
    giving the request up. *)
 
 exception Not_sent of string
+exception Final of string
 
 type response = {
   status : int;
@@ -62,9 +63,13 @@ let message ?timeout (e : Httpc.Client.error) =
 
 (* httpc's error as the backend's: [Not_sent] when the request was not
    performed, and may be sent again whatever its method. *)
-let failed ?timeout e =
+(* A request that httpc did not send, and will not send if asked again
+   (a closed client, an invalid URL or request, an abort), is [Final]: no
+   other attempt could do better. *)
+let failed ?timeout (e : Httpc.Client.error) =
   let m = message ?timeout e in
   if Httpc.Client.is_retryable_unsent e then Lwt.fail (Not_sent m)
+  else if not e.sent then Lwt.fail (Final m)
   else Lwt.return (Error m)
 
 (* The client, made at the first request: a failure to read the CA

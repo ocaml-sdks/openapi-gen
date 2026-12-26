@@ -265,9 +265,13 @@ module Make_driver (C : Httpc.Client.S) = struct
         R.Not_sent (Httpc.Client.error_to_string { e with sent = true })
     | _ -> R.Transport (Httpc.Client.error_to_string e)
 
+  (* A request that httpc did not send, and will not send if asked again
+     (a closed client, an invalid URL or request, an abort), is not
+     retried: no other attempt could do better. *)
   let http_failure ?timeout (e : Httpc.Client.error) =
     let verdict =
       if Httpc.Client.is_retryable_unsent e then R.Retry.not_sent
+      else if not e.sent then R.Retry.Fail
       else R.Retry.transport
     in
     Loop.Failed (error_of ?timeout e, verdict)

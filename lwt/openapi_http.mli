@@ -19,6 +19,13 @@ exception Not_sent of string
     tell raises it, as httpc's does; the others report every failure as
     [Error]. *)
 
+exception Final of string
+(** Raised by {!send} and {!send_stream}, instead of returning [Error],
+    for a request that was not sent and that another attempt cannot send
+    either: its client is closed, or its URL or the request is invalid.
+    The runner gives a transport error, without trying again. httpc's
+    backend raises it; the others do not tell such failures apart. *)
+
 val times_attempts : bool
 (** Whether {!send} and {!send_stream} honour their [timeout]: httpc's
     backend does, so that a request whose time ran out before it went out

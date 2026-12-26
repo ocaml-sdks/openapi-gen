@@ -7,7 +7,7 @@ open Async_kernel
 
 type t = unit
 type chunk = Chunk of string | End | Failed
-type failure = [ `Transport of string | `Not_sent of string ]
+type failure = [ `Transport of string | `Not_sent of string | `Final of string ]
 
 let attempts = Hashtbl.create 8
 let times_attempts = false

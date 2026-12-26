@@ -141,6 +141,7 @@ let abort_with t error =
 let transport_failure : Transfer.failure -> _ = function
   | `Transport m -> (R.Transport m, R.Retry.transport)
   | `Not_sent m -> (R.Not_sent m, R.Retry.not_sent)
+  | `Final m -> (R.Transport m, R.Retry.Fail)
 
 (* The outcome of the transfer: an abort's reason wins over what the
    transfer reports, and over a body that looks complete. *)

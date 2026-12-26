@@ -19,7 +19,7 @@ end)
 
 type t = Curl_transfer.t
 type chunk = Openapi_curl.chunk = Chunk of string | End | Failed
-type failure = [ `Transport of string | `Not_sent of string ]
+type failure = [ `Transport of string | `Not_sent of string | `Final of string ]
 
 let times_attempts = false
 

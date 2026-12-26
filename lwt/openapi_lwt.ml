@@ -125,18 +125,21 @@ let loop ?mutation ?cache ?on_response ?provider ?allow_http ?headers ~log
     once
 
 (* The backend's result: [`Transport] for a failure, [`Not_sent] for a
-   request that was not performed. *)
+   request that was not performed, [`Final] for one that no other attempt
+   could perform. *)
 let backend p =
   Lwt.catch
     (fun () -> Lwt.map (Result.map_error (fun m -> `Transport m)) p)
     (function
       | Openapi_http.Not_sent m -> Lwt.return (Stdlib.Error (`Not_sent m))
+      | Openapi_http.Final m -> Lwt.return (Stdlib.Error (`Final m))
       | e -> Lwt.fail e)
 
 (* A transport failure, as an error and its verdict. *)
 let transport_failure = function
   | `Transport msg -> (R.Transport msg, R.Retry.transport)
   | `Not_sent msg -> (R.Not_sent msg, R.Retry.not_sent)
+  | `Final msg -> (R.Transport msg, R.Retry.Fail)
 
 (* One attempt's exchange: the response, or the error and its verdict. *)
 let send_once ?decode ~idempotent ~timeout request =
@@ -147,7 +150,7 @@ let send_once ?decode ~idempotent ~timeout request =
   match result with
   | Stdlib.Error `Timeout ->
       Lwt.return (Stdlib.Error (R.Retry.timed_out timeout, R.Retry.transport))
-  | Stdlib.Error ((`Transport _ | `Not_sent _) as f) ->
+  | Stdlib.Error ((`Transport _ | `Not_sent _ | `Final _) as f) ->
       Lwt.return (Stdlib.Error (transport_failure f))
   | Ok r -> Lwt.return (Ok r)
 
@@ -439,7 +442,7 @@ let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
           | Stdlib.Error `Timeout ->
               Lwt.return
                 (L.Failed (R.Retry.timed_out timeout, R.Retry.transport))
-          | Stdlib.Error ((`Transport _ | `Not_sent _) as f) ->
+          | Stdlib.Error ((`Transport _ | `Not_sent _ | `Final _) as f) ->
               let e, verdict = transport_failure f in
               Lwt.return (L.Failed (e, verdict))
           | Ok { Openapi_http.s_status; s_headers; chunks; abort }
@@ -619,6 +622,7 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
       | Stdlib.Error `Timeout -> fail (R.Retry.timed_out timeout)
       | Stdlib.Error (`Transport msg) -> fail (R.Transport msg)
       | Stdlib.Error (`Not_sent msg) -> fail (R.Not_sent msg)
+      | Stdlib.Error (`Final msg) -> fail (R.Transport msg)
       | Ok { Openapi_http.s_status; s_headers; chunks; abort } -> (
           let* body_res = read_error_body ~timeout ~abort chunks in
           match body_res with

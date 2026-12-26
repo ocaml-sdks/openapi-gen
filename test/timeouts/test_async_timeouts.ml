@@ -35,10 +35,13 @@ let post = R.make ~meth:`POST ~path:"/" ~response:R.Text ()
 
 (* [upload]: the body is streamed, and the runner times it while it
    progresses, but the wait for a connection is the attempt's [timeout]. *)
-let case ?(upload = false) name http ~base_url ~timeout op =
+let case ?(upload = false) ?(retry = R.Retry.none) ?(attempts = ref 0) name http
+    ~base_url ~timeout op =
   Openapi_async_navette.set_client http;
   let client =
-    Run.Client.make ~base_url ~timeout ~retry:R.Retry.none (R.Token "t")
+    Run.Client.make ~base_url ~timeout ~retry
+      ~log:(function R.Log.Request _ -> incr attempts | _ -> ())
+      (R.Token "t")
   in
   let* r =
     Deferred.map
@@ -75,6 +78,19 @@ let () =
         case ~upload:true "connect_timeout 10 s, timeout 0.2 s, upload"
           (h2c 10.) ~base_url ~timeout:0.2 post
       in
-      case "HTTP/1.1, sent, timeout 0.2 s" (Httpc_async.create ()) ~base_url
-        ~timeout:0.2 get);
+      let* () =
+        case "HTTP/1.1, sent, timeout 0.2 s" (Httpc_async.create ()) ~base_url
+          ~timeout:0.2 get
+      in
+      (* A closed client: no retry, whatever the policy. *)
+      let closed = Httpc_async.create () in
+      Httpc_async.close closed;
+      let attempts = ref 0 in
+      let* () =
+        case ~attempts
+          ~retry:{ R.Retry.default with initial_delay = 0.01; max_delay = 0.05 }
+          "a closed client, GET" closed ~base_url ~timeout:5. get
+      in
+      Printf.printf "  attempts: %d\n%!" !attempts;
+      return ());
   Unix.close silent

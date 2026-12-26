@@ -13,7 +13,8 @@ let ( let* ) d f = Deferred.bind d ~f
 
 type t = { stop : unit Ivar.t }
 type chunk = Chunk of string | End | Failed
-type failure = [ `Transport of string | `Not_sent of string ]
+type failure =
+  [ `Transport of string | `Not_sent of string | `Final of string ]
 
 let times_attempts = true
 
@@ -39,7 +40,12 @@ let failure ?timeout (e : Httpc.Client.error) : failure =
     | _ when unsent -> Httpc.Client.error_to_string { e with sent = true }
     | _ -> Httpc.Client.error_to_string e
   in
-  if unsent then `Not_sent m else `Transport m
+  if unsent then `Not_sent m
+  else if not e.sent then
+    (* A closed client, an invalid URL or request, an abort: no other
+       attempt could send it. *)
+    `Final m
+  else `Transport m
 
 (* The runner sends [Connection] for the backends that need it; httpc
    manages connections itself, and refuses the header. *)
