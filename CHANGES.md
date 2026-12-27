@@ -14,6 +14,10 @@
 - An error body whose message is at the top level gives its top-level
   `code` too, a string or an integer, as Discord's `{"code": 50035,
   "message": "Invalid Form Body", "errors": {...}}`.
+- In a form, a string with OpenAPI 3.1's `contentEncoding: binary` is a
+  file part, as one with `format: binary` is. A list of files with
+  `"x-openapi-gen-part-name": "indexed"` is sent as parts named
+  `files[0]`, `files[1]` and so on, as Discord's uploads are.
 - A profile can give the generated `Api`'s part of the `User-Agent`
   (`Profile.user_agent`), for an API that asks for one of its own, as
   Discord does.

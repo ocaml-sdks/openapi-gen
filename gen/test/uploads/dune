@@ -1,0 +1,22 @@
+; Uploads: a file part from OpenAPI 3.1's contentEncoding: binary, file
+; parts named files[0], files[1]... ("x-openapi-gen-part-name":
+; "indexed", as Discord's), and an object as a JSON part.
+(rule
+ (targets uploads.ml uploads.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json uploads uploads .))))
+
+(library
+ (name gen_test_uploads)
+ (modules uploads)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name uploads_test)
+ (modules uploads_test)
+ (package openapi-gen)
+ (deps uploads.mli)
+ (libraries gen_test_uploads openapi-runtime openapi-runtime.runner))

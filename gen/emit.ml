@@ -449,7 +449,7 @@ let part_ty env ~urlencoded ((f : field), kind) =
   | File ->
       let t = if urlencoded then "string" else mp env () ^ ".file" in
       if f.required && not f.nullable then t else t ^ " option"
-  | Files | Files_by_filename ->
+  | Files | Files_by_filename | Files_indexed ->
       (if urlencoded then "string" else mp env () ^ ".file") ^ " list"
 
 let named_ty env ~urlencoded =
@@ -468,6 +468,11 @@ let part_doc ~urlencoded ((f : field), kind) =
           "File parts, one per file, each named by its filename (or %s if it \
            has none). Give each file the filename that references it."
           n
+    | Files_indexed, false ->
+        Printf.sprintf
+          "File parts, one per file, named %s with the file's index: [%s[0]], \
+           [%s[1]]..."
+          n f.json_name f.json_name
     | (Text | File), true -> Printf.sprintf "Field %s." n
     | Json_part, true -> Printf.sprintf "Field %s, as JSON text." n
     | Deep_part, true ->
@@ -476,11 +481,13 @@ let part_doc ~urlencoded ((f : field), kind) =
         Printf.sprintf "Text parts %s[...], in the deepObject style." n
     | (Files | Files_by_filename), true ->
         Printf.sprintf "Field %s, repeated." n
+    | Files_indexed, true -> Printf.sprintf "Fields %s[0], %s[1]..." n n
   in
   (* Examples of files are curl syntax ("@document.pdf"): leave them out. *)
   let f =
     match kind with
-    | File | Files | Files_by_filename -> { f with example = None }
+    | File | Files | Files_by_filename | Files_indexed ->
+        { f with example = None }
     | _ -> f
   in
   join_paragraphs (what :: Option.to_list (field_docs f))
@@ -524,6 +531,11 @@ let part_code env ~urlencoded ((f : field), kind) =
         f.json_name r
   | Files | Files_by_filename ->
       Printf.sprintf "Stdlib.List.map (fun v -> %s) %s" (one "v") r
+  | Files_indexed ->
+      Printf.sprintf
+        "Stdlib.List.mapi (fun i v -> (%S ^ \"[\" ^ Stdlib.string_of_int i ^ \
+         \"]\", v)) %s"
+        f.json_name r
   | Deep_part ->
       let pairs =
         if not (plain env ~form:true f) then
@@ -650,7 +662,7 @@ let make_args env (e : entry) =
              | File ->
                  if f.required && not f.nullable then (f.name, Required file)
                  else (f.name, Optional file)
-             | Files | Files_by_filename ->
+             | Files | Files_by_filename | Files_indexed ->
                  (f.name, Defaulted (part_ty env ~urlencoded p, "[]")))
            parts
         @ Option.to_list

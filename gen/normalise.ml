@@ -147,6 +147,9 @@ and part_kind =
   | Files  (** several files, in parts with the field's name *)
   | Files_by_filename
       (** several files, each in a part named by its filename *)
+  | Files_indexed
+      (** several files, in parts named after the field and their index:
+          files[0], files[1]... (Discord's) *)
 
 and ukind =
   | UObject of string list * string list  (** known, required member names *)
@@ -1697,9 +1700,13 @@ let role_ty st ~hint j =
 (* ---------------------------------------------------------------------- *)
 (* Form bodies ([multipart/form-data], [application/x-www-form-urlencoded]) *)
 
-(* [format: binary], possibly as one alternative of an [anyOf]. *)
+(* [format: binary], or OpenAPI 3.1's [contentEncoding: binary], possibly
+   as one alternative of an [anyOf]. *)
 let is_binary st s =
-  let bin b = str "format" (deref st b) = Some "binary" in
+  let bin b =
+    let b = deref st b in
+    str "format" b = Some "binary" || str "contentEncoding" b = Some "binary"
+  in
   let s = deref st s in
   bin s
   ||
@@ -1747,12 +1754,16 @@ let parts_def st ~mname ~urlencoded ~deep j =
           if is_binary st s || curl_file st s then File
           else
             match (str "type" d, member "items" d) with
-            | Some "array", Some items when is_binary st items ->
-                if
-                  str "x-openapi-gen-part-name" s = Some "filename"
-                  || str "x-openapi-gen-part-name" d = Some "filename"
-                then Files_by_filename
-                else Files
+            | Some "array", Some items when is_binary st items -> (
+                let naming =
+                  match str "x-openapi-gen-part-name" s with
+                  | Some n -> Some n
+                  | None -> str "x-openapi-gen-part-name" d
+                in
+                match naming with
+                | Some "filename" -> Files_by_filename
+                | Some "indexed" -> Files_indexed
+                | _ -> Files)
             | _ -> (
                 match f.ty with
                 | Prim (String | Int | Int64 | Float | Bool | Scalar _) -> Text

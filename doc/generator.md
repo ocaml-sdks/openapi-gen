@@ -530,14 +530,16 @@ The body is the argument `~body`. Its type depends on the media type:
   `?content_type`, such as `application/zip` for a GitHub release
   asset.
 
-In a form, a scalar is a text part. A string with `format: binary` is a
-file part, an `Openapi_runtime.Multipart.file`: bytes, with an optional
+In a form, a scalar is a text part. A string with `format: binary`, or
+OpenAPI 3.1's `contentEncoding: binary`, is a file part, an `Openapi_runtime.Multipart.file`: bytes, with an optional
 filename and content type. So is a string that the specification shows
 uploaded with curl's `@file` syntax, in an example such as
 `"@document.pdf"` or in its description. An array of binary strings is a
 list of files, sent as parts with the same name. With
 `"x-openapi-gen-part-name": "filename"`, each part is named after its
-file instead. Objects
+file instead, and with `"x-openapi-gen-part-name": "indexed"`, after the
+field and the file's index, as `files[0]`, `files[1]` and so on, which
+is what Discord expects. Objects
 and arrays are JSON parts. `additionalProperties` gives a list of parts
 whose names you choose.
 

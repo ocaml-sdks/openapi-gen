@@ -1,0 +1,25 @@
+POST https://uploads.example/api/messages
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="payload_json"
+  | Content-Type: application/json
+  | {"content":"two cats","attachments":[{"id":0,"filename":"a.png"},{"id":1,"filename":"b.png"}]}
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="files[0]"; filename="a.png"
+  | Content-Type: image/png
+  | A
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="files[1]"; filename="b.png"
+  | Content-Type: image/png
+  | B
+  | --BOUNDARY
+POST https://uploads.example/api/stickers
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="name"
+  | wave
+  | --BOUNDARY
+  | Content-Disposition: form-data; name="file"; filename="wave.png"
+  | W
+  | --BOUNDARY
+payload_json : Message.t option; (** JSON part [payload_json] ([application/json]). *)
+files : Openapi_runtime.Multipart.file list; (** File parts, one per file, named [files] with the file's index: [files[0]], [files[1]]... *)
+file : Openapi_runtime.Multipart.file; (** File part [file]. *)
