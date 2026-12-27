@@ -1,6 +1,8 @@
+User-Agent: BotsClient (https://bots.example, 1.0) ...
 BOTS_TOKEN=abc: Authorization: Bot abc
 BOTS_TOKEN=Bot abc: Authorization: Bot abc
 BOTS_BEARER=xyz: Authorization: Bearer xyz
 BOTS_BEARER=xyz, BOTS_TOKEN=abc: Authorization: Bot abc
     Its base URL: [https://bots.example/api]. From the environment: its credentials ([BOTS_TOKEN], the [Authorization] header, as [Bot <token>]; or [BOTS_BEARER], a bearer token), base
-    URL ([BOTS_BASE_URL]) and logs ([BOTS_LOG]). *)
+    URL ([BOTS_BASE_URL]) and logs ([BOTS_LOG]).
+    Its part of the [User-Agent] ([user_agent]): ["BotsClient (https://bots.example, 1.0) " ^ default_user_agent]. *)

@@ -162,6 +162,11 @@ let generate ~(profile : Profile.t) ~spec ~library =
       ^ (match profile.pacing with
         | None -> ""
         | Some e -> Printf.sprintf "\n\n    Its pacing ([pacing]): [%s]." e)
+      ^ (match profile.user_agent with
+        | None -> ""
+        | Some e ->
+            Printf.sprintf
+              "\n\n    Its part of the [User-Agent] ([user_agent]): [%s]." e)
       ^
       match profile.timeout with
       | None -> ""
@@ -203,6 +208,9 @@ let generate ~(profile : Profile.t) ~spec ~library =
       ^ (match profile.pacing with
         | None -> ""
         | Some e -> Printf.sprintf "\nlet pacing = %s.(%s)\n" rt e)
+      ^ (match profile.user_agent with
+        | None -> ""
+        | Some e -> Printf.sprintf "\nlet user_agent = %s.(%s)\n" rt e)
       ^
       match profile.timeout with
       | None -> ""

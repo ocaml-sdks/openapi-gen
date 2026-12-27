@@ -21,4 +21,4 @@
  (modules scheme_test)
  (package openapi-gen)
  (deps api.mli)
- (libraries scheme_api openapi-runtime.runner))
+ (libraries scheme_api openapi-runtime openapi-runtime.runner))

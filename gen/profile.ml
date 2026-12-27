@@ -155,6 +155,11 @@ type t = {
       (** The generated [Api]'s pacing ([pacing], an
           [Openapi_runner.Pacing.t]): an OCaml expression, in the scope of
           [Openapi_runner]; default: [Pacing.none]. *)
+  user_agent : string option;
+      (** The generated [Api]'s part of the [User-Agent] ([user_agent], a
+          string): an OCaml expression, in the scope of [Openapi_runner],
+          for an API that asks for one of its own, such as Discord's
+          [DiscordBot (url, version)]; default: [default_user_agent]. *)
   timeout : float option;
       (** The generated [Api]'s default timeout of each attempt
           ([timeout]), in seconds; default: 60. *)
@@ -631,6 +636,7 @@ let default =
     credentials = None;
     retry_rules = None;
     pacing = None;
+    user_agent = None;
     timeout = None;
     docs = (fun _ -> []);
     scope = path_scope;

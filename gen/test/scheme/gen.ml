@@ -8,6 +8,9 @@ let profile =
     Profile.default with
     env = Some "BOTS";
     credentials = Some [ ("BOTS_TOKEN", Scheme "Bot"); ("BOTS_BEARER", Bearer) ];
+    (* The API asks for a User-Agent of its own, which starts it. *)
+    user_agent =
+      Some {|"BotsClient (https://bots.example, 1.0) " ^ default_user_agent|};
   }
 
 let () =

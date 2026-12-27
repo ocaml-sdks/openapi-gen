@@ -998,6 +998,10 @@ that suits a plain specification.
 - `retry_rules` and `pacing`: OCaml expressions, in the scope of
   `Openapi_runner`, for how requests are retried and paced. By default,
   `Retry.default_rules` and `Pacing.none`.
+- `user_agent`: an OCaml expression, in the scope of `Openapi_runner`,
+  for the library's part of the `User-Agent`, for an API that asks for
+  one of its own, such as Discord's `DiscordBot (url, version)`. By
+  default, `default_user_agent`.
 - `timeout`: the default timeout of each attempt, in seconds, for the
   clients that do not set one. By default, 60.
 
