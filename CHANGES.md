@@ -1,5 +1,9 @@
 ## Unreleased
 
+- A profile's credentials can be a token that goes in the
+  `Authorization` header after a scheme other than `Bearer`
+  (`Profile.Scheme`), as Discord's `Authorization: Bot <token>`. A value
+  that already starts with the scheme is sent as it is.
 - The generator reads specifications in YAML as well as in JSON, from a
   file whose name ends in `.yaml` or `.yml` (`Library.read_spec`), as
   the OpenAPI specification asks: by YAML 1.2's rules, so an unquoted

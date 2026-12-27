@@ -116,6 +116,7 @@ let credentials ~(profile : Profile.t) ~name spec =
 let describe = function
   | Bearer -> "a bearer token"
   | Header h -> "the [" ^ h ^ "] header"
+  | Scheme s -> "the [Authorization] header, as [" ^ s ^ " <token>]"
 
 let list = function [] -> "[]" | l -> "[ " ^ String.concat "; " l ^ " ]"
 
@@ -173,6 +174,11 @@ let generate ~(profile : Profile.t) ~spec ~library =
     match c with
     | Bearer -> Printf.sprintf "(%S, fun v -> %s.Token v)" v rt
     | Header h -> Printf.sprintf "(%S, fun v -> %s.Headers [ (%S, v) ])" v rt h
+    | Scheme s ->
+        Printf.sprintf
+          "(%S, fun v -> %s.Headers [ (\"Authorization\", if \
+           String.starts_with ~prefix:%S v then v else %S ^ v) ])"
+          v rt (s ^ " ") (s ^ " ")
   in
   let ml =
     Printf.sprintf

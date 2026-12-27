@@ -94,6 +94,11 @@ type operation = {
 type credential =
   | Bearer  (** a bearer token *)
   | Header of string  (** the value of this header (an API key) *)
+  | Scheme of string
+      (** a token sent in the [Authorization] header after this scheme,
+          such as Discord's [Bot]: [Authorization: Bot <token>]. A value
+          that already starts with the scheme and a space is sent as it
+          is. *)
 
 type t = {
   runtime : string;  (** The module the generated code calls. *)

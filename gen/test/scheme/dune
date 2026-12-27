@@ -1,0 +1,24 @@
+; Credentials in the Authorization header after a scheme (Profile.Scheme),
+; as Discord's bot tokens: the generated Api, compiled, and the headers
+; that its variables give.
+(executable
+ (name gen)
+ (modules gen)
+ (libraries openapi_gen))
+
+(rule
+ (targets api.ml api.mli)
+ (deps spec.json)
+ (action (run %{exe:gen.exe})))
+
+(library
+ (name scheme_api)
+ (modules api)
+ (libraries openapi-runtime.runner))
+
+(test
+ (name scheme_test)
+ (modules scheme_test)
+ (package openapi-gen)
+ (deps api.mli)
+ (libraries scheme_api openapi-runtime.runner))

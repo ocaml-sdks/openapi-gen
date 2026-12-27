@@ -1,0 +1,6 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Bots", "version": "1" },
+  "servers": [ { "url": "https://bots.example/api" } ],
+  "paths": {}
+}

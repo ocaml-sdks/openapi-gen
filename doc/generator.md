@@ -989,7 +989,10 @@ that suits a plain specification.
 - `env`: the prefix of its environment variables, `NAME` below. The
   default is the library's name without `_api`, in capitals.
 - `credentials`: the environment variables that hold credentials, in
-  order of preference, each a bearer token or a header's value.
+  order of preference, each a bearer token (`Bearer`), a header's value
+  (`Header "x-api-key"`), or a token that goes in the `Authorization`
+  header after a scheme other than `Bearer` (`Scheme "Bot"`, for
+  Discord's `Authorization: Bot <token>`).
 - `client_headers`: headers sent with every request, such as an API
   version. Operations leave out header parameters of the same names.
 - `retry_rules` and `pacing`: OCaml expressions, in the scope of
