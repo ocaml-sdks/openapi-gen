@@ -18,6 +18,12 @@
   file part, as one with `format: binary` is. A list of files with
   `"x-openapi-gen-part-name": "indexed"` is sent as parts named
   `files[0]`, `files[1]` and so on, as Discord's uploads are.
+- Enumerations written as JSON Schema writes them, a `oneOf` of
+  constants with titles, are enums named by their titles, as Discord's
+  are, instead of untyped JSON. Constructors are named after
+  `x-enum-varnames` when a specification gives it, and an integer enum
+  whose values have names is an enum with `to_int` and `of_int`, where
+  it used to be an `int`.
 - A profile can give the generated `Api`'s part of the `User-Agent`
   (`Profile.user_agent`), for an API that asks for one of its own, as
   Discord does.

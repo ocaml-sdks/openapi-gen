@@ -466,6 +466,18 @@ request line and its parameters. An enum's values are documented when
 the specification gives `x-enum-descriptions`, an array as long as the
 enum, and marked deprecated with `x-enum-deprecated`.
 
+An enum's constructors are named after its values, or after the names
+in `x-enum-varnames` when the specification gives them. A name in
+capitals, such as `GUILD_TEXT`, becomes `Guild_text`. An integer `enum`
+is an `int`, unless its values have names: it is then an enum whose
+module has `to_int` and `of_int`, and `Other of int` for unknown values.
+Discord's channel types are one:
+
+<!-- $MDX skip -->
+```ocaml
+type t = Guild_text | Dm | Guild_voice | ... | Other of int
+```
+
 ## Operations become functions
 
 ### Names
@@ -1129,6 +1141,10 @@ into 3.0 ones:
 - `anyOf` or `oneOf` with `{"type": "null"}` becomes `nullable`, and so
   does `type: [t, "null"]`;
 - `const` becomes an enum of one value;
+- `oneOf` or `anyOf` whose alternatives are all constants with a title,
+  the way JSON Schema names an enum's values (`{"title": "DM", "const":
+  1}`), becomes an `enum`, with the titles in `x-enum-varnames` and the
+  descriptions in `x-enum-descriptions`;
 - `examples` becomes `example`.
 
 Data, such as defaults, examples, enums and discriminator mappings, is

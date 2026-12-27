@@ -1,0 +1,51 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Channels", "version": "1" },
+  "servers": [ { "url": "https://chat.example/api" } ],
+  "paths": {
+    "/channels": {
+      "get": {
+        "operationId": "list_channels",
+        "tags": [ "channels" ],
+        "parameters": [
+          { "name": "type", "in": "query", "schema": { "$ref": "#/components/schemas/ChannelTypes" } }
+        ],
+        "responses": {
+          "200": { "description": "ok", "content": { "application/json": { "schema": {
+            "type": "array", "items": { "$ref": "#/components/schemas/Channel" } } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChannelTypes": {
+        "type": "integer",
+        "oneOf": [
+          { "title": "GUILD_TEXT", "description": "A text channel", "const": 0 },
+          { "title": "DM", "const": 1 },
+          { "title": "GUILD_VOICE", "const": 2 },
+          { "title": "GUILD_STORE", "const": 6, "deprecated": true }
+        ],
+        "format": "int32"
+      },
+      "Locales": {
+        "type": "string",
+        "oneOf": [
+          { "title": "en-US", "description": "English", "const": "en-US" },
+          { "title": "fr", "const": "fr" }
+        ]
+      },
+      "Channel": {
+        "type": "object",
+        "required": [ "id", "type" ],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "$ref": "#/components/schemas/ChannelTypes" },
+          "locale": { "$ref": "#/components/schemas/Locales" },
+          "position": { "type": "integer", "enum": [ 0, 1, 2 ] }
+        }
+      }
+    }
+  }
+}

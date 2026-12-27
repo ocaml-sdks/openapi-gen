@@ -6,6 +6,10 @@
    - [type: [t, "null"]] becomes [type: t] and [nullable: true];
    - [const: v] becomes [enum: [v]];
    - [examples: [e, ...]] becomes [example: e];
+   - a [oneOf] or [anyOf] of constants that all have a title, the way to
+     name an enumeration's values in JSON Schema
+     ([{"title": "PONG", "const": 1}]), becomes [enum], with the titles in
+     [x-enum-varnames] and the descriptions in [x-enum-descriptions];
    - a [$ref] next to keywords such as [properties] becomes those
      keywords, the reference in an [allOf].
    A 3.0 specification is unchanged (a $ref's siblings are ignored). *)
@@ -187,7 +191,75 @@ and schema kv =
         @ [ ("allOf", `List (`Assoc [ ("$ref", r) ] :: all)) ]
     | _ -> kv
   in
-  `Assoc (with_ref (without_null "oneOf" (without_null "anyOf" kv)))
+  (* A oneOf or anyOf of titled constants, of one type (their [const] is
+     already an [enum] of one value). *)
+  let named_constants key kv =
+    let constant = function
+      | `Assoc b -> (
+          match
+            ( List.assoc_opt "enum" b,
+              List.assoc_opt "title" b,
+              List.assoc_opt "description" b )
+          with
+          | Some (`List [ ((`String _ | `Int _) as v) ]), Some (`String t), d
+            when List.for_all
+                   (fun (k, _) -> List.mem k ("type" :: "enum" :: annotations))
+                   b ->
+              Some
+                ( v,
+                  t,
+                  (match d with Some (`String d) -> d | _ -> ""),
+                  List.assoc_opt "deprecated" b = Some (`Bool true) )
+          | _ -> None)
+      | _ -> None
+    in
+    match List.assoc_opt key kv with
+    | Some (`List (_ :: _ :: _ as branches)) -> (
+        let cs = List.filter_map constant branches in
+        let same_type =
+          List.for_all
+            (fun (v, _, _, _) -> match v with `String _ -> true | _ -> false)
+            cs
+          || List.for_all
+               (fun (v, _, _, _) -> match v with `Int _ -> true | _ -> false)
+               cs
+        in
+        match cs with
+        | (v, _, _, _) :: _
+          when List.length cs = List.length branches && same_type ->
+            let outer =
+              List.filter (fun (k, _) -> k <> key && k <> "enum") kv
+            in
+            let outer =
+              if List.mem_assoc "type" outer then outer
+              else
+                outer
+                @ [
+                    ( "type",
+                      `String
+                        (match v with `String _ -> "string" | _ -> "integer") );
+                  ]
+            in
+            outer
+            @ [
+                ("enum", `List (List.map (fun (v, _, _, _) -> v) cs));
+                ( "x-enum-varnames",
+                  `List (List.map (fun (_, t, _, _) -> `String t) cs) );
+                ( "x-enum-descriptions",
+                  `List (List.map (fun (_, _, d, _) -> `String d) cs) );
+              ]
+            @
+            if List.exists (fun (_, _, _, d) -> d) cs then
+              [
+                ( "x-enum-deprecated",
+                  `List (List.map (fun (_, _, _, d) -> `Bool d) cs) );
+              ]
+            else []
+        | _ -> kv)
+    | _ -> kv
+  in
+  let kv = without_null "oneOf" (without_null "anyOf" kv) in
+  `Assoc (with_ref (named_constants "oneOf" (named_constants "anyOf" kv)))
 
 let apply (spec : json) : json =
   match spec with

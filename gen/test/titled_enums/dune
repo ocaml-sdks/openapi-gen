@@ -1,0 +1,22 @@
+; Enumerations whose values have titles (JSON Schema's oneOf of titled
+; constants, as Discord's): integers and strings, named by their titles;
+; a plain integer enum stays an integer.
+(rule
+ (targets channels.ml channels.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json channels channels .))))
+
+(library
+ (name gen_test_titled_enums)
+ (modules channels)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name titled_enums_test)
+ (modules titled_enums_test)
+ (package openapi-gen)
+ (deps channels.mli)
+ (libraries gen_test_titled_enums openapi-runtime openapi-runtime.runner jsont jsont.bytesrw))

@@ -108,6 +108,9 @@ type case = {
 type def =
   | Record of field list
   | Enum of enum_value list
+  | Int_enum of enum_value list
+      (** an integer enumeration whose values have names
+          ([x-enum-varnames]); [value] is the integer, in decimal *)
   | Union of {
       tag : string;
       tag_field : string;
@@ -947,6 +950,24 @@ let small_integer ~(profile : Profile.t) ~name schema ty =
   in
   if fits then go ty else ty
 
+(* The values of an integer enumeration whose values have names
+   ([x-enum-varnames]), in decimal: a plain integer [enum] stays an
+   integer. *)
+let int_enum j =
+  match (schema_type j, member "enum" j) with
+  | Some "integer", Some (`List (_ :: _ :: _ as l)) ->
+      let ints =
+        List.filter_map
+          (function `Int i -> Some (string_of_int i) | _ -> None)
+          l
+      in
+      if
+        List.length ints = List.length l
+        && List.length (strings "x-enum-varnames" j) = List.length l
+      then Some ints
+      else None
+  | _ -> None
+
 let is_simple st j =
   let j = deref st j in
   if scalar_union st j <> None then true
@@ -963,6 +984,7 @@ let is_simple st j =
   else
     match schema_type j with
     | Some "string" -> List.length (strings "enum" j) < 2
+    | Some "integer" -> int_enum j = None
     | Some "array" -> true
     | _ -> true
 
@@ -1100,7 +1122,15 @@ and simple ~param st ~hint j =
                ~mname:hint
                (fun _ -> (Enum (enum_values j values), str "description" j)))
       | _ -> Prim String)
-  | Some "integer" -> int_prim ~profile:st.profile ~format ~maximum
+  | Some "integer" -> (
+      match int_enum j with
+      | Some values ->
+          named st
+            (define st
+               ~key:("ie:" ^ hint ^ String.concat "|" values)
+               ~mname:hint
+               (fun _ -> (Int_enum (enum_values j values), str "description" j)))
+      | None -> int_prim ~profile:st.profile ~format ~maximum)
   | Some "number" -> Prim Float
   | Some "boolean" -> Prim Bool
   | Some "array" when bool "x-bytes" j -> Prim Bytes
@@ -1121,20 +1151,35 @@ and item_ty ?param st ~hint s =
   then Nullable t
   else t
 
-and enum_constrs values =
+and enum_constrs ?names values =
+  (* The constructors' names: [x-enum-varnames], else the values. A name
+     in capitals (CHANNEL_MESSAGE_WITH_SOURCE) is an identifier, not a
+     value to keep as it is: Channel_message_with_source. *)
+  let labelled =
+    match names with
+    | Some names when List.length names = List.length values ->
+        List.combine values
+          (List.map
+             (fun n ->
+               if String.exists (function 'a' .. 'z' -> true | _ -> false) n
+               then n
+               else String.lowercase_ascii n)
+             names)
+    | _ -> List.map (fun v -> (v, v)) values
+  in
   (* [""] takes a name no other value has ([Empty_2] if a value is
      "empty"), wherever it is in the list. *)
   let others =
     List.filter_map
-      (fun v -> if v = "" then None else Some (constr_name v))
-      values
+      (fun (_, l) -> if l = "" then None else Some (constr_name l))
+      labelled
   in
   List.fold_left
-    (fun acc v ->
+    (fun acc (v, l) ->
       let used = List.map snd acc @ [ "Other" ] in
-      let used = if v = "" then used @ others else used in
-      acc @ [ (v, uniq used (constr_name v)) ])
-    [] values
+      let used = if l = "" then used @ others else used in
+      acc @ [ (v, uniq used (constr_name l)) ])
+    [] labelled
 
 (* The values of an enum, with their docs and deprecation if the schema
    lists them ([x-enum-descriptions], [x-enum-deprecated]: one per value,
@@ -1157,7 +1202,10 @@ and enum_values j values =
           | _ -> None);
         value_deprecated = nth "x-enum-deprecated" i = Some (`Bool true);
       })
-    (enum_constrs values)
+    (enum_constrs
+       ?names:
+         (match strings "x-enum-varnames" j with [] -> None | l -> Some l)
+       values)
 
 and def_of st ~mname j =
   let v = flatten st j in
@@ -1165,6 +1213,9 @@ and def_of st ~mname j =
   | Some "string", (_ :: _ :: _ as values) when v.union = None && v.props = []
     ->
       (Enum (enum_values j values), v.descr)
+  | Some "integer", _ when v.union = None && v.props = [] && int_enum j <> None
+    ->
+      (Int_enum (enum_values j (Option.get (int_enum j))), v.descr)
   | _ -> (
       match v.union with
       | Some branches -> union_def st ~mname v branches
@@ -1739,7 +1790,8 @@ let is_enum_ty st = function
       | None ->
           List.exists
             (fun e ->
-              e.mname = m && match e.def with Enum _ -> true | _ -> false)
+              e.mname = m
+              && match e.def with Enum _ | Int_enum _ -> true | _ -> false)
             st.order)
   | _ -> false
 
@@ -2794,7 +2846,7 @@ let entries st =
         | Parts { parts; named; _ } ->
             fields [] (List.map fst parts @ Option.to_list named)
         | Alias m -> refs [] (Named m)
-        | Enum _ | Opaque _ -> [])
+        | Enum _ | Int_enum _ | Opaque _ -> [])
       order
   in
   (* Tarjan's algorithm *)
@@ -2885,7 +2937,7 @@ let deps e =
   | Untagged cs -> List.fold_left (fun acc c -> names acc c.uty) [] cs
   | Alias m -> [ m ]
   | Parts p -> fields [] (List.map fst p.parts)
-  | Enum _ | Opaque _ -> []
+  | Enum _ | Int_enum _ | Opaque _ -> []
 
 (* The modules of the types of operations' request bodies. *)
 let body_modules ops =
@@ -3063,7 +3115,7 @@ let map_entry f e =
             parts = List.map (fun (x, k) -> (field x, k)) p.parts;
             named = Option.map field p.named;
           }
-    | (Enum _ | Opaque _) as d -> d
+    | (Enum _ | Int_enum _ | Opaque _) as d -> d
   in
   { e with def }
 
@@ -3113,7 +3165,7 @@ let shared_enum_names st ops =
   List.iter
     (fun e ->
       match e.def with
-      | Enum _ when Hashtbl.mem inline e.mname ->
+      | (Enum _ | Int_enum _) when Hashtbl.mem inline e.mname ->
           Hashtbl.replace enums e.mname ()
       | _ -> ())
     st.order;

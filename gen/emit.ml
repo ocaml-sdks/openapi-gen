@@ -670,7 +670,7 @@ let make_args env (e : entry) =
                (fun (f : field) ->
                  (f.name, Defaulted (named_ty env ~urlencoded, "[]")))
                named))
-  | Enum _ | Opaque _ | Untagged _ | Alias _ -> None
+  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Alias _ -> None
 
 let make_mli env (e : entry) =
   match make_args env e with
@@ -905,7 +905,7 @@ let recursive (e : entry) =
   | Record fs -> fields fs
   | Union { common; _ } -> fields common
   | Untagged cases -> List.exists (fun c -> self c.uty) cases
-  | Enum _ | Opaque _ | Parts _ | Alias _ -> false
+  | Enum _ | Int_enum _ | Opaque _ | Parts _ | Alias _ -> false
 
 (* The constants and defaults that an entry's code uses, so that its docs
    say what it does: none for a member the server sets ([readOnly]), which
@@ -931,7 +931,7 @@ let settle (e : entry) =
         def =
           Parts { p with parts = List.map (fun (f, k) -> (field f, k)) p.parts };
       }
-  | Enum _ | Opaque _ | Untagged _ | Alias _ -> e
+  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Alias _ -> e
 
 let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
     =
@@ -1030,6 +1030,58 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
           Printf.bprintf ml
             "  let jsont =\n\
             \    Jsont.map ~kind:%S ~dec:of_string ~enc:to_string Jsont.string\n"
+            e.mname
+      | Int_enum values ->
+          let constrs doc =
+            String.concat ""
+              (List.map
+                 (fun v ->
+                   let attr, comment =
+                     if doc then
+                       field_doc
+                         (join_paragraphs
+                            (Printf.sprintf "[%s]." v.value
+                             :: Option.to_list (md v.value_doc)
+                            @
+                            if v.value_deprecated then [ "{b Deprecated.}" ]
+                            else []))
+                     else ("", "")
+                   in
+                   "    | " ^ v.value_constr ^ attr ^ comment ^ "\n")
+                 values)
+          in
+          Printf.bprintf mli
+            "  type t =\n\
+             %s    | Other of int\n\
+            \        (** A value that was not known when these bindings were \
+             generated. *)\n\n"
+            (constrs true);
+          Printf.bprintf ml "  type t =\n%s    | Other of int\n\n"
+            (constrs false);
+          Printf.bprintf mli
+            "  val to_int : t -> int\n\
+            \  (** The JSON representation. *)\n\n\
+            \  val of_int : int -> t\n\n\
+            \  val to_string : t -> string\n\
+            \  (** The integer, in decimal, as in a query string. *)\n\n\
+             %s"
+            jsont_doc;
+          Printf.bprintf ml "  let of_int = function\n%s    | i -> Other i\n\n"
+            (String.concat ""
+               (List.map
+                  (fun v ->
+                    Printf.sprintf "    | %s -> %s\n" v.value v.value_constr)
+                  values));
+          Printf.bprintf ml "  let to_int = function\n%s    | Other i -> i\n\n"
+            (String.concat ""
+               (List.map
+                  (fun v ->
+                    Printf.sprintf "    | %s -> %s\n" v.value_constr v.value)
+                  values));
+          Printf.bprintf ml
+            "  let to_string v = Stdlib.string_of_int (to_int v)\n\n\
+            \  let jsont =\n\
+            \    Jsont.map ~kind:%S ~dec:of_int ~enc:to_int Jsont.int\n"
             e.mname
       | Untagged cases ->
           let decl doc =
@@ -1365,7 +1417,7 @@ let emit_entries env ~fallback mli ml entries =
 let is_enum entries m =
   List.exists
     (fun (e : entry) ->
-      e.mname = m && match e.def with Enum _ -> true | _ -> false)
+      e.mname = m && match e.def with Enum _ | Int_enum _ -> true | _ -> false)
     entries
 
 (* How to turn a parameter value into a query string value. *)

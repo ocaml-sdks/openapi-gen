@@ -1,0 +1,17 @@
+{"id":"1","type":0,"locale":"en-US","position":2} -> Guild_text (0), en-US, position 2
+  -> {"id":"1","type":0,"locale":"en-US","position":2}
+{"id":"2","type":1,"locale":"fr"} -> Dm (1), fr, position none
+  -> {"id":"2","type":1,"locale":"fr"}
+{"id":"3","type":15,"locale":"pt-BR"} -> Other 15 (15), pt-BR, position none
+  -> {"id":"3","type":15,"locale":"pt-BR"}
+https://chat.example/api/channels?type=2
+| Guild_text (** [0].
+| Dm (** [1]. *)
+| Guild_voice (** [2]. *)
+| Guild_store (** [6].
+| Other of int
+val to_int : t -> int
+| En_us (** English *)
+| Fr
+| Other of string
+position : int option;

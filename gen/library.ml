@@ -159,7 +159,8 @@ let generate ?(chunk = 100) ?(strip_area = false) ?public_name ?(extra = [])
   (* The groups. *)
   let enums =
     List.filter
-      (fun (e : entry) -> match e.def with Enum _ -> true | _ -> false)
+      (fun (e : entry) ->
+        match e.def with Enum _ | Int_enum _ -> true | _ -> false)
       shared.entries
   in
   let total_ops = ref 0 and all_skipped = ref [] in
