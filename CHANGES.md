@@ -4,6 +4,13 @@
   `Authorization` header after a scheme other than `Bearer`
   (`Profile.Scheme`), as Discord's `Authorization: Bot <token>`. A value
   that already starts with the scheme is sent as it is.
+- Paginated lists whose pages are bare arrays, with the next page's
+  cursor in the last item, maybe nested in it, as Discord's: the next
+  page of a guild's members starts after the last one's `user.id`.
+  `Openapi_runtime.list_page_jsont` takes `~items:""`, and its
+  `next_in` leads from the last item with `in_last_item`. A profile's
+  `operation_pages` gives the shapes to try for one operation, such as
+  Discord's messages, which go backward.
 - A profile can give the generated `Api`'s part of the `User-Agent`
   (`Profile.user_agent`), for an API that asks for one of its own, as
   Discord does.

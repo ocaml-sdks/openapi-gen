@@ -307,8 +307,14 @@ val list_page_jsont :
     item's [id].
 
     With [next_in], [next] is a member of the object that these members
-    lead to. Hetzner's lists are [{servers, meta}], and the next page's
-    number is [meta.pagination.next_page]: [~next_in:["meta"; "pagination"]].
+    lead to, from the page, or with [in_last_item] from the last item.
+    Hetzner's lists are [{servers, meta}], and the next page's number is
+    [meta.pagination.next_page]: [~next_in:["meta"; "pagination"]].
+
+    With [~items:""], the page is the array of items, and the list ends
+    with an empty page. Discord's lists of a guild's members are arrays
+    whose next page starts after the last member's [user.id]:
+    [~items:"" ~in_last_item:true ~next_in:["user"] ~next:"id"].
 
     With [url_param], [next] is the URL of the next page, and the cursor
     is the value of its query parameter [url_param]. Stripe's v2 lists are

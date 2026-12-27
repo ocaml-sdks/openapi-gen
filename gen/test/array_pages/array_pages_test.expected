@@ -1,0 +1,25 @@
+members: GET https://chat.example/api/guilds/1/members?limit=2
+  [10, 12]
+members: GET https://chat.example/api/guilds/1/members?limit=2&after=12
+  [15]
+members: GET https://chat.example/api/guilds/1/members?limit=2&after=15
+  []
+members: no more pages
+guilds: GET https://chat.example/api/guilds
+  [a, b]
+guilds: GET https://chat.example/api/guilds?after=7
+  []
+guilds: no more pages
+messages: GET https://chat.example/api/channels/3/messages?limit=2
+  [99, 98]
+messages: GET https://chat.example/api/channels/3/messages?limit=2&before=98
+  [90]
+messages: GET https://chat.example/api/channels/3/messages?limit=2&before=90
+  []
+messages: no more pages
+threads: GET https://chat.example/api/channels/3/threads/archived
+  [8, 7]
+threads: GET https://chat.example/api/channels/3/threads/archived?before=2026-12-01T10%3A00%3A00Z
+  [6]
+threads: no more pages
+pins: a list, not a page

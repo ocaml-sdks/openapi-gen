@@ -1871,7 +1871,7 @@ let json_response_ty st ~hint s =
   | Prim Json -> t (* null included *)
   | _ -> if bool "nullable" s then Nullable t else t
 
-let response_of st ~meth ~hint ~query_names ~link s =
+let response_of st ~meth ~hint ~query_names ~link ~pages s =
   let v = flatten st s in
   let has p = List.mem_assoc p v.props in
   (* A DELETE whose result is an object without members: checked live
@@ -1931,7 +1931,8 @@ let response_of st ~meth ~hint ~query_names ~link s =
       (* A paginated list: one of the profile's shapes, from an operation
          that takes its cursor. *)
       let page_style (p : Profile.list_pages) =
-        (p.next_url || List.mem p.param query_names)
+        (p.items <> "" || p.any_items)
+        && (p.next_url || List.mem p.param query_names)
         && (match p.more with Some m -> has m | None -> true)
         &&
         match
@@ -1941,7 +1942,7 @@ let response_of st ~meth ~hint ~query_names ~link s =
             if p.in_last_item then
               (* The items have the cursor member. *)
               match member "items" (deref st items) with
-              | Some i -> List.mem_assoc p.next (flatten st i).props
+              | Some i -> holds (flatten st i).props p.next_in p.next
               | None -> false
             else if p.next_in = [] then has p.next
             else holds v.props p.next_in p.next
@@ -1962,8 +1963,19 @@ let response_of st ~meth ~hint ~query_names ~link s =
           Link_list (role_ty st ~hint:(hint ^ "_item") items, param, None)
       | Some param, _, _, [ (k, items) ] ->
           Link_list (role_ty st ~hint:(hint ^ "_item") items, param, Some k)
+      | _, Some "array", Some items, _ -> (
+          (* A page that is the array of items, whose last one has the
+             cursor. *)
+          let bare (p : Profile.list_pages) =
+            p.items = "" && (not p.any_items) && p.in_last_item
+            && List.mem p.param query_names
+            && holds (flatten st items).props p.next_in p.next
+          in
+          match List.find_opt bare pages with
+          | Some p -> List_page (role_ty st ~hint:(hint ^ "_item") items, p)
+          | None -> Json_response (json_response_ty st ~hint s))
       | _ -> (
-          match List.find_opt page_style st.profile.pages with
+          match List.find_opt page_style pages with
           | Some p -> (
               let k = Option.get (items_member p) in
               match member "items" (deref st (List.assoc k v.props)) with
@@ -2336,6 +2348,11 @@ let operations st ~group =
                           | Some (json_ct, c) -> (
                               match member "schema" c with
                               | Some s ->
+                                  let pages =
+                                    Option.value
+                                      (st.profile.operation_pages o)
+                                      ~default:st.profile.pages
+                                  in
                                   let query_names =
                                     List.filter_map
                                       (fun p ->
@@ -2385,12 +2402,13 @@ let operations st ~group =
                                                   suffix,
                                                   response_of st ~meth
                                                     ~hint:(hint ^ "_" ^ suffix)
-                                                    ~query_names ~link s' )
+                                                    ~query_names ~link ~pages s'
+                                                )
                                           | _ -> Some (mt, suffix, Text_response))
                                       l;
                                   Ok
                                     (response_of st ~meth ~hint ~query_names
-                                       ~link s)
+                                       ~link ~pages s)
                               | None -> Ok (Json_response (Prim Json)))
                           | None -> Ok Text_response)
                       | Some _ -> Error "unexpected response content")

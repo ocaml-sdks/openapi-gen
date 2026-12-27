@@ -39,6 +39,9 @@ type envelope = {
    true), which a query parameter takes. *)
 type list_pages = {
   items : string;
+      (** The member that holds the items; [""] for a page that is the
+          array of items, as Discord's, which goes with [in_last_item] (unless
+          [any_items]). *)
   any_items : bool;
       (** The items are the page's one array member, whatever its name, as
           in Hetzner's [{servers, meta}] and [{images, meta}]: [items] is
@@ -51,7 +54,8 @@ type list_pages = {
           (before_id, first_id): see Openapi_runtime.paging. *)
   in_last_item : bool;
       (** The cursor [next] is a member of the last item (Stripe's id), not
-          of the page. *)
+          of the page; with [next_in], of the object they lead to from the
+          last item (Discord's guild members, [user.id]). *)
   next_url : bool;
       (** [next] is the URL of the next page (Stripe's v2 [next_page_url]),
           and the cursor is its query parameter [param]. The operation
@@ -122,6 +126,11 @@ type t = {
   pages : list_pages list;
       (** Without an envelope: the shapes of paginated lists, tried in order
           (a response with these members, from an operation taking [param]). *)
+  operation_pages : json -> list_pages list option;
+      (** The shapes of paginated lists to try for an operation, from its
+          operation object, instead of [pages]: Discord's messages come
+          newest first, and page with [before], while its other lists page
+          with [after]. Default: [None]. *)
   link_pages : string list;
       (** Lists paginated by the Link header (GitHub's): the query parameters
           that can take its cursor, in order of preference; [] for none. *)
@@ -587,6 +596,7 @@ let default =
         | t :: _ -> Some t
         | [] -> Some (path_group path));
     method_name = operation_name;
+    operation_pages = (fun _ -> None);
     envelope = None;
     (* {data, next_page} with a page token, and {data, has_more, first_id,
        last_id} with after_id, as in Anthropic's specification. *)

@@ -2177,6 +2177,38 @@ let pages () =
     {|{"data":[1,2],"next_page_url":null,"previous_page_url":"/v2/core/accounts?page=p"}|};
   next "next page URL without page" v2_op
     {|{"data":[1,2],"next_page_url":"/v2/core/accounts?limit=2"}|};
+  (* Discord's: the page is the array of items, and the next one starts
+     after the last item's user.id; the list ends with an empty page. *)
+  let user_id =
+    Jsont.Object.map Fun.id
+    |> Jsont.Object.mem "id" Jsont.string ~enc:Fun.id
+    |> Jsont.Object.finish
+  in
+  let member =
+    Jsont.Object.map Fun.id
+    |> Jsont.Object.mem "user" user_id ~enc:Fun.id
+    |> Jsont.Object.skip_unknown |> Jsont.Object.finish
+  in
+  let members_op =
+    R.make ~meth:`GET ~path:"/guilds/1/members"
+      ~query:[ ("limit", "2") ]
+      ~paging:
+        {
+          R.default_paging with
+          cursor_param = Some "after";
+          page_param = None;
+          offset_param = None;
+        }
+      ~response:
+        (R.Json
+           (R.list_page_jsont ~items:"" ~in_last_item:true ~next_in:[ "user" ]
+              ~next:"id" member))
+      ()
+  in
+  next "array, nested cursor" members_op
+    {|[{"user":{"id":"10"},"nick":null},{"user":{"id":"12"},"nick":"b"}]|};
+  next "empty array" members_op {|[]|};
+  next "array page, an object" members_op {|{"members":[]}|};
   let link_op =
     R.make ~meth:`GET ~path:"/repos/o/r/issues"
       ~query:[ ("per_page", "2") ]

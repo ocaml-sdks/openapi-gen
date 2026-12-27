@@ -593,6 +593,15 @@ too, when the operation declares that header. Its body is the list, or
 an object whose one array member is the list, such as GitHub's
 `{total_count, workflow_runs}`.
 
+Other shapes take a profile of their own (see [Profiles](#profiles)).
+Hetzner's pages are `{servers, meta}`, whose items are the one array
+member, whatever its name, and whose next page number is in
+`meta.pagination.next_page`. Discord's pages are bare arrays: the next
+one starts after the last item's `id`, or its `user.id` for a guild's
+members, and the list ends with an empty page. The page is then
+`items = ""`, with `in_last_item`, and `next_in = ["user"]` for the
+members.
+
 An operation whose `servers` give a URL of its own, without
 variables, is sent there rather than to the API's base URL: GitHub's
 release assets go to `https://uploads.github.com`. A client with a base
@@ -960,6 +969,10 @@ that suits a plain specification.
   messages, result, result_info}`. None by default.
 - `pages`: the shapes of paginated lists, described in
   [Responses](#responses).
+- `operation_pages`: the shapes to try for one operation instead of
+  `pages`, from its operation object. Discord's messages come newest
+  first, so their next page starts `before` the last one, while its
+  other lists go on `after` it. None by default.
 - `link_pages`: the query parameters that can take the cursor of a `Link`
   header: `after`, `page` and `cursor` by default.
 - `extra_schemas`: schemas that no operation refers to, to generate in a

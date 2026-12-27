@@ -584,7 +584,8 @@ let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false)
           List.find_map (fun ((n, _), v) -> if n = k then Some v else None) ms
       | _ -> None
     in
-    let mem = mem_of j in
+    (* [items = ""]: the page is the array of items. *)
+    let mem k = if k = "" && items = "" then Some j else mem_of j k in
     let raw_items =
       match mem items with Some (Jsont.Array (l, _)) -> l | _ -> []
     in
@@ -602,20 +603,24 @@ let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false)
       | Some (Jsont.Bool (false, _)) -> false
       | _ -> true
     in
-    (* The cursor: a member of the page, of an object in it ([next_in]),
-       or of its last item. *)
+    (* The cursor: a member of the object that [next_in] leads to, from
+       the page or from its last item. *)
     let mem k =
+      let rec down j = function
+        | [] -> mem_of j k
+        | m :: rest -> Option.bind (mem_of j m) (fun j -> down j rest)
+      in
       if in_last_item then
-        match List.rev raw_items with last :: _ -> mem_of last k | [] -> None
-      else
-        let rec down j = function
-          | [] -> mem_of j k
-          | m :: rest -> Option.bind (mem_of j m) (fun j -> down j rest)
-        in
-        down j next_in
+        match List.rev raw_items with
+        | last :: _ -> down last next_in
+        | [] -> None
+      else down j next_in
     in
     (match j with
-    | Jsont.Object _ | Jsont.Null _ -> ()
+    | Jsont.Array _ when items = "" -> ()
+    | (Jsont.Object _ | Jsont.Null _) when items <> "" -> ()
+    | _ when items = "" ->
+        Jsont.Error.msgf Jsont.Meta.none "a page of a list is an array"
     | _ ->
         Jsont.Error.msgf Jsont.Meta.none "a page of a list is an object with %S"
           items);
@@ -661,6 +666,7 @@ let list_page_jsont ~items ~next ?(next_in = []) ?more ?(in_last_item = false)
     | Some { raw; _ } -> raw
     | None -> (
         match Jsont.Json.encode' (Jsont.list item) p.items with
+        | Ok l when items = "" -> l
         | Ok l ->
             Jsont.Json.object' [ Jsont.Json.mem (Jsont.Json.name items) l ]
         | Error e -> raise (Jsont.Error e))

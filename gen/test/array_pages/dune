@@ -1,0 +1,25 @@
+; Discord's lists, with a profile of its own (gen.ml): each page is the
+; array of items, the cursor is in the last item, and messages page
+; backward (operation_pages); an array without a cursor parameter is no
+; page.
+(rule
+ (targets chat.ml chat.mli)
+ (deps spec.json)
+ (action (run %{exe:gen.exe} spec.json)))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries openapi_gen yojson))
+
+(library
+ (name array_pages_api)
+ (modules chat)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name array_pages_test)
+ (modules array_pages_test)
+ (package openapi-gen)
+ (libraries array_pages_api openapi-runtime openapi-runtime.runner jsont))

@@ -78,6 +78,9 @@ base64:
   next page URL: next limit=2&closed=true&page=page_a+b
   next page URL null: last page
   next page URL without page: last page
+  array, nested cursor: next limit=2&after=12
+  empty array: last page
+  array page, an object: HTTP 200, unexpected response: Expected array<object> but found object
   link: 2 items, next per_page=2&page=3
   two Link headers: next per_page=2&page=3
   link, no next: last page
