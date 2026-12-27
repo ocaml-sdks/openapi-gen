@@ -11,6 +11,9 @@
   `next_in` leads from the last item with `in_last_item`. A profile's
   `operation_pages` gives the shapes to try for one operation, such as
   Discord's messages, which go backward.
+- An error body whose message is at the top level gives its top-level
+  `code` too, a string or an integer, as Discord's `{"code": 50035,
+  "message": "Invalid Form Body", "errors": {...}}`.
 - A profile can give the generated `Api`'s part of the `User-Agent`
   (`Profile.user_agent`), for an API that asks for one of its own, as
   Discord does.

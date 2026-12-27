@@ -268,7 +268,9 @@ let redirected ~status ~location body =
 
 (* The general forms of error bodies: {"error": {"type": T, "message": M}}
    (Anthropic's, among others; a top-level "message" if the error object
-   has none), {"error": M}, {"message": M}, and FastAPI's {"detail": M}. *)
+   has none), {"error": M}, {"message": M} with maybe a "code" (Discord's
+   {"code": 50035, "message": M, "errors": {...}}), and FastAPI's
+   {"detail": M}. *)
 let status_error ~status body =
   let mem k = function
     | Jsont.Object (m, _) ->
@@ -287,19 +289,23 @@ let status_error ~status body =
         | None -> str (mem "detail" j)
       in
       let plain message = (None, message, None, None, []) in
+      (* A string or integer code; a null or absent one is none. *)
+      let code_of = function
+        | Some (Jsont.String (s, _)) -> Some s
+        | Some (Jsont.Number (f, _)) when Float.is_integer f ->
+            Some (Printf.sprintf "%.0f" f)
+        | _ -> None
+      in
+      (* The top-level message, with the top-level code. *)
+      let top_level =
+        Option.map (fun m -> (None, m, code_of (mem "code" j), None, [])) top
+      in
       let found =
         match mem "error" j with
         | Some (Jsont.Object (members, _) as e) -> (
             match (str (mem "message" e), top) with
             | Some m, _ | None, Some m ->
-                (* A string or integer code; a null or absent one is none. *)
-                let code =
-                  match mem "code" e with
-                  | Some (Jsont.String (s, _)) -> Some s
-                  | Some (Jsont.Number (f, _)) when Float.is_integer f ->
-                      Some (Printf.sprintf "%.0f" f)
-                  | _ -> None
-                in
+                let code = code_of (mem "code" e) in
                 let details =
                   List.filter_map
                     (fun ((n, _), v) ->
@@ -338,9 +344,9 @@ let status_error ~status body =
                     members
                 in
                 match messages with
-                | [] -> Option.map plain top
+                | [] -> top_level
                 | l -> Some (plain (String.concat "; " l)))
-            | _ -> Option.map plain top)
+            | _ -> top_level)
       in
       match found with
       | Some (kind, message, code, param, details) ->

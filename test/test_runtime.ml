@@ -1654,6 +1654,15 @@ let errors () =
       Printf.printf "code %s, param %s, details: %s\n" (show code) (show param)
         (String.concat ", " (List.map (fun (k, v) -> k ^ "=" ^ v) details))
   | _ -> print_endline "not a Status?!");
+  (* Discord's: a top-level code, an integer, next to the message; its
+     nested errors are no message of their own. *)
+  (match
+     R.of_http op ~status:400
+       {|{"code":50035,"message":"Invalid Form Body","errors":{"content":{"_errors":[{"code":"BASE_TYPE_MAX_LENGTH","message":"Must be 2000 or fewer in length."}]}}}|}
+   with
+  | Error (R.Status { code; message; _ }) ->
+      Printf.printf "top-level code %s, message %s\n" (show code) message
+  | _ -> print_endline "not a Status?!");
   (* Credentials as headers. *)
   let r =
     R.to_http ~base_url
