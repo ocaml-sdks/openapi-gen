@@ -1,0 +1,37 @@
+spec.yaml reads as spec.json: true
+the module generated from each is the same: true
+null                   null
+empty                  null
+true                   true
+false                  false
+yes                    "yes"
+no                     "no"
+on                     "on"
+off                    "Off"
+leading zero           12
+octal                  15
+hexadecimal            255
+underscores            "1_000"
+float                  1.5
+dot                    0.5
+exponent               1000.0
+plus                   4
+minus infinity         neg_infinity
+not a number           nan
+date                   "2024-01-01"
+version                "1.0.0"
+too large for an int   92233720368547758070
+double quoted          "12"
+single quoted          "12"
+literal                "12\n"
+string tag             "12"
+int tag                12
+float tag              1.0
+200                    "a numeric key"
+{"a":{"x":1,"y":2},"b":{"y":3,"z":4},"c":{"x":0,"y":2,"z":4},"d":{"x":1,"y":2},"key":1,"e":{"key":2}}
+error: <string>: the alias *nope has no anchor before it
+error: <string>: a mapping key is a sequence or a mapping
+error: <string>: error calling parser: did not find expected ',' or ']' character 0 position 0 returned: 0
+error: <string>: the merge key << takes mappings
+error: <string>: the alias *a, a mapping key, is not a scalar
+error: <string>: more than 50000000 nodes once its aliases are expanded

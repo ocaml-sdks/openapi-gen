@@ -24,7 +24,7 @@ let profile =
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 
 let load file =
-  Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
+  Alternatives.lists (Openapi31.apply (Library.read_spec file))
 
 let generate_group ~spec ~group ~module_name =
   let ir =

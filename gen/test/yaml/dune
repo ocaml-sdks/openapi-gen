@@ -1,0 +1,23 @@
+; The same specification in YAML and in JSON, through openapi-gen itself
+; (the file's extension selects the format): the two modules must be the
+; same.
+(rule
+ (targets pets_yaml.ml pets_yaml.mli pets_json.ml pets_json.mli)
+ (deps spec.yaml spec.json)
+ (action
+  (progn
+   (run %{exe:../../main.exe} --group default spec.yaml pets pets_yaml .)
+   (run %{exe:../../main.exe} --group default spec.json pets pets_json .))))
+
+(library
+ (name yaml_pets)
+ (modules pets_yaml)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont ptime))
+
+(test
+ (name yaml_test)
+ (modules yaml_test)
+ (package openapi-gen)
+ (deps spec.yaml spec.json pets_yaml.ml pets_yaml.mli pets_json.ml pets_json.mli)
+ (libraries openapi_gen yojson yaml_pets))

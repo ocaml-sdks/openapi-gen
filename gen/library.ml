@@ -11,6 +11,8 @@ type result = {
   schema_module : string -> string option;
 }
 
+let read_spec = Spec_file.read
+
 let prepare ?overrides spec =
   let spec =
     match overrides with

@@ -98,4 +98,4 @@
  (synopsis "Generate OCaml bindings from OpenAPI specifications")
  (description "Types with jsont codecs and operations (requests, responses, pages, unions) for each group of operations of an OpenAPI 3.0 or 3.1 specification, calling openapi-runtime; profiles say how an API groups, names and wraps its operations. Also a library, for other front ends.")
  (tags (openapi codegen rest bindings))
- (depends (ocaml (>= 4.14)) dune (cmarkit (>= 0.3.0)) (yojson (>= 2.0.0)) (openapi-runtime (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test)) (bytesrw (and (>= 0.1.0) :with-test)) (ptime (and (>= 1.2.0) :with-test))))
+ (depends (ocaml (>= 4.14)) dune (cmarkit (>= 0.3.0)) (yojson (>= 2.0.0)) (yaml (>= 3.0.0)) (openapi-runtime (and (= :version) :with-test)) (jsont (and (>= 0.4.0) :with-test)) (bytesrw (and (>= 0.1.0) :with-test)) (ptime (and (>= 1.2.0) :with-test))))

@@ -6,8 +6,12 @@ of the API and a type for each schema. This guide shows what it writes and
 how to adjust the result. [Running operations](runners.md) shows how to
 call the generated functions.
 
-The specification must be a JSON file, in OpenAPI 3.0 or 3.1. Convert a
-YAML specification to JSON first.
+The specification is a file in OpenAPI 3.0 or 3.1, in JSON, or in YAML
+if its name ends in `.yaml` or `.yml`. YAML is read as the OpenAPI
+specification asks, with YAML 1.2's rules: an unquoted `no`, `on` or
+`2024-01-01` is a string, as in JSON, and not a boolean or a date as
+YAML 1.1 made them. A specification split into several files must be
+bundled into one first; many APIs publish theirs that way.
 
 ## Generating a library
 
@@ -704,7 +708,7 @@ Bodies that are not records, such as a map or a union, keep their type.
 Specifications have errors: a missing enum value, a member marked
 required that the API leaves out, a wrong type. An **override** corrects
 the specification before generating, without editing it. An overrides
-file is a JSON object. Each key is a JSON pointer into the specification,
+file is a JSON object (or a YAML mapping, in a `.yaml` file). Each key is a JSON pointer into the specification,
 and its value is a merge patch, applied to the object found there. Keys
 that start with `_` are comments.
 
@@ -874,7 +878,8 @@ lists every field stops compiling when one is added.
 
 The front end then generates a group and the `Api` module as
 `openapi-gen --group` and `--api` do. It reads the specification as
-`openapi-gen` does: `Openapi31.apply` turns OpenAPI 3.1 into the 3.0
+`openapi-gen` does: `Library.read_spec` reads JSON or YAML,
+`Openapi31.apply` turns OpenAPI 3.1 into the 3.0
 forms that the generator reads, and `Alternatives.lists` handles unions
 of lists of objects.
 
@@ -883,7 +888,7 @@ of lists of objects.
 let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 
 let load file =
-  Alternatives.lists (Openapi31.apply (Yojson.Safe.from_file file))
+  Alternatives.lists (Openapi31.apply (Library.read_spec file))
 
 let generate_group ~spec ~group ~module_name =
   let ir =

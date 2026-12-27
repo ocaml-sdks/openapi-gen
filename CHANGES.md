@@ -1,5 +1,11 @@
 ## Unreleased
 
+- The generator reads specifications in YAML as well as in JSON, from a
+  file whose name ends in `.yaml` or `.yml` (`Library.read_spec`), as
+  the OpenAPI specification asks: by YAML 1.2's rules, so an unquoted
+  `no` or `2024-01-01` stays a string, with anchors, aliases and the
+  merge key. Overrides files may be in YAML too. openapi-gen now
+  depends on the `yaml` package.
 - httpc ([ocaml-sdks/navette](https://github.com/ocaml-sdks/navette)) is
   the native runners' default HTTP client: one pool of connections for
   the program, kept and reused, over HTTP/1.1 or HTTP/2, through the

@@ -15,6 +15,7 @@ depends: [
   "dune" {>= "3.18"}
   "cmarkit" {>= "0.3.0"}
   "yojson" {>= "2.0.0"}
+  "yaml" {>= "3.0.0"}
   "openapi-runtime" {= version & with-test}
   "jsont" {>= "0.4.0" & with-test}
   "bytesrw" {>= "0.1.0" & with-test}

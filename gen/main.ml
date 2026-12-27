@@ -3,7 +3,8 @@
    openapi-gen [OPTIONS] --api PROFILE SPEC LIBRARY OUTDIR
    OPTIONS: [--overrides FILE] [--int64] [--merge-patch]
 
-   Bindings for an OpenAPI specification (3.0 or 3.1): one module per
+   Bindings for an OpenAPI specification (3.0 or 3.1, in JSON, or in YAML
+   if SPEC ends in .yaml or .yml): one module per
    group of operations (from tags or paths, see Profile), the schemas they
    share (in units of at most N schemas, default 100: see [library]), Api
    (see Api_emit) and the main module, in one library; with --group, the
@@ -36,8 +37,7 @@ let profile_of_name name =
       prerr_endline ("unknown profile: " ^ name);
       exit 2
 
-let load ?overrides spec =
-  Library.prepare ?overrides (Yojson.Safe.from_file spec)
+let load ?overrides spec = Library.prepare ?overrides (Library.read_spec spec)
 
 (* Component names are kept whole (deleted_customer, BashTool_20250124):
    the area prefix that Normalise strips by default is Cloudflare's

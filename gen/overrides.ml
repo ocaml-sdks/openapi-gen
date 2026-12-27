@@ -44,7 +44,7 @@ let apply ~file spec =
   if not (Sys.file_exists file) then
     failwith ("overrides file not found: " ^ file)
   else
-    match Yojson.Safe.from_file file with
+    match Spec_file.read file with
     | `Assoc overrides ->
         List.fold_left
           (fun spec (pointer, patch) ->

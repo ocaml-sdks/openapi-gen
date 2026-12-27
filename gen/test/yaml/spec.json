@@ -1,0 +1,90 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Pets",
+    "version": "1.0",
+    "description": "A small API, in YAML.\n\nIts description has two paragraphs.\n"
+  },
+  "paths": {
+    "/pets": {
+      "get": {
+        "tags": ["pets"],
+        "operationId": "list_pets",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "default": 20, "maximum": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/pet" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pets/{id}": {
+      "get": {
+        "tags": ["pets"],
+        "operationId": "get_pet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "default": 20, "maximum": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pet, folded on one line.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/pet" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "base": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string" } }
+      },
+      "pet": {
+        "properties": {
+          "name": { "type": "string" },
+          "answer": {
+            "type": "string",
+            "enum": ["yes", "no", "on", "off", "null", "y"]
+          },
+          "born": { "type": "string", "example": "2024-01-01" },
+          "weight": { "type": "number", "default": 1.5e1, "nullable": true },
+          "legs": { "type": "integer", "default": 4 },
+          "code": { "type": "string", "default": "0123" },
+          "tag": { "type": "string", "nullable": true, "default": null }
+        },
+        "type": "object",
+        "required": ["name"]
+      }
+    }
+  }
+}

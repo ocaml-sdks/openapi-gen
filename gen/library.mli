@@ -3,10 +3,21 @@
     profile of its own.
 
     {[
-      let spec = Library.prepare (Yojson.Safe.from_file "api.json") in
+      let spec = Library.prepare (Library.read_spec "api.json") in
       let r = Library.generate ~profile ~spec ~library:"notes_api" () in
       List.iter (fun (file, contents) -> (* write it *) ()) r.files
     ]} *)
+
+val read_spec : string -> Yojson.Safe.t
+(** [read_spec file] is the specification in [file], in JSON, or in YAML
+    if its name ends in [.yaml] or [.yml]. A YAML document is read as the
+    OpenAPI specification asks, by YAML 1.2's core schema: a plain scalar
+    is null, a boolean or a number only when it is spelt as one there
+    ([null], [~], [true], [12], [1.5e3]...), and a string otherwise, such as
+    [no], [on] or [2024-01-01]; a quoted one is always a string. Mapping
+    keys are strings, aliases are copies of their anchors' nodes, and the
+    merge key [<<] is supported. Raises [Failure] if the file is not valid
+    YAML, and [Yojson.Json_error] if it is not valid JSON. *)
 
 val prepare : ?overrides:string -> Yojson.Safe.t -> Yojson.Safe.t
 (** [prepare spec] is the specification [spec] as {!generate} takes it:
