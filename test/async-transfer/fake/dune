@@ -5,4 +5,4 @@
  ; Left out of a build without openapi-async, such as -p openapi-runtime.
  (optional)
  (implements openapi-async)
- (libraries openapi_runner async_kernel))
+ (libraries openapi_runner openapi_async_transport async_kernel))

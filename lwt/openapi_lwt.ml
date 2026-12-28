@@ -26,9 +26,19 @@ let no_retry = R.Retry.none
 (* [p], an attempt given [timeout] seconds, or [`Timeout]. A backend that
    times its attempts, and tells a request that did not go out, gets half a
    second more, in case it overruns. *)
-let with_timeout timeout p =
+(* The backend, or a client's own transport. *)
+let default_transport =
+  {
+    Openapi_lwt_transport.send = Openapi_http.send;
+    send_stream = Openapi_http.send_stream;
+    times_attempts = Openapi_http.times_attempts;
+  }
+
+let transport_of = function Some t -> t | None -> default_transport
+
+let with_timeout ?transport timeout p =
   let timeout =
-    if Openapi_http.times_attempts then timeout +. 0.5 else timeout
+    if (transport_of transport).times_attempts then timeout +. 0.5 else timeout
   in
   Lwt.pick
     [
@@ -143,10 +153,11 @@ let transport_failure = function
   | `Unsendable msg -> (R.Unsendable msg, R.Retry.Fail)
 
 (* One attempt's exchange: the response, or the error and its verdict. *)
-let send_once ?decode ~idempotent ~timeout request =
+let send_once ?transport ?decode ~idempotent ~timeout request =
   let* result =
-    with_timeout timeout
-      (backend (Openapi_http.send ?decode ~idempotent ~timeout request))
+    with_timeout ?transport timeout
+      (backend
+         ((transport_of transport).send ?decode ~idempotent ~timeout request))
   in
   match result with
   | Stdlib.Error `Timeout ->
@@ -155,7 +166,7 @@ let send_once ?decode ~idempotent ~timeout request =
       Lwt.return (Stdlib.Error (transport_failure f))
   | Ok r -> Lwt.return (Ok r)
 
-let run_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
+let run_with_log ?transport ?provider ?allow_http ?base_url ?(timeout = 60.)
     ?(retry = default_retry) ?idempotent ?follow_redirects ?headers ?on_response
     ?cache ?(on_retry = no_on_retry) ?verdict ~limiter ~rules ~log ~agent
     ?user_agent ~auth op =
@@ -170,7 +181,7 @@ let run_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
       let timeout = R.Retry.cut timeout time_left in
       let* r =
         (* Decoded (JSON): compressed if the backend can. *)
-        send_once ~decode:true ~idempotent ~timeout request
+        send_once ?transport ~decode:true ~idempotent ~timeout request
       in
       match r with
       | Stdlib.Error (e, verdict) -> Lwt.return (L.Failed (e, verdict))
@@ -192,10 +203,10 @@ let run_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
 
 let lowercase_headers = List.map (fun (k, v) -> (String.lowercase_ascii k, v))
 
-let exchange_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
-    ?(retry = default_retry) ?idempotent ?(follow_redirects = false) ?headers
-    ?on_response ?(on_retry = no_on_retry) ?verdict ~limiter ~rules ~log ~agent
-    ?user_agent ~auth op =
+let exchange_with_log ?transport ?provider ?allow_http ?base_url
+    ?(timeout = 60.) ?(retry = default_retry) ?idempotent
+    ?(follow_redirects = false) ?headers ?on_response ?(on_retry = no_on_retry)
+    ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   let* request, idempotent =
     prepare ?headers ~rules ?idempotent ~base_url ~agent ?user_agent ~auth op
   in
@@ -204,7 +215,7 @@ let exchange_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
     ~follow:follow_redirects ~auth ~limiter request
     (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
       let timeout = R.Retry.cut timeout time_left in
-      let* r = send_once ~idempotent ~timeout request in
+      let* r = send_once ?transport ~idempotent ~timeout request in
       match r with
       | Stdlib.Error (e, verdict) -> Lwt.return (L.Failed (e, verdict))
       | Ok { Openapi_http.status; headers; body } -> (
@@ -216,14 +227,14 @@ let exchange_with_log ?provider ?allow_http ?base_url ?(timeout = 60.)
                 (L.Done { R.status; headers = lowercase_headers headers; body })
           ))
 
-let fold_pages_until_with_log ?provider ?allow_http ?base_url ?timeout ?retry
-    ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry
-    ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth f acc op =
+let fold_pages_until_with_log ?transport ?provider ?allow_http ?base_url
+    ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response ?cache
+    ?on_retry ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth f acc op =
   let rec loop sent acc op =
     Lwt.bind
-      (run_with_log ?provider ?allow_http ?base_url ?timeout ?retry ?idempotent
-         ?follow_redirects ?headers ?on_response ?cache ?on_retry ?verdict
-         ~limiter ~rules ~log ~agent ?user_agent ~auth op) (fun page ->
+      (run_with_log ?transport ?provider ?allow_http ?base_url ?timeout ?retry
+         ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry
+         ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth op) (fun page ->
         Lwt.bind (f acc page) (function
           | `Stop acc -> Lwt.return acc
           | `Continue acc -> (
@@ -233,14 +244,14 @@ let fold_pages_until_with_log ?provider ?allow_http ?base_url ?timeout ?retry
   in
   loop (R.first_page op) acc op
 
-let all_with_log ?provider ?allow_http ?base_url ?timeout ?retry ?idempotent
-    ?follow_redirects ?headers ?on_response ?cache ?on_retry ?verdict ~limiter
-    ~rules ~log ~agent ?user_agent ~auth op =
+let all_with_log ?transport ?provider ?allow_http ?base_url ?timeout ?retry
+    ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry
+    ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth op =
   Lwt.map
     (fun l -> List.concat (List.rev l))
-    (fold_pages_until_with_log ?provider ?allow_http ?base_url ?timeout ?retry
-       ?idempotent ?follow_redirects ?headers ?on_response ?cache ?on_retry
-       ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth
+    (fold_pages_until_with_log ?transport ?provider ?allow_http ?base_url
+       ?timeout ?retry ?idempotent ?follow_redirects ?headers ?on_response
+       ?cache ?on_retry ?verdict ~limiter ~rules ~log ~agent ?user_agent ~auth
        (fun acc (p : _ R.page) -> Lwt.return (`Continue (p.items :: acc)))
        [] op)
 
@@ -419,7 +430,7 @@ let read_error_body ?max ~timeout ~abort chunks =
 (* [download], whose 2xx response is given to [ready] within the attempt:
    its outcome, such as a failure to retry before a stream's first
    item. *)
-let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
+let download_ready ?transport ?provider ?allow_http ?base_url ?(timeout = 60.)
     ?(retry = default_retry) ?idempotent ?(follow_redirects = true) ?headers
     ?on_response ?(on_retry = no_on_retry) ?verdict ?deadline ?only_reads
     ~limiter ~rules ~log ~agent ?user_agent ~auth ~ready op =
@@ -436,8 +447,10 @@ let download_ready ?provider ?allow_http ?base_url ?(timeout = 60.)
         (fun ~attempt:_ ~time_left ~response ~received:_ ~redirect request ->
           let timeout = R.Retry.cut timeout time_left in
           let* result =
-            with_timeout timeout
-              (backend (Openapi_http.send_stream ~idempotent ~timeout request))
+            with_timeout ?transport timeout
+              (backend
+                 ((transport_of transport).send_stream ~idempotent ~timeout
+                    request))
           in
           match result with
           | Stdlib.Error `Timeout ->
@@ -536,8 +549,8 @@ let with_content_type headers content_type =
   List.filter (fun (k, _) -> String.lowercase_ascii k <> "content-type") headers
   @ [ ("Content-Type", content_type) ]
 
-let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
-    ?content_type ?length ?(headers = [])
+let upload_with_log ?transport ?provider ?(allow_http = false) ?base_url
+    ?(timeout = 60.) ?content_type ?length ?(headers = [])
     ?(on_response = fun ~status:_ ~headers:_ -> ()) ~limiter ~rules ~log ~agent
     ?user_agent ~auth chunks op =
   (* Not through the loop: its own events, without the bodies of an
@@ -593,7 +606,8 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
       let w =
         watchdog
           ~idle:
-            (if Openapi_http.times_attempts then timeout +. 0.5 else timeout)
+            (if (transport_of transport).times_attempts then timeout +. 0.5
+             else timeout)
           ~on_fire:ignore ()
       in
       let chunks =
@@ -611,8 +625,8 @@ let upload_with_log ?provider ?(allow_http = false) ?base_url ?(timeout = 60.)
             Lwt.pick
               [
                 backend
-                  (Openapi_http.send_stream ~timeout ~body:(length, chunks)
-                     request);
+                  ((transport_of transport).send_stream ~timeout
+                     ~body:(length, chunks) request);
                 Lwt.map (fun () -> Stdlib.Error `Timeout) w.fired;
               ])
           (fun () ->
@@ -742,6 +756,7 @@ module type S = sig
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
+      ?transport:Openapi_lwt_transport.t ->
       Openapi_runner.auth ->
       t
 
@@ -755,6 +770,7 @@ module type S = sig
       ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
+      ?transport:Openapi_lwt_transport.t ->
       unit ->
       t
 
@@ -763,6 +779,7 @@ module type S = sig
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
+      ?transport:Openapi_lwt_transport.t ->
       Openapi_runner.Config.t ->
       t
 
@@ -877,6 +894,7 @@ module Make (A : R.API) = struct
       headers : (string * string) list;
       provider : credentials option;
       call : R.Call.t;
+      transport : Openapi_lwt_transport.t option;
     }
 
     type nonrec credentials = credentials
@@ -894,8 +912,10 @@ module Make (A : R.API) = struct
     let guard (f : credentials) : credentials =
      fun ?rejected () -> Lwt.apply (fun () -> f ?rejected ()) ()
 
-    let of_config ?pacing ?cache ?(headers = []) ?credentials config =
+    let of_config ?pacing ?cache ?(headers = []) ?credentials ?transport config
+        =
       {
+        transport;
         config;
         limiter = make_limiter (Option.value pacing ~default:A.pacing);
         cache;
@@ -905,15 +925,15 @@ module Make (A : R.API) = struct
       }
 
     let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
-        ?cache ?headers ?credentials auth =
-      of_config ?pacing ?cache ?headers ?credentials
+        ?cache ?headers ?credentials ?transport auth =
+      of_config ?pacing ?cache ?headers ?credentials ?transport
         (R.Config.make ?base_url
            ~timeout:(Option.value timeout ~default:A.timeout)
            ?retry ?log:(A.log log) ?user_agent ?allow_http auth)
 
     let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
-        ?cache ?headers () =
-      of_config ?pacing ?cache ?headers
+        ?cache ?headers ?transport () =
+      of_config ?pacing ?cache ?headers ?transport
         (with_allow_http allow_http
            (A.config_from_env ?getenv
               ~timeout:(Option.value timeout ~default:A.timeout)
@@ -966,17 +986,17 @@ module Make (A : R.API) = struct
   end
 
   let run (c : Client.t) op =
-    run_with_log ?provider:(Client.provider c) ~allow_http:c.config.allow_http
-      ?base_url:c.config.base_url ~timeout:c.config.timeout
-      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
-      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
-      ?cache:c.cache ?on_retry:c.call.on_retry ?verdict:c.call.verdict
-      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
-      ?user_agent:c.config.user_agent ~auth:(Client.auth c)
-      (Client.client_op c op)
+    run_with_log ?transport:c.transport ?provider:(Client.provider c)
+      ~allow_http:c.config.allow_http ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ~retry:c.config.retry
+      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
+      ?on_response:c.call.on_response ?cache:c.cache ?on_retry:c.call.on_retry
+      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
+      ~auth:(Client.auth c) (Client.client_op c op)
 
   let exchange (c : Client.t) op =
-    exchange_with_log ?provider:(Client.provider c)
+    exchange_with_log ?transport:c.transport ?provider:(Client.provider c)
       ~allow_http:c.config.allow_http ?base_url:c.config.base_url
       ~timeout:c.config.timeout ~retry:c.config.retry
       ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
@@ -986,14 +1006,15 @@ module Make (A : R.API) = struct
       ~auth:(Client.auth c) (Client.client_op c op)
 
   let fold_pages_until (c : Client.t) f acc op =
-    fold_pages_until_with_log ?provider:(Client.provider c)
-      ~allow_http:c.config.allow_http ?base_url:c.config.base_url
-      ~timeout:c.config.timeout ~retry:c.config.retry
-      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
-      ?on_response:c.call.on_response ?cache:c.cache ?on_retry:c.call.on_retry
-      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c) f acc (Client.client_op c op)
+    fold_pages_until_with_log ?transport:c.transport
+      ?provider:(Client.provider c) ~allow_http:c.config.allow_http
+      ?base_url:c.config.base_url ~timeout:c.config.timeout
+      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
+      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
+      ?cache:c.cache ?on_retry:c.call.on_retry ?verdict:c.call.verdict
+      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?user_agent:c.config.user_agent ~auth:(Client.auth c) f acc
+      (Client.client_op c op)
 
   let fold_pages c f acc op =
     fold_pages_until c
@@ -1001,14 +1022,14 @@ module Make (A : R.API) = struct
       acc op
 
   let all (c : Client.t) op =
-    all_with_log ?provider:(Client.provider c) ~allow_http:c.config.allow_http
-      ?base_url:c.config.base_url ~timeout:c.config.timeout
-      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
-      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
-      ?cache:c.cache ?on_retry:c.call.on_retry ?verdict:c.call.verdict
-      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
-      ?user_agent:c.config.user_agent ~auth:(Client.auth c)
-      (Client.client_op c op)
+    all_with_log ?transport:c.transport ?provider:(Client.provider c)
+      ~allow_http:c.config.allow_http ?base_url:c.config.base_url
+      ~timeout:c.config.timeout ~retry:c.config.retry
+      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
+      ?on_response:c.call.on_response ?cache:c.cache ?on_retry:c.call.on_retry
+      ?verdict:c.call.verdict ~limiter:c.limiter ~rules
+      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
+      ~auth:(Client.auth c) (Client.client_op c op)
 
   module P = R.Poll.Make (struct
     type 'a t = 'a Lwt.t
@@ -1043,14 +1064,15 @@ module Make (A : R.API) = struct
 
   (* [download], with its deadline made. *)
   let download_until ?deadline ?only_reads ~ready (c : Client.t) op =
-    download_ready ~ready ?only_reads ?provider:(Client.provider c)
-      ~allow_http:c.config.allow_http ?base_url:c.config.base_url
-      ~timeout:c.config.timeout ~retry:c.config.retry
-      ?follow_redirects:c.call.follow_redirects ?headers:(R.Call.headers c.call)
-      ?on_response:c.call.on_response ?on_retry:c.call.on_retry
-      ?verdict:c.call.verdict ?deadline ~limiter:c.limiter ~rules
-      ~log:(redact c.config.log) ~agent ?user_agent:c.config.user_agent
-      ~auth:(Client.auth c) (Client.client_op c op)
+    download_ready ~ready ?only_reads ?transport:c.transport
+      ?provider:(Client.provider c) ~allow_http:c.config.allow_http
+      ?base_url:c.config.base_url ~timeout:c.config.timeout
+      ~retry:c.config.retry ?follow_redirects:c.call.follow_redirects
+      ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response
+      ?on_retry:c.call.on_retry ?verdict:c.call.verdict ?deadline
+      ~limiter:c.limiter ~rules ~log:(redact c.config.log) ~agent
+      ?user_agent:c.config.user_agent ~auth:(Client.auth c)
+      (Client.client_op c op)
 
   let download ?deadline c op =
     download_until
@@ -1181,7 +1203,7 @@ module Make (A : R.API) = struct
           ]
 
   let upload ?content_type ?length (c : Client.t) chunks op =
-    upload_with_log ?provider:(Client.provider c)
+    upload_with_log ?transport:c.transport ?provider:(Client.provider c)
       ~allow_http:c.config.allow_http ?base_url:c.config.base_url
       ~timeout:c.config.timeout ?content_type ?length
       ?headers:(R.Call.headers c.call) ?on_response:c.call.on_response

@@ -3,4 +3,4 @@
 (library
  (name openapi_lwt_navette)
  (public_name openapi-lwt.navette)
- (libraries navette-httpc navette-lwt.httpc))
+ (libraries openapi_runner openapi_lwt_transport navette-httpc navette-kit navette-lwt.httpc lwt))

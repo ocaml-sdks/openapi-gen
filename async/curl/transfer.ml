@@ -18,10 +18,14 @@ module Curl_transfer = Openapi_curl.Make (struct
 end)
 
 type t = Curl_transfer.t
-type chunk = Openapi_curl.chunk = Chunk of string | End | Failed
+type chunk = Openapi_async_transport.chunk = Chunk of string | End | Failed
+type failure = Openapi_async_transport.failure
 
-type failure =
-  [ `Transport of string | `Not_sent of string | `Unsendable of string ]
+(* The request body's chunks, as the transfer takes them. *)
+let curl_chunk : chunk -> Openapi_curl.chunk = function
+  | Chunk s -> Chunk s
+  | End -> End
+  | Failed -> Failed
 
 let times_attempts = false
 
@@ -29,6 +33,12 @@ let start ?upload ?idempotent ?decode ?timeout:_ ~on_head ~on_data ~on_done r =
   (* Async's scheduler, made now (in Async) if need be, so that the
      worker's jobs wake it up. *)
   ignore (Async_unix.Thread_safe.am_holding_async_lock () : bool);
+  let upload =
+    Option.map
+      (fun (length, pull) ->
+        (length, fun k -> pull (fun c -> k (curl_chunk c))))
+      upload
+  in
   Curl_transfer.start ?upload ?idempotent ?decode ~on_head ~on_data
     ~on_done:(fun res -> on_done (Result.map_error (fun m -> `Transport m) res))
     r

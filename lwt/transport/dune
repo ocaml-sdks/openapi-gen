@@ -1,0 +1,7 @@
+; What openapi-lwt sends its requests with: a backend's functions, which a
+; client may replace with its own (Openapi_lwt's Client.make ?transport),
+; such as an httpc client of its own (Openapi_lwt_navette.transport).
+(library
+ (name openapi_lwt_transport)
+ (public_name openapi-lwt.transport)
+ (libraries openapi_runner lwt))

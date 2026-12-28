@@ -3,16 +3,16 @@
    connections and multiplex HTTP/2 ones. libcurl verifies the certificate
    chain and the host name by default; only HTTP and HTTPS are allowed. *)
 
-exception Not_sent of string
-exception Unsendable of string
+exception Not_sent = Openapi_lwt_transport.Not_sent
+exception Unsendable = Openapi_lwt_transport.Unsendable
 
-type response = {
+type response = Openapi_lwt_transport.response = {
   status : int;
   headers : (string * string) list;
   body : string;
 }
 
-type stream_response = {
+type stream_response = Openapi_lwt_transport.stream_response = {
   s_status : int;
   s_headers : (string * string) list;
   chunks : string Lwt_stream.t;

@@ -3,7 +3,7 @@
     [openapi-lwt-curl] and [openapi-lwt-js]. A
     program that links none of them gets httpc's. *)
 
-type response = {
+type response = Openapi_lwt_transport.response = {
   status : int;
   headers : (string * string) list;
   body : string;
@@ -11,21 +11,14 @@ type response = {
 (** A response: its status, headers and body. *)
 
 exception Not_sent of string
-(** Raised by {!send} and {!send_stream}, instead of returning [Error],
-    for a request that was not performed: no byte of it was sent, or the
-    server refused it without processing it (HTTP/2's [REFUSED_STREAM], or
-    a [GOAWAY] before its stream). The runner then sends it again whatever
-    its method ({!Openapi_runner.Retry.not_sent}). A backend that can
-    tell raises it, as httpc's does; the others report every failure as
-    [Error]. *)
+(** {!Openapi_lwt_transport.Not_sent}: raised by {!send} and
+    {!send_stream}, instead of returning [Error], for a request that was
+    not performed, which the runner sends again whatever its method. *)
 
 exception Unsendable of string
-(** Raised by {!send} and {!send_stream}, instead of returning [Error],
-    for a request that was not sent and that another attempt cannot send
-    either: its client is closed, or its URL or the request is invalid.
-    The runner gives {!Openapi_runner.constructor-Unsendable}, without
-    trying again. httpc's backend raises it; the others do not tell such
-    failures apart. *)
+(** {!Openapi_lwt_transport.Unsendable}: raised by {!send} and
+    {!send_stream}, instead of returning [Error], for a request that no
+    other attempt could send either. *)
 
 val times_attempts : bool
 (** Whether {!send} and {!send_stream} honour their [timeout]: httpc's
@@ -69,7 +62,7 @@ val now : unit -> float
 
 (** {1 Streaming} *)
 
-type stream_response = {
+type stream_response = Openapi_lwt_transport.stream_response = {
   s_status : int;
   s_headers : (string * string) list;
   chunks : string Lwt_stream.t;  (** The body, as it arrives. *)

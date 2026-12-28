@@ -1,5 +1,17 @@
 ## Unreleased
 
+- A client of `openapi-lwt` or `openapi-async` can have a transport of
+  its own (`Client.make ~transport`, and `from_env` and `of_config`), in
+  place of the backend that the program's other clients share:
+  `Openapi_lwt_navette.transport` and `Openapi_async_navette.transport`
+  make one of an httpc client, with its own TLS settings, such as a CA
+  certificate and a client certificate, and its own pool of
+  connections. The clients made from it keep it. The transports' types
+  are in the new libraries `openapi-lwt.transport` and
+  `openapi-async.transport`, which the backends' types are equal to; a
+  backend of one's own (`implements openapi-lwt` or `openapi-async`)
+  makes its `response`, `stream_response`, `chunk` and `failure` types
+  those, and its exceptions theirs.
 - `Merge.specs` makes one specification of several, for an API
   published in parts: paths, components, webhooks and tags put
   together, a component defined the same way in several kept once, one

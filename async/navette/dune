@@ -3,4 +3,4 @@
 (library
  (name openapi_async_navette)
  (public_name openapi-async.navette)
- (libraries navette-httpc navette-async.httpc))
+ (libraries openapi_runner openapi_async_transport navette-httpc navette-kit navette-async.httpc async_kernel))

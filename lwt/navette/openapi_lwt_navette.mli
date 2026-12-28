@@ -34,3 +34,22 @@ val client : unit -> Httpc_lwt.t
 val set_client : Httpc_lwt.t -> unit
 (** [set_client c] makes [c] the client of the requests made from now
     on. *)
+
+val transport : Httpc_lwt.t -> Openapi_lwt_transport.t
+(** [transport c] sends the requests of the clients that have it with the
+    httpc client [c], rather than the program's: with its own TLS, such as
+    a CA certificate of its own and a client certificate, its own proxies,
+    and its own pool of connections, which the clients made from them
+    share. Give it to a client with [Client.make ~transport]:
+    {[
+      let http =
+        Httpc_lwt.create
+          ~tls:(Httpc.Client.Ocaml_tls authenticator)
+          ~certificate ()
+      in
+      Client.make ~transport:(Openapi_lwt_navette.transport http) auth
+    ]} *)
+
+val default : Openapi_lwt_transport.t
+(** The transport of the default backend: httpc with the program's client
+    ({!client}), at the time of each request. *)

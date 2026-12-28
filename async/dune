@@ -9,7 +9,7 @@
  (public_name openapi-async)
  (virtual_modules transfer)
  (default_implementation openapi-async.navette-backend)
- (libraries openapi_runtime openapi_runner async_kernel async_unix core unix))
+ (libraries openapi_runtime openapi_runner openapi_async_transport async_kernel async_unix core unix))
 
 (documentation
  (package openapi-async)

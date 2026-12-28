@@ -539,6 +539,33 @@ with `Openapi_lwt_navette.set_client` (library `openapi-lwt.navette`) or
 With Eio, the program makes the client: `make` makes one, and
 `of_httpc` takes one made by the program.
 
+A client can also have connections of its own, with settings of its
+own: a server's own CA certificate, a client certificate, as a
+Kubernetes cluster asks for, or other proxies. With Lwt and Async, it
+gets a **transport** of its own, such as an httpc client's, which only
+the clients made from it then use:
+
+```ocaml
+let cluster_client ~ca ~certificate token =
+  let http =
+    Httpc_lwt.create
+      ~tls:(Httpc.Client.Ocaml_tls (X509.Authenticator.chain_of_trust
+              ~time:(fun () -> Some (Ptime_clock.now ())) ca))
+      ~certificate ()
+  in
+  Notes_lwt.Client.make ~base_url:"https://10.0.0.1:6443"
+    ~transport:(Openapi_lwt_navette.transport http)
+    (Openapi_runner.Token token)
+```
+
+The clients made from it with `with_` or `foreign` keep its transport,
+and share its connections; the other clients of the program use the
+backend's. A transport is a record of functions
+(`Openapi_lwt_transport.t`, `Openapi_async_transport.t`), so a test can
+give a client one that answers by itself. With Eio, each connection
+context is an httpc client already: a client made with another one,
+from `of_httpc`, has its connections and settings.
+
 With the libcurl backends, a transfer that is cancelled or times out
 closes its connection at once. A test server in the same process that is
 still writing the response then gets `SIGPIPE`, which kills the process

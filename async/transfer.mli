@@ -17,27 +17,13 @@ type t
 (** A request and its response. *)
 
 (** A request body's next chunk, as the runner gives it. *)
-type chunk =
+type chunk = Openapi_async_transport.chunk =
   | Chunk of string  (** Not empty. *)
   | End  (** The body is over. *)
   | Failed  (** The body cannot be had: the transfer must stop. *)
 
-type failure =
-  [ `Transport of string
-    (** The request failed, and may have been performed. *)
-  | `Not_sent of string
-    (** The request was not performed: no byte of it was sent, or the
-        server refused it without processing it (HTTP/2's
-        [REFUSED_STREAM], or a [GOAWAY] before its stream). The runner
-        sends it again whatever its method
-        ({!Openapi_runner.Retry.not_sent}). *)
-  | `Unsendable of string
-    (** The request was not performed, and another attempt cannot
-        perform it either: its client is closed, or its URL or the request
-        is invalid. The runner gives
-        {!Openapi_runner.constructor-Unsendable}, without trying again. *)
-  ]
-(** Why a transfer did not complete. *)
+type failure = Openapi_async_transport.failure
+(** Why a transfer did not complete ({!Openapi_async_transport.failure}). *)
 
 val start :
   ?upload:int option * ((chunk -> unit) -> unit) ->

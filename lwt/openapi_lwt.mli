@@ -402,6 +402,7 @@ module type S = sig
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
+      ?transport:Openapi_lwt_transport.t ->
       Openapi_runner.auth ->
       t
     (** [make auth] is a client with the credentials [auth], such as
@@ -448,7 +449,15 @@ module type S = sig
         provider's headers. The API's default headers
         ({!Openapi_runner.API.headers}) are still sent. So are the client's
         [headers], which are not credentials: a header that must not reach
-        a signed URL belongs in [auth] or in the provider's headers. *)
+        a signed URL belongs in [auth] or in the provider's headers.
+
+        With [transport], the client and those made from it send their
+        requests with it, rather than with the backend, which the other
+        clients of the program share: such as an httpc client with TLS
+        settings of its own, a CA certificate or a client certificate,
+        given by {!Openapi_lwt_transport} and [Openapi_lwt_navette.transport].
+        These clients then share the transport's connections, and only
+        them. [from_env] and [of_config] take it too. *)
 
     val from_env :
       ?getenv:(string -> string option) ->
@@ -460,6 +469,7 @@ module type S = sig
       ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
+      ?transport:Openapi_lwt_transport.t ->
       unit ->
       t
     (** [from_env ()] is a client whose settings come from environment
@@ -478,6 +488,7 @@ module type S = sig
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
+      ?transport:Openapi_lwt_transport.t ->
       Openapi_runner.Config.t ->
       t
     (** [of_config config] is a client with these settings. *)

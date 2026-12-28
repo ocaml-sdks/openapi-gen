@@ -4,10 +4,10 @@
 open Js_of_ocaml
 open Js_of_ocaml_lwt
 
-exception Not_sent of string
-exception Unsendable of string
+exception Not_sent = Openapi_lwt_transport.Not_sent
+exception Unsendable = Openapi_lwt_transport.Unsendable
 
-type response = {
+type response = Openapi_lwt_transport.response = {
   status : int;
   headers : (string * string) list;
   body : string;
@@ -110,7 +110,7 @@ let send ?idempotent:_ ?decode:_ ?timeout:_ (r : Openapi_runner.http_request) =
 
 let sleep = Js_of_ocaml_lwt.Lwt_js.sleep
 
-type stream_response = {
+type stream_response = Openapi_lwt_transport.stream_response = {
   s_status : int;
   s_headers : (string * string) list;
   chunks : string Lwt_stream.t;

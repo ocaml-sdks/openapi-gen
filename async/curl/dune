@@ -8,4 +8,4 @@
  (public_name openapi-async-curl)
  (implements openapi-async)
  (private_modules openapi_curl)
- (libraries openapi_runner async_kernel async_unix curl threads.posix unix))
+ (libraries openapi_runner openapi_async_transport async_kernel async_unix curl threads.posix unix))

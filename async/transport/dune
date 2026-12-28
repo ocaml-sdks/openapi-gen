@@ -1,0 +1,8 @@
+; What openapi-async sends its requests with: a backend's functions, which
+; a client may replace with its own (Openapi_async's Client.make
+; ?transport), such as an httpc client of its own
+; (Openapi_async_navette.transport).
+(library
+ (name openapi_async_transport)
+ (public_name openapi-async.transport)
+ (libraries openapi_runner))
