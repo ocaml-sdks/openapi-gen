@@ -101,6 +101,47 @@ module Tagged = struct
     | j ->
         push "";
         j
+
+  (* Unions of whole objects. *)
+  let objects ~kind =
+    Jsont.Object.map ~kind Fun.id
+    |> Jsont.Object.keep_unknown Jsont.json_mems ~enc:Fun.id
+    |> Jsont.Object.finish
+
+  let union ~kind ~tag ~dec ~enc =
+    Jsont.map ~kind
+      ~dec:(fun j ->
+        match j with
+        | Jsont.Object (mems, meta) -> (
+            match Jsont.Json.find_mem tag mems with
+            | Some (_, Jsont.String (s, _)) -> dec (Some s) j
+            | Some (_, v) ->
+                Jsont.Error.msgf (Jsont.Json.meta v)
+                  "Expected string for member %s of %s object" tag kind
+            | None ->
+                Jsont.Error.msgf meta "Missing member %s in %s object" tag kind)
+        | j -> dec None j)
+      ~enc (objects ~kind)
+
+  let case codec j =
+    match Jsont.Json.decode' codec j with
+    | Ok v -> v
+    | Error e -> raise (Jsont.Error e)
+
+  let with_tag ~tag value = function
+    | Jsont.Object (mems, meta) ->
+        Jsont.Object
+          ( (Jsont.Json.name tag, Jsont.Json.string value)
+            :: List.filter (fun ((n, _), _) -> n <> tag) mems,
+            meta )
+    | j -> j
+
+  let encode_case ~tag value codec v =
+    match Jsont.Json.encode' codec v with
+    | Ok j -> with_tag ~tag value j
+    | Error e -> raise (Jsont.Error e)
+
+  let tag_only ~tag value = with_tag ~tag value (Jsont.Json.object' [])
 end
 
 module Multipart = struct

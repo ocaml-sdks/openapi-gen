@@ -1,5 +1,22 @@
 ## Unreleased
 
+- A tagged union that has no member of its own but the tag is a plain
+  variant whose cases hold the alternatives' own types, tag included:
+  `Text of Text_block.t | Image of Image_block.t | Other of Jsont.json`,
+  rather than a record whose field `type_` held a variant of copies of
+  those types without the tag (`Text_block_2.t`), along with the members
+  that all alternatives have. Matching is on the value itself, a case is
+  built with its constructor, and an unknown tag's `Other` holds the
+  whole object. Members that every alternative has, with the same type
+  in each, get accessor functions (`Payment_source.id`). A union with
+  members of its own stays a record of those, whose case modules hold
+  the other members of an alternative, named after its schema with
+  `_members` (`A_record_members`) when the schema's own name is its
+  whole type's. The generator prefers a
+  `discriminator`'s `propertyName` as the tag, and names the module of
+  an inline case after the union and the case in lowercase
+  (`Caller_code`, was `Caller_Code`). `Openapi_runtime.Tagged.union`
+  decodes the new unions.
 - A client of `openapi-lwt` or `openapi-async` can have a transport of
   its own (`Client.make ~transport`, and `from_env` and `of_config`), in
   place of the backend that the program's other clients share:

@@ -261,32 +261,42 @@ a tagged union:
 <!-- $MDX file=attachment.txt -->
 ```ocaml
 module Attachment : sig
-  type case =
-    | Link of Link.t
-    | Image of Image.t
+  type t =
+    | Link of Link.t  (** [type = "link"] *)
+    | Image of Image.t  (** [type = "image"] *)
     | Other of Jsont.json
-        (** A [type] that was not known when these bindings were generated: the
-            object's members other than the common ones, [type] included. *)
+        (** An object whose [type] was not known when these bindings were
+            generated, whole. *)
 
-  type t = {
-    type_ : case;  (** The member [type] selects the case. *)
-  }
   val jsont : t Jsont.t
   (** JSON codec. *)
-
-  val make :
-    type_:case ->
-    unit ->
-    t
-  (** A {!type-t}, from its fields. *)
 end
 ```
 
-The record `t` holds the members that every alternative has, here only
-the tag, and `case` holds the rest. `type` is an OCaml keyword, so the
-field is `type_`. A `discriminator` is not needed: the generator finds
-the tag itself. An unknown tag decodes to `Other`, which keeps the
-object's members and encodes back to them.
+Each case holds the alternative's own type, `Link.t` or `Image.t`, tag
+included, as the rest of the bindings use it: `Attachment.Link l` is an
+attachment, and `l` a link. An alternative defined inline gets a module
+of its own, named after the union and the case, such as `Caller_code`,
+and an alternative with no member but the tag is a constant
+constructor. A `discriminator` is not needed: the generator finds the
+tag itself, preferring the discriminator's `propertyName` when there is
+one. An unknown tag decodes to `Other`, which keeps the whole object and
+encodes back to it.
+
+Members that every alternative has, with the same type in each, get
+accessor functions: if links and images both had a `title`, then
+`Attachment.title : t -> string option` would read it whatever the case,
+decoding it from the object for `Other`.
+
+A union that has members of its own, besides its alternatives', such as
+Cloudflare's DNS records, which all have a `name`, an `id` and a `ttl`,
+is a record of those members instead, whose field named after the tag
+holds the case: `type t = { id : string; name : string; ...; type_ :
+case }`, where `case` is `A of A_record_members.t | Cname of
+Cname_record_members.t | ...`, each case module holding the members of
+its own. Its name is the alternative's, `A_record`, unless the bindings
+use the alternative's whole type too, as Cloudflare's request bodies
+do.
 
 Other unions become:
 

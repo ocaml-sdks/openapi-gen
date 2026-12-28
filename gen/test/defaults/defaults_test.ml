@@ -9,8 +9,8 @@ let encode codec v =
   | Error e -> "error: " ^ e
 
 let caller : B.Caller.t -> string = function
-  | { type_ = Direct } -> "direct"
-  | { type_ = Code c } -> "code " ^ c.id
+  | Direct -> "direct"
+  | Code c -> "code " ^ c.id
   | _ -> "other"
 
 let show (b : B.Block.t) =
@@ -25,7 +25,7 @@ let show (b : B.Block.t) =
     | Some None -> "null"
     | Some (Some n) -> n)
 
-let code = B.Caller.make ~type_:(Code (B.Caller_Code.make ~id:"c1" ())) ()
+let code = B.Caller.Code (B.Caller_code.make ~id:"c1" ())
 
 let () =
   print_endline "make, with the defaults (origin's does not decode):";

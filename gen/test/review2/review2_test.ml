@@ -17,7 +17,7 @@ let () =
   round "shape" S.Shape.jsont {|{"kind":"circle","name":"a","radius":1}|};
   round "shape" S.Shape.jsont {|{"kind":"square","id":"b","side":2}|};
   (match R.decode_json S.Shape.jsont {|{"kind":"circle","diameter":2}|} with
-  | Ok { kind = Circle { size = Some (Diameter d) }; _ } ->
+  | Ok (Circle { size = Some (Diameter d); _ }) ->
       Printf.printf "circle of diameter %g\n" d
   | _ -> print_endline "circle: unexpected");
   let module B = Gen_test_review2.Boxes in

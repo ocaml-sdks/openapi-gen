@@ -670,7 +670,66 @@ let make_args env (e : entry) =
                (fun (f : field) ->
                  (f.name, Defaulted (named_ty env ~urlencoded, "[]")))
                named))
-  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Alias _ -> None
+  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Variant _ | Alias _ -> None
+
+(* The accessors of the members that every alternative of a [Variant] has:
+   [Other j]'s is decoded from [j], with a record of those members. *)
+let accessors_mli env (e : entry) =
+  match e.def with
+  | Variant { shared; _ } ->
+      String.concat ""
+        (List.map
+           (fun (f : field) ->
+             let doc =
+               Option.get
+                 (join_paragraphs
+                    (Printf.sprintf
+                       "The member %s, which every alternative has. For [Other \
+                        j], it is decoded from [j]: raises [Jsont.Error] if it \
+                        cannot be."
+                       (Markdown_odoc.code_span f.json_name)
+                    :: (Option.to_list (md f.doc)
+                       @ Option.to_list (example_doc f.example))))
+             in
+             Printf.sprintf "\n  val %s : t -> %s\n%s\n" f.name (field_ty env f)
+               (if Markdown_odoc.comment_safe doc then
+                  Printf.sprintf "  (** %s *)" doc
+                else Printf.sprintf "  [@@ocaml.doc %S]" doc))
+           shared)
+  | _ -> ""
+
+let accessors_ml env (e : entry) =
+  match e.def with
+  | Variant { shared = _ :: _ as shared; cases; _ } ->
+      let b = Buffer.create 256 in
+      Buffer.add_string b "\n  module Shared__ = struct\n";
+      record_type_ml env b shared "";
+      Printf.bprintf b
+        "\n\
+        \    let jsont =\n\
+        \      Jsont.rec'\n\
+        \        (lazy\n\
+        \          (Jsont.Object.map ~kind:%S %s\n"
+        e.mname
+        (constructor_fun shared []);
+      List.iter (fun f -> Buffer.add_string b (field_mem env f)) shared;
+      Buffer.add_string b
+        "    |> Jsont.Object.skip_unknown |> Jsont.Object.finish))\n  end\n";
+      List.iter
+        (fun (f : field) ->
+          Printf.bprintf b "\n  let %s = function\n" f.name;
+          List.iter
+            (fun c ->
+              if c.case_module <> None then
+                Printf.bprintf b "    | %s x -> x.%s\n" c.constr f.name)
+            cases;
+          Printf.bprintf b
+            "    | Other j -> (%s.Tagged.case Shared__.jsont j).%s\n" env.rt
+            f.name;
+          ())
+        shared;
+      Buffer.contents b
+  | _ -> ""
 
 let make_mli env (e : entry) =
   match make_args env e with
@@ -905,7 +964,7 @@ let recursive (e : entry) =
   | Record fs -> fields fs
   | Union { common; _ } -> fields common
   | Untagged cases -> List.exists (fun c -> self c.uty) cases
-  | Enum _ | Int_enum _ | Opaque _ | Parts _ | Alias _ -> false
+  | Enum _ | Int_enum _ | Opaque _ | Parts _ | Variant _ | Alias _ -> false
 
 (* The constants and defaults that an entry's code uses, so that its docs
    say what it does: none for a member the server sets ([readOnly]), which
@@ -931,7 +990,7 @@ let settle (e : entry) =
         def =
           Parts { p with parts = List.map (fun (f, k) -> (field f, k)) p.parts };
       }
-  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Alias _ -> e
+  | Enum _ | Int_enum _ | Opaque _ | Untagged _ | Variant _ | Alias _ -> e
 
 let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
     =
@@ -1177,6 +1236,72 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
             jsont_doc;
           Buffer.add_string ml
             "  type t = Jsont.json\n\n  let jsont = Jsont.json\n"
+      | Variant { tag; cases; _ } ->
+          let tag_code = Markdown_odoc.code_span tag in
+          let decl doc =
+            String.concat ""
+              (List.map
+                 (fun c ->
+                   let comment =
+                     if doc then
+                       Printf.sprintf "  (** %s *)"
+                         (Markdown_odoc.code_span
+                            (Printf.sprintf "%s = %S" tag c.tag_value))
+                     else ""
+                   in
+                   match c.case_module with
+                   | Some m ->
+                       Printf.sprintf "    | %s of %s%s\n" c.constr
+                         (ty_s env (Named m)) comment
+                   | None -> Printf.sprintf "    | %s%s\n" c.constr comment)
+                 cases)
+            ^
+            if doc then
+              Printf.sprintf
+                "    | Other of Jsont.json\n\
+                \        (** An object whose %s was not known when these \
+                 bindings were\n\
+                \            generated, whole. *)\n"
+                tag_code
+            else "    | Other of Jsont.json\n"
+          in
+          Printf.bprintf mli "  type t =\n%s\n%s" (decl true) jsont_doc;
+          Printf.bprintf ml "  type t =\n%s\n" (decl false);
+          let t = env.rt ^ ".Tagged" in
+          Printf.bprintf ml
+            "  let jsont =\n\
+            \    %s.union ~kind:%S ~tag:%S\n\
+            \      ~dec:(fun tag j ->\n\
+            \        match tag with\n\
+             %s        | _ -> Other j)\n\
+            \      ~enc:(function\n\
+             %s        | Other j -> j)\n"
+            t e.mname tag
+            (String.concat ""
+               (List.map
+                  (fun c ->
+                    match c.case_module with
+                    | Some m ->
+                        Printf.sprintf
+                          "        | Stdlib.Option.Some %S -> %s (%s.case %s j)\n"
+                          c.tag_value c.constr t (codec env (Named m))
+                    | None ->
+                        Printf.sprintf "        | Stdlib.Option.Some %S -> %s\n"
+                          c.tag_value c.constr)
+                  cases))
+            (String.concat ""
+               (List.map
+                  (fun c ->
+                    match c.case_module with
+                    | Some m ->
+                        Printf.sprintf
+                          "        | %s x -> %s.encode_case ~tag:%S %S %s x\n"
+                          c.constr t tag c.tag_value (codec env (Named m))
+                    | None ->
+                        Printf.sprintf
+                          "        | %s -> %s.tag_only ~tag:%S %S\n" c.constr t
+                          tag c.tag_value)
+                  cases))
       | Union { tag; tag_field; common; cases } ->
           let tag_code = Markdown_odoc.code_span tag in
           let case_decl doc =
@@ -1305,6 +1430,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
             (String.concat "; "
                (List.map (fun c -> "make case_" ^ c.constr) cases)));
       Buffer.add_string mli (make_mli env e);
+      Buffer.add_string mli (accessors_mli env e);
       Buffer.add_string mli (patch_mli env e);
       Printf.bprintf mli "end%s\n\n" after;
       let body = Buffer.contents ml in
@@ -1363,6 +1489,7 @@ let emit_entry env ?(first_in_group = true) ~fallback mli module_ml (e : entry)
                     (String.length body - i - String.length marker));
                Buffer.add_string module_ml "    ))\n");
         Buffer.add_string module_ml (make_ml env e);
+        Buffer.add_string module_ml (accessors_ml env e);
         Buffer.add_string module_ml (patch_ml env e);
         Buffer.add_string module_ml "end\n\n")
 
@@ -1405,8 +1532,9 @@ let emit_entries env ~fallback mli ml entries =
                 "module %s = struct\n\
                 \  include %s\n\n\
                 \  let jsont = Jsont.rec' self\n\
-                 %s%send\n\n"
-                e.mname (rec_name env e.mname) (make_ml env e) (patch_ml env e))
+                 %s%s%send\n\n"
+                e.mname (rec_name env e.mname) (make_ml env e)
+                (accessors_ml env e) (patch_ml env e))
             members
       | _ -> ())
     entries
@@ -1986,6 +2114,19 @@ let fallback_docs env entries ops =
                           (Printf.sprintf "%s = %S" u.tag c.tag_value))
                        e.mname))
                 c.case_module)
+            u.cases
+      | Variant u ->
+          List.iter
+            (fun c ->
+              if not c.case_whole then
+                Option.iter
+                  (fun m ->
+                    add m
+                      (Printf.sprintf "The members of %s in {!%s.t}."
+                         (Markdown_odoc.code_span
+                            (Printf.sprintf "%s = %S" u.tag c.tag_value))
+                         e.mname))
+                  c.case_module)
             u.cases
       | _ -> ())
     entries;

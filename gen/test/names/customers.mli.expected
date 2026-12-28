@@ -44,24 +44,32 @@ end
 
 (** A payment source: a tagged union, of one case so far. *)
 module Payment_source : sig
-  type case =
-    | Card
+  type t =
+    | Card of Card.t  (** [object = "card"] *)
     | Other of Jsont.json
-        (** A [object] that was not known when these bindings were generated: the
-            object's members other than the common ones, [object] included. *)
+        (** An object whose [object] was not known when these bindings were
+            generated, whole. *)
 
+  val jsont : t Jsont.t
+  (** JSON codec. *)
+
+  val id : t -> string
+  (** The member [id], which every alternative has. For [Other j], it is decoded from [j]: raises [Jsont.Error] if it cannot be. *)
+
+  val last4 : t -> string option
+  (** The member [last4], which every alternative has. For [Other j], it is decoded from [j]: raises [Jsont.Error] if it cannot be. *)
+end
+
+(** The members of [type = "text"] in {!Customer_note.t}. *)
+module Customer_note_text : sig
   type t = {
-    id : string;
-    last4 : string option;
-    object_ : case;  (** The member [object] selects the case. *)
+    text : string option;
   }
   val jsont : t Jsont.t
   (** JSON codec. *)
 
   val make :
-    id:string ->
-    ?last4:string ->
-    object_:case ->
+    ?text:string ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)
@@ -69,25 +77,17 @@ end
 
 (** A tagged union of one inline case. *)
 module Customer_note : sig
-  type case =
-    | Text
+  type t =
+    | Text of Customer_note_text.t  (** [type = "text"] *)
     | Other of Jsont.json
-        (** A [type] that was not known when these bindings were generated: the
-            object's members other than the common ones, [type] included. *)
+        (** An object whose [type] was not known when these bindings were
+            generated, whole. *)
 
-  type t = {
-    text : string option;
-    type_ : case;  (** The member [type] selects the case. *)
-  }
   val jsont : t Jsont.t
   (** JSON codec. *)
 
-  val make :
-    ?text:string ->
-    type_:case ->
-    unit ->
-    t
-  (** A {!type-t}, from its fields. *)
+  val text : t -> string option
+  (** The member [text], which every alternative has. For [Other j], it is decoded from [j]: raises [Jsont.Error] if it cannot be. *)
 end
 
 (** A level, where "empty" is not "". *)

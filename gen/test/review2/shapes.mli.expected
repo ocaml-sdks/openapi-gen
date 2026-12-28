@@ -4,11 +4,16 @@
 
 (** {1 Types} *)
 
-(** Members specific to [kind = "circle"] in {!Shape.t}. *)
 module Circle : sig
   type t = {
+    kind : string; (** Always ["circle"]: [make] sets it. *)
+    label : label option; (** At most one of [name], [id] (group [label]): see {!type-label}. *)
     size : size option; (** At most one of [radius], [diameter] (group [size]): see {!type-size}. *)
   }
+
+  and label =
+    | Name of string (** [name]. *)
+    | Id of string (** [id]. *)
 
   and size =
     | Radius of float (** [radius]. *)
@@ -18,21 +23,29 @@ module Circle : sig
   (** JSON codec. *)
 
   val make :
+    ?label:label ->
     ?size:size ->
     unit ->
     t
   (** A {!type-t}, from its fields. *)
 end
 
-(** Members specific to [kind = "square"] in {!Shape.t}. *)
 module Square : sig
   type t = {
+    kind : string; (** Always ["square"]: [make] sets it. *)
+    label : label option; (** At most one of [name], [id] (group [label]): see {!type-label}. *)
     side : float option;
   }
+
+  and label =
+    | Name of string (** [name]. *)
+    | Id of string (** [id]. *)
+
   val jsont : t Jsont.t
   (** JSON codec. *)
 
   val make :
+    ?label:label ->
     ?side:float ->
     unit ->
     t
@@ -41,28 +54,15 @@ end
 
 (** Response of {!val-get}. *)
 module Shape : sig
-  type case =
-    | Circle of Circle.t
-    | Square of Square.t
+  type t =
+    | Circle of Circle.t  (** [kind = "circle"] *)
+    | Square of Square.t  (** [kind = "square"] *)
     | Other of Jsont.json
-        (** A [kind] that was not known when these bindings were generated: the
-            object's members other than the common ones, [kind] included. *)
+        (** An object whose [kind] was not known when these bindings were
+            generated, whole. *)
 
-  type t = {
-    name : string option;
-    id : string option;
-    kind : case;  (** The member [kind] selects the case. *)
-  }
   val jsont : t Jsont.t
   (** JSON codec. *)
-
-  val make :
-    ?name:string ->
-    ?id:string ->
-    kind:case ->
-    unit ->
-    t
-  (** A {!type-t}, from its fields. *)
 end
 
 (** {1 Operations}

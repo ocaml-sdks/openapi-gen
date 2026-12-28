@@ -17,12 +17,9 @@ let () =
            ~stream:true
            ~messages:
              [
-               M.Input_message_union.make
-                 ~role:
-                   (User
-                      (M.User_input_message.make
-                         ~content:(String "Say hello in five words.") ()))
-                 ();
+               M.Input_message_union.User
+                 (M.User_input_message.make
+                    ~content:(String "Say hello in five words.") ());
              ]
            ())
       ()
@@ -34,10 +31,10 @@ let () =
     match Openapi_runtime.Sse.decode M.Message_stream_event.jsont e with
     | Error err -> Printf.printf "%-20s decode error: %s\n" name err
     | Ok ev -> (
-        match ev.type_ with
+        match ev with
         | Message_start s ->
             Printf.printf "%-20s %s (%s)\n" name s.message.id s.message.model
-        | Content_block_delta { delta = { type_ = Text_delta t }; _ } ->
+        | Content_block_delta { delta = Text_delta t; _ } ->
             Buffer.add_string text t.text;
             Printf.printf "%-20s %S\n" name t.text
         | Message_delta d ->

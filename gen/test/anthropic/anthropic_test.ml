@@ -13,18 +13,11 @@ let () =
     M.create
       ~body:
         (M.Create_message_params.make ~model:"claude-opus-5-5" ~max_tokens:1024
-           ~thinking:
-             (M.Thinking_config_param.make
-                ~type_:(Adaptive (M.Thinking_config_adaptive.make ()))
-                ())
+           ~thinking:(Adaptive (M.Thinking_config_adaptive.make ()))
            ~messages:
              [
-               M.Input_message_union.make
-                 ~role:
-                   (User
-                      (M.User_input_message.make
-                         ~content:(String "Hello, Claude") ()))
-                 ();
+               M.Input_message_union.User
+                 (M.User_input_message.make ~content:(String "Hello, Claude") ());
              ]
            ())
       ()
@@ -54,7 +47,7 @@ let () =
       List.iter
         (fun (b : M.Content_block.t) ->
           print_endline
-            (match b.type_ with
+            (match b with
             | Text t -> "text: " ^ t.text
             | Thinking _ -> "thinking"
             | Tool_use u -> "tool_use: " ^ u.name
@@ -165,9 +158,9 @@ let () =
       | Error err -> Printf.printf "  %s: decode error: %s\n" name err
       | Ok ev ->
           Printf.printf "  %s: %s\n" name
-            (match ev.type_ with
+            (match ev with
             | Message_start s -> "message " ^ s.message.id
-            | Content_block_delta { delta = { type_ = Text_delta t }; _ } ->
+            | Content_block_delta { delta = Text_delta t; _ } ->
                 Printf.sprintf "text %S" t.text
             | Message_delta d ->
                 "stop_reason "

@@ -103,9 +103,11 @@ let () =
   | Ok
       {
         default_card = Some (c : C.Card.t);
-        source = Some { id; object_ = Card; _ };
+        source = Some (Card { id; _ } as source);
         _;
       } ->
-      Printf.printf "default card: %s (%s), source: card %s\n" c.id c.object_ id
+      Printf.printf "default card: %s (%s), source: card %s (%s)\n" c.id
+        c.object_ id
+        (C.Payment_source.id source)
   | Ok _ -> print_endline "default card, source: ?"
   | Error e -> print_endline e

@@ -438,6 +438,35 @@ module Tagged : sig
       used: when [f] raises [Lazy.Undefined] because another domain or
       thread is building one of them, [protect] runs [f] again once that
       build is over. *)
+
+  (** {2 Unions of whole objects}
+
+      A union whose alternatives have no member in common but the tag is a
+      variant whose cases hold the whole objects: a case is decoded from
+      the object with its own codec, tag member included, and encoded with
+      the tag member that the case says. *)
+
+  val union :
+    kind:string ->
+    tag:string ->
+    dec:(string option -> Jsont.json -> 'a) ->
+    enc:('a -> Jsont.json) ->
+    'a Jsont.t
+  (** [union ~kind ~tag ~dec ~enc] decodes a JSON object [j] to
+      [dec (Some t) j], [t] being the value of its member [tag], which
+      must be a string, and encodes [v] to the object [enc v]. *)
+
+  val case : 'a Jsont.t -> Jsont.json -> 'a
+  (** [case codec j] decodes [j] with [codec], for [union]'s [dec]. Raises
+      [Jsont.Error] if it cannot. *)
+
+  val encode_case : tag:string -> string -> 'a Jsont.t -> 'a -> Jsont.json
+  (** [encode_case ~tag value codec v] is [v] encoded with [codec], its
+      member [tag] set to [value], first. *)
+
+  val tag_only : tag:string -> string -> Jsont.json
+  (** [tag_only ~tag value] is the object whose only member is [tag], set
+      to [value]: a case without members of its own. *)
 end
 
 (** {1 Lenient decoding} *)

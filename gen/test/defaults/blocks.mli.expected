@@ -21,8 +21,8 @@ module Block_mode : sig
   (** JSON codec. *)
 end
 
-(** Members specific to [type = "code"] in {!Caller.t}. *)
-module Caller_Code : sig
+(** The members of [type = "code"] in {!Caller.t}. *)
+module Caller_code : sig
   type t = {
     id : string;
   }
@@ -38,24 +38,15 @@ end
 
 (** Type of the [caller] member of {!Block.t}. *)
 module Caller : sig
-  type case =
-    | Direct
-    | Code of Caller_Code.t
+  type t =
+    | Direct  (** [type = "direct"] *)
+    | Code of Caller_code.t  (** [type = "code"] *)
     | Other of Jsont.json
-        (** A [type] that was not known when these bindings were generated: the
-            object's members other than the common ones, [type] included. *)
+        (** An object whose [type] was not known when these bindings were
+            generated, whole. *)
 
-  type t = {
-    type_ : case;  (** The member [type] selects the case. *)
-  }
   val jsont : t Jsont.t
   (** JSON codec. *)
-
-  val make :
-    type_:case ->
-    unit ->
-    t
-  (** A {!type-t}, from its fields. *)
 end
 
 (** Request body of {!val-create}. *)

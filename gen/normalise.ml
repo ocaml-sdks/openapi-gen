@@ -103,6 +103,10 @@ type case = {
   tag_value : string;
   constr : string;
   case_module : string option;  (** [None] when the case has no own fields *)
+  case_whole : bool;
+      (** in a [Variant], whether [case_module] is the alternative's own
+          type, which other places use, rather than a module of its members
+          made for this union *)
 }
 
 type def =
@@ -117,6 +121,13 @@ type def =
       common : field list;
       cases : case list;
     }
+      (** a tagged union whose alternatives have members in common: a
+          record of those, whose field [tag_field] holds the case, a
+          variant of the other members *)
+  | Variant of { tag : string; cases : case list; shared : field list }
+      (** a tagged union that has no member of its own but the tag: a
+          variant of the whole objects; [shared] are the members of every
+          alternative, of the same type in each, which get accessors *)
   | Opaque of string list
       (** free-form object, or a union that could not be typed *)
   | Untagged of ucase list
@@ -1221,7 +1232,11 @@ and def_of st ~mname j =
       (Int_enum (enum_values j (Option.get (int_enum j))), v.descr)
   | _ -> (
       match v.union with
-      | Some branches -> union_def st ~mname v branches
+      | Some branches ->
+          let discriminator =
+            Option.bind (member "discriminator" j) (str "propertyName")
+          in
+          union_def st ~mname ?discriminator v branches
       | None ->
           if v.props = [] then (Opaque [], v.descr)
           else
@@ -1464,7 +1479,7 @@ and ukind_of st (vb : view) target =
     | Some "object" -> UAny_object
     | _ -> if vb.union <> None then UAny_object else UAny
 
-and union_def st ~mname v branches =
+and union_def st ~mname ?discriminator v branches =
   let rec expand bs =
     List.concat_map
       (fun b ->
@@ -1482,6 +1497,18 @@ and union_def st ~mname v branches =
     match cases with
     | [] -> None
     | (_, first) :: _ ->
+        let candidates =
+          List.filter_map
+            (fun (p, s) -> if single_enum s <> None then Some p else None)
+            first.props
+        in
+        (* The discriminator's member first, when it can be the tag. *)
+        let candidates =
+          match discriminator with
+          | Some d when List.mem d candidates ->
+              d :: List.filter (( <> ) d) candidates
+          | _ -> candidates
+        in
         List.find_opt
           (fun p ->
             let values =
@@ -1492,9 +1519,7 @@ and union_def st ~mname v branches =
             in
             List.for_all Option.is_some values
             && List.length (List.sort_uniq compare values) = List.length values)
-          (List.filter_map
-             (fun (p, s) -> if single_enum s <> None then Some p else None)
-             first.props)
+          candidates
   in
   match tag with
   | None ->
@@ -1662,8 +1687,15 @@ and union_def st ~mname v branches =
       let common_props =
         List.filter (fun (p, _) -> p <> tag) v.props @ hoisted
       in
+      (* A union with no member of its own but the tag is a variant of
+         the whole objects, whose alternatives' own types serve; the
+         members that they all have get accessors. *)
+      let variant = List.for_all (fun (p, _) -> p = tag) v.props in
+      let common_props = if variant then [] else common_props in
       let required_in_all p =
         List.for_all (fun (_, vb) -> List.mem p vb.required) cases
+      and required_in_none p =
+        List.for_all (fun (_, vb) -> not (List.mem p vb.required)) cases
       in
       let required =
         v.required
@@ -1692,13 +1724,26 @@ and union_def st ~mname v branches =
                 (fun (p, _) -> p <> tag && not (List.mem_assoc p common_props))
                 vb.props
             in
+            let whole =
+              if variant && own <> [] then
+                match ref_name st b with
+                | Some _ -> (
+                    match ty_of st ~hint:(mname ^ "_" ^ constr) b with
+                    | Named m -> Some m
+                    | _ -> None)
+                | None -> None
+              else None
+            in
             let case_module =
               if own = [] then None
+              else if whole <> None then whole
               else
+                (* Not the alternative's own name, which its whole type
+                   keeps, for the unions whose cases hold it. *)
                 let base =
                   match ref_name st b with
-                  | Some n -> module_name (strip_prefix st n)
-                  | None -> mname ^ "_" ^ constr
+                  | Some n -> module_name (strip_prefix st n) ^ "_members"
+                  | None -> mname ^ "_" ^ String.lowercase_ascii constr
                 in
                 let key =
                   "case:" ^ base ^ ":"
@@ -1726,10 +1771,62 @@ and union_def st ~mname v branches =
                    definitions are mutually recursive (see [entries]). *)
                 | `Cycle m -> Some m
             in
-            { tag_value; constr; case_module })
+            { tag_value; constr; case_module; case_whole = whole <> None })
           cases
       in
-      (Union { tag; tag_field = value_name tag; common; cases }, v.descr)
+      if variant then
+        (* The members that every alternative has, required in all or in
+           none, and whose type is the same in each: no definition of its
+           own, which would be one per alternative. *)
+        let rec same_type s =
+          ref_name st s <> None
+          ||
+          let s' = deref st s in
+          (match (member "enum" s', member "const" s') with
+            | None, None -> true
+            | _ -> false)
+          && member "properties" s' = None
+          && member "allOf" s' = None
+          && (match (member "anyOf" s', member "oneOf" s') with
+            | Some (`List l), _ | None, Some (`List l) -> (
+                (* Only [null] beside one type: a union of several would
+                   be defined in each alternative. *)
+                match
+                  List.filter
+                    (fun b -> str "type" (deref st b) <> Some "null")
+                    l
+                with
+                | [ b ] -> same_type b
+                | _ -> false)
+            | _ -> true)
+          && (match member "items" s' with
+            | Some i -> same_type i
+            | None -> true)
+          &&
+          match member "additionalProperties" s' with
+          | Some (`Assoc _ as a) -> same_type a
+          | _ -> true
+        in
+        let shared =
+          List.filter
+            (fun (p, s) ->
+              single_enum s = None
+              && same_type s
+              && (required_in_all p || required_in_none p))
+            hoisted
+        in
+        let shared =
+          List.filter
+            (fun (f : field) -> f.ty <> Self && f.alternative = None)
+            (fields_of st ~parent:mname
+               ~required:
+                 (List.filter_map
+                    (fun (p, _) -> if required_in_all p then Some p else None)
+                    shared)
+               shared)
+        in
+        (Variant { tag; cases; shared }, v.descr)
+      else (Union { tag; tag_field = value_name tag; common; cases }, v.descr)
 
 (* The type of an operation's body or response. An inline schema that an
    earlier operation defined (and named) gets an alias named after this
@@ -2854,6 +2951,13 @@ let entries st =
                 | Some m -> refs acc (Named m)
                 | None -> acc)
               (fields [] common) cases
+        | Variant { cases; shared; _ } ->
+            List.fold_left
+              (fun acc c ->
+                match c.case_module with
+                | Some m -> refs acc (Named m)
+                | None -> acc)
+              (fields [] shared) cases
         | Untagged cases ->
             List.fold_left (fun acc c -> refs acc c.uty) [] cases
         | Parts { parts; named; _ } ->
@@ -2947,6 +3051,8 @@ let deps e =
   | Record fs -> fields [] fs
   | Union u ->
       fields (List.filter_map (fun c -> c.case_module) u.cases) u.common
+  | Variant u ->
+      fields (List.filter_map (fun c -> c.case_module) u.cases) u.shared
   | Untagged cs -> List.fold_left (fun acc c -> names acc c.uty) [] cs
   | Alias m -> [ m ]
   | Parts p -> fields [] (List.map fst p.parts)
@@ -3003,6 +3109,39 @@ let mark_sent entries roots =
             { e with def = Union { u with common = List.map mark u.common } }
         | _ -> e)
     entries
+  |> List.map (fun e ->
+      (* A variant's accessors have the type of its alternatives' members:
+         kept apart from [null] when the alternatives are sent, left out
+         when only some are. *)
+      match e.def with
+      | Variant ({ shared = _ :: _; _ } as u) -> (
+          let sent =
+            List.sort_uniq compare
+              (List.filter_map
+                 (fun c -> Option.map (Hashtbl.mem sent) c.case_module)
+                 u.cases)
+          in
+          match sent with
+          | [ true ] ->
+              {
+                e with
+                def = Variant { u with shared = List.map mark u.shared };
+              }
+          | [ false ] | [] -> e
+          | _ ->
+              {
+                e with
+                def =
+                  Variant
+                    {
+                      u with
+                      shared =
+                        List.filter
+                          (fun (f : field) -> not (mark f).keeps_null)
+                          u.shared;
+                    };
+              })
+      | _ -> e)
 
 (* In the types reachable from a request body, see [mark_sent]. *)
 let mark_nulls entries ops = mark_sent entries (body_modules ops)
@@ -3113,6 +3252,16 @@ let map_entry f e =
           {
             u with
             common = List.map field u.common;
+            cases =
+              List.map
+                (fun c -> { c with case_module = Option.map f c.case_module })
+                u.cases;
+          }
+    | Variant u ->
+        Variant
+          {
+            u with
+            shared = List.map field u.shared;
             cases =
               List.map
                 (fun c -> { c with case_module = Option.map f c.case_module })
@@ -3308,6 +3457,42 @@ let better_names st =
       Hashtbl.filter_map_inplace (fun _ m -> Some (f m)) st.keys;
       f
 
+(* A record union's case module of a [$ref] alternative is named after the
+   schema with [_members] (see [union_def]), which leaves the schema's own
+   name to its whole type. When no definition took that name, the case
+   module takes it. The renaming, to apply to operations too. *)
+let plain_members st =
+  let suffix = "_members" in
+  let renames =
+    Hashtbl.fold
+      (fun k m acc ->
+        if String.starts_with ~prefix:"case:" k && String.ends_with ~suffix m
+        then
+          let n = String.sub m 0 (String.length m - String.length suffix) in
+          if List.mem n st.used || List.exists (fun (_, n') -> n' = n) acc then
+            acc
+          else (m, n) :: acc
+        else acc)
+      st.keys []
+  in
+  match renames with
+  | [] -> Fun.id
+  | renames ->
+      let f m = Option.value (List.assoc_opt m renames) ~default:m in
+      st.used <-
+        List.map snd renames
+        @ List.filter (fun n -> not (List.mem_assoc n renames)) st.used;
+      st.order <-
+        List.map (fun e -> { (map_entry f e) with mname = f e.mname }) st.order;
+      Hashtbl.filter_map_inplace (fun _ m -> Some (f m)) st.keys;
+      f
+
+(* [better_names], then [plain_members]. *)
+let final_names st =
+  let f = better_names st in
+  let g = plain_members st in
+  fun m -> g (f m)
+
 (* The definitions and operations of a group. [reserved]: module names its
    definitions must not take (those of modules a front end adds to the
    group, such as aliases of schemas defined elsewhere). With an empty
@@ -3338,7 +3523,7 @@ let run ?(reserved = []) ?(strip_area = true) ~(profile : Profile.t) ~spec
       let r = `Assoc [ ("$ref", `String ("#/components/schemas/" ^ name)) ] in
       ignore (ty_of st ~hint:(module_name (strip_prefix st name)) r))
     (profile.extra_schemas group);
-  let ops = List.map (map_op (better_names st)) ops in
+  let ops = List.map (map_op (final_names st)) ops in
   let ops = shared_enum_names st ops in
   (mark_nulls (entries st) ops, ops, skipped)
 
@@ -3389,5 +3574,5 @@ let schemas ?strip_area ~(profile : Profile.t) ~spec ~prefix names =
       st.keys []
   in
   let modules = modules @ List.sort compare reached in
-  let f = better_names st in
+  let f = final_names st in
   (entries st, List.map (fun (name, m) -> (name, f m)) modules)
