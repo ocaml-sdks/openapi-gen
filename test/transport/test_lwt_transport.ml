@@ -27,7 +27,19 @@ let fake =
 
 let op path = R.make ~meth:`GET ~path ~response:R.Text ()
 
-let show name p =
+(* The error up to "not sent": what follows is the system's, which differs
+   (refused, or a timeout on Windows). *)
+let brief s =
+  let key = "not sent" in
+  let n = String.length key in
+  let rec find i =
+    if i + n > String.length s then s
+    else if String.sub s i n = key then String.sub s 0 (i + n)
+    else find (i + 1)
+  in
+  find 0
+
+let show ?(cut = Fun.id) name p =
   let* r =
     Lwt.catch
       (fun () -> Lwt.map (fun s -> "ok, " ^ s) p)
@@ -35,7 +47,7 @@ let show name p =
         | R.Error e -> Lwt.return ("error: " ^ Format.asprintf "%a" R.pp_error e)
         | e -> Lwt.fail e)
   in
-  Printf.printf "%s: %s\n%!" name r;
+  Printf.printf "%s: %s\n%!" name (cut r);
   Lwt.return ()
 
 let main () =
@@ -61,7 +73,8 @@ let main () =
     Openapi_lwt.Client.make ~base_url ~retry:Openapi_lwt.no_retry (R.Headers [])
   in
   let* () =
-    show "another client (the backend)" (Openapi_lwt.run other (op "/d"))
+    show ~cut:brief "another client (the backend)"
+      (Openapi_lwt.run other (op "/d"))
   in
   (* An httpc client of its own: no plain http at all. *)
   let http =

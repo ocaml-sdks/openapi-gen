@@ -30,15 +30,28 @@ let fake =
 
 let op path = R.make ~meth:`GET ~path ~response:R.Text ()
 
-let show name d =
+(* The error up to "not sent": what follows is the system's, which differs
+   (refused, or a timeout on Windows). *)
+let brief s =
+  let key = "not sent" in
+  let n = String.length key in
+  let rec find i =
+    if i + n > String.length s then s
+    else if String.sub s i n = key then String.sub s 0 (i + n)
+    else find (i + 1)
+  in
+  find 0
+
+let show ?(cut = Fun.id) name d =
   Deferred.map
     (Monitor.try_with ~extract_exn:true (fun () -> d ()))
     ~f:(fun r ->
       Printf.printf "%s: %s\n%!" name
-        (match r with
-        | Ok s -> "ok, " ^ s
-        | Error (R.Error e) -> "error: " ^ Format.asprintf "%a" R.pp_error e
-        | Error e -> raise e))
+        (cut
+           (match r with
+           | Ok s -> "ok, " ^ s
+           | Error (R.Error e) -> "error: " ^ Format.asprintf "%a" R.pp_error e
+           | Error e -> raise e)))
 
 let main () =
   let base_url = "http://127.0.0.1:1" in
@@ -64,7 +77,7 @@ let main () =
       (R.Headers [])
   in
   let* () =
-    show "another client (the backend)" (fun () ->
+    show ~cut:brief "another client (the backend)" (fun () ->
         Openapi_async.run other (op "/d"))
   in
   let http =

@@ -2,6 +2,6 @@ own transport: ok, from the fake
 made from it: ok, from the fake
 foreign, from it: ok, from the fake
 the fake sent: http://127.0.0.1:1/a, http://127.0.0.1:1/b, http://127.0.0.1:1/c
-another client (the backend): error: transport error, not sent: cannot connect: connect: Connection refused
+another client (the backend): error: transport error, not sent
 an httpc client of its own: error: transport error, not sent: cannot connect: 127.0.0.1: refused in cleartext (http://): use https://, or another cleartext setting than No_cleartext
 the fake sent: 3
