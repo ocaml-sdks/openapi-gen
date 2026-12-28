@@ -1,5 +1,11 @@
 ## Unreleased
 
+- `Merge.specs` makes one specification of several, for an API
+  published in parts: paths, components, webhooks and tags put
+  together, a component defined the same way in several kept once, one
+  defined differently resolved by the front end or else an error that
+  names both, and each operation with its own specification's servers
+  and security.
 - `Openapi_runner.RUNNER`, which code written once for every runner sees,
   has the runner's clock and sleep (`now`, `sleep`), and its `with_`
   takes `on_response`, for code that paces its own requests by what the

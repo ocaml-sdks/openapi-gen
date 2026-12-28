@@ -1,0 +1,9 @@
+; Merge.specs: three specifications with a schema in each (the same),
+; one that differs only by a list that resolve unions (as Kubernetes's
+; group-version-kinds), servers and security of their own, a path in two,
+; tags in several; then the failures: a conflict left unresolved, and
+; versions that differ.
+(test
+ (name merge_test)
+ (package openapi-gen)
+ (libraries openapi_gen yojson))

@@ -1,0 +1,61 @@
+resolve schemas Delete
+resolve schemas Delete
+{
+  "openapi": "3.0.3",
+  "info": { "title": "A", "version": "1" },
+  "servers": [ { "url": "https://a.example" } ],
+  "security": [ { "token": [] } ],
+  "tags": [
+    { "name": "pods", "description": "Pods, from a" }, { "name": "jobs" }
+  ],
+  "paths": {
+    "/pods": {
+      "get": {
+        "operationId": "listPods",
+        "tags": [ "pods" ],
+        "responses": { "200": { "description": "ok" } }
+      },
+      "post": {
+        "operationId": "createPod",
+        "tags": [ "pods" ],
+        "responses": { "201": { "description": "ok" } }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "tags": [ "jobs" ],
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/version": {
+      "get": {
+        "operationId": "version",
+        "responses": { "200": { "description": "ok" } },
+        "servers": [ { "url": "https://c.example" } ],
+        "security": []
+      }
+    },
+    "/own": {
+      "servers": [ { "url": "https://own.example" } ],
+      "get": {
+        "operationId": "own",
+        "responses": { "200": { "description": "ok" } },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Meta": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } }
+      },
+      "Delete": { "type": "object", "x-kinds": [ "a", "b", "c" ] }
+    },
+    "securitySchemes": { "token": { "type": "http", "scheme": "bearer" } }
+  },
+  "x-logo": "c.png"
+}
+Merge: components/schemas/Delete is defined differently in a.json and in b.json, and nothing resolves it
+Merge: a.json is OpenAPI 3.0, and d.json is OpenAPI 3.1, which cannot be merged

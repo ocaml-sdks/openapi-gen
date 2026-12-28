@@ -1162,6 +1162,16 @@ and other front ends, such as Cloudflare's and Google's, are built on:
   as the payloads of the `webhooks` of an OpenAPI 3.1 description.
   GitHub's SDK passes its webhooks' payloads this way, and its own code
   tells their events apart.
+- `Merge.specs` makes one specification of several, for an API
+  published in parts, as Kubernetes's, one file per group of
+  operations, or Hetzner's, one per host. Paths, components, webhooks
+  and tags are put together; a component defined the same way in
+  several is kept once, and one defined differently fails, unless the
+  front end's `~resolve` says what to keep. Each operation keeps its
+  own specification's servers and security.
+- `Webhook_events` writes a variant of the events of a specification's
+  `webhooks`, with the function that decodes a webhook's body into it,
+  as Resend's SDK does.
 - `Normalise.run` turns a group of operations into the generator's
   intermediate form: type definitions, operations, and the operations
   left out with the reason.
