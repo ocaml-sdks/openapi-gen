@@ -2290,8 +2290,12 @@ module type RUNNER = sig
     ?headers:(string * string) list ->
     ?follow_redirects:bool ->
     ?base_url:string ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     client ->
     client
+
+  val now : unit -> float
+  val sleep : client -> float -> unit Io.t
 end
 
 module type API = sig

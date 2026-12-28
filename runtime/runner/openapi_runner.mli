@@ -1568,17 +1568,26 @@ module type RUNNER = sig
     ?headers:(string * string) list ->
     ?follow_redirects:bool ->
     ?base_url:string ->
+    ?on_response:(status:int -> headers:(string * string) list -> unit) ->
     client ->
     client
   (** [with_ client] is [client] with other settings for its calls, as
       the runner's [Client.with_] gives, for code that does not know the
       runner: the timeout of each attempt, in seconds, the retry policy
       ({!Openapi_runner.Retry.none} for a single attempt), headers that
-      replace those of the same names, whether to follow redirects, and
-      the base URL of the requests. The copy shares the pacing, the cache
+      replace those of the same names, whether to follow redirects, the
+      base URL of the requests, and a function called with the status and
+      headers of each response, after those that [client] calls. The copy shares the pacing, the cache
       and the credentials of [client], whose credentials go to the new
       base URL too: give a URL that the program chose, never one that a
       response gave. *)
+
+  val now : unit -> float
+  (** The time, in seconds since the epoch, by the runner's clock. *)
+
+  val sleep : client -> float -> unit Io.t
+  (** [sleep client d] waits [d] seconds, as the runner waits between
+      attempts: code written over any runner can pace its own requests. *)
 end
 
 (** {1 APIs}

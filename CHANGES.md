@@ -1,5 +1,11 @@
 ## Unreleased
 
+- `Openapi_runner.RUNNER`, which code written once for every runner sees,
+  has the runner's clock and sleep (`now`, `sleep`), and its `with_`
+  takes `on_response`, for code that paces its own requests by what the
+  responses say, such as graphql-gen's client by an API's budget. A
+  runner of one's own, or a fake one in tests, needs them too: a runner
+  over another one takes them from it.
 - `Retry.graphql_rate_limits`, which graphql-gen's
   `Graphql_select_openapi.classify` is, waits until Linear's spent budget
   is whole again: `x-ratelimit-requests-reset` or

@@ -1199,8 +1199,13 @@ module Make (A : R.API) = struct
         (fun () -> Lwt.map Result.ok (run client op))
         (function Error e -> Lwt.return (Stdlib.Error e) | e -> Lwt.fail e)
 
-    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
-      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url ?on_response
+        c =
+      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+        ?on_response c
+
+    let now = Openapi_http.now
+    let sleep _ d = Openapi_http.sleep d
   end
 end
 

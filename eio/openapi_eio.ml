@@ -421,8 +421,13 @@ module Make (A : R.API) = struct
     let run client op =
       try Ok (run client op) with R.Error e -> Stdlib.Error e
 
-    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
-      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url ?on_response
+        c =
+      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+        ?on_response c
+
+    let now = M.now
+    let sleep c d = M.sleep (M.Client.http c) d
   end
 end
 

@@ -1258,8 +1258,13 @@ module Make (A : R.API) = struct
           | Stdlib.Error (R.Error e) -> Stdlib.Error e
           | Stdlib.Error e -> raise e)
 
-    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
-      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
+    let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url ?on_response
+        c =
+      Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+        ?on_response c
+
+    let now = now
+    let sleep _ d = sleep d
   end
 end
 

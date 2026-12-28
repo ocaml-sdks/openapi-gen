@@ -17,7 +17,8 @@
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
-  attempts: 2
+  RUNNER.sleep 0.05: true; on_response: 200
+  attempts: 3
   Io.protect, cancelled: finally ran true
   a closed client: cannot be sent: the client is closed; attempts: 1
   connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
@@ -41,7 +42,8 @@
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
-  attempts: 2
+  RUNNER.sleep 0.05: true; on_response: 200
+  attempts: 3
   Io.protect, cancelled: finally ran true
   a closed client: cannot be sent: the client is closed; attempts: 1
   connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
@@ -65,7 +67,8 @@
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
-  attempts: 2
+  RUNNER.sleep 0.05: true; on_response: 200
+  attempts: 3
   a closed client: cannot be sent: the client is closed; attempts: 1
   connect_timeout 0.3 s, timeout 5 s: transport error, not sent: timeout while connecting (connect_timeout)
   connect_timeout 0.3 s, timeout 0.1 s: transport error, not sent: timed out after 0.1s

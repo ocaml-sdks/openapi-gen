@@ -1009,8 +1009,13 @@ module Make_driver (C : Httpc.Client.S) = struct
           (fun () -> C.Io.map Result.ok (run c op))
           (function Error e -> return (Stdlib.Error e) | e -> fail e)
 
-      let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c =
-        Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url c
+      let with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+          ?on_response c =
+        Client.with_ ?timeout ?retry ?headers ?follow_redirects ?base_url
+          ?on_response c
+
+      let now = now
+      let sleep c d = sleep (Client.http c) d
     end
   end
 

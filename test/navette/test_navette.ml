@@ -259,6 +259,21 @@ module Suite (C : Httpc.Client.S) = struct
       in
       Printf.printf "  Io.protect: %s, finally ran %d times\n%!" failed
         !finally_runs;
+      (* The runner's clock and sleep, and the statuses of responses. *)
+      let t0 = G.now () in
+      let* () = G.sleep client 0.05 in
+      let slept = G.now () -. t0 in
+      let statuses = ref [] in
+      let watched =
+        G.with_ ~base_url
+          ~on_response:(fun ~status ~headers:_ ->
+            statuses := status :: !statuses)
+          client
+      in
+      let* _ = G.run watched (string_op "/ok") in
+      Printf.printf "  RUNNER.sleep 0.05: %b; on_response: %s\n%!"
+        (slept >= 0.045 && slept < 1.)
+        (String.concat ", " (List.rev_map string_of_int !statuses));
       G.Io.return ()
   end
 
