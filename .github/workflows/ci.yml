@@ -269,7 +269,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       # Every package of the checkout pinned (the package's siblings are not
       # on opam yet), none installed.
-      - run: opam pin add -n --yes --kind=path .
+      - run: opam pin add -n --yes --kind=path --with-version=dev .
       - run: opam install --yes ${{ matrix.package }}
       - run: opam reinstall --yes --with-test ${{ matrix.package }}
 

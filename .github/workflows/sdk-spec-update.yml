@@ -80,11 +80,11 @@ jobs:
           GRAPHQL_GEN: ${{ inputs.graphql-gen }}
           PACKAGES: ${{ inputs.packages }}
         run: |
-          opam pin add -n "$OPENAPI_GEN"
+          opam pin add -n --with-version=dev "$OPENAPI_GEN"
           for p in $NAVETTE_PACKAGES; do
             opam pin add -n --yes "$p.0.1" "$NAVETTE"
           done
-          if [ -n "$GRAPHQL_GEN" ]; then opam pin add -n "$GRAPHQL_GEN"; fi
+          if [ -n "$GRAPHQL_GEN" ]; then opam pin add -n --with-version=dev "$GRAPHQL_GEN"; fi
           opam install $PACKAGES
       - id: update
         env:

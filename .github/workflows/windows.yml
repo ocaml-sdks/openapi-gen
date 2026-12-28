@@ -46,7 +46,7 @@ jobs:
             opam pin add -n --yes "$p.0.1" 'git+https://github.com/ocaml-sdks/navette.git#d46cc048e2d8cc9460f99e288507e29528568437'
           }
         shell: pwsh
-      - run: opam pin add -n --yes --kind=path .
+      - run: opam pin add -n --yes --kind=path --with-version=dev .
       - run: opam install --deps-only --with-test ./${{ matrix.package }}.opam
       # Quoted: in PowerShell, @name is a splat, and expands to nothing.
       - run: opam exec -- dune build -p ${{ matrix.package }} '@install'
