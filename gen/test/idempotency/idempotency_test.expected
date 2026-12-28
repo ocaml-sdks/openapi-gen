@@ -1,0 +1,4 @@
+send, with a key: true
+send, without a key: as its method says
+charge, whose key is required: true
+draft, with no key: as its method says

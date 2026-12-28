@@ -1,0 +1,41 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Mail", "version": "1" },
+  "servers": [ { "url": "https://mail.example/v1" } ],
+  "paths": {
+    "/emails": {
+      "post": {
+        "tags": [ "mail" ],
+        "operationId": "mail/send",
+        "summary": "Sends an email.",
+        "parameters": [
+          { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "properties": { "to": { "type": "string" } } } } }
+        },
+        "responses": { "200": { "description": "Sent", "content": { "application/json": { "schema": { "type": "string" } } } } }
+      }
+    },
+    "/charges": {
+      "post": {
+        "tags": [ "mail" ],
+        "operationId": "mail/charge",
+        "summary": "Charges for the emails sent, once per key.",
+        "parameters": [
+          { "name": "idempotency-key", "in": "header", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Charged", "content": { "application/json": { "schema": { "type": "string" } } } } }
+      }
+    },
+    "/drafts": {
+      "post": {
+        "tags": [ "mail" ],
+        "operationId": "mail/draft",
+        "summary": "Saves a draft.",
+        "responses": { "200": { "description": "Saved", "content": { "application/json": { "schema": { "type": "string" } } } } }
+      }
+    }
+  }
+}

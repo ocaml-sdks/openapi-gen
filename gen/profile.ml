@@ -147,6 +147,12 @@ type t = {
           require ([x-anthropic-beta-required]). If the operation has a
           header parameter of the same name, the values given to it
           follow, comma-separated. Default: none. *)
+  idempotency_headers : string list;
+      (** Header parameters that make an operation idempotent when they are
+          given: an operation with one of them is safe to retry when the
+          caller passes it, as Resend's [Idempotency-Key] makes sending an
+          email. Matched without regard to case. Default:
+          [["Idempotency-Key"]]. *)
   env : string option;
       (** The prefix of the environment variables of the generated [Api]
           (NAME_TOKEN, NAME_BASE_URL, NAME_LOG); default: from the library's
@@ -642,6 +648,7 @@ let default =
     extra_schemas = (fun _ -> []);
     client_headers = [];
     operation_headers = (fun _ -> []);
+    idempotency_headers = [ "Idempotency-Key" ];
     env = None;
     credentials = None;
     retry_rules = None;

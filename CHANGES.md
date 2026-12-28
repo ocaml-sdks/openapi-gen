@@ -5,6 +5,12 @@
   its requests go to their operation's own URL, without the client's
   credentials, and follow no redirect, so that a redirect cannot send a
   file elsewhere.
+- An operation with an `Idempotency-Key` header parameter is safe to
+  retry when the caller gives the key: the runners then send it again
+  after a failure, as they would a `GET`, and its documentation says so.
+  A profile names such headers (`Profile.idempotency_headers`). Resend's
+  emails, Cloudflare's, DigitalOcean's and OpenAI's operations that take
+  a key gain it.
 - A profile's credentials can be a token that goes in the
   `Authorization` header after a scheme other than `Bearer`
   (`Profile.Scheme`), as Discord's `Authorization: Bot <token>`. A value

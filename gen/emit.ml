@@ -1598,6 +1598,16 @@ let op_doc ?patch (op : op) =
             out of the runners' log events.";
          ]
        else [])
+    @ (match op.idempotency_key with
+      | Some p when not p.prequired ->
+          [
+            Printf.sprintf
+              "{b Idempotency:} with [%s], the server performs the request \
+               once however many times it gets it, so a runner sends it again \
+               after a failure, as it would a [GET]."
+              p.label;
+          ]
+      | _ -> [])
     @
     match patch with
     | None -> []
@@ -1762,6 +1772,14 @@ let emit_op env entries mli ml (op : op) =
       Printf.bprintf ml "    ~body:(%s.Form_body (%s.to_form body))\n" env.rt m
   | None -> ());
   if op.secret then Buffer.add_string ml "    ~secret:true\n";
+  (* Safe to retry when its idempotency key is given; otherwise as its
+     method says. *)
+  (match op.idempotency_key with
+  | Some p when p.prequired -> Buffer.add_string ml "    ~idempotent:true\n"
+  | Some p ->
+      Printf.bprintf ml
+        "    ?idempotent:(Stdlib.Option.map (fun _ -> true) %s)\n" p.label
+  | None -> ());
   (match op.response with
   | Json_response t ->
       Printf.bprintf ml "    ~response:(%s.Json %s)\n" env.rt (codec env t)

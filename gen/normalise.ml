@@ -263,6 +263,9 @@ type op = {
   secret : bool;
       (** its bodies hold secrets ([x-openapi-gen-secret]): the runners
           leave them out of their log events *)
+  idempotency_key : param option;
+      (** its header parameter that makes it idempotent when given
+          ([Profile.idempotency_headers]) *)
 }
 
 type skipped = {
@@ -2681,6 +2684,16 @@ let operations st ~group =
                         accept = None;
                         fixed_headers = st.profile.operation_headers profile_op;
                         secret = bool "x-openapi-gen-secret" o;
+                        idempotency_key =
+                          List.find_opt
+                            (fun p ->
+                              p.loc = Header
+                              && List.exists
+                                   (fun h ->
+                                     String.lowercase_ascii h
+                                     = String.lowercase_ascii p.wire_name)
+                                   st.profile.idempotency_headers)
+                            params;
                       }
                     in
                     let alternative (mt, suffix, response) =

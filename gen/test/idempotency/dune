@@ -1,0 +1,21 @@
+; Operations made idempotent by a header (Profile.idempotency_headers):
+; one with an optional Idempotency-Key, one with a required one, and one
+; without.
+(rule
+ (targets mail.ml mail.mli)
+ (deps spec.json)
+ (action
+  (with-stdout-to gen.log
+   (run %{exe:../../main.exe} --group default spec.json mail mail .))))
+
+(library
+ (name gen_test_idempotency)
+ (modules mail)
+ (flags (:standard -w -a))
+ (libraries openapi-runtime jsont))
+
+(test
+ (name idempotency_test)
+ (modules idempotency_test)
+ (package openapi-gen)
+ (libraries gen_test_idempotency openapi-runtime))
