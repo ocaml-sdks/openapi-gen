@@ -704,6 +704,54 @@ module Sha256 : sig
       taken does not tell an attacker how much of a forged one is right. *)
 end
 
+(** Webhooks signed as the
+    {{:https://www.standardwebhooks.com}Standard Webhooks} specification
+    says, as Svix signs them, for Resend, OpenAI and others.
+
+    Each delivery carries three headers: [webhook-id], the delivery's ID,
+    the same when it is sent again; [webhook-timestamp], when it was sent,
+    in seconds since the epoch; and [webhook-signature], the HMAC-SHA256 of
+    [id.timestamp.body], keyed by the webhook's signing secret, in base64
+    after [v1,]. Svix names them [svix-id], [svix-timestamp] and
+    [svix-signature]: either names are read. The signing secret is
+    [whsec_] followed by the key in base64. *)
+module Standard_webhooks : sig
+  type error =
+    [ `Missing_header of string
+      (** No such header (named as Standard Webhooks names it). *)
+    | `Bad_secret  (** The secret is not [whsec_] and base64. *)
+    | `Bad_signature
+      (** None of the signatures is that of the body with the secret. *)
+    | `Stale of float
+      (** It was sent this many seconds before [now], or after if negative:
+          maybe a delivery replayed by someone else. *)
+    ]
+
+  val verify :
+    ?previous_secret:string ->
+    ?tolerance:float ->
+    now:float ->
+    secret:string ->
+    headers:(string * string) list ->
+    string ->
+    (string * float, [> error ]) result
+  (** [verify ~now ~secret ~headers body] is the delivery's ID and time,
+      if one of its signatures is that of [body] with [secret] and it was
+      sent within [tolerance] seconds of [now] (300 by default). [now] is
+      the time in seconds since the epoch, such as [Unix.gettimeofday ()].
+      While a new secret replaces [secret], [previous_secret] is accepted
+      too. Check [body] as received, before anything reads or reformats
+      it. Header names are matched in any case. *)
+
+  val sign : secret:string -> id:string -> timestamp:float -> string -> string
+  (** [sign ~secret ~id ~timestamp body] is the value of
+      [webhook-signature] for [body]: [v1,] and the signature in base64, to
+      test a server. Raises [Invalid_argument] if [secret] is not a signing
+      secret. *)
+
+  val pp_error : Format.formatter -> [< error ] -> unit
+end
+
 (** {1 Server-sent events} *)
 
 (** Streamed responses of type [text/event-stream], cut into events. Read

@@ -73,3 +73,44 @@ let () =
     (fun (a, b) ->
       Printf.printf "  equal %S %S: %b\n" a b (Openapi_runtime.Sha256.equal a b))
     [ ("abc", "abc"); ("abc", "abd"); ("abc", "xbc"); ("abc", "ab"); ("", "") ]
+
+(* Standard Webhooks: Svix's test vector, then deliveries checked. *)
+let () =
+  let module W = Openapi_runtime.Standard_webhooks in
+  print_endline "standard webhooks:";
+  Printf.printf "  Svix's vector: %b\n"
+    (W.sign ~secret:"whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+       ~id:"msg_p5jXN8AQM9LWM0D4loKWxJek" ~timestamp:1614265330.
+       {|{"test": 2432232314}|}
+    = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
+  let secret = "whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD" in
+  let now = 1_700_000_000. in
+  let body = {|{"type":"email.sent"}|} in
+  let headers ?(prefix = "webhook-") ?(secret = secret) ?(id = "msg_1") body =
+    [
+      (prefix ^ "id", id);
+      (prefix ^ "timestamp", "1700000000");
+      ( prefix ^ "signature",
+        "v1,bm90IHRoaXMgb25l " ^ W.sign ~secret ~id:"msg_1" ~timestamp:now body
+      );
+    ]
+  in
+  let show name ?previous_secret ?(secret = secret) ?(now = now) headers body =
+    Printf.printf "  %s: %s\n" name
+      (match W.verify ?previous_secret ~now ~secret ~headers body with
+      | Ok (id, t) -> Printf.sprintf "ok %s %.0f" id t
+      | Error e -> Format.asprintf "%a" W.pp_error e)
+  in
+  show "signed" (headers body) body;
+  show "Svix's names" (headers ~prefix:"Svix-" body) body;
+  show "with the previous secret" ~secret:"whsec_bmV3IHNlY3JldA=="
+    ~previous_secret:secret (headers body) body;
+  show "another body" (headers body) {|{"type":"email.bounced"}|};
+  show "another id" (headers ~id:"msg_2" body) body;
+  show "another secret" (headers ~secret:"whsec_d3Jvbmc=" body) body;
+  show "late" ~now:(now +. 600.) (headers body) body;
+  show "early" ~now:(now -. 600.) (headers body) body;
+  show "no signature"
+    (List.filter (fun (k, _) -> k <> "webhook-signature") (headers body))
+    body;
+  show "not a secret" ~secret:"whsec_!" (headers body) body

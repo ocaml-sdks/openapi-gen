@@ -1,5 +1,11 @@
 ## Unreleased
 
+- `Openapi_runtime.Standard_webhooks` checks the signatures of webhooks
+  signed as the Standard Webhooks specification says, as Svix signs
+  them, for Resend, OpenAI and others: the `webhook-*` or `svix-*`
+  headers, a `whsec_` secret, a previous secret while a new one replaces
+  it, and a delivery refused when it was sent too long before or after
+  now. Checked against Svix's test vector, natively and in JavaScript.
 - The runners' `Client.foreign` gives a client for a URL outside the
   API, such as a presigned URL where an API asks for a file to be put:
   its requests go to their operation's own URL, without the client's

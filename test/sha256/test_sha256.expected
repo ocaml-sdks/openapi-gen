@@ -17,3 +17,15 @@ sha256:
   equal "abc" "xbc": false
   equal "abc" "ab": false
   equal "" "": true
+standard webhooks:
+  Svix's vector: true
+  signed: ok msg_1 1700000000
+  Svix's names: ok msg_1 1700000000
+  with the previous secret: ok msg_1 1700000000
+  another body: the signature is wrong
+  another id: the signature is wrong
+  another secret: the signature is wrong
+  late: sent 600 seconds before now
+  early: sent 600 seconds after now
+  no signature: no webhook-signature header
+  not a secret: not a signing secret (whsec_...)

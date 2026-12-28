@@ -870,6 +870,108 @@ let int64 = Integers.int64
 module Uint32 = Integers.Uint32
 module Sha256 = Sha256
 
+(* Standard Webhooks' signatures (https://www.standardwebhooks.com), as
+   Svix makes them: HMAC-SHA256 of "id.timestamp.body", keyed by the
+   bytes of the secret's base64 after "whsec_". *)
+module Standard_webhooks = struct
+  type error =
+    [ `Missing_header of string
+    | `Bad_secret
+    | `Bad_signature
+    | `Stale of float ]
+
+  let decode64 s =
+    match base64_decode s with b -> Some b | exception Jsont.Error _ -> None
+
+  let key secret =
+    let b64 =
+      let p = "whsec_" in
+      let n = String.length p in
+      if String.length secret > n && String.sub secret 0 n = p then
+        String.sub secret n (String.length secret - n)
+      else secret
+    in
+    match decode64 b64 with Some k when k <> "" -> Some k | _ -> None
+
+  let signature ~key ~id ~timestamp body =
+    Sha256.hmac ~key (String.concat "." [ id; timestamp; body ])
+
+  let sign ~secret ~id ~timestamp body =
+    match key secret with
+    | None -> invalid_arg "Standard_webhooks.sign: not a signing secret"
+    | Some key ->
+        "v1,"
+        ^ base64_encode
+            (signature ~key ~id
+               ~timestamp:(Printf.sprintf "%.0f" timestamp)
+               body)
+
+  (* The header's v1 signatures, decoded: "v1,BASE64" separated by
+     spaces. Those of other versions, such as v1a's asymmetric ones, are
+     left out. *)
+  let signatures value =
+    List.filter_map
+      (fun s ->
+        match String.index_opt s ',' with
+        | Some i when String.sub s 0 i = "v1" ->
+            decode64 (String.sub s (i + 1) (String.length s - i - 1))
+        | _ -> None)
+      (String.split_on_char ' ' value)
+
+  let header headers names =
+    List.find_map
+      (fun name ->
+        List.find_map
+          (fun (n, v) ->
+            if String.lowercase_ascii n = name then Some (String.trim v)
+            else None)
+          headers)
+      names
+
+  let verify ?previous_secret ?(tolerance = 300.) ~now ~secret ~headers body =
+    let ( let* ) = Result.bind in
+    let get name =
+      match header headers [ "webhook-" ^ name; "svix-" ^ name ] with
+      | Some v -> Ok v
+      | None -> Error (`Missing_header ("webhook-" ^ name))
+    in
+    let* id = get "id" in
+    let* ts = get "timestamp" in
+    let* sigs = get "signature" in
+    let* keys =
+      match List.filter_map key (secret :: Option.to_list previous_secret) with
+      | [] -> Error `Bad_secret
+      | l -> Ok l
+    in
+    let sigs = signatures sigs in
+    let* () =
+      if
+        List.exists
+          (fun key ->
+            let expected = signature ~key ~id ~timestamp:ts body in
+            List.exists (Sha256.equal expected) sigs)
+          keys
+      then Ok ()
+      else Error `Bad_signature
+    in
+    let* timestamp =
+      match float_of_string_opt ts with
+      | Some t -> Ok t
+      | None -> Error `Bad_signature
+    in
+    let age = now -. timestamp in
+    if Float.abs age > tolerance then Error (`Stale age) else Ok (id, timestamp)
+
+  let pp_error ppf : [< error ] -> unit = function
+    | `Missing_header h -> Format.fprintf ppf "no %s header" h
+    | `Bad_secret ->
+        Format.pp_print_string ppf "not a signing secret (whsec_...)"
+    | `Bad_signature -> Format.pp_print_string ppf "the signature is wrong"
+    | `Stale age when age >= 0. ->
+        Format.fprintf ppf "sent %.0f seconds before now" age
+    | `Stale age -> Format.fprintf ppf "sent %.0f seconds after now" (-.age)
+end
+
 let unix_time = Integers.unix_time
 let unix_time_of_string = Integers.unix_time_of_string
 let unix_time_to_string = Integers.unix_time_to_string
