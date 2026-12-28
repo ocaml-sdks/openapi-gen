@@ -38,17 +38,11 @@ runners and openapi-oauth2. A finished item is deleted from this list:
 
 ## Generator
 
-- **The webhooks of OpenAPI 3.1**: types for the payloads of a
-  specification's `webhooks`, and a variant of them. GitHub's front end
-  does it today (`gen/src/webhooks.ml` in its repository), and Stripe's
-  for its events (`gen/src/events.ml`, from `x-stripeEvent`, as
-  polymorphic variants, since they are more than OCaml's 246 constructors
-  with arguments): the emitter of a variant chosen by a string, with its
-  decoder, can be shared, while how each API names, finds and signs its
-  events stays in its front end.
+- **Stripe's and GitHub's events through `Webhook_events`**: Resend's
+  and OpenAI's front ends use it, but Stripe's (`gen/src/events.ml`)
+  and GitHub's (`gen/src/webhooks.ml`) keep emitters of their own: a
+  Stripe event's case holds the object it is about rather than the whole
+  event, and a GitHub event's type is in a header, with an action in the
+  body. `Webhook_events.files` would need a payload path and a decoder
+  given its type.
 
-## Repository
-
-- **The weekly update of a specification**, shared by the SDKs: the
-  workflow's commit and pull request, around `openapi-gen-diff`, which
-  already lists what changed.

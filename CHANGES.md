@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `.github/workflows/sdk-spec-update.yml`, a reusable workflow, updates
+  an SDK's specification with its `gen/update-spec.sh` and opens a pull
+  request with what changed, so that the SDKs need not each keep a copy.
 - `Webhook_events` writes a module of the events that an API sends to
   webhooks, from OpenAPI 3.1's `webhooks`: a polymorphic variant with a
   case per type of event, and the function that decodes a webhook's
