@@ -202,6 +202,7 @@ module Make_driver (C : Httpc.Client.S) : sig
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
         ?allow_http:bool ->
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->
@@ -209,7 +210,8 @@ module Make_driver (C : Httpc.Client.S) : sig
         Openapi_runner.auth ->
         t
       (** [make http auth] is a client that sends its requests with [http]
-          and the credentials [auth]. [timeout] defaults to the API's. *)
+          and the credentials [auth]. [timeout] defaults to the API's, and
+          [pacing] to the API's pacing ({!Openapi_runner.API.pacing}). *)
 
       val from_env :
         ?getenv:(string -> string option) ->
@@ -218,6 +220,7 @@ module Make_driver (C : Httpc.Client.S) : sig
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
         ?allow_http:bool ->
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         C.t ->
@@ -227,6 +230,7 @@ module Make_driver (C : Httpc.Client.S) : sig
           ({!Openapi_runner.API.config_from_env}). *)
 
       val of_config :
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->

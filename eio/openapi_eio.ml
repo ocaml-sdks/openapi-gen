@@ -191,6 +191,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -205,12 +206,14 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       conn ->
       t
 
     val of_config :
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -320,19 +323,19 @@ module Make (A : R.API) = struct
     type credentials =
       ?rejected:(string * string) list -> unit -> (string * string) list
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-        ?headers ?(credentials : credentials option) auth conn =
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+        ?cache ?headers ?(credentials : credentials option) auth conn =
       M.Client.make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http
-        ?cache ?headers ?credentials conn auth
+        ?pacing ?cache ?headers ?credentials conn auth
 
-    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-        ?headers conn =
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+        ?cache ?headers conn =
       M.Client.from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http
-        ?cache ?headers conn
+        ?pacing ?cache ?headers conn
 
-    let of_config ?cache ?headers ?(credentials : credentials option) config
-        conn =
-      M.Client.of_config ?cache ?headers ?credentials conn config
+    let of_config ?pacing ?cache ?headers ?(credentials : credentials option)
+        config conn =
+      M.Client.of_config ?pacing ?cache ?headers ?credentials conn config
 
     let config = M.Client.config
     let with_auth = M.Client.with_auth

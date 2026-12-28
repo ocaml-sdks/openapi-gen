@@ -1497,13 +1497,13 @@ let reserve_from_domains t s =
   let ds =
     List.init 4 (fun _ ->
         Domain.spawn (fun () ->
-            List.init 250 (fun _ -> R.Pacing.reserve t s ~now:0.)))
+            List.init 250 (fun _ -> R.Pacing.reserve t s ~mutation:true ~now:0.)))
   in
   List.concat_map Domain.join ds
 [@@if ocaml_version >= (5, 0, 0)]
 
 let reserve_from_domains t s =
-  List.init 1000 (fun _ -> R.Pacing.reserve t s ~now:0.)
+  List.init 1000 (fun _ -> R.Pacing.reserve t s ~mutation:true ~now:0.)
 [@@if ocaml_version < (5, 0, 0)]
 
 (* Pacing: mutations reserve their start, an interval apart. *)
@@ -1514,8 +1514,30 @@ let pacing () =
   Printf.printf "  waits at 0, 0, 0.5, 5: %s\n"
     (String.concat ", "
        (List.map
-          (fun now -> Printf.sprintf "%.1f" (R.Pacing.reserve t s ~now))
+          (fun now ->
+            Printf.sprintf "%.1f" (R.Pacing.reserve t s ~mutation:true ~now))
           [ 0.; 0.; 0.5; 5. ]));
+  Printf.printf "  not a mutation: %.1f\n"
+    (R.Pacing.reserve t s ~mutation:false ~now:0.);
+  (* Every request, two a second, and mutations a second apart. *)
+  let t2 = R.Pacing.make ~interval:0.5 ~mutation_interval:1. () in
+  let s2 = R.Pacing.schedule () in
+  Printf.printf "  two a second, mutations a second apart: %s\n"
+    (String.concat ", "
+       (List.map
+          (fun (mutation, now) ->
+            Printf.sprintf "%s %.2f"
+              (if mutation then "M" else "R")
+              (R.Pacing.reserve t2 s2 ~mutation ~now))
+          [ (false, 0.); (true, 0.); (true, 0.); (false, 0.); (false, 3.) ]));
+  let t4 = R.Pacing.per_second 4. in
+  let s4 = R.Pacing.schedule () in
+  Printf.printf "  per_second 4: %s\n"
+    (String.concat ", "
+       (List.map
+          (fun now ->
+            Printf.sprintf "%.2f" (R.Pacing.reserve t4 s4 ~mutation:false ~now))
+          [ 0.; 0.; 0.; 0.1 ]));
   (* From several domains at once: every start reserved once. *)
   let waits =
     List.sort compare (reserve_from_domains t (R.Pacing.schedule ()))
@@ -1524,7 +1546,8 @@ let pacing () =
     (List.sort_uniq compare waits = waits)
     (List.nth waits 999);
   Printf.printf "  none: %.1f\n"
-    (R.Pacing.reserve R.Pacing.none (R.Pacing.schedule ()) ~now:0.);
+    (R.Pacing.reserve R.Pacing.none (R.Pacing.schedule ()) ~mutation:true
+       ~now:0.);
   Printf.printf "  mutating: %s\n"
     (String.concat ", "
        (List.map

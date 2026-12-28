@@ -407,6 +407,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -431,6 +432,10 @@ module type S = sig
           ({!Openapi_runner.Config.t}), so that a base URL written
           [http://] by mistake does not send credentials unencrypted.
           [from_env] takes it too.
+        - [pacing] replaces the API's pacing ({!Openapi_runner.API.pacing})
+          for this client and those made from it, such as
+          [Openapi_runner.Pacing.per_second 2.] to send at most two
+          requests a second. [from_env] takes it too.
 
         With [cache], such as [Openapi_runner.Cache.lru ()], [run],
         [fold_pages], [all] and [items] send conditional requests
@@ -461,6 +466,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       unit ->
@@ -477,6 +483,7 @@ module type S = sig
         variables. *)
 
     val of_config :
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->

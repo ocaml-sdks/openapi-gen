@@ -494,6 +494,9 @@ max_retry_after 300, Retry-After 120s: retry after 120.0s
   a codec whose build needs itself: Lazy.Undefined
 == Pacing
   waits at 0, 0, 0.5, 5: 0.0, 1.0, 1.5, 0.0
+  not a mutation: 0.0
+  two a second, mutations a second apart: R 0.00, M 0.50, M 1.00, R 1.50, R 0.00
+  per_second 4: 0.00, 0.25, 0.50, 0.65
   4 domains, 1000 reservations: distinct true, last 999
   none: 0.0
   mutating: GET false, HEAD false, POST true, PUT true, PATCH true, DELETE true

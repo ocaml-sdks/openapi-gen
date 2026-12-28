@@ -305,17 +305,17 @@ let make_limiter (pacing : R.Pacing.t) =
   }
 
 (* [pace lim ~mutation f]: [f ()] once [lim] allows a request: a mutation
-   waits for its own slot and its start, then any request for a slot. *)
+   waits for its own slot, then any request for its start and a slot. *)
 let pace lim ~mutation f =
   let use throttle f =
     match throttle with None -> f () | Some t -> Throttle.enqueue t f
   in
-  if mutation then
-    use lim.mutations (fun () ->
-        let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(now ()) in
-        if d > 0. then Deferred.bind (sleep d) ~f:(fun () -> use lim.all f)
-        else use lim.all f)
-  else use lim.all f
+  let start () =
+    let d = R.Pacing.reserve lim.pacing lim.schedule ~mutation ~now:(now ()) in
+    if d > 0. then Deferred.bind (sleep d) ~f:(fun () -> use lim.all f)
+    else use lim.all f
+  in
+  if mutation then use lim.mutations start else start ()
 
 (* A client's credentials provider. *)
 type credentials =
@@ -765,6 +765,7 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -778,12 +779,14 @@ module type S = sig
       ?log:(Openapi_runner.Log.event -> unit) ->
       ?user_agent:string ->
       ?allow_http:bool ->
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       unit ->
       t
 
     val of_config :
+      ?pacing:Openapi_runner.Pacing.t ->
       ?cache:Openapi_runner.Cache.t ->
       ?headers:(string * string) list ->
       ?credentials:credentials ->
@@ -907,26 +910,26 @@ module Make (A : R.API) = struct
             (List.mem (String.lowercase_ascii k)
                [ "content-type"; "user-agent" ]))
 
-    let of_config ?cache ?(headers = []) ?credentials config =
+    let of_config ?pacing ?cache ?(headers = []) ?credentials config =
       {
         config;
-        limiter = make_limiter A.pacing;
+        limiter = make_limiter (Option.value pacing ~default:A.pacing);
         cache;
         headers = client_headers headers;
         provider = credentials;
         call = R.Call.default;
       }
 
-    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-        ?headers ?credentials auth =
-      of_config ?cache ?headers ?credentials
+    let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+        ?cache ?headers ?credentials auth =
+      of_config ?pacing ?cache ?headers ?credentials
         (R.Config.make ?base_url
            ~timeout:(Option.value timeout ~default:A.timeout)
            ?retry ?log:(A.log log) ?user_agent ?allow_http auth)
 
-    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-        ?headers () =
-      of_config ?cache ?headers
+    let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+        ?cache ?headers () =
+      of_config ?pacing ?cache ?headers
         (with_allow_http allow_http
            (A.config_from_env ?getenv
               ~timeout:(Option.value timeout ~default:A.timeout)

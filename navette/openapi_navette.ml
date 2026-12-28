@@ -120,6 +120,7 @@ module Make_driver (C : Httpc.Client.S) = struct
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
         ?allow_http:bool ->
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->
@@ -134,12 +135,14 @@ module Make_driver (C : Httpc.Client.S) = struct
         ?log:(Openapi_runner.Log.event -> unit) ->
         ?user_agent:string ->
         ?allow_http:bool ->
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         C.t ->
         t
 
       val of_config :
+        ?pacing:Openapi_runner.Pacing.t ->
         ?cache:Openapi_runner.Cache.t ->
         ?headers:(string * string) list ->
         ?credentials:credentials ->
@@ -239,15 +242,19 @@ module Make_driver (C : Httpc.Client.S) = struct
   let use_sem sem f =
     match sem with None -> f () | Some s -> C.Io.Semaphore.use s f
 
+  (* A mutation waits for its own slot, then any request for its start
+     and a slot. *)
   let pace http lim ~mutation f =
-    if mutation then
-      use_sem lim.mutations (fun () ->
-          let d = R.Pacing.reserve lim.pacing lim.schedule ~now:(C.Io.now ()) in
-          if d > 0. then
-            let* () = C.Io.sleep http d in
-            use_sem lim.all f
-          else use_sem lim.all f)
-    else use_sem lim.all f
+    let start () =
+      let d =
+        R.Pacing.reserve lim.pacing lim.schedule ~mutation ~now:(C.Io.now ())
+      in
+      if d > 0. then
+        let* () = C.Io.sleep http d in
+        use_sem lim.all f
+      else use_sem lim.all f
+    in
+    if mutation then use_sem lim.mutations start else start ()
 
   (* httpc's error as the runner's: a limit of the request's that ran out
      is the attempt's [timeout], as with the other runners. The client's
@@ -435,27 +442,27 @@ module Make_driver (C : Httpc.Client.S) = struct
       let guard (f : credentials) : credentials =
        fun ?rejected () -> try f ?rejected () with e -> fail e
 
-      let of_config ?cache ?(headers = []) ?credentials http config =
+      let of_config ?pacing ?cache ?(headers = []) ?credentials http config =
         {
           http;
           config;
-          limiter = make_limiter A.pacing;
+          limiter = make_limiter (Option.value pacing ~default:A.pacing);
           cache;
           headers = client_headers headers;
           provider = Option.map guard credentials;
           call = R.Call.default;
         }
 
-      let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-          ?headers ?credentials http auth =
-        of_config ?cache ?headers ?credentials http
+      let make ?base_url ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+          ?cache ?headers ?credentials http auth =
+        of_config ?pacing ?cache ?headers ?credentials http
           (R.Config.make ?base_url
              ~timeout:(Option.value timeout ~default:A.timeout)
              ?retry ?log:(A.log log) ?user_agent ?allow_http auth)
 
-      let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?cache
-          ?headers http =
-        of_config ?cache ?headers http
+      let from_env ?getenv ?timeout ?retry ?log ?user_agent ?allow_http ?pacing
+          ?cache ?headers http =
+        of_config ?pacing ?cache ?headers http
           (with_allow_http allow_http
              (A.config_from_env ?getenv
                 ~timeout:(Option.value timeout ~default:A.timeout)

@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Pacing can space every request, not only mutations
+  (`Pacing.interval`), for an API that limits how many requests it takes
+  each second, such as Resend and Discord: `Pacing.per_second 2.` sends
+  at most two a second. A client can be given a pacing of its own,
+  instead of the API's (`Client.make ~pacing`, `Client.from_env
+  ~pacing`). `Pacing.reserve` takes `~mutation`.
 - `Openapi_runtime.Standard_webhooks` checks the signatures of webhooks
   signed as the Standard Webhooks specification says, as Svix signs
   them, for Resend, OpenAI and others: the `webhook-*` or `svix-*`

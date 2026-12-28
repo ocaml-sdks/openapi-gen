@@ -1354,6 +1354,7 @@ module Pacing = struct
   type t = {
     max_concurrent : int option;
     max_concurrent_mutations : int option;
+    interval : float;
     mutation_interval : float;
   }
 
@@ -1361,11 +1362,12 @@ module Pacing = struct
     {
       max_concurrent = None;
       max_concurrent_mutations = None;
+      interval = 0.;
       mutation_interval = 0.;
     }
 
-  let make ?max_concurrent ?max_concurrent_mutations ?(mutation_interval = 0.)
-      () =
+  let make ?max_concurrent ?max_concurrent_mutations ?(interval = 0.)
+      ?(mutation_interval = 0.) () =
     let check what = function
       | Some n when n < 1 ->
           invalid_arg ("Openapi_runner.Pacing.make: " ^ what ^ " < 1")
@@ -1373,31 +1375,49 @@ module Pacing = struct
     in
     check "max_concurrent" max_concurrent;
     check "max_concurrent_mutations" max_concurrent_mutations;
+    if not (interval >= 0.) then
+      invalid_arg "Openapi_runner.Pacing.make: interval < 0";
     if not (mutation_interval >= 0.) then
       invalid_arg "Openapi_runner.Pacing.make: mutation_interval < 0";
-    { max_concurrent; max_concurrent_mutations; mutation_interval }
+    { max_concurrent; max_concurrent_mutations; interval; mutation_interval }
+
+  let per_second ?max_concurrent n =
+    if not (n > 0.) then invalid_arg "Openapi_runner.Pacing.per_second: n <= 0";
+    make ?max_concurrent ~interval:(1. /. n) ()
 
   let mutating meth =
     match String.uppercase_ascii meth with
     | "GET" | "HEAD" | "OPTIONS" -> false
     | _ -> true
 
-  (* Atomic: a client may be shared by several domains (Eio). *)
-  type schedule = float Atomic.t
+  (* When the next request, and the next mutation, may start. Atomic: a
+     client may be shared by several domains (Eio). *)
+  type schedule = { next : float Atomic.t; next_mutation : float Atomic.t }
 
-  let schedule () = Atomic.make neg_infinity
+  let schedule () =
+    {
+      next = Atomic.make neg_infinity;
+      next_mutation = Atomic.make neg_infinity;
+    }
 
-  let reserve t s ~now =
-    if t.mutation_interval <= 0. then 0.
-    else
-      let rec go () =
-        let next = Atomic.get s in
-        let start = Float.max now next in
-        if Atomic.compare_and_set s next (start +. t.mutation_interval) then
-          start -. now
-        else go ()
-      in
-      go ()
+  (* The start of a request, at [now] or later, reserved in [a]: the next
+     one may start [interval] seconds after it. *)
+  let rec take a interval now =
+    let next = Atomic.get a in
+    let start = Float.max now next in
+    if Atomic.compare_and_set a next (start +. interval) then start
+    else take a interval now
+
+  let reserve t s ~mutation ~now =
+    let start =
+      if mutation && t.mutation_interval > 0. then
+        take s.next_mutation t.mutation_interval now
+      else now
+    in
+    let start =
+      if t.interval > 0. then take s.next t.interval start else start
+    in
+    start -. now
 end
 
 module Log = struct

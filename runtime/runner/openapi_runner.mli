@@ -1036,9 +1036,11 @@ end
     often a mutation starts. A {b mutation} is a request with any method
     but [GET], [HEAD] and [OPTIONS], unless its operation says otherwise
     with its [mutation] field ({!Openapi_runtime.type-op}): a GraphQL
-    query, sent with [POST], is not one. Nothing is paced by default. GitHub
-    asks for requests to be sent in series, and for mutations to be at
-    least a second apart.
+    query, sent with [POST], is not one. It can also space all requests,
+    for an API that limits how many it takes each second. Nothing is paced
+    by default. GitHub asks for requests to be sent in series, and for
+    mutations to be at least a second apart. A client can be given a
+    pacing of its own ([Client.make ~pacing]).
 
     Each attempt is paced, retries and redirects included. The time spent
     waiting does not count in the timeout. *)
@@ -1048,6 +1050,9 @@ module Pacing : sig
         (** The most requests in flight at once, or [None] for no limit. *)
     max_concurrent_mutations : int option;
         (** The most mutations in flight at once, or [None] for no limit. *)
+    interval : float;
+        (** The least time between the starts of two requests, in seconds,
+            or 0: [1. /. n] for at most [n] requests a second. *)
     mutation_interval : float;
         (** The least time between the starts of two mutations, in seconds, or 0. *)
   }
@@ -1058,6 +1063,7 @@ module Pacing : sig
   val make :
     ?max_concurrent:int ->
     ?max_concurrent_mutations:int ->
+    ?interval:float ->
     ?mutation_interval:float ->
     unit ->
     t
@@ -1065,22 +1071,29 @@ module Pacing : sig
       Raises [Invalid_argument] if a count is less than 1 or the interval
       is negative. *)
 
+  val per_second : ?max_concurrent:int -> float -> t
+  (** [per_second n] starts at most [n] requests a second, evenly spaced,
+      as an API that limits the requests of each second wants: Resend
+      allows a few a second, Discord fifty. Raises [Invalid_argument] if
+      [n] is not positive. *)
+
   val mutating : string -> bool
   (** [mutating meth] is whether a request with the method [meth] is a
       mutation: any method but [GET], [HEAD] and [OPTIONS], in any
       case. *)
 
   type schedule
-  (** When the next mutation may start. A schedule may be shared between
-      domains. *)
+  (** When the next request, and the next mutation, may start. A schedule
+      may be shared between domains. *)
 
   val schedule : unit -> schedule
-  (** A schedule where a mutation may start at once. *)
+  (** A schedule where a request may start at once. *)
 
-  val reserve : t -> schedule -> now:float -> float
-  (** [reserve pacing s ~now] is how long to wait, from [now], before
-      starting a mutation. It reserves that start: the next mutation may
-      start [mutation_interval] seconds later. *)
+  val reserve : t -> schedule -> mutation:bool -> now:float -> float
+  (** [reserve pacing s ~mutation ~now] is how long to wait, from [now],
+      before starting a request, a mutation or not. It reserves that
+      start: the next request may start [interval] seconds later, and the
+      next mutation [mutation_interval] seconds later. *)
 end
 
 (** {1 Polling and conditional requests} *)
