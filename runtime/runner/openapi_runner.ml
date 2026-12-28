@@ -783,6 +783,27 @@ module Retry = struct
         | _ -> None)
     | Error _ -> None
 
+  (* Linear's budgets, x-ratelimit-requests-* and
+     x-ratelimit-complexity-*, whose reset is in milliseconds since the
+     epoch: the latest reset of those that are spent. *)
+  let budgets_reset headers =
+    List.fold_left
+      (fun acc kind ->
+        let get what =
+          Option.map String.trim
+            (Navette_kit.Headers.get headers
+               ("x-ratelimit-" ^ kind ^ "-" ^ what))
+        in
+        match
+          (get "remaining", Option.bind (get "reset") float_of_string_opt)
+        with
+        | Some "0", Some ms ->
+            let t = ms /. 1000. in
+            Some (match acc with Some a -> Float.max a t | None -> t)
+        | _ -> acc)
+      None
+      [ "requests"; "complexity" ]
+
   let graphql_rate_limits ?(codes = graphql_rate_limit_codes) base ~now ~status
       ~headers body =
     let errors =
@@ -800,7 +821,13 @@ module Retry = struct
     if errors <> [] && (exhausted || coded || secondary) then
       (* The reset is the primary limit's: not the time to wait after a
          secondary limit only, but at least a minute. *)
-      let reset = if exhausted || not secondary then limit.reset else None in
+      let reset =
+        if exhausted || not secondary then
+          match limit.reset with
+          | Some r -> Some r
+          | None -> budgets_reset headers
+        else None
+      in
       let delay =
         match retry_after ~now headers with
         | Some d -> Some d
@@ -813,7 +840,11 @@ module Retry = struct
         if secondary && delay = None then Some secondary_limit_delay else None
       in
       Rate_limit { delay; reset; minimum }
-    else base ~now ~status ~headers body
+    else
+      match base ~now ~status ~headers body with
+      | Rate_limit ({ reset = None; _ } as r) ->
+          Rate_limit { r with reset = budgets_reset headers }
+      | v -> v
 
   let github_rules =
     {

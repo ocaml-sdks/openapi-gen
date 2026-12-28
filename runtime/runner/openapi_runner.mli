@@ -552,8 +552,13 @@ module Retry : sig
       message is about a secondary rate limit or abuse detection, as
       GitHub's secondary limits do. An error's code is its
       [extensions.code], or else its [type]. The delay is [Retry-After]'s,
-      or else the time until [x-ratelimit-reset], except after a secondary
-      limit with requests remaining, where it is at least 60 s. After
+      or else the time until [x-ratelimit-reset], or until the reset of
+      Linear's budget that is spent, [x-ratelimit-requests-reset] or
+      [x-ratelimit-complexity-reset], in milliseconds, except after a
+      secondary limit with requests remaining, where it is at least 60 s.
+      A rate limit that [base] finds, such as a 429, is also given the
+      reset of Linear's spent budget when [base] gives none.
+      After
       Shopify's [THROTTLED], it is the time that the bucket takes to hold
       the query's cost again, from the response's [extensions.cost]: its
       [requestedQueryCost], and its [throttleStatus]'s

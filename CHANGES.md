@@ -1,5 +1,10 @@
 ## Unreleased
 
+- `Retry.graphql_rate_limits`, which graphql-gen's
+  `Graphql_select_openapi.classify` is, waits until Linear's spent budget
+  is whole again: `x-ratelimit-requests-reset` or
+  `x-ratelimit-complexity-reset`, in milliseconds, when its `remaining`
+  is 0. Linear's SDK did it in its own rules.
 - `.github/workflows/sdk-spec-update.yml`, a reusable workflow, updates
   an SDK's specification with its `gen/update-spec.sh` and opens a pull
   request with what changed, so that the SDKs need not each keep a copy.

@@ -412,7 +412,37 @@ let rate_limits () =
         [],
         {|{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]}|}
       );
+      (* Linear's: the complexity of the hour spent, whole again in 30 s
+         (milliseconds); then requests left, which is not a rate limit by
+         itself. *)
+      ( "Linear, complexity spent",
+        [
+          ("x-ratelimit-requests-remaining", "4000");
+          ("x-ratelimit-requests-reset", reset ^ "000");
+          ("x-ratelimit-complexity-remaining", "0");
+          ("x-ratelimit-complexity-reset", reset ^ "000");
+        ],
+        {|{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}|}
+      );
+      ( "Linear, budgets left",
+        [
+          ("x-ratelimit-requests-remaining", "4000");
+          ("x-ratelimit-requests-reset", reset ^ "000");
+        ],
+        {|{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}|}
+      );
     ];
+  (* A 429, classified by the base rules, given the reset of Linear's spent
+     budget. *)
+  Printf.printf "  GraphQL, Linear, a 429, requests spent: %s\n"
+    (show_verdict
+       (graphql ~now ~status:429
+          ~headers:
+            [
+              ("x-ratelimit-requests-remaining", "0");
+              ("x-ratelimit-requests-reset", reset ^ "000");
+            ]
+          ""));
   (* Delays: the server's (up to max_retry_after, else fail at once), else
      the minimum delay doubling (GitHub's 60 s), else backoff. *)
   let github = { R.Retry.default_rules with rate_limit_delay = 60. } in
