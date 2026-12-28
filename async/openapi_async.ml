@@ -795,6 +795,7 @@ module type S = sig
     val with_credentials : t -> credentials -> t
     val with_base_url : t -> string option -> t
     val headers : t -> (string * string) list
+    val foreign : t -> t
 
     val with_ :
       ?timeout:float ->
@@ -963,6 +964,10 @@ module Make (A : R.API) = struct
           R.Call.derive ?headers ?follow_redirects ?credentials ?on_response
             ?on_retry ?verdict c.call;
       }
+
+    (* A URL outside the API: see the interface. *)
+    let foreign c =
+      with_ ~credentials:false ~follow_redirects:false (with_base_url c None)
 
     (* The operation with the client's headers, which replace its own
        (and those of [with_] replace them). *)

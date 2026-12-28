@@ -202,6 +202,29 @@ module Suite (C : Httpc.Client.S) = struct
           | e -> C.Io.fail e)
     in
     Printf.printf "  download pause timeout: %s\n%!" dl_pause_res;
+
+    (* 13. Client.foreign: to the operation's own URL, without the
+       credentials, and without following a redirect. *)
+    let put url =
+      R.make ~meth:`PUT ~base_url:url ~path:""
+        ~body:(R.Raw_body { content_type = "text/plain"; data = "file" })
+        ~idempotent:true ~response:(R.Json Jsont.string) ()
+    in
+    let foreign = Run.Client.foreign client in
+    let* sent = Run.run foreign (put (base_url ^ "/foreign")) in
+    Printf.printf "  foreign: %s\n%!" sent;
+    let* redirected =
+      C.Io.catch
+        (fun () ->
+          let* _ = Run.run foreign (put (base_url ^ "/foreign-redirect")) in
+          return "followed")
+        (function
+          | Run.Error (R.Redirected { status; _ }) ->
+              return (Printf.sprintf "not followed (%d)" status)
+          | Run.Error e -> return (Format.asprintf "other:%a" R.pp_error e)
+          | e -> C.Io.fail e)
+    in
+    Printf.printf "  foreign, a redirect: %s\n%!" redirected;
     return ()
 
   (* Code written once over Openapi_runner.RUNNER: a client derived with
@@ -378,6 +401,24 @@ module Server_handler (S : Httpd.Server.S) = struct
                  ~headers:[ ("Content-Type", "text/plain") ]
                  401 (S.String "expired"))
       | "/status-308" -> return (S.response 308 (S.String "resume"))
+      | "/foreign" ->
+          let* b = S.Body.to_string req.body in
+          let auth =
+            match Navette_kit.Headers.get req.headers "authorization" with
+            | Some _ -> "with credentials"
+            | None -> "without credentials"
+          in
+          return
+            (S.response
+               ~headers:[ ("Content-Type", "application/json") ]
+               200
+               (S.String
+                  (Printf.sprintf "%S"
+                     (Printf.sprintf "%s, %s"
+                        (match b with Ok s -> s | Error _ -> "?")
+                        auth))))
+      | "/foreign-redirect" ->
+          return (S.response ~headers:[ ("Location", "/foreign") ] 307 S.Empty)
       | "/poll" ->
           incr polls;
           let s = if !polls >= 2 then {|"ready"|} else {|"pending"|} in

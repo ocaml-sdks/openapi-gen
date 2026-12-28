@@ -223,6 +223,7 @@ module type S = sig
     val with_credentials : t -> credentials -> t
     val with_base_url : t -> string option -> t
     val headers : t -> (string * string) list
+    val foreign : t -> t
 
     val with_ :
       ?timeout:float ->
@@ -339,6 +340,7 @@ module Make (A : R.API) = struct
     let with_base_url = M.Client.with_base_url
     let headers = M.Client.headers
     let with_ = M.Client.with_
+    let foreign = M.Client.foreign
   end
 
   let run = M.run

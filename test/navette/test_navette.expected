@@ -12,6 +12,8 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  foreign: file, without credentials
+  foreign, a redirect: not followed (307)
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
@@ -34,6 +36,8 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  foreign: file, without credentials
+  foreign, a redirect: not followed (307)
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times
@@ -56,6 +60,8 @@
   with_stream count_pauses=false: one,two
   with_stream count_pauses=true: timeout
   download pause timeout: timeout
+  foreign: file, without credentials
+  foreign, a redirect: not followed (307)
   RUNNER.with_ ~base_url: ok:hello
   RUNNER.with_ ~retry:none, a closed port: Not_sent
   Io.protect: failed, finally ran 2 times

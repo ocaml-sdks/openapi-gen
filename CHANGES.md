@@ -1,5 +1,10 @@
 ## Unreleased
 
+- The runners' `Client.foreign` gives a client for a URL outside the
+  API, such as a presigned URL where an API asks for a file to be put:
+  its requests go to their operation's own URL, without the client's
+  credentials, and follow no redirect, so that a redirect cannot send a
+  file elsewhere.
 - A profile's credentials can be a token that goes in the
   `Authorization` header after a scheme other than `Bearer`
   (`Profile.Scheme`), as Discord's `Authorization: Bot <token>`. A value

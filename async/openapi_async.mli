@@ -512,6 +512,16 @@ module type S = sig
         of a resumable upload, then goes there. *)
 
     val headers : t -> (string * string) list
+
+    val foreign : t -> t
+    (** [foreign c] is the client [c] for a URL outside the API, such as a
+        presigned URL where the API asks for a file to be put: the request
+        goes to its operation's base URL, without the client's credentials
+        (its headers stay), and follows no redirect, so that a redirect
+        cannot send the request's body elsewhere. It shares the pacing and
+        the cache of [c], and its other settings. Run an operation made
+        with that URL as its [base_url] and the path [""]. *)
+
     (** The client's headers: its [?headers], without the [Content-Type] or
         [User-Agent] that they cannot set. *)
 

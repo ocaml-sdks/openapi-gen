@@ -153,6 +153,7 @@ module Make_driver (C : Httpc.Client.S) = struct
       val with_credentials : t -> credentials -> t
       val with_base_url : t -> string option -> t
       val headers : t -> (string * string) list
+      val foreign : t -> t
 
       val with_ :
         ?timeout:float ->
@@ -491,6 +492,10 @@ module Make_driver (C : Httpc.Client.S) = struct
             R.Call.derive ?headers ?follow_redirects ?credentials ?on_response
               ?on_retry ?verdict c.call;
         }
+
+      (* A URL outside the API: see the interface. *)
+      let foreign c =
+        with_ ~credentials:false ~follow_redirects:false (with_base_url c None)
 
       let client_op c op = api_op (R.add_headers c.headers op)
 
