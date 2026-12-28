@@ -1,0 +1,8 @@
+; Webhook_events.of_spec: an event named by its webhook, one by its
+; schema's type constant (in an allOf, as OpenAI's are), and one whose
+; schema is inline, left out.
+(test
+ (name webhook_events_test)
+ (package openapi-gen)
+ (deps spec.json)
+ (libraries openapi_gen))

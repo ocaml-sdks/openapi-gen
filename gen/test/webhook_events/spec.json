@@ -1,0 +1,35 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Hooks", "version": "1" },
+  "paths": {},
+  "webhooks": {
+    "email.delivered": {
+      "post": {
+        "description": "Sent when an email\nis delivered.",
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailDelivered" } } } }
+      }
+    },
+    "batch_completed": {
+      "post": {
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchCompleted" } } } }
+      }
+    },
+    "inline": {
+      "post": {
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object" } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EmailDelivered": { "type": "object", "properties": { "data": { "type": "object" } } },
+      "Envelope": { "type": "object", "properties": { "id": { "type": "string" } } },
+      "BatchCompleted": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Envelope" },
+          { "type": "object", "properties": { "type": { "type": "string", "const": "batch.completed" } } }
+        ]
+      }
+    }
+  }
+}

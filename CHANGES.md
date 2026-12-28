@@ -1,5 +1,10 @@
 ## Unreleased
 
+- `Webhook_events` writes a module of the events that an API sends to
+  webhooks, from OpenAPI 3.1's `webhooks`: a polymorphic variant with a
+  case per type of event, and the function that decodes a webhook's
+  body into it. An event's type is its schema's `type` constant, as
+  OpenAI's are, or else its webhook's name, as Resend's are.
 - Pacing can space every request, not only mutations
   (`Pacing.interval`), for an API that limits how many requests it takes
   each second, such as Resend and Discord: `Pacing.per_second 2.` sends

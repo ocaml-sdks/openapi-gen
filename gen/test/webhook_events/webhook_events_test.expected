@@ -1,0 +1,2 @@
+email.delivered: EmailDelivered, `Email_delivered, "Sent when an email\nis delivered."
+batch.completed: BatchCompleted, `Batch_completed
